@@ -1,0 +1,6 @@
+{
+  "name": "Ciurma di Bluhub — Bisca dei Sette Mari",
+  "description": "Gioco della Bisca con mazzo personalizzato Ciurma di Bluhub a tema pirati, figure con personaggi reali, regole configurabili e salvataggio mazzo completo.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

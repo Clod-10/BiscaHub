@@ -1,0 +1,121 @@
+import React, { useEffect } from 'react';
+import { ShieldCheck, X } from 'lucide-react';
+
+interface PrivacyModalProps {
+  isOpen: boolean;
+  onClose: () => void;
+}
+
+export const PrivacyModal: React.FC<PrivacyModalProps> = ({ isOpen, onClose }) => {
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isOpen, onClose]);
+
+  if (!isOpen) return null;
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="privacy-modal-title"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div className="w-full max-w-2xl max-h-[88vh] overflow-y-auto rounded-xl bg-[#19120d] border border-[#d4a74a]/30 shadow-2xl p-6 text-[#f5ecd8]">
+        <div className="flex items-start justify-between gap-4 pb-4 border-b border-white/10">
+          <div className="flex items-center gap-2.5">
+            <ShieldCheck className="w-5 h-5 text-[#d4a74a] shrink-0" />
+            <div>
+              <h2 id="privacy-modal-title" className="font-display text-xl sm:text-2xl font-bold text-[#fdf8ec]">
+                Informativa Privacy e Note Legali
+              </h2>
+              <p className="text-xs text-[#cbbba0] mt-0.5">
+                Trasparenza sul trattamento dei dati tecnici e sulla natura del progetto
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Chiudi informativa privacy"
+            className="p-2 rounded-lg text-[#cbbba0] hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
+          >
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        <div className="space-y-4 py-5 text-sm leading-relaxed text-[#e6dac3]">
+          <section>
+            <h3 className="font-display text-base font-semibold text-[#e7c97f] mb-1.5">
+              1. Natura e Proprietà Intellettuale
+            </h3>
+            <p className="text-[#cbbba0]">
+              BiscaHub è un progetto amatoriale gratuito e privo di qualsiasi scopo di lucro (non contiene pubblicità, abbonamenti, vendite o meccanismi di monetizzazione). I nomi e i riferimenti grafici ispirati a personaggi od opere note hanno carattere esclusivamente parodistico e ricreativo: questo sito non è affiliato, sponsorizzato né approvato dai rispettivi titolari dei diritti, ai quali appartengono tutti i marchi eventualmente richiamati.
+            </p>
+          </section>
+
+          <hr className="border-white/10" />
+
+          <section>
+            <h3 className="font-display text-base font-semibold text-[#e7c97f] mb-1.5">
+              2. Dati Personali e Sessioni Anonime
+            </h3>
+            <p className="text-[#cbbba0]">
+              Il sito non richiede creazione di account né raccoglie nome reale, indirizzo email, numero di telefono o altri dati personali identificativi. Per il gioco online viene generato automaticamente un identificativo tecnico anonimo e temporaneo, necessario unicamente a distinguere i giocatori nella stessa stanza; il nickname visualizzato al tavolo è scelto liberamente dall’utente e utilizzato solo per la durata della partita.
+            </p>
+          </section>
+
+          <hr className="border-white/10" />
+
+          <section>
+            <h3 className="font-display text-base font-semibold text-[#e7c97f] mb-1.5">
+              3. Cookie e Memoria Locale del Browser
+            </h3>
+            <p className="text-[#cbbba0]">
+              BiscaHub non utilizza cookie di profilazione, analytics pubblicitari o sistemi di tracciamento di terze parti. Nel browser possono essere salvate esclusivamente informazioni tecniche locali (<code className="text-[#e7c97f]">localStorage</code>) strettamente funzionali all’esperienza di gioco, come il codice dell’ultima stanza per permettere il rientro dopo un eventuale aggiornamento della pagina.
+            </p>
+          </section>
+
+          <hr className="border-white/10" />
+
+          <section>
+            <h3 className="font-display text-base font-semibold text-[#e7c97f] mb-1.5">
+              4. Sincronizzazione Cloud delle Partite Online
+            </h3>
+            <p className="text-[#cbbba0]">
+              Le modalità multiplayer si appoggiano all’infrastruttura Google Firebase (autenticazione anonima e database in tempo reale) esclusivamente per trasmettere lo stato delle carte, le dichiarazioni e le reazioni rapide tra i partecipanti collegati al medesimo codice stanza. Non vengono effettuati incroci di dati, statistiche personali permanenti né cessioni a terzi per finalità commerciali.
+            </p>
+          </section>
+
+          <hr className="border-white/10" />
+
+          <section>
+            <h3 className="font-display text-base font-semibold text-[#e7c97f] mb-1.5">
+              5. Richieste di Rimozione o Adeguamento
+            </h3>
+            <p className="text-[#cbbba0]">
+              Qualora un legittimo titolare di diritti di copyright o marchio ritenesse che un nome, un’illustrazione o un riferimento debba essere rimosso o modificato, può inviare segnalazione tramite la piattaforma di hosting per consentirne l’immediata rimozione o sostituzione.
+            </p>
+          </section>
+        </div>
+
+        <div className="flex justify-end pt-3 border-t border-white/10">
+          <button
+            type="button"
+            onClick={onClose}
+            className="px-5 py-2.5 rounded-lg bg-[#d4a74a] text-[#140e09] font-semibold text-sm hover:bg-[#e4ba60] transition-colors cursor-pointer"
+          >
+            Chiudi
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};

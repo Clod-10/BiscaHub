@@ -1,0 +1,872 @@
+import { useCallback, useEffect, useState } from 'react';
+import { BookOpen, Bot, Globe, LogOut, RotateCcw, X } from 'lucide-react';
+import { onAuthStateChanged, signInAnonymously, signOut, type User } from 'firebase/auth';
+import { BOT_CREW_ROSTER } from './data/deck';
+import {
+  convertPlayerToBot,
+  createMatch,
+  DEFAULT_BISCA_RULES,
+  type BiscaMatchState,
+  type BiscaRules,
+} from './game/biscaEngine';
+import { PirateCard, PirateCardBack } from './components/PirateCard';
+import { BiscaLobby, type LobbyPlayer } from './components/BiscaLobby';
+import { GameTable } from './components/GameTable';
+import { RulesModal } from './components/RulesModal';
+import { PrivacyModal } from './components/PrivacyModal';
+import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
+import { auth } from './firebase';
+import {
+  claimHostTakeover,
+  createOnlineRoom,
+  firestoreTimestampToMillis,
+  hostUpdateOnlineRoom,
+  isValidRoomCode,
+  joinOnlineRoom,
+  leaveOnlineRoom,
+  pingRoomPresence,
+  RoomActionError,
+  sanitizePlayerName,
+  sanitizeRoomCode,
+  sendRoomBotReaction,
+  sendRoomReaction,
+  submitOnlineMatchTransition,
+  subscribeToOnlineRoom,
+  type OnlineRoomDoc,
+} from './services/roomService';
+
+type ScreenMode = 'TITLE' | 'LOBBY' | 'PLAYING';
+
+const ACTIVE_ROOM_STORAGE_KEY = 'biscahub_active_room_v1';
+const SAVED_ROOM_TTL_MS = 24 * 60 * 60 * 1000;
+
+interface SavedRoomSession {
+  roomCode: string;
+  playerName: string;
+  savedAt: number;
+}
+
+function loadSavedRoomSession(): SavedRoomSession | null {
+  try {
+    const raw = window.localStorage.getItem(ACTIVE_ROOM_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<SavedRoomSession>;
+    if (
+      typeof parsed.roomCode !== 'string' ||
+      typeof parsed.playerName !== 'string' ||
+      typeof parsed.savedAt !== 'number'
+    ) {
+      return null;
+    }
+    const cleanCode = sanitizeRoomCode(parsed.roomCode);
+    const cleanName = parsed.playerName.trim().slice(0, 24);
+    if (!isValidRoomCode(cleanCode) || !cleanName) return null;
+    if (Date.now() - parsed.savedAt > SAVED_ROOM_TTL_MS) {
+      window.localStorage.removeItem(ACTIVE_ROOM_STORAGE_KEY);
+      return null;
+    }
+    return { roomCode: cleanCode, playerName: cleanName, savedAt: parsed.savedAt };
+  } catch {
+    return null;
+  }
+}
+
+function saveRoomSession(roomCode: string, playerName: string): SavedRoomSession {
+  const entry: SavedRoomSession = {
+    roomCode: sanitizeRoomCode(roomCode),
+    playerName: sanitizePlayerName(playerName, 'Pirata'),
+    savedAt: Date.now(),
+  };
+  try {
+    window.localStorage.setItem(ACTIVE_ROOM_STORAGE_KEY, JSON.stringify(entry));
+  } catch {
+    // Ignore storage quota or private-mode errors
+  }
+  return entry;
+}
+
+function clearRoomSession(): void {
+  try {
+    window.localStorage.removeItem(ACTIVE_ROOM_STORAGE_KEY);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function generateRoomCode(): string {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let code = '';
+  for (let i = 0; i < 6; i++) {
+    code += chars[Math.floor(Math.random() * chars.length)];
+  }
+  return code;
+}
+
+export default function App() {
+  const [screen, setScreen] = useState<ScreenMode>('TITLE');
+  const [playerName, setPlayerName] = useState('');
+  const [joinMode, setJoinMode] = useState<'create' | 'join'>('create');
+  const [joinCode, setJoinCode] = useState('');
+  const [roomCode, setRoomCode] = useState(() => generateRoomCode());
+  const [rules, setRules] = useState<BiscaRules>(DEFAULT_BISCA_RULES);
+  const [lobbyPlayers, setLobbyPlayers] = useState<LobbyPlayer[]>([
+    { id: 'human-1', name: 'Pirata', isBot: false },
+    { id: 'bot-1', name: 'Jack Sparrow', isBot: true },
+    { id: 'bot-2', name: 'Davy Jones', isBot: true },
+    { id: 'bot-3', name: 'Barbossa', isBot: true },
+  ]);
+  const [match, setMatch] = useState<BiscaMatchState | null>(null);
+  const [rulesOpen, setRulesOpen] = useState(false);
+  const [privacyOpen, setPrivacyOpen] = useState(false);
+
+  // Firebase Auth & Online Room state
+  const [authUser, setAuthUser] = useState<User | null>(null);
+  const [authReady, setAuthReady] = useState(false);
+  const [onlineRoomCode, setOnlineRoomCode] = useState<string | null>(null);
+  const [onlineRoom, setOnlineRoom] = useState<OnlineRoomDoc | null>(null);
+  const [roomBusy, setRoomBusy] = useState(false);
+  const [roomError, setRoomError] = useState<string | null>(null);
+  const [savedSession, setSavedSession] = useState<SavedRoomSession | null>(() =>
+    loadSavedRoomSession()
+  );
+
+  // Listen to Firebase Auth state (never pre-fill suggested names)
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, (user) => {
+      setAuthUser(user);
+      setAuthReady(true);
+    });
+    return () => unsub();
+  }, []);
+
+  // Subscribe to active online Firestore room only when authenticated and room code is set
+  useEffect(() => {
+    if (!authReady || !authUser || !onlineRoomCode) {
+      return;
+    }
+
+    const unsub = subscribeToOnlineRoom(
+      onlineRoomCode,
+      (room) => {
+        setOnlineRoom(room);
+        const mySeatName =
+          room.lobbyPlayers.find((p) => p.id === authUser.uid)?.name ??
+          playerName.trim() ??
+          'Pirata';
+        if (mySeatName) {
+          setSavedSession(saveRoomSession(room.roomCode, mySeatName));
+        }
+        if (room.status === 'LOBBY') {
+          setScreen('LOBBY');
+        } else if (room.status === 'PLAYING' && room.match) {
+          setRoomError(null);
+          setScreen('PLAYING');
+        }
+      },
+      () => {
+        clearRoomSession();
+        setSavedSession(null);
+        setOnlineRoom(null);
+        setOnlineRoomCode(null);
+        setScreen('TITLE');
+        setRoomError('La stanza è stata chiusa dall’host.');
+      }
+    );
+
+    return () => unsub();
+  }, [authReady, authUser, onlineRoomCode, playerName]);
+
+  const isOnline = Boolean(onlineRoomCode && onlineRoom && authUser);
+  const isHost = isOnline ? onlineRoom!.hostUid === authUser!.uid : true;
+  const activeRules = isOnline ? onlineRoom!.rules : rules;
+  const activeLobbyPlayers = isOnline ? onlineRoom!.lobbyPlayers : lobbyPlayers;
+  const activeMatch = isOnline ? onlineRoom!.match : match;
+  const activeRoomCode = isOnline ? onlineRoom!.roomCode : roomCode;
+  const activeHumanId = isOnline
+    ? authUser!.uid
+    : (lobbyPlayers[0]?.id ?? 'human-1');
+
+  // Presence heartbeat while connected to an online room
+  useEffect(() => {
+    if (!authReady || !authUser || !onlineRoomCode) return;
+    void pingRoomPresence(onlineRoomCode, authUser.uid, isHost);
+    const interval = setInterval(() => {
+      void pingRoomPresence(onlineRoomCode, authUser.uid, isHost);
+    }, 15_000);
+    return () => clearInterval(interval);
+  }, [authReady, authUser, onlineRoomCode, isHost]);
+
+  // Automatic Host failover if host heartbeat goes silent > 22s (+ staggered backoff)
+  useEffect(() => {
+    if (!isOnline || isHost || !onlineRoomCode || !onlineRoom || !authUser) return;
+    const room = onlineRoom;
+    const uid = authUser.uid;
+    const checkHostTimeout = () => {
+      if (!room.memberUids.includes(uid)) return;
+      const lastHostMs = firestoreTimestampToMillis(room.hostPingAt);
+      if (lastHostMs === null) return;
+      const seatIndex = Math.max(0, room.memberUids.indexOf(uid) - 1);
+      const thresholdMs = 22_000 + seatIndex * 1500;
+      if (Date.now() - lastHostMs > thresholdMs) {
+        void claimHostTakeover(onlineRoomCode, uid, playerName || 'Capitano');
+      }
+    };
+
+    checkHostTimeout();
+    const interval = setInterval(checkHostTimeout, 5_000);
+    return () => clearInterval(interval);
+  }, [isOnline, isHost, onlineRoomCode, onlineRoom, authUser, playerName]);
+
+  // Sync body dataset state for testability and game shell conventions
+  useEffect(() => {
+    if (screen === 'TITLE') {
+      document.body.dataset.state = 'title';
+    } else if (screen === 'LOBBY') {
+      document.body.dataset.state = 'lobby';
+    } else if (activeMatch?.phase === 'GAME_OVER') {
+      document.body.dataset.state = 'gameover';
+    } else {
+      document.body.dataset.state = 'playing';
+    }
+  }, [screen, activeMatch?.phase]);
+
+  const startQuickMatch = useCallback(
+    (nameOverride?: string) => {
+      const cleanName = sanitizePlayerName(nameOverride ?? playerName, 'Pirata');
+      const crew: LobbyPlayer[] = [
+        { id: 'human-1', name: cleanName, isBot: false },
+        { id: 'bot-1', name: 'Jack Sparrow', isBot: true },
+        { id: 'bot-2', name: 'Davy Jones', isBot: true },
+        { id: 'bot-3', name: 'Barbossa', isBot: true },
+      ];
+      setOnlineRoomCode(null);
+      setOnlineRoom(null);
+      setLobbyPlayers(crew);
+      setMatch(createMatch(crew, rules));
+      setScreen('PLAYING');
+    },
+    [playerName, rules]
+  );
+
+  // Support ?autostart=1 and ?room=CODE
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const roomParam = params.get('room');
+    if (roomParam) {
+      setJoinMode('join');
+      setJoinCode(sanitizeRoomCode(roomParam));
+    }
+    if (params.get('autostart') === '1') {
+      startQuickMatch('Pirata');
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const ensureRoomAuth = async (): Promise<User | null> => {
+    if (auth.currentUser) {
+      return auth.currentUser;
+    }
+    try {
+      const cred = await signInAnonymously(auth);
+      return cred.user;
+    } catch {
+      setRoomError(
+        'Impossibile avviare la sessione anonima online. Verifica che il provider Anonimo sia salvato su Firebase.'
+      );
+      return null;
+    }
+  };
+
+  const handleOnlineRoomAction = async () => {
+    setRoomError(null);
+    const trimmedName = playerName.trim().slice(0, 24);
+    if (!trimmedName) {
+      setRoomError('Inserisci il tuo nome, pirata, prima di continuare!');
+      return;
+    }
+    setPlayerName(trimmedName);
+
+    if (joinMode === 'join') {
+      const cleanJoin = sanitizeRoomCode(joinCode);
+      setJoinCode(cleanJoin);
+      if (!isValidRoomCode(cleanJoin)) {
+        setRoomError('Inserisci un codice stanza valido (4–12 lettere o numeri).');
+        return;
+      }
+    }
+
+    setRoomBusy(true);
+    try {
+      const user = await ensureRoomAuth();
+      if (!user) return;
+
+      if (joinMode === 'create') {
+        const createdCode = await createOnlineRoom(user.uid, trimmedName, rules);
+        setSavedSession(saveRoomSession(createdCode, trimmedName));
+        setOnlineRoomCode(createdCode);
+        setScreen('LOBBY');
+      } else {
+        const cleanJoin = sanitizeRoomCode(joinCode);
+        const joinedRoom = await joinOnlineRoom(cleanJoin, user.uid, trimmedName);
+        setSavedSession(saveRoomSession(joinedRoom.roomCode, trimmedName));
+        setOnlineRoom(joinedRoom);
+        setOnlineRoomCode(joinedRoom.roomCode);
+        setScreen(joinedRoom.status === 'PLAYING' && joinedRoom.match ? 'PLAYING' : 'LOBBY');
+      }
+    } catch (err) {
+      if (err instanceof RoomActionError) {
+        setRoomError(err.message);
+      } else {
+        setRoomError('Errore di connessione alla stanza online. Riprova.');
+      }
+    } finally {
+      setRoomBusy(false);
+    }
+  };
+
+  const handleQuickRejoin = async () => {
+    if (!savedSession) return;
+    setRoomError(null);
+    setPlayerName(savedSession.playerName);
+    setJoinMode('join');
+    setJoinCode(savedSession.roomCode);
+    setRoomBusy(true);
+    try {
+      const user = await ensureRoomAuth();
+      if (!user) return;
+      const joinedRoom = await joinOnlineRoom(
+        savedSession.roomCode,
+        user.uid,
+        savedSession.playerName
+      );
+      setSavedSession(saveRoomSession(joinedRoom.roomCode, savedSession.playerName));
+      setOnlineRoom(joinedRoom);
+      setOnlineRoomCode(joinedRoom.roomCode);
+      setScreen(joinedRoom.status === 'PLAYING' && joinedRoom.match ? 'PLAYING' : 'LOBBY');
+    } catch (err) {
+      if (err instanceof RoomActionError && err.code === 'NOT_FOUND') {
+        clearRoomSession();
+        setSavedSession(null);
+      }
+      if (err instanceof RoomActionError) {
+        setRoomError(err.message);
+      } else {
+        setRoomError('Impossibile rientrare nella stanza salvata.');
+      }
+    } finally {
+      setRoomBusy(false);
+    }
+  };
+
+  const handleEnterBotLobby = () => {
+    setRoomError(null);
+    const trimmedName = playerName.trim().slice(0, 24);
+    if (!trimmedName) {
+      setRoomError('Inserisci il tuo nome, pirata, prima di iniziare coi bot!');
+      return;
+    }
+    setPlayerName(trimmedName);
+    setOnlineRoomCode(null);
+    setOnlineRoom(null);
+    setRoomCode(generateRoomCode());
+    setLobbyPlayers((prev) => [
+      { id: 'human-1', name: trimmedName, isBot: false },
+      ...prev.slice(1),
+    ]);
+    setScreen('LOBBY');
+  };
+
+  const handleUpdateRules = async (nextRules: BiscaRules) => {
+    if (isOnline && onlineRoomCode) {
+      if (!isHost) return;
+      setRoomError(null);
+      try {
+        await hostUpdateOnlineRoom(onlineRoomCode, { rules: nextRules });
+      } catch {
+        setRoomError('Impossibile aggiornare le opzioni della stanza. Riprova.');
+      }
+      return;
+    }
+    setRules(nextRules);
+  };
+
+  const handleAddBot = async () => {
+    if (activeLobbyPlayers.length >= 8) return;
+    if (isOnline && !isHost) return;
+    const usedNames = new Set(activeLobbyPlayers.map((p) => p.name));
+    const nextBot =
+      BOT_CREW_ROSTER.find((b) => !usedNames.has(b.name)) ??
+      { name: `Corsaro ${activeLobbyPlayers.length}`, avatarTitle: 'Pirata' };
+    const nextPlayers: LobbyPlayer[] = [
+      ...activeLobbyPlayers,
+      { id: `bot-${Date.now()}-${Math.floor(Math.random() * 1000)}`, name: nextBot.name, isBot: true },
+    ];
+
+    if (isOnline && onlineRoomCode) {
+      setRoomError(null);
+      try {
+        await hostUpdateOnlineRoom(onlineRoomCode, { lobbyPlayers: nextPlayers });
+      } catch {
+        setRoomError('Impossibile aggiungere il bot nella stanza. Riprova.');
+      }
+      return;
+    }
+    setLobbyPlayers(nextPlayers);
+  };
+
+  const handleRemovePlayer = async (id: string) => {
+    if (isOnline) {
+      if (!isHost || !onlineRoomCode || !onlineRoom) return;
+      setRoomError(null);
+      const nextPlayers = onlineRoom.lobbyPlayers.filter((p) => p.id !== id);
+      const nextMemberUids = onlineRoom.memberUids.filter((uid) => uid !== id);
+      const removedPingUids =
+        onlineRoom.playerPings && id in onlineRoom.playerPings ? [id] : undefined;
+      const removedReactionUids =
+        onlineRoom.reactions && id in onlineRoom.reactions ? [id] : undefined;
+      try {
+        await hostUpdateOnlineRoom(onlineRoomCode, {
+          lobbyPlayers: nextPlayers,
+          memberUids: nextMemberUids,
+          removedPingUids,
+          removedReactionUids,
+        });
+      } catch {
+        setRoomError('Impossibile rimuovere il giocatore dalla stanza. Riprova.');
+      }
+      return;
+    }
+    setLobbyPlayers((prev) => prev.filter((p) => p.id !== id));
+  };
+
+  const handleStartFromLobby = async () => {
+    if (activeLobbyPlayers.length < 3 || roomBusy) return;
+    if (isOnline) {
+      if (!isHost || !onlineRoomCode) return;
+      setRoomError(null);
+      setRoomBusy(true);
+      try {
+        const freshMatch = createMatch(activeLobbyPlayers, activeRules);
+        await hostUpdateOnlineRoom(onlineRoomCode, {
+          status: 'PLAYING',
+          match: freshMatch,
+        });
+      } catch {
+        setRoomError('Impossibile avviare la partita online. Riprova tra un attimo.');
+      } finally {
+        setRoomBusy(false);
+      }
+      return;
+    }
+    setMatch(createMatch(lobbyPlayers, rules));
+    setScreen('PLAYING');
+  };
+
+  const handleMatchTransition = useCallback(
+    (updater: (current: BiscaMatchState) => BiscaMatchState | null) => {
+      if (isOnline && onlineRoomCode) {
+        void submitOnlineMatchTransition(onlineRoomCode, updater, authUser?.uid);
+        return;
+      }
+      setMatch((prev) => {
+        if (!prev) return prev;
+        return updater(prev) ?? prev;
+      });
+    },
+    [isOnline, onlineRoomCode, authUser?.uid]
+  );
+
+  const handleSendReaction = useCallback(
+    (emoji: string, text: string) => {
+      if (!isOnline || !onlineRoomCode || !authUser) return;
+      void sendRoomReaction(onlineRoomCode, authUser.uid, emoji, text);
+    },
+    [isOnline, onlineRoomCode, authUser]
+  );
+
+  const handleSendBotReaction = useCallback(
+    (botId: string, emoji: string, text: string) => {
+      if (!isOnline || !isHost || !onlineRoomCode) return;
+      void sendRoomBotReaction(onlineRoomCode, botId, emoji, text);
+    },
+    [isOnline, isHost, onlineRoomCode]
+  );
+
+  const handleConvertPlayerToBot = useCallback(
+    (targetPlayerId: string) => {
+      if (!isOnline || !isHost || !onlineRoomCode || !authUser) return;
+      void submitOnlineMatchTransition(
+        onlineRoomCode,
+        (current) => convertPlayerToBot(current, targetPlayerId),
+        authUser.uid
+      );
+    },
+    [isOnline, isHost, onlineRoomCode, authUser]
+  );
+
+  const handleRestartMatch = () => {
+    if (isOnline) {
+      if (!isHost || !onlineRoomCode) return;
+      const freshMatch = createMatch(activeLobbyPlayers, activeRules);
+      void hostUpdateOnlineRoom(onlineRoomCode, {
+        status: 'PLAYING',
+        match: freshMatch,
+      });
+      return;
+    }
+    setMatch(createMatch(lobbyPlayers, rules));
+  };
+
+  const handleLeaveLobby = () => {
+    if (isOnline && onlineRoomCode && authUser) {
+      if (!isHost) {
+        void leaveOnlineRoom(onlineRoomCode, authUser.uid);
+      }
+      clearRoomSession();
+      setSavedSession(null);
+      setOnlineRoomCode(null);
+      setOnlineRoom(null);
+    }
+    setScreen('TITLE');
+  };
+
+  const handleLeaveGame = () => {
+    if (isOnline && onlineRoomCode) {
+      if (isHost) {
+        void hostUpdateOnlineRoom(onlineRoomCode, { status: 'LOBBY', match: null });
+      } else {
+        clearRoomSession();
+        setSavedSession(null);
+        setOnlineRoomCode(null);
+        setOnlineRoom(null);
+        setScreen('TITLE');
+      }
+      return;
+    }
+    setScreen('LOBBY');
+  };
+
+  return (
+    <>
+      {screen === 'TITLE' && (
+        <div className="min-h-screen flex flex-col justify-between bg-[#0f0b08] text-[#f5ecd8] relative overflow-hidden">
+          {/* Subtle atmospheric mahogany & felt vignette */}
+          <div
+            className="pointer-events-none absolute inset-0"
+            style={{
+              background:
+                'radial-gradient(circle at 72% 38%, rgba(16, 78, 49, 0.35) 0%, rgba(15, 11, 8, 0.96) 62%)',
+            }}
+          />
+
+          <main className="relative z-10 flex-1 max-w-6xl w-full mx-auto px-4 py-5 sm:px-6 sm:py-8 flex flex-col justify-center gap-5 sm:gap-8">
+            {/* Top row: Sparrow Compass + Pirates of the Technopole aligned horizontally with App/Regole */}
+            <div className="flex items-center justify-between gap-2 sm:gap-4">
+              <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+                {/* Jack Sparrow's Pirate Compass SVG */}
+                <svg viewBox="0 0 48 48" className="w-8 h-8 sm:w-11 sm:h-11 shrink-0" aria-hidden="true">
+                  <polygon
+                    points="24,2 37,7 45,18 45,30 37,41 24,46 11,41 3,30 3,18 11,7"
+                    fill="#2b1a10"
+                    stroke="#d4a74a"
+                    strokeWidth="2"
+                  />
+                  <circle cx="24" cy="24" r="17" fill="#17120e" stroke="#b68938" strokeWidth="1.4" />
+                  <circle cx="24" cy="24" r="14" fill="#f1e4c6" stroke="#7c5c2e" strokeWidth="1" />
+                  <polygon points="24,11 26.2,21.8 21.8,21.8" fill="#7c5c2e" opacity="0.45" />
+                  <polygon points="24,37 26.2,26.2 21.8,26.2" fill="#7c5c2e" opacity="0.45" />
+                  <polygon points="11,24 21.8,26.2 21.8,21.8" fill="#7c5c2e" opacity="0.45" />
+                  <polygon points="37,24 26.2,26.2 26.2,21.8" fill="#7c5c2e" opacity="0.45" />
+                  <g transform="rotate(32 24 24)">
+                    <polygon points="24,10 27,24 21,24" fill="#991b1b" stroke="#450a0a" strokeWidth="0.7" />
+                    <polygon points="24,38 27,24 21,24" fill="#d4a74a" stroke="#5c4014" strokeWidth="0.7" />
+                    <circle cx="24" cy="24" r="2.8" fill="#2b1a10" stroke="#d4a74a" strokeWidth="1.2" />
+                  </g>
+                </svg>
+                <span className="text-[10px] sm:text-xs font-mono-num uppercase tracking-[0.06em] sm:tracking-[0.2em] leading-tight text-[#d4a74a] sm:truncate">
+                  Pirates of the Technopole
+                </span>
+              </div>
+
+              <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+                <PWAInstallButton />
+                <button
+                  type="button"
+                  onClick={() => setRulesOpen(true)}
+                  className="inline-flex items-center gap-1.5 sm:gap-2 px-2.5 py-1.5 sm:px-3.5 sm:py-2 rounded-lg border border-white/15 bg-[#18110c]/85 text-xs font-medium text-[#d6cbb8] hover:text-white hover:bg-white/10 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  <BookOpen className="w-4 h-4" />
+                  Regole
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-10 items-center">
+              {/* Left column: Title lockup + Entry Controls */}
+              <div className="lg:col-span-6 lg:pr-6 space-y-6">
+                <div className="space-y-3">
+                  <h1 className="font-display text-4xl sm:text-5xl font-bold tracking-tight text-[#fdf8ec] leading-[1.1] [text-wrap:balance]">
+                    BiscaHub: la maledizione del piccione fantasma
+                  </h1>
+                  <p className="text-sm sm:text-base text-[#cbbba0] max-w-md leading-relaxed">
+                    Raduna la ciurma, versa il rum e sfida gli altri corsari tra bluff e vigliaccate.
+                    Segui sempre il codice dei pirati: attonnare il serpiente, ad ogni costo.
+                  </p>
+                </div>
+
+                {/* Quick Rejoin Banner if an online room was open recently */}
+                {savedSession && (
+                  <div className="rounded-xl bg-[#152018] border border-[#34d399]/35 px-4 py-3 max-w-md flex items-center justify-between gap-3 shadow-lg">
+                    <div className="min-w-0">
+                      <div className="text-[11px] font-mono-num uppercase tracking-wider text-[#6ee7b7]">
+                        Partita in corso
+                      </div>
+                      <div className="text-xs text-[#fdf8ec] truncate mt-0.5">
+                        Stanza <strong className="font-mono-num">{savedSession.roomCode}</strong> come{' '}
+                        <span className="text-[#e7c97f]">{savedSession.playerName}</span>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        disabled={roomBusy}
+                        onClick={() => void handleQuickRejoin()}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#d4a74a] text-[#140e09] text-xs font-semibold hover:bg-[#e5b95f] disabled:opacity-50 transition-colors cursor-pointer whitespace-nowrap"
+                      >
+                        <RotateCcw className="w-3.5 h-3.5" />
+                        Rientra
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          clearRoomSession();
+                          setSavedSession(null);
+                        }}
+                        aria-label="Chiudi promemoria stanza"
+                        className="p-1.5 rounded-lg text-[#9e8d73] hover:text-white hover:bg-white/10 cursor-pointer"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {/* Entry Card */}
+                <div className="rounded-xl bg-[#18110c] border border-[#d4a74a]/30 p-5 space-y-4 max-w-md shadow-2xl">
+                  <div className="flex items-center justify-between gap-2">
+                    <label htmlFor="player-name-input" className="block text-xs font-medium text-[#cbbba0]">
+                      Il tuo nome, pirata?
+                    </label>
+                    {authUser && !authUser.isAnonymous && (
+                      <div className="flex items-center gap-2 text-[11px] text-[#9e8d73]">
+                        <span className="truncate max-w-[140px]">
+                          {authUser.displayName ?? authUser.email}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => void signOut(auth)}
+                          title="Esci dall’account Google"
+                          className="inline-flex items-center gap-1 text-[#d4a74a] hover:text-[#f5d078] cursor-pointer"
+                        >
+                          <LogOut className="w-3 h-3" />
+                          Esci
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                  <input
+                    id="player-name-input"
+                    type="text"
+                    value={playerName}
+                    onChange={(e) => {
+                      setPlayerName(e.target.value);
+                      if (roomError) setRoomError(null);
+                    }}
+                    placeholder="Inserisci il tuo nome"
+                    maxLength={24}
+                    className="w-full rounded-lg bg-[#100b08] border border-white/15 px-3.5 py-2.5 text-sm text-[#fdf8ec] placeholder:text-[#7c6d56] focus:outline-none focus:border-[#d4a74a]"
+                  />
+
+                  <div className="grid grid-cols-2 gap-1.5 p-1 rounded-lg bg-[#100b08] border border-white/10">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setJoinMode('create');
+                        setRoomError(null);
+                      }}
+                      className={`py-2 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
+                        joinMode === 'create'
+                          ? 'bg-[#d4a74a] text-[#140e09]'
+                          : 'text-[#cbbba0] hover:text-white'
+                      }`}
+                    >
+                      Nuova Stanza
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setJoinMode('join');
+                        setRoomError(null);
+                      }}
+                      className={`py-2 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
+                        joinMode === 'join'
+                          ? 'bg-[#d4a74a] text-[#140e09]'
+                          : 'text-[#cbbba0] hover:text-white'
+                      }`}
+                    >
+                      Entra con Codice
+                    </button>
+                  </div>
+
+                  {joinMode === 'join' && (
+                    <div>
+                      <label htmlFor="room-code-input" className="block text-xs text-[#cbbba0] mb-1">
+                        Codice stanza
+                      </label>
+                      <input
+                        id="room-code-input"
+                        type="text"
+                        value={joinCode}
+                        onChange={(e) => {
+                          setJoinCode(sanitizeRoomCode(e.target.value));
+                          setRoomError(null);
+                        }}
+                        placeholder="Es. FAKERASCHIO"
+                        maxLength={12}
+                        className="w-full rounded-lg bg-[#100b08] border border-white/15 px-3.5 py-2 text-sm font-mono-num tracking-widest text-[#fdf8ec] focus:outline-none focus:border-[#d4a74a]"
+                      />
+                    </div>
+                  )}
+
+                  {roomError && (
+                    <div
+                      role="alert"
+                      className="rounded-lg bg-[#2a1212] border border-[#f87171]/40 px-3 py-2 text-xs text-[#fca5a5]"
+                    >
+                      {roomError}
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
+                    <button
+                      type="button"
+                      disabled={roomBusy}
+                      onClick={() => void handleOnlineRoomAction()}
+                      className="inline-flex items-center justify-center gap-2 py-3 px-4 rounded-lg bg-[#d4a74a] text-[#140e09] font-semibold text-sm hover:bg-[#e5b95f] disabled:opacity-50 transition-colors cursor-pointer whitespace-nowrap"
+                    >
+                      <Globe className="w-4 h-4" />
+                      {roomBusy ? 'Connessione...' : 'Gioca Online'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleEnterBotLobby}
+                      className="inline-flex items-center justify-center gap-2 py-3 px-4 rounded-lg border border-[#d4a74a]/45 text-sm font-semibold text-[#f5d078] hover:bg-[#d4a74a]/10 transition-colors cursor-pointer whitespace-nowrap"
+                    >
+                      <Bot className="w-4 h-4" />
+                      Gioca coi Bot
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {/* Right column: Interactive Centerpiece Showcase of the New Deck */}
+              <div className="lg:col-span-6 flex flex-col items-center justify-center">
+                {/* Mobile compact fan so all 4 cards remain completely visible inside narrow viewports */}
+                <div className="relative flex sm:hidden items-center justify-center py-2">
+                  <div className="-rotate-12 -mr-6 transition-transform duration-200 hover:-translate-y-2">
+                    <PirateCardBack size="md" />
+                  </div>
+                  <div className="-rotate-3 -mr-6 z-10 transition-transform duration-200 hover:-translate-y-3">
+                    <PirateCard suit="denari" rank={1} size="md" />
+                  </div>
+                  <div className="rotate-6 -mr-6 z-20 transition-transform duration-200 hover:-translate-y-3">
+                    <PirateCard suit="coppe" rank={10} size="md" />
+                  </div>
+                  <div className="rotate-12 z-30 transition-transform duration-200 hover:-translate-y-3">
+                    <PirateCard suit="denari" rank={10} size="md" />
+                  </div>
+                </div>
+
+                {/* Desktop / Tablet original XL fan */}
+                <div className="relative hidden sm:flex items-center justify-center py-8">
+                  <div className="-rotate-12 -mr-4 transition-transform duration-200 hover:-translate-y-2">
+                    <PirateCardBack size="xl" />
+                  </div>
+                  <div className="-rotate-3 -mr-5 z-10 transition-transform duration-200 hover:-translate-y-3">
+                    <PirateCard suit="denari" rank={1} size="xl" />
+                  </div>
+                  <div className="rotate-6 -mr-5 z-20 transition-transform duration-200 hover:-translate-y-3">
+                    <PirateCard suit="coppe" rank={10} size="xl" />
+                  </div>
+                  <div className="rotate-12 z-30 transition-transform duration-200 hover:-translate-y-3">
+                    <PirateCard suit="denari" rank={10} size="xl" />
+                  </div>
+                </div>
+              </div>
+            </div>
+          </main>
+
+          <footer className="relative z-10 px-4 sm:px-6 py-2.5 text-center">
+            <button
+              type="button"
+              onClick={() => setPrivacyOpen(true)}
+              className="text-xs text-[#9c8c72] hover:text-[#f5d078] underline underline-offset-4 decoration-[#9c8c72]/40 hover:decoration-[#f5d078]/70 transition-colors cursor-pointer"
+            >
+              Informativa Privacy
+            </button>
+          </footer>
+        </div>
+      )}
+
+      {screen === 'LOBBY' && (
+        <BiscaLobby
+          roomCode={activeRoomCode}
+          isOnline={isOnline}
+          isHost={isHost}
+          hostUid={onlineRoom?.hostUid}
+          playerPings={onlineRoom?.playerPings}
+          players={activeLobbyPlayers}
+          rules={activeRules}
+          roomError={roomError}
+          startBusy={roomBusy}
+          onUpdateRules={(next) => void handleUpdateRules(next)}
+          onAddBot={() => void handleAddBot()}
+          onRemovePlayer={(id) => void handleRemovePlayer(id)}
+          onStartMatch={() => void handleStartFromLobby()}
+          onOpenRules={() => setRulesOpen(true)}
+          onLeave={handleLeaveLobby}
+        />
+      )}
+
+      {screen === 'PLAYING' && activeMatch && (
+        <GameTable
+          match={activeMatch}
+          humanId={activeHumanId}
+          isOnline={isOnline}
+          isHost={isHost}
+          playerPings={onlineRoom?.playerPings}
+          reactions={onlineRoom?.reactions}
+          botReaction={onlineRoom?.botReaction}
+          onSendReaction={handleSendReaction}
+          onSendBotReaction={handleSendBotReaction}
+          onConvertPlayerToBot={handleConvertPlayerToBot}
+          onMatchTransition={handleMatchTransition}
+          onRestartMatch={handleRestartMatch}
+          onOpenRules={() => setRulesOpen(true)}
+          onLeave={handleLeaveGame}
+        />
+      )}
+
+      <RulesModal
+        isOpen={rulesOpen}
+        onClose={() => setRulesOpen(false)}
+        rules={activeRules}
+        playerCount={activeLobbyPlayers.length}
+      />
+
+      <PrivacyModal isOpen={privacyOpen} onClose={() => setPrivacyOpen(false)} />
+
+      <OfflineIndicator />
+    </>
+  );
+}

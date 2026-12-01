@@ -1,0 +1,395 @@
+import React, { useState } from 'react';
+import { BookOpen, Check, Copy, LogOut, Play, Trash2, UserPlus } from 'lucide-react';
+import { BOT_CREW_ROSTER } from '../data/deck';
+import { getEffectiveInitialCards, type BiscaRules, type BotDifficulty } from '../game/biscaEngine';
+
+import { firestoreTimestampToMillis } from '../services/roomService';
+
+export interface LobbyPlayer {
+  id: string;
+  name: string;
+  isBot: boolean;
+}
+
+interface BiscaLobbyProps {
+  roomCode: string;
+  isOnline: boolean;
+  isHost: boolean;
+  hostUid?: string;
+  playerPings?: Record<string, unknown>;
+  players: LobbyPlayer[];
+  rules: BiscaRules;
+  roomError?: string | null;
+  startBusy?: boolean;
+  onUpdateRules: (next: BiscaRules) => void;
+  onAddBot: () => void;
+  onRemovePlayer: (id: string) => void;
+  onStartMatch: () => void;
+  onOpenRules: () => void;
+  onLeave: () => void;
+}
+
+const TIMER_OPTIONS: { value: number; label: string }[] = [
+  { value: 15, label: '15s' },
+  { value: 20, label: '20s' },
+  { value: 30, label: '30s' },
+  { value: 0, label: 'Illimitato' },
+];
+
+const DIFFICULTY_OPTIONS: { value: BotDifficulty; label: string }[] = [
+  { value: 'principiante', label: 'Principiante' },
+  { value: 'intermedio', label: 'Intermedio' },
+  { value: 'difficile', label: 'Avanzato' },
+];
+
+export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
+  roomCode,
+  isOnline,
+  isHost,
+  hostUid,
+  playerPings,
+  players,
+  rules,
+  roomError,
+  startBusy = false,
+  onUpdateRules,
+  onAddBot,
+  onRemovePlayer,
+  onStartMatch,
+  onOpenRules,
+  onLeave,
+}) => {
+  const [copied, setCopied] = useState<'code' | 'link' | null>(null);
+  const canEdit = !isOnline || isHost;
+
+  const canStart = players.length >= 3 && players.length <= 8;
+  const maxForCrew = Math.max(1, Math.floor(40 / Math.max(2, players.length)));
+  const effectiveStart = getEffectiveInitialCards(rules.initialCards, players.length);
+
+  const copyText = (text: string, type: 'code' | 'link') => {
+    navigator.clipboard?.writeText(text).catch(() => {});
+    setCopied(type);
+    setTimeout(() => setCopied(null), 1800);
+  };
+
+  return (
+    <div className="min-h-screen flex flex-col bg-[#0f0b08] text-[#f5ecd8]">
+      {/* Compact Game Shell Header */}
+      <header className="flex items-center justify-between gap-4 px-6 py-3.5 border-b border-white/10 bg-[#140e0a]">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <img
+            src="/favicon.png"
+            alt=""
+            className="w-6 h-6 rounded-full shrink-0"
+          />
+          <span className="font-display text-lg font-bold text-[#fdf8ec] whitespace-nowrap">
+            BiscaHub
+          </span>
+          <span className="text-[#a6957a]" aria-hidden="true">·</span>
+          <span className="text-xs text-[#cbbba0] truncate">
+            Sala d’attesa, bevi rum per ingannare il tempo
+          </span>
+        </div>
+        <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={onOpenRules}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-white/15 text-xs font-medium text-[#d6cbb8] hover:text-white hover:bg-white/5 transition-colors cursor-pointer whitespace-nowrap"
+          >
+            <BookOpen className="w-3.5 h-3.5" />
+            Regole
+          </button>
+          <button
+            type="button"
+            onClick={onLeave}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-white/15 text-xs font-medium text-[#d6cbb8] hover:text-white hover:bg-white/5 transition-colors cursor-pointer whitespace-nowrap"
+          >
+            <LogOut className="w-3.5 h-3.5" />
+            Esci
+          </button>
+        </div>
+      </header>
+
+      <main className="flex-1 max-w-6xl w-full mx-auto px-6 py-8 grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        {/* Left: Crew at the Table */}
+        <section className="lg:col-span-6 rounded-xl bg-[#18110c] border border-[#d4a74a]/25 p-6 space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h1 className="font-display text-2xl font-bold text-[#fdf8ec]">
+                Selezione della Ciurma
+              </h1>
+              <p className="text-xs text-[#b4a489] mt-0.5 font-mono-num">
+                {players.length} / 8 posti · minimo 3 per salpare
+              </p>
+            </div>
+            {canEdit && (
+              <button
+                type="button"
+                onClick={onAddBot}
+                disabled={players.length >= 8}
+                className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg border border-[#d4a74a]/45 text-xs font-semibold text-[#f5d078] hover:bg-[#d4a74a]/15 disabled:opacity-40 transition-colors cursor-pointer whitespace-nowrap"
+              >
+                <UserPlus className="w-4 h-4" />
+                Aggiungi Pirata Bot
+              </button>
+            )}
+          </div>
+
+          <div className="space-y-2.5">
+            {players.map((p, idx) => {
+              const crewMeta = BOT_CREW_ROSTER.find((b) => b.name === p.name);
+              const isSeatHost = isOnline ? p.id === hostUid : idx === 0;
+              const pingMs = firestoreTimestampToMillis(playerPings?.[p.id]);
+              const isSeatOnline =
+                !isOnline || p.isBot || pingMs === null || Date.now() - pingMs < 38_000;
+              return (
+                <div
+                  key={p.id}
+                  className="flex items-center justify-between gap-3 rounded-lg bg-[#110c09] border border-white/10 px-4 py-3"
+                >
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <span className="font-medium text-sm text-[#fdf8ec] truncate">{p.name}</span>
+                      {isSeatHost && (
+                        <span className="text-[11px] font-mono-num text-[#d4a74a]">Host</span>
+                      )}
+                      {isOnline && !p.isBot && (
+                        <span
+                          className={`inline-block w-2 h-2 rounded-full ${
+                            isSeatOnline ? 'bg-[#34d399]' : 'bg-[#ef4444]'
+                          }`}
+                          title={isSeatOnline ? 'Connesso online' : 'Offline'}
+                        />
+                      )}
+                    </div>
+                    <div className="text-[11px] text-[#9e8d73]">
+                      Pirata {idx + 1} ·{' '}
+                      {p.isBot
+                        ? `Bot (${crewMeta?.avatarTitle ?? 'Pirata'})`
+                        : isSeatHost
+                          ? 'Capitano della stanza'
+                          : isOnline
+                            ? isSeatOnline
+                              ? 'Connesso online'
+                              : 'Offline'
+                            : 'Giocatore al tavolo'}
+                    </div>
+                  </div>
+                  {canEdit && !isSeatHost && (
+                    <button
+                      type="button"
+                      onClick={() => onRemovePlayer(p.id)}
+                      aria-label={`Rimuovi ${p.name}`}
+                      className="p-2 rounded-lg text-[#9e8d73] hover:text-[#f87171] hover:bg-white/5 transition-colors cursor-pointer"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+
+          {isOnline && (
+            <p className="text-xs text-[#b4a489]">
+              Condividi il codice o il link invito con i tuoi amici per farli salire a bordo dal loro dispositivo.
+            </p>
+          )}
+
+          {!canStart && (
+            <p className="text-xs text-[#e7c97f]">
+              Servono almeno 3 giocatori o bot al tavolo per iniziare una partita di Bisca.
+            </p>
+          )}
+        </section>
+
+        {/* Right: Room Invite & Match Settings */}
+        <aside className="lg:col-span-6 space-y-5">
+          {/* Invite card */}
+          <div className="rounded-xl p-5 border border-[#d4a74a]/30 felt-surface space-y-3">
+            <div className="flex items-center justify-between gap-4">
+              <div>
+                <div className="text-xs text-[#b8d8c5]">Codice stanza</div>
+                <div className="font-mono-num text-2xl font-bold tracking-[0.22em] text-[#fdf8ec] mt-0.5">
+                  {roomCode}
+                </div>
+              </div>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => copyText(roomCode, 'code')}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-black/35 border border-white/15 text-xs font-medium text-[#fdf8ec] hover:bg-black/50 cursor-pointer whitespace-nowrap"
+                >
+                  {copied === 'code' ? <Check className="w-3.5 h-3.5 text-[#34d399]" /> : <Copy className="w-3.5 h-3.5" />}
+                  {copied === 'code' ? 'Copiato' : 'Codice'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => copyText(`${window.location.origin}/?room=${roomCode}`, 'link')}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-[#d4a74a] text-[#140e09] text-xs font-semibold hover:bg-[#e5b95f] cursor-pointer whitespace-nowrap"
+                >
+                  {copied === 'link' ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                  {copied === 'link' ? 'Link copiato' : 'Link invito'}
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {/* Match Options */}
+          <div className="rounded-xl bg-[#18110c] border border-[#d4a74a]/25 p-6 space-y-5">
+            <div>
+              <h2 className="font-display text-xl font-bold text-[#fdf8ec]">Opzioni Partita</h2>
+              <p className="text-xs text-[#9e8d73] mt-0.5">
+                Imposta tempo di scelta, vite iniziali e carte di partenza.
+              </p>
+            </div>
+
+            {/* Tempo per decidere quale carta giocare */}
+            <div>
+              <div className="flex justify-between text-xs mb-1.5">
+                <span className="text-[#cbbba0]">Tempo per decidere</span>
+                <span className="font-mono-num text-[#f5d078]">
+                  {rules.turnTimerSeconds === 0 ? 'Illimitato' : `${rules.turnTimerSeconds} secondi`}
+                </span>
+              </div>
+              <div className="grid grid-cols-4 gap-2">
+                {TIMER_OPTIONS.map((opt) => (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    disabled={!canEdit}
+                    onClick={() => onUpdateRules({ ...rules, turnTimerSeconds: opt.value })}
+                    className={`py-2 rounded-lg text-xs font-mono-num font-semibold transition-colors whitespace-nowrap ${
+                      rules.turnTimerSeconds === opt.value
+                        ? 'bg-[#d4a74a] text-[#140e09]'
+                        : 'bg-[#110c09] border border-white/10 text-[#d6cbb8] hover:border-white/25'
+                    } ${!canEdit ? 'opacity-75 cursor-default' : 'cursor-pointer'}`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Numero di vite iniziali */}
+            <div>
+              <div className="flex justify-between text-xs mb-1.5">
+                <span className="text-[#cbbba0]">Vite iniziali</span>
+                <span className="font-mono-num text-[#f5d078]">
+                  {rules.initialLives} {rules.initialLives === 1 ? 'vita' : 'vite'}
+                </span>
+              </div>
+              <div className="grid grid-cols-4 gap-2">
+                {[1, 2, 3, 5].map((v) => (
+                  <button
+                    key={v}
+                    type="button"
+                    disabled={!canEdit}
+                    onClick={() => onUpdateRules({ ...rules, initialLives: v })}
+                    className={`py-2 rounded-lg text-xs font-mono-num font-semibold transition-colors ${
+                      rules.initialLives === v
+                        ? 'bg-[#d4a74a] text-[#140e09]'
+                        : 'bg-[#110c09] border border-white/10 text-[#d6cbb8] hover:border-white/25'
+                    } ${!canEdit ? 'opacity-75 cursor-default' : 'cursor-pointer'}`}
+                  >
+                    {v}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Numero di carte iniziali */}
+            <div>
+              <div className="flex justify-between text-xs mb-1.5">
+                <span className="text-[#cbbba0]">Carte iniziali</span>
+                <span className="font-mono-num text-[#f5d078]">
+                  {effectiveStart} {effectiveStart === 1 ? 'carta' : 'carte'}
+                </span>
+              </div>
+              <div className="grid grid-cols-4 gap-2">
+                {[3, 4, 5, 8].map((c) => {
+                  const disabledByDeck = c > maxForCrew;
+                  return (
+                    <button
+                      key={c}
+                      type="button"
+                      disabled={!canEdit || disabledByDeck}
+                      onClick={() => onUpdateRules({ ...rules, initialCards: c })}
+                      className={`py-2 rounded-lg text-xs font-mono-num font-semibold transition-colors ${
+                        disabledByDeck
+                          ? 'bg-[#110c09]/50 border border-white/5 text-[#5e5240] cursor-not-allowed'
+                          : rules.initialCards === c
+                            ? 'bg-[#d4a74a] text-[#140e09]'
+                            : 'bg-[#110c09] border border-white/10 text-[#d6cbb8] hover:border-white/25'
+                      } ${!canEdit && !disabledByDeck ? 'opacity-75 cursor-default' : !disabledByDeck ? 'cursor-pointer' : ''}`}
+                    >
+                      {c}
+                    </button>
+                  );
+                })}
+              </div>
+              {rules.initialCards > maxForCrew && (
+                <p className="text-[11px] text-[#e7c97f] mt-1.5">
+                  Con {players.length} giocatori sul ponte il massimo è {maxForCrew} carte a testa (mazzo da 40).
+                </p>
+              )}
+            </div>
+
+            {/* Difficoltà Pirati Bot */}
+            <div>
+              <div className="flex justify-between text-xs mb-1.5">
+                <span className="text-[#cbbba0]">Difficoltà Bot</span>
+                <span className="font-mono-num text-[#f5d078]">
+                  {DIFFICULTY_OPTIONS.find((o) => o.value === rules.botDifficulty)?.label ?? 'Intermedio'}
+                </span>
+              </div>
+              <div className="grid grid-cols-3 gap-2">
+                {DIFFICULTY_OPTIONS.map((opt) => (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    disabled={!canEdit}
+                    onClick={() => onUpdateRules({ ...rules, botDifficulty: opt.value })}
+                    className={`py-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+                      rules.botDifficulty === opt.value
+                        ? 'bg-[#d4a74a] text-[#140e09]'
+                        : 'bg-[#110c09] border border-white/10 text-[#d6cbb8] hover:border-white/25'
+                    } ${!canEdit ? 'opacity-75 cursor-default' : 'cursor-pointer'}`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {roomError && (
+              <div
+                role="alert"
+                className="rounded-lg bg-[#2a1212] border border-[#f87171]/40 px-3 py-2 text-xs text-[#fca5a5]"
+              >
+                {roomError}
+              </div>
+            )}
+
+            {canEdit ? (
+              <button
+                type="button"
+                disabled={!canStart || startBusy}
+                onClick={onStartMatch}
+                data-start="true"
+                className="w-full inline-flex items-center justify-center gap-2 py-3 rounded-lg bg-[#d4a74a] text-[#140e09] font-semibold text-sm hover:bg-[#e5b95f] disabled:opacity-40 transition-colors cursor-pointer"
+              >
+                <Play className="w-4 h-4 fill-current" />
+                {startBusy ? 'Avvio della partita...' : 'Inizia Partita'}
+              </button>
+            ) : (
+              <div className="w-full rounded-lg border border-[#d4a74a]/30 bg-[#110c09] py-3 px-4 text-center text-xs text-[#e7c97f]">
+                In attesa che l’host avvii la partita...
+              </div>
+            )}
+          </div>
+        </aside>
+      </main>
+    </div>
+  );
+};

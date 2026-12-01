@@ -1,0 +1,547 @@
+import {
+  deleteField,
+  doc,
+  getDoc,
+  onSnapshot,
+  runTransaction,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+  type Unsubscribe,
+} from 'firebase/firestore';
+import type { BiscaMatchState, BiscaRules } from '../game/biscaEngine';
+import type { LobbyPlayer } from '../components/BiscaLobby';
+import { db, handleFirestoreError, OperationType } from '../firebase';
+
+export interface RoomReaction {
+  emoji: string;
+  text: string;
+  sentAt?: unknown;
+}
+
+export interface RoomBotReaction extends RoomReaction {
+  botId: string;
+}
+
+export interface OnlineRoomDoc {
+  roomCode: string;
+  hostUid: string;
+  hostName: string;
+  status: 'LOBBY' | 'PLAYING';
+  memberUids: string[];
+  lobbyPlayers: LobbyPlayer[];
+  rules: BiscaRules;
+  match: BiscaMatchState | null;
+  hostPingAt?: unknown;
+  playerPings?: Record<string, unknown>;
+  reactions?: Record<string, RoomReaction>;
+  botReaction?: RoomBotReaction;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export function firestoreTimestampToMillis(value: unknown): number | null {
+  if (!value) return null;
+  if (typeof value === 'number' && Number.isFinite(value)) return value;
+  if (value instanceof Date) return value.getTime();
+  if (typeof value === 'object') {
+    const maybe = value as { toMillis?: () => number; seconds?: number; nanoseconds?: number };
+    if (typeof maybe.toMillis === 'function') {
+      return maybe.toMillis();
+    }
+    if (typeof maybe.seconds === 'number') {
+      return maybe.seconds * 1000 + Math.floor((maybe.nanoseconds ?? 0) / 1e6);
+    }
+  }
+  return null;
+}
+
+export class RoomActionError extends Error {
+  code: 'INVALID_CODE' | 'NOT_FOUND' | 'ALREADY_STARTED' | 'ROOM_FULL';
+  constructor(
+    code: 'INVALID_CODE' | 'NOT_FOUND' | 'ALREADY_STARTED' | 'ROOM_FULL',
+    message: string
+  ) {
+    super(message);
+    this.code = code;
+  }
+}
+
+export function sanitizeRoomCode(raw: string): string {
+  return raw
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, '')
+    .slice(0, 12);
+}
+
+export function isValidRoomCode(code: string): boolean {
+  return /^[A-Z0-9]{4,12}$/.test(code);
+}
+
+export function sanitizePlayerName(raw: string, fallback = 'Pirata'): string {
+  const trimmed = raw.trim().slice(0, 24);
+  return trimmed.length > 0 ? trimmed : fallback;
+}
+
+function generateCandidateCode(): string {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let code = '';
+  for (let i = 0; i < 6; i++) {
+    code += chars[Math.floor(Math.random() * chars.length)];
+  }
+  return code;
+}
+
+// Firestore forbids `undefined` values inside maps/arrays
+export function sanitizeMatchForFirestore(match: BiscaMatchState): BiscaMatchState {
+  return {
+    rules: {
+      initialLives: match.rules.initialLives,
+      initialCards: match.rules.initialCards,
+      turnTimerSeconds: match.rules.turnTimerSeconds,
+      botDifficulty: match.rules.botDifficulty ?? 'intermedio',
+    },
+    players: match.players.map((p) => ({
+      id: p.id,
+      name: sanitizePlayerName(p.name, 'Pirata'),
+      isBot: Boolean(p.isBot),
+      lives: p.lives,
+      eliminated: Boolean(p.eliminated),
+      hand: p.hand.map((c) => ({ id: c.id, suit: c.suit, rank: c.rank })),
+      declaration: p.declaration ?? null,
+      tricksWon: p.tricksWon,
+    })),
+    roundIndex: match.roundIndex,
+    roundSequence: [...match.roundSequence],
+    dealerIndex: match.dealerIndex,
+    turnIndex: match.turnIndex,
+    leadPlayerIndex: match.leadPlayerIndex,
+    phase: match.phase,
+    tableTrick: match.tableTrick.map((t) =>
+      t.aceChoice
+        ? {
+            playerId: t.playerId,
+            card: { id: t.card.id, suit: t.card.suit, rank: t.card.rank },
+            aceChoice: t.aceChoice,
+          }
+        : {
+            playerId: t.playerId,
+            card: { id: t.card.id, suit: t.card.suit, rank: t.card.rank },
+          }
+    ),
+    playedInRound: (match.playedInRound ?? []).map((c) => ({
+      id: c.id,
+      suit: c.suit,
+      rank: c.rank,
+    })),
+    lastTrickWinnerId: match.lastTrickWinnerId ?? null,
+    lastTrickMessage: match.lastTrickMessage ?? null,
+    leggeIvanUsed: Boolean(match.leggeIvanUsed),
+    history: match.history.map((h) => ({
+      roundNumber: h.roundNumber,
+      cardsCount: h.cardsCount,
+      isBlind: Boolean(h.isBlind),
+      leggeIvanTriggered: Boolean(h.leggeIvanTriggered),
+      results: h.results.map((r) => ({
+        playerId: r.playerId,
+        name: sanitizePlayerName(r.name, 'Pirata'),
+        declared: r.declared,
+        won: r.won,
+        livesDelta: r.livesDelta,
+        livesAfter: r.livesAfter,
+        eliminatedNow: Boolean(r.eliminatedNow),
+        revivedByLeggeIvan: Boolean(r.revivedByLeggeIvan),
+      })),
+    })),
+    winnerIds: [...match.winnerIds],
+    awardEvents: (match.awardEvents ?? []).map((ev) => ({
+      kind: ev.kind,
+      playerId: ev.playerId,
+      roundNumber: ev.roundNumber,
+    })),
+  };
+}
+
+export async function createOnlineRoom(
+  hostUid: string,
+  hostNameRaw: string,
+  rules: BiscaRules
+): Promise<string> {
+  const hostName = sanitizePlayerName(hostNameRaw, 'Pirata');
+
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const roomCode = generateCandidateCode();
+    const path = `rooms/${roomCode}`;
+    const roomRef = doc(db, 'rooms', roomCode);
+
+    try {
+      const existing = await getDoc(roomRef);
+      if (existing.exists()) {
+        continue;
+      }
+      await setDoc(roomRef, {
+        roomCode,
+        hostUid,
+        hostName,
+        status: 'LOBBY',
+        memberUids: [hostUid],
+        lobbyPlayers: [{ id: hostUid, name: hostName, isBot: false }],
+        rules: {
+          initialLives: rules.initialLives,
+          initialCards: rules.initialCards,
+          turnTimerSeconds: rules.turnTimerSeconds,
+          botDifficulty: rules.botDifficulty ?? 'intermedio',
+        },
+        match: null,
+        hostPingAt: serverTimestamp(),
+        playerPings: { [hostUid]: serverTimestamp() },
+        reactions: {},
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      return roomCode;
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, path);
+    }
+  }
+
+  throw new Error('Impossibile generare un codice stanza libero. Riprova.');
+}
+
+export async function joinOnlineRoom(
+  rawCode: string,
+  userUid: string,
+  userNameRaw: string
+): Promise<OnlineRoomDoc> {
+  const roomCode = sanitizeRoomCode(rawCode);
+  if (!isValidRoomCode(roomCode)) {
+    throw new RoomActionError(
+      'INVALID_CODE',
+      'Inserisci un codice stanza valido (4–12 lettere o numeri).'
+    );
+  }
+
+  const cleanName = sanitizePlayerName(userNameRaw, 'Corsaro');
+  const path = `rooms/${roomCode}`;
+  const roomRef = doc(db, 'rooms', roomCode);
+
+  try {
+    return await runTransaction(db, async (tx) => {
+      const snap = await tx.get(roomRef);
+      if (!snap.exists()) {
+        throw new RoomActionError(
+          'NOT_FOUND',
+          `Nessuna stanza trovata con codice ${roomCode}. Controlla il codice o chiedi all’host di crearla.`
+        );
+      }
+
+      const data = snap.data() as OnlineRoomDoc;
+      if (data.memberUids.includes(userUid)) {
+        return data;
+      }
+
+      if (data.status !== 'LOBBY') {
+        throw new RoomActionError(
+          'ALREADY_STARTED',
+          `La partita nella stanza ${roomCode} è già iniziata.`
+        );
+      }
+
+      if (data.memberUids.length >= 8 || data.lobbyPlayers.length >= 8) {
+        throw new RoomActionError(
+          'ROOM_FULL',
+          `La stanza ${roomCode} è già al completo (8/8 pirati).`
+        );
+      }
+
+      const nextMemberUids = [...data.memberUids, userUid];
+      const nextLobbyPlayers: LobbyPlayer[] = [
+        ...data.lobbyPlayers,
+        { id: userUid, name: cleanName, isBot: false },
+      ];
+
+      tx.update(roomRef, {
+        memberUids: nextMemberUids,
+        lobbyPlayers: nextLobbyPlayers,
+        updatedAt: serverTimestamp(),
+      });
+
+      return {
+        ...data,
+        memberUids: nextMemberUids,
+        lobbyPlayers: nextLobbyPlayers,
+      };
+    });
+  } catch (error) {
+    if (error instanceof RoomActionError) {
+      throw error;
+    }
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function leaveOnlineRoom(roomCode: string, userUid: string): Promise<void> {
+  const cleanCode = sanitizeRoomCode(roomCode);
+  if (!isValidRoomCode(cleanCode)) return;
+  const path = `rooms/${cleanCode}`;
+  const roomRef = doc(db, 'rooms', cleanCode);
+
+  try {
+    await runTransaction(db, async (tx) => {
+      const snap = await tx.get(roomRef);
+      if (!snap.exists()) return;
+      const data = snap.data() as OnlineRoomDoc;
+      if (data.hostUid === userUid || data.status !== 'LOBBY') return;
+      if (!data.memberUids.includes(userUid)) return;
+
+      const patch: Record<string, unknown> = {
+        memberUids: data.memberUids.filter((uid) => uid !== userUid),
+        lobbyPlayers: data.lobbyPlayers.filter((p) => p.id !== userUid),
+        updatedAt: serverTimestamp(),
+      };
+      if (data.playerPings && userUid in data.playerPings) {
+        patch[`playerPings.${userUid}`] = deleteField();
+      }
+      if (data.reactions && userUid in data.reactions) {
+        patch[`reactions.${userUid}`] = deleteField();
+      }
+      tx.update(roomRef, patch);
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function hostUpdateOnlineRoom(
+  roomCode: string,
+  patch: {
+    rules?: BiscaRules;
+    lobbyPlayers?: LobbyPlayer[];
+    memberUids?: string[];
+    removedPingUids?: string[];
+    removedReactionUids?: string[];
+    status?: 'LOBBY' | 'PLAYING';
+    match?: BiscaMatchState | null;
+  }
+): Promise<void> {
+  const cleanCode = sanitizeRoomCode(roomCode);
+  const path = `rooms/${cleanCode}`;
+  const roomRef = doc(db, 'rooms', cleanCode);
+
+  const payload: Record<string, unknown> = {
+    hostPingAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+  if (patch.rules !== undefined) {
+    payload.rules = {
+      initialLives: patch.rules.initialLives,
+      initialCards: patch.rules.initialCards,
+      turnTimerSeconds: patch.rules.turnTimerSeconds,
+      botDifficulty: patch.rules.botDifficulty ?? 'intermedio',
+    };
+  }
+  if (patch.lobbyPlayers !== undefined) {
+    payload.lobbyPlayers = patch.lobbyPlayers.map((p) => ({
+      id: p.id,
+      name: sanitizePlayerName(p.name, 'Pirata'),
+      isBot: Boolean(p.isBot),
+    }));
+  }
+  if (patch.memberUids !== undefined) {
+    payload.memberUids = patch.memberUids;
+  }
+  if (patch.removedPingUids) {
+    for (const uid of patch.removedPingUids) {
+      payload[`playerPings.${uid}`] = deleteField();
+    }
+  }
+  if (patch.removedReactionUids) {
+    for (const uid of patch.removedReactionUids) {
+      payload[`reactions.${uid}`] = deleteField();
+    }
+  }
+  if (patch.status !== undefined) {
+    payload.status = patch.status;
+  }
+  if (patch.match !== undefined) {
+    payload.match = patch.match ? sanitizeMatchForFirestore(patch.match) : null;
+  }
+
+  try {
+    await updateDoc(roomRef, payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function submitOnlineMatchTransition(
+  roomCode: string,
+  updater: (currentMatch: BiscaMatchState) => BiscaMatchState | null,
+  actorUid?: string
+): Promise<void> {
+  const cleanCode = sanitizeRoomCode(roomCode);
+  const path = `rooms/${cleanCode}`;
+  const roomRef = doc(db, 'rooms', cleanCode);
+
+  try {
+    await runTransaction(db, async (tx) => {
+      const snap = await tx.get(roomRef);
+      if (!snap.exists()) return;
+      const data = snap.data() as OnlineRoomDoc;
+      if (data.status !== 'PLAYING' || !data.match) return;
+
+      const nextMatch = updater(data.match);
+      if (!nextMatch) return;
+
+      const payload: Record<string, unknown> = {
+        match: sanitizeMatchForFirestore(nextMatch),
+        updatedAt: serverTimestamp(),
+      };
+      if (actorUid && actorUid === data.hostUid) {
+        payload.hostPingAt = serverTimestamp();
+      }
+
+      tx.update(roomRef, payload);
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function pingRoomPresence(
+  roomCode: string,
+  userUid: string,
+  isHost: boolean
+): Promise<void> {
+  const cleanCode = sanitizeRoomCode(roomCode);
+  if (!isValidRoomCode(cleanCode)) return;
+  const roomRef = doc(db, 'rooms', cleanCode);
+
+  const payload: Record<string, unknown> = {
+    [`playerPings.${userUid}`]: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+  if (isHost) {
+    payload.hostPingAt = serverTimestamp();
+  }
+
+  try {
+    await updateDoc(roomRef, payload);
+  } catch {
+    // Non-blocking heartbeat: ignore transient network or race errors
+  }
+}
+
+export async function sendRoomReaction(
+  roomCode: string,
+  userUid: string,
+  emoji: string,
+  text: string
+): Promise<void> {
+  const cleanCode = sanitizeRoomCode(roomCode);
+  if (!isValidRoomCode(cleanCode)) return;
+  const roomRef = doc(db, 'rooms', cleanCode);
+
+  try {
+    await updateDoc(roomRef, {
+      [`reactions.${userUid}`]: {
+        emoji: emoji.slice(0, 8),
+        text: text.slice(0, 40),
+        sentAt: serverTimestamp(),
+      },
+      updatedAt: serverTimestamp(),
+    });
+  } catch {
+    // Ignore transient reaction collision
+  }
+}
+
+export async function sendRoomBotReaction(
+  roomCode: string,
+  botId: string,
+  emoji: string,
+  text: string
+): Promise<void> {
+  const cleanCode = sanitizeRoomCode(roomCode);
+  if (!isValidRoomCode(cleanCode)) return;
+  const roomRef = doc(db, 'rooms', cleanCode);
+
+  try {
+    await updateDoc(roomRef, {
+      botReaction: {
+        botId: botId.slice(0, 64),
+        emoji: emoji.slice(0, 8),
+        text: text.slice(0, 40),
+        sentAt: serverTimestamp(),
+      },
+      updatedAt: serverTimestamp(),
+    });
+  } catch {
+    // Ignore transient bot reaction error
+  }
+}
+
+export async function claimHostTakeover(
+  roomCode: string,
+  candidateUid: string,
+  candidateName: string
+): Promise<boolean> {
+  const cleanCode = sanitizeRoomCode(roomCode);
+  if (!isValidRoomCode(cleanCode)) return false;
+  const roomRef = doc(db, 'rooms', cleanCode);
+
+  try {
+    return await runTransaction(db, async (tx) => {
+      const snap = await tx.get(roomRef);
+      if (!snap.exists()) return false;
+      const data = snap.data() as OnlineRoomDoc;
+      if (data.hostUid === candidateUid || !data.memberUids.includes(candidateUid)) {
+        return false;
+      }
+
+      const lastPingMs = firestoreTimestampToMillis(data.hostPingAt);
+      if (lastPingMs !== null && Date.now() - lastPingMs < 20_500) {
+        return false;
+      }
+
+      const seatName =
+        data.lobbyPlayers.find((p) => p.id === candidateUid)?.name ??
+        sanitizePlayerName(candidateName, 'Capitano');
+
+      tx.update(roomRef, {
+        hostUid: candidateUid,
+        hostName: seatName,
+        hostPingAt: serverTimestamp(),
+        [`playerPings.${candidateUid}`]: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      return true;
+    });
+  } catch {
+    return false;
+  }
+}
+
+export function subscribeToOnlineRoom(
+  roomCode: string,
+  onRoom: (room: OnlineRoomDoc) => void,
+  onMissing: () => void
+): Unsubscribe {
+  const cleanCode = sanitizeRoomCode(roomCode);
+  const path = `rooms/${cleanCode}`;
+  const roomRef = doc(db, 'rooms', cleanCode);
+
+  return onSnapshot(
+    roomRef,
+    (snap) => {
+      if (!snap.exists()) {
+        onMissing();
+        return;
+      }
+      onRoom(snap.data() as OnlineRoomDoc);
+    },
+    (error) => {
+      handleFirestoreError(error, OperationType.GET, path);
+    }
+  );
+}

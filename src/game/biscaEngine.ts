@@ -1,0 +1,992 @@
+import { chooseSmartBotDeclaration, chooseSmartBotPlay } from './biscaAi';
+
+export type EngineSuit = 'denari' | 'coppe' | 'spade' | 'bastoni';
+export type EngineRank = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10;
+
+export interface CardInstance {
+  id: string;
+  suit: EngineSuit;
+  rank: EngineRank;
+}
+
+export type BotDifficulty = 'principiante' | 'intermedio' | 'difficile';
+
+export interface BiscaRules {
+  initialLives: number; // 1 | 2 | 3 | 5
+  initialCards: number; // 3 | 4 | 5 | 8 (ciclo fisso N -> 1 -> N)
+  turnTimerSeconds: number; // 15 | 20 | 30 | 0 (illimitato)
+  botDifficulty: BotDifficulty;
+}
+
+export const DEFAULT_BISCA_RULES: BiscaRules = {
+  initialLives: 3,
+  initialCards: 5,
+  turnTimerSeconds: 30,
+  botDifficulty: 'intermedio',
+};
+
+export type AceDenariChoice = 'max' | 'min';
+
+export interface PlayedCard {
+  playerId: string;
+  card: CardInstance;
+  aceChoice?: AceDenariChoice;
+}
+
+export interface PlayerState {
+  id: string;
+  name: string;
+  isBot: boolean;
+  lives: number;
+  eliminated: boolean;
+  hand: CardInstance[];
+  declaration: number | null;
+  tricksWon: number;
+}
+
+export interface RoundHistoryEntry {
+  roundNumber: number;
+  cardsCount: number;
+  isBlind: boolean;
+  leggeIvanTriggered: boolean;
+  results: {
+    playerId: string;
+    name: string;
+    declared: number;
+    won: number;
+    livesDelta: number;
+    livesAfter: number;
+    eliminatedNow: boolean;
+    revivedByLeggeIvan: boolean;
+  }[];
+}
+
+export type MatchPhase =
+  | 'BIDDING'
+  | 'PLAYING'
+  | 'TRICK_COMPLETE'
+  | 'ROUND_SUMMARY'
+  | 'GAME_OVER';
+
+export interface MatchAwardEvent {
+  kind: 'attonnato' | 'piccionato' | 'serpente';
+  playerId: string;
+  roundNumber: number;
+}
+
+export interface BiscaMatchState {
+  rules: BiscaRules;
+  players: PlayerState[];
+  roundIndex: number; // 0-based
+  roundSequence: number[];
+  dealerIndex: number;
+  turnIndex: number;
+  leadPlayerIndex: number;
+  phase: MatchPhase;
+  tableTrick: PlayedCard[];
+  playedInRound: CardInstance[];
+  lastTrickWinnerId: string | null;
+  lastTrickMessage: string | null;
+  leggeIvanUsed: boolean;
+  history: RoundHistoryEntry[];
+  winnerIds: string[];
+  awardEvents?: MatchAwardEvent[];
+}
+
+// Gerarchia fissa dei semi: Denari > Coppe > Spade > Bastoni
+const SUIT_WEIGHTS: Record<EngineSuit, number> = {
+  denari: 4,
+  coppe: 3,
+  spade: 2,
+  bastoni: 1,
+};
+
+// Ordine fisso delle carte nello stesso seme: Asso (1) < 2 .. < 7 < Fante (8) < Cavallo (9) < Re (10)
+const STANDARD_RANK_POWER: Record<EngineRank, number> = {
+  1: 1,
+  2: 2,
+  3: 3,
+  4: 4,
+  5: 5,
+  6: 6,
+  7: 7,
+  8: 8,
+  9: 9,
+  10: 10,
+};
+
+export function createShuffledDeck(rng: () => number = Math.random): CardInstance[] {
+  const suits: EngineSuit[] = ['denari', 'coppe', 'spade', 'bastoni'];
+  const ranks: EngineRank[] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+  const deck: CardInstance[] = [];
+  for (const suit of suits) {
+    for (const rank of ranks) {
+      deck.push({ id: `${suit}-${rank}`, suit, rank });
+    }
+  }
+  for (let i = deck.length - 1; i > 0; i--) {
+    const j = Math.floor(rng() * (i + 1));
+    const tmp = deck[i];
+    deck[i] = deck[j];
+    deck[j] = tmp;
+  }
+  return deck;
+}
+
+export function getEffectiveInitialCards(initialCards: number, playerCount: number): number {
+  const maxAllowed = Math.max(1, Math.floor(40 / Math.max(2, playerCount)));
+  return Math.max(1, Math.min(initialCards, maxAllowed));
+}
+
+// Ciclo carte fisso: discesa da initialCards fino a 1 e ripartenza immediata da initialCards
+export function buildRoundSequence(initialCards: number, playerCount: number): number[] {
+  const start = getEffectiveInitialCards(initialCards, playerCount);
+  const down: number[] = [];
+  for (let c = start; c >= 1; c--) {
+    down.push(c);
+  }
+  return down;
+}
+
+export function getCardsForRound(roundIndex: number, sequence: number[]): number {
+  return sequence[roundIndex % sequence.length];
+}
+
+export function isAceOfDenari(card: CardInstance): boolean {
+  return card.suit === 'denari' && card.rank === 1;
+}
+
+export function getEffectiveCardScore(played: PlayedCard): number {
+  const { card, aceChoice } = played;
+  if (isAceOfDenari(card)) {
+    const resolvedChoice: AceDenariChoice = aceChoice ?? 'max';
+    return resolvedChoice === 'max' ? 10000 : -10000;
+  }
+  const rankPower = STANDARD_RANK_POWER[card.rank];
+  const suitWeight = SUIT_WEIGHTS[card.suit];
+  return suitWeight * 100 + rankPower;
+}
+
+const SUIT_BASE_INDEX: Record<EngineSuit, number> = {
+  bastoni: 0,
+  spade: 10,
+  coppe: 20,
+  denari: 30,
+};
+
+/**
+ * Total-order index in Bisca from 0 (Asso di Denari MIN) to 40 (Asso di Denari MAX):
+ * 0 = Asso Denari MIN, 1..10 = Bastoni, 11..20 = Spade, 21..30 = Coppe, 31..39 = Denari 2..10, 40 = Asso Denari MAX.
+ */
+export function getCardHierarchyIndex(played: PlayedCard): number {
+  if (isAceOfDenari(played.card)) {
+    return (played.aceChoice ?? 'max') === 'max' ? 40 : 0;
+  }
+  if (played.card.suit === 'denari') {
+    return 30 + (played.card.rank - 1);
+  }
+  return SUIT_BASE_INDEX[played.card.suit] + played.card.rank;
+}
+
+export function resolveTrickWinner(trick: PlayedCard[]): PlayedCard {
+  if (trick.length === 0) {
+    throw new Error('Cannot resolve an empty trick');
+  }
+  let best = trick[0];
+  let bestScore = getEffectiveCardScore(best);
+
+  for (let i = 1; i < trick.length; i++) {
+    const candidate = trick[i];
+    const score = getEffectiveCardScore(candidate);
+    if (score > bestScore) {
+      best = candidate;
+      bestScore = score;
+    }
+  }
+  return best;
+}
+
+// Bisca classica senza obbligo di risposta al seme: tutte le carte in mano sono giocabili
+export function getLegalCardsForPlay(hand: CardInstance[]): CardInstance[] {
+  return hand;
+}
+
+// Senso antiorario (alla destra del mazziere / del giocatore di turno)
+export function getNextAliveIndex(players: PlayerState[], fromIndex: number): number {
+  const n = players.length;
+  for (let step = 1; step <= n; step++) {
+    const idx = (fromIndex - step + n) % n;
+    if (!players[idx].eliminated) {
+      return idx;
+    }
+  }
+  return fromIndex;
+}
+
+export function getForbiddenDeclaration(
+  state: BiscaMatchState,
+  playerIndex: number
+): number | null {
+  const activePlayers = state.players.filter((p) => !p.eliminated);
+  const cardsCount = getCardsForRound(state.roundIndex, state.roundSequence);
+  // Divieto fisso del mazziere sui round da 2+ carte; libero nella mano alla cieca da 1 carta
+  if (cardsCount === 1) {
+    return null;
+  }
+  if (playerIndex !== state.dealerIndex) {
+    return null;
+  }
+  const allOthersDeclared = activePlayers.every(
+    (p) => state.players[playerIndex].id === p.id || p.declaration !== null
+  );
+  if (!allOthersDeclared) {
+    return null;
+  }
+  const sumSoFar = activePlayers.reduce(
+    (acc, p) => acc + (p.declaration ?? 0),
+    0
+  );
+  const forbidden = cardsCount - sumSoFar;
+  if (forbidden >= 0 && forbidden <= cardsCount) {
+    return forbidden;
+  }
+  return null;
+}
+
+export function createMatch(
+  playerSpecs: { id: string; name: string; isBot: boolean }[],
+  rules: BiscaRules = DEFAULT_BISCA_RULES,
+  rng: () => number = Math.random
+): BiscaMatchState {
+  const players: PlayerState[] = playerSpecs.map((spec) => ({
+    id: spec.id,
+    name: spec.name,
+    isBot: spec.isBot,
+    lives: rules.initialLives,
+    eliminated: false,
+    hand: [],
+    declaration: null,
+    tricksWon: 0,
+  }));
+
+  const roundSequence = buildRoundSequence(rules.initialCards, players.length);
+  const initial: BiscaMatchState = {
+    rules,
+    players,
+    roundIndex: 0,
+    roundSequence,
+    dealerIndex: 0,
+    turnIndex: getNextAliveIndex(players, 0),
+    leadPlayerIndex: getNextAliveIndex(players, 0),
+    phase: 'BIDDING',
+    tableTrick: [],
+    playedInRound: [],
+    lastTrickWinnerId: null,
+    lastTrickMessage: null,
+    leggeIvanUsed: false,
+    history: [],
+    winnerIds: [],
+    awardEvents: [],
+  };
+
+  return dealRound(initial, rng);
+}
+
+export function dealRound(
+  state: BiscaMatchState,
+  rng: () => number = Math.random
+): BiscaMatchState {
+  const deck = createShuffledDeck(rng);
+  const cardsCount = getCardsForRound(state.roundIndex, state.roundSequence);
+  let cursor = 0;
+
+  const players = state.players.map((p) => {
+    if (p.eliminated) {
+      return { ...p, hand: [], declaration: null, tricksWon: 0 };
+    }
+    const hand = deck.slice(cursor, cursor + cardsCount);
+    cursor += cardsCount;
+    return { ...p, hand, declaration: null, tricksWon: 0 };
+  });
+
+  const firstSpeaker = getNextAliveIndex(players, state.dealerIndex);
+
+  return {
+    ...state,
+    players,
+    turnIndex: firstSpeaker,
+    leadPlayerIndex: firstSpeaker,
+    phase: 'BIDDING',
+    tableTrick: [],
+    playedInRound: [],
+    lastTrickWinnerId: null,
+    lastTrickMessage: null,
+  };
+}
+
+export function submitDeclaration(
+  state: BiscaMatchState,
+  playerId: string,
+  amount: number
+): BiscaMatchState {
+  if (state.phase !== 'BIDDING') {
+    throw new Error('Not in bidding phase');
+  }
+  const currentPlayer = state.players[state.turnIndex];
+  if (!currentPlayer || currentPlayer.id !== playerId) {
+    throw new Error('Not this player turn to declare');
+  }
+  const cardsCount = getCardsForRound(state.roundIndex, state.roundSequence);
+  if (amount < 0 || amount > cardsCount || !Number.isInteger(amount)) {
+    throw new Error('Invalid declaration amount');
+  }
+  const forbidden = getForbiddenDeclaration(state, state.turnIndex);
+  if (forbidden !== null && amount === forbidden) {
+    throw new Error(`Dealer cannot declare ${forbidden}`);
+  }
+
+  const players = state.players.map((p, idx) =>
+    idx === state.turnIndex ? { ...p, declaration: amount } : p
+  );
+
+  const allDeclared = players.every((p) => p.eliminated || p.declaration !== null);
+  if (allDeclared) {
+    const firstPlayer = getNextAliveIndex(players, state.dealerIndex);
+    return {
+      ...state,
+      players,
+      phase: 'PLAYING',
+      turnIndex: firstPlayer,
+      leadPlayerIndex: firstPlayer,
+    };
+  }
+
+  return {
+    ...state,
+    players,
+    turnIndex: getNextAliveIndex(players, state.turnIndex),
+  };
+}
+
+export function playCard(
+  state: BiscaMatchState,
+  playerId: string,
+  cardId: string,
+  aceChoice?: AceDenariChoice
+): BiscaMatchState {
+  if (state.phase !== 'PLAYING') {
+    throw new Error('Not in playing phase');
+  }
+  const currentPlayer = state.players[state.turnIndex];
+  if (!currentPlayer || currentPlayer.id !== playerId) {
+    throw new Error('Not this player turn to play');
+  }
+  const card = currentPlayer.hand.find((c) => c.id === cardId);
+  if (!card) {
+    throw new Error('Card not in player hand');
+  }
+
+  const resolvedAceChoice = isAceOfDenari(card) ? aceChoice ?? 'max' : undefined;
+
+  const players = state.players.map((p, idx) =>
+    idx === state.turnIndex
+      ? { ...p, hand: p.hand.filter((c) => c.id !== cardId) }
+      : p
+  );
+
+  const tableTrick: PlayedCard[] = [
+    ...state.tableTrick,
+    { playerId, card, aceChoice: resolvedAceChoice },
+  ];
+  const playedInRound: CardInstance[] = [...(state.playedInRound ?? []), card];
+
+  const aliveCount = players.filter((p) => !p.eliminated).length;
+  if (tableTrick.length < aliveCount) {
+    return {
+      ...state,
+      players,
+      tableTrick,
+      playedInRound,
+      turnIndex: getNextAliveIndex(players, state.turnIndex),
+    };
+  }
+
+  // Trick complete
+  const winningPlay = resolveTrickWinner(tableTrick);
+  const winnerIdx = players.findIndex((p) => p.id === winningPlay.playerId);
+  const updatedPlayers = players.map((p, idx) =>
+    idx === winnerIdx ? { ...p, tricksWon: p.tricksWon + 1 } : p
+  );
+
+  // Detect trick-level Attonnato / Piccionato / Serpiente events
+  const roundNumber = state.roundIndex + 1;
+  const newAwardEvents: MatchAwardEvent[] = [];
+  const winnerPlayer = players[winnerIdx];
+  const winnerPlayed = winningPlay;
+  const winnerHierIdx = getCardHierarchyIndex(winnerPlayed);
+
+  for (const play of tableTrick) {
+    const actor = players.find((p) => p.id === play.playerId);
+    if (!actor) continue;
+    const neededBeforeTrick = actor.tricksWon < (actor.declaration ?? 0);
+    const actorHierIdx = getCardHierarchyIndex(play);
+
+    // Case 1: Needed tricks and got beaten by the immediately higher card
+    if (neededBeforeTrick && play.playerId !== winningPlay.playerId) {
+      if (
+        play.card.suit === 'denari' &&
+        play.card.rank === 10 &&
+        isAceOfDenari(winnerPlayed.card)
+      ) {
+        newAwardEvents.push({ kind: 'piccionato', playerId: actor.id, roundNumber });
+        newAwardEvents.push({ kind: 'serpente', playerId: winningPlay.playerId, roundNumber });
+      } else if (winnerHierIdx === actorHierIdx + 1) {
+        newAwardEvents.push({ kind: 'attonnato', playerId: actor.id, roundNumber });
+        newAwardEvents.push({ kind: 'serpente', playerId: winningPlay.playerId, roundNumber });
+      }
+    }
+
+    // Case 2: Did NOT want tricks and got forced to win by the card immediately below theirs
+    if (!neededBeforeTrick && play.playerId === winnerPlayer?.id) {
+      if (play.card.suit === 'bastoni' && play.card.rank === 1) {
+        const minAcePlay = tableTrick.find(
+          (other) =>
+            other.playerId !== play.playerId &&
+            isAceOfDenari(other.card) &&
+            other.aceChoice === 'min'
+        );
+        if (minAcePlay) {
+          newAwardEvents.push({ kind: 'piccionato', playerId: actor.id, roundNumber });
+          newAwardEvents.push({ kind: 'serpente', playerId: minAcePlay.playerId, roundNumber });
+        }
+      } else {
+        const immediatelyLowerPlay = tableTrick.find(
+          (other) =>
+            other.playerId !== play.playerId &&
+            getCardHierarchyIndex(other) === actorHierIdx - 1
+        );
+        if (immediatelyLowerPlay) {
+          newAwardEvents.push({ kind: 'attonnato', playerId: actor.id, roundNumber });
+          newAwardEvents.push({ kind: 'serpente', playerId: immediatelyLowerPlay.playerId, roundNumber });
+        }
+      }
+    }
+  }
+
+  return {
+    ...state,
+    players: updatedPlayers,
+    tableTrick,
+    playedInRound,
+    phase: 'TRICK_COMPLETE',
+    lastTrickWinnerId: winningPlay.playerId,
+    lastTrickMessage: `${updatedPlayers[winnerIdx].name} vince la presa`,
+    awardEvents: [...(state.awardEvents ?? []), ...newAwardEvents],
+  };
+}
+
+export function advanceAfterTrick(state: BiscaMatchState): BiscaMatchState {
+  if (state.phase !== 'TRICK_COMPLETE') {
+    return state;
+  }
+  const cardsRemaining = state.players.some((p) => !p.eliminated && p.hand.length > 0);
+  if (cardsRemaining) {
+    const winnerIdx = state.players.findIndex((p) => p.id === state.lastTrickWinnerId);
+    const nextLead = winnerIdx >= 0 ? winnerIdx : state.leadPlayerIndex;
+    return {
+      ...state,
+      tableTrick: [],
+      phase: 'PLAYING',
+      turnIndex: nextLead,
+      leadPlayerIndex: nextLead,
+      lastTrickMessage: null,
+    };
+  }
+
+  // Round finished: score lives and apply Legge Ivan on the very first death(s)
+  const cardsCount = getCardsForRound(state.roundIndex, state.roundSequence);
+  const isBlind = cardsCount === 1;
+
+  const provisional = state.players.map((p) => {
+    if (p.eliminated) {
+      return {
+        player: p,
+        declared: p.declaration ?? 0,
+        won: p.tricksWon,
+        livesDelta: 0,
+        rawLivesAfter: 0,
+        wouldDie: false,
+      };
+    }
+    const declared = p.declaration ?? 0;
+    const diff = Math.abs(declared - p.tricksWon);
+    const livesDelta = -diff;
+    const rawLivesAfter = Math.max(0, p.lives + livesDelta);
+    return {
+      player: p,
+      declared,
+      won: p.tricksWon,
+      livesDelta,
+      rawLivesAfter,
+      wouldDie: rawLivesAfter <= 0,
+    };
+  });
+
+  const anyWouldDie = provisional.some((item) => !item.player.eliminated && item.wouldDie);
+  const leggeIvanTriggered = !state.leggeIvanUsed && anyWouldDie;
+  const nextLeggeIvanUsed = state.leggeIvanUsed || leggeIvanTriggered;
+
+  const roundResults: RoundHistoryEntry['results'] = [];
+  const updatedPlayers: PlayerState[] = provisional.map((item) => {
+    const p = item.player;
+    if (p.eliminated) {
+      return p;
+    }
+
+    const revivedByLeggeIvan = leggeIvanTriggered && item.wouldDie;
+    const nextLives = revivedByLeggeIvan ? 1 : item.rawLivesAfter;
+    const eliminatedNow = !revivedByLeggeIvan && item.wouldDie;
+
+    roundResults.push({
+      playerId: p.id,
+      name: p.name,
+      declared: item.declared,
+      won: item.won,
+      livesDelta: item.livesDelta,
+      livesAfter: nextLives,
+      eliminatedNow,
+      revivedByLeggeIvan,
+    });
+
+    return {
+      ...p,
+      lives: nextLives,
+      eliminated: eliminatedNow,
+    };
+  });
+
+  const historyEntry: RoundHistoryEntry = {
+    roundNumber: state.roundIndex + 1,
+    cardsCount,
+    isBlind,
+    leggeIvanTriggered,
+    results: roundResults,
+  };
+
+  // Attonnato only counts if the victim actually lost at least one life in that round
+  const losersThisRound = new Set(
+    roundResults.filter((r) => r.livesDelta < 0).map((r) => r.playerId)
+  );
+  const currentRoundNum = historyEntry.roundNumber;
+  let removedAttonnato = false;
+  let filteredAwards = (state.awardEvents ?? []).filter((ev) => {
+    if (ev.roundNumber === currentRoundNum && ev.kind === 'attonnato') {
+      if (!losersThisRound.has(ev.playerId)) {
+        removedAttonnato = true;
+        return false;
+      }
+    }
+    return true;
+  });
+  if (removedAttonnato) {
+    const hasRemainingTrap = filteredAwards.some(
+      (ev) =>
+        ev.roundNumber === currentRoundNum &&
+        (ev.kind === 'attonnato' || ev.kind === 'piccionato')
+    );
+    if (!hasRemainingTrap) {
+      filteredAwards = filteredAwards.filter(
+        (ev) => !(ev.roundNumber === currentRoundNum && ev.kind === 'serpente')
+      );
+    }
+  }
+
+  const alivePlayers = updatedPlayers.filter((p) => !p.eliminated);
+  if (alivePlayers.length <= 1) {
+    let winnerIds: string[] = [];
+    if (alivePlayers.length === 1) {
+      winnerIds = [alivePlayers[0].id];
+    } else {
+      const bestAccuracy = Math.min(
+        ...roundResults.map((r) => Math.abs(r.declared - r.won))
+      );
+      winnerIds = roundResults
+        .filter((r) => Math.abs(r.declared - r.won) === bestAccuracy)
+        .map((r) => r.playerId);
+    }
+    return {
+      ...state,
+      players: updatedPlayers,
+      tableTrick: [],
+      phase: 'GAME_OVER',
+      leggeIvanUsed: nextLeggeIvanUsed,
+      history: [...state.history, historyEntry],
+      winnerIds,
+      awardEvents: filteredAwards,
+    };
+  }
+
+  return {
+    ...state,
+    players: updatedPlayers,
+    tableTrick: [],
+    phase: 'ROUND_SUMMARY',
+    leggeIvanUsed: nextLeggeIvanUsed,
+    history: [...state.history, historyEntry],
+    awardEvents: filteredAwards,
+  };
+}
+
+export function startNextRound(
+  state: BiscaMatchState,
+  rng: () => number = Math.random
+): BiscaMatchState {
+  if (state.phase !== 'ROUND_SUMMARY') {
+    return state;
+  }
+  const nextDealer = getNextAliveIndex(state.players, state.dealerIndex);
+  const nextState: BiscaMatchState = {
+    ...state,
+    roundIndex: state.roundIndex + 1,
+    dealerIndex: nextDealer,
+  };
+  return dealRound(nextState, rng);
+}
+
+export function chooseBotDeclaration(
+  state: BiscaMatchState,
+  botId: string,
+  rng: () => number = Math.random
+): number {
+  return chooseSmartBotDeclaration(state, botId, rng);
+}
+
+export function chooseBotPlay(
+  state: BiscaMatchState,
+  botId: string
+): { cardId: string; aceChoice?: AceDenariChoice } {
+  return chooseSmartBotPlay(state, botId);
+}
+
+export function convertPlayerToBot(
+  state: BiscaMatchState,
+  playerId: string
+): BiscaMatchState {
+  const target = state.players.find((p) => p.id === playerId);
+  if (!target || target.isBot) {
+    return state;
+  }
+  return {
+    ...state,
+    players: state.players.map((p) =>
+      p.id === playerId
+        ? {
+            ...p,
+            isBot: true,
+          }
+        : p
+    ),
+  };
+}
+
+export type PirateAwardId =
+  | 're_dei_pirati'
+  | 'miracolato'
+  | 'attonnato'
+  | 'piccionato'
+  | 'serpiente'
+  | 'kamikaze'
+  | 'vile'
+  | 'pazzo'
+  | 'ivano';
+
+export interface PirateAward {
+  id: PirateAwardId;
+  label: string;
+  description: string;
+}
+
+export const PIRATE_AWARD_DEFINITIONS: PirateAward[] = [
+  {
+    id: 're_dei_pirati',
+    label: 'Re dei Pirati',
+    description: 'Vince senza usare la Legge Ivan.',
+  },
+  {
+    id: 'miracolato',
+    label: 'Miracolato',
+    description: 'Resuscitato dalla Legge Ivan e poi vincitore.',
+  },
+  {
+    id: 'attonnato',
+    label: 'Attonnato',
+    description: 'Beffato di misura.',
+  },
+  {
+    id: 'piccionato',
+    label: 'Piccionato',
+    description: '10 di Denari o Asso di Bastoni beffati dall’Asso di Denari.',
+  },
+  {
+    id: 'serpiente',
+    label: 'Serpiente',
+    description: 'Ha attonnato o piccionato un altro giocatore.',
+  },
+  {
+    id: 'kamikaze',
+    label: 'Kamikaze',
+    description: 'Più prese dichiarate nell’intera partita.',
+  },
+  {
+    id: 'vile',
+    label: 'Vile',
+    description: 'Meno prese dichiarate nell’intera partita.',
+  },
+  {
+    id: 'pazzo',
+    label: 'Pazzo',
+    description: 'Più prese dichiarate in una singola mano (min. 3, o min. 4 in 1vs1).',
+  },
+  {
+    id: 'ivano',
+    label: 'Ivano',
+    description: 'Primo eliminato dopo aver usato la Legge Ivan.',
+  },
+];
+
+export function getLeggeIvanPlayerIds(history: RoundHistoryEntry[]): Set<string> {
+  const ids = new Set<string>();
+  for (const entry of history) {
+    for (const r of entry.results) {
+      if (r.revivedByLeggeIvan) {
+        ids.add(r.playerId);
+      }
+    }
+  }
+  return ids;
+}
+
+export interface RoundSummaryRow {
+  rank: number;
+  result: RoundHistoryEntry['results'][number];
+}
+
+export function computeRoundSummaryRows(
+  results: RoundHistoryEntry['results']
+): RoundSummaryRow[] {
+  const sorted = [...results].sort((a, b) => {
+    if (b.livesAfter !== a.livesAfter) return b.livesAfter - a.livesAfter;
+    return b.livesDelta - a.livesDelta;
+  });
+
+  let prevRank = 1;
+  return sorted.map((result, idx) => {
+    const rank =
+      idx === 0
+        ? 1
+        : sorted[idx - 1].livesAfter === result.livesAfter
+          ? prevRank
+          : idx + 1;
+    prevRank = rank;
+    return { rank, result };
+  });
+}
+
+export interface PlayerStanding {
+  rank: number;
+  playerId: string;
+  name: string;
+  isBot: boolean;
+  isWinner: boolean;
+  lives: number;
+  eliminated: boolean;
+  exactRounds: number;
+  totalDeclared: number;
+  totalErrors: number;
+  survivedRounds: number;
+  awards: PirateAward[];
+}
+
+export function computeMatchStandings(state: BiscaMatchState): PlayerStanding[] {
+  const stats = new Map<
+    string,
+    {
+      exactRounds: number;
+      totalDeclared: number;
+      maxQualifyingSingleDeclared: number;
+      totalErrors: number;
+      survivedRounds: number;
+      revivedByIvan: boolean;
+      eliminatedRound: number | null;
+      attonnatoCount: number;
+      piccionatoCount: number;
+      serpenteCount: number;
+    }
+  >();
+
+  for (const p of state.players) {
+    stats.set(p.id, {
+      exactRounds: 0,
+      totalDeclared: 0,
+      maxQualifyingSingleDeclared: 0,
+      totalErrors: 0,
+      survivedRounds: 0,
+      revivedByIvan: false,
+      eliminatedRound: null,
+      attonnatoCount: 0,
+      piccionatoCount: 0,
+      serpenteCount: 0,
+    });
+  }
+
+  const historyByRound = new Map(state.history.map((h) => [h.roundNumber, h]));
+
+  for (const ev of state.awardEvents ?? []) {
+    const s = stats.get(ev.playerId);
+    if (!s) continue;
+    if (ev.kind === 'attonnato') {
+      const roundEntry = historyByRound.get(ev.roundNumber);
+      if (roundEntry) {
+        const victimResult = roundEntry.results.find((r) => r.playerId === ev.playerId);
+        if (!victimResult || victimResult.livesDelta >= 0) {
+          continue;
+        }
+      }
+      s.attonnatoCount += 1;
+    } else if (ev.kind === 'piccionato') {
+      s.piccionatoCount += 1;
+    } else if (ev.kind === 'serpente') {
+      s.serpenteCount += 1;
+    }
+  }
+
+  for (const entry of state.history) {
+    const isOneVsOne = entry.results.length <= 2;
+    const minPazzoDeclared = isOneVsOne ? 4 : 3;
+    for (const r of entry.results) {
+      const s = stats.get(r.playerId);
+      if (!s) continue;
+      s.survivedRounds = entry.roundNumber;
+      s.totalDeclared += r.declared;
+      if (r.declared >= minPazzoDeclared && r.declared > s.maxQualifyingSingleDeclared) {
+        s.maxQualifyingSingleDeclared = r.declared;
+      }
+      const err = Math.abs(r.declared - r.won);
+      s.totalErrors += err;
+      if (err === 0) s.exactRounds += 1;
+      if (r.revivedByLeggeIvan) s.revivedByIvan = true;
+      if (r.eliminatedNow && s.eliminatedRound === null) {
+        s.eliminatedRound = entry.roundNumber;
+      }
+    }
+  }
+
+  const declaredTotals = Array.from(stats.values()).map((s) => s.totalDeclared);
+  const maxDeclared = Math.max(0, ...declaredTotals);
+  const minDeclared = declaredTotals.length > 0 ? Math.min(...declaredTotals) : 0;
+  const maxQualifyingSingle = Math.max(
+    0,
+    ...Array.from(stats.values()).map((s) => s.maxQualifyingSingleDeclared)
+  );
+  const elimRounds = Array.from(stats.values())
+    .map((s) => s.eliminatedRound)
+    .filter((v): v is number => v !== null);
+  const firstElimRound = elimRounds.length > 0 ? Math.min(...elimRounds) : null;
+
+  const rawList: Omit<PlayerStanding, 'rank'>[] = state.players.map((p) => {
+    const s = stats.get(p.id)!;
+    const isWinner = state.winnerIds.includes(p.id);
+    const awards: PirateAward[] = [];
+
+    if (isWinner && !s.revivedByIvan) {
+      awards.push({
+        id: 're_dei_pirati',
+        label: 'Re dei Pirati',
+        description: 'Vince senza usare la Legge Ivan',
+      });
+    }
+    if (isWinner && s.revivedByIvan) {
+      awards.push({
+        id: 'miracolato',
+        label: 'Miracolato',
+        description: 'Resuscitato dalla Legge Ivan e poi vincitore',
+      });
+    }
+    if (s.attonnatoCount > 0) {
+      awards.push({
+        id: 'attonnato',
+        label: 'Attonnato',
+        description: `Beffato di misura (${s.attonnatoCount}x)`,
+      });
+    }
+    if (s.piccionatoCount > 0) {
+      awards.push({
+        id: 'piccionato',
+        label: 'Piccionato',
+        description: `Beffato dall’Asso di Denari (${s.piccionatoCount}x)`,
+      });
+    }
+    if (s.serpenteCount > 0) {
+      awards.push({
+        id: 'serpiente',
+        label: 'Serpiente',
+        description: `Ha attonnato o piccionato (${s.serpenteCount}x)`,
+      });
+    }
+    if (maxDeclared >= 2 && s.totalDeclared === maxDeclared) {
+      awards.push({
+        id: 'kamikaze',
+        label: 'Kamikaze',
+        description: `${s.totalDeclared} prese dichiarate`,
+      });
+    }
+    if (state.history.length > 0 && minDeclared < maxDeclared && s.totalDeclared === minDeclared) {
+      awards.push({
+        id: 'vile',
+        label: 'Vile',
+        description: `${s.totalDeclared} prese dichiarate`,
+      });
+    }
+    if (maxQualifyingSingle > 0 && s.maxQualifyingSingleDeclared === maxQualifyingSingle) {
+      awards.push({
+        id: 'pazzo',
+        label: 'Pazzo',
+        description: `${s.maxQualifyingSingleDeclared} prese dichiarate in una singola mano`,
+      });
+    }
+    if (!isWinner && s.revivedByIvan && firstElimRound !== null && s.eliminatedRound === firstElimRound) {
+      awards.push({
+        id: 'ivano',
+        label: 'Ivano',
+        description: 'Primo eliminato dopo aver usato la Legge Ivan',
+      });
+    }
+
+    return {
+      playerId: p.id,
+      name: p.name,
+      isBot: p.isBot,
+      isWinner,
+      lives: p.lives,
+      eliminated: p.eliminated,
+      exactRounds: s.exactRounds,
+      totalDeclared: s.totalDeclared,
+      totalErrors: s.totalErrors,
+      survivedRounds: s.survivedRounds,
+      awards,
+    };
+  });
+
+  rawList.sort((a, b) => {
+    if (a.isWinner !== b.isWinner) return a.isWinner ? -1 : 1;
+    if (a.eliminated !== b.eliminated) return a.eliminated ? 1 : -1;
+    if (b.lives !== a.lives) return b.lives - a.lives;
+    if (b.survivedRounds !== a.survivedRounds) return b.survivedRounds - a.survivedRounds;
+    return a.totalErrors - b.totalErrors;
+  });
+
+  return rawList.map((item, idx) => ({
+    ...item,
+    rank: idx + 1,
+  }));
+}

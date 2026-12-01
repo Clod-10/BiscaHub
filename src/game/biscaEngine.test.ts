@@ -1,0 +1,947 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  advanceAfterTrick,
+  buildRoundSequence,
+  chooseBotDeclaration,
+  chooseBotPlay,
+  computeMatchStandings,
+  computeRoundSummaryRows,
+  convertPlayerToBot,
+  createMatch,
+  DEFAULT_BISCA_RULES,
+  getForbiddenDeclaration,
+  getLeggeIvanPlayerIds,
+  PIRATE_AWARD_DEFINITIONS,
+  playCard,
+  resolveTrickWinner,
+  startNextRound,
+  submitDeclaration,
+} from './biscaEngine';
+
+test('round sequence descends from initialCards to 1 and restarts immediately from initialCards', () => {
+  assert.deepEqual(buildRoundSequence(5, 4), [5, 4, 3, 2, 1]);
+  assert.deepEqual(buildRoundSequence(3, 4), [3, 2, 1]);
+  assert.deepEqual(buildRoundSequence(8, 4), [8, 7, 6, 5, 4, 3, 2, 1]);
+  assert.deepEqual(buildRoundSequence(8, 8), [5, 4, 3, 2, 1]);
+});
+
+test('suit hierarchy Denari > Coppe > Spade > Bastoni beats higher rank in weaker suit', () => {
+  const winner = resolveTrickWinner([
+    { playerId: 'p1', card: { id: 'coppe-10', suit: 'coppe', rank: 10 } },
+    { playerId: 'p2', card: { id: 'denari-2', suit: 'denari', rank: 2 } },
+    { playerId: 'p3', card: { id: 'spade-10', suit: 'spade', rank: 10 } },
+  ]);
+  assert.equal(winner.playerId, 'p2');
+});
+
+test('Asso di Denari resolves as MAX or MIN according to player choice', () => {
+  const maxWin = resolveTrickWinner([
+    { playerId: 'p1', card: { id: 'denari-10', suit: 'denari', rank: 10 } },
+    { playerId: 'p2', card: { id: 'denari-1', suit: 'denari', rank: 1 }, aceChoice: 'max' },
+  ]);
+  assert.equal(maxWin.playerId, 'p2');
+
+  const minLoss = resolveTrickWinner([
+    { playerId: 'p1', card: { id: 'bastoni-2', suit: 'bastoni', rank: 2 } },
+    { playerId: 'p2', card: { id: 'denari-1', suit: 'denari', rank: 1 }, aceChoice: 'min' },
+  ]);
+  assert.equal(minLoss.playerId, 'p1');
+});
+
+test('declarations start from player to the right of dealer and enforce dealer restriction', () => {
+  let state = createMatch(
+    [
+      { id: 'p0', name: 'A', isBot: false },
+      { id: 'p1', name: 'B', isBot: true },
+      { id: 'p2', name: 'C', isBot: true },
+    ],
+    { ...DEFAULT_BISCA_RULES, initialCards: 3 }
+  );
+  // Dealer is index 0 (p0). Right-hand neighbor (counter-clockwise) is index 2 (p2), then index 1 (p1), then p0.
+  assert.equal(state.players[state.turnIndex].id, 'p2');
+  state = submitDeclaration(state, 'p2', 1);
+  assert.equal(state.players[state.turnIndex].id, 'p1');
+  state = submitDeclaration(state, 'p1', 1);
+  assert.equal(state.players[state.turnIndex].id, 'p0');
+  const forbidden = getForbiddenDeclaration(state, 0);
+  assert.equal(forbidden, 1);
+  assert.throws(() => submitDeclaration(state, 'p0', 1));
+  state = submitDeclaration(state, 'p0', 0);
+  assert.equal(state.phase, 'PLAYING');
+  // Play also starts from the player to the right of the dealer
+  assert.equal(state.players[state.turnIndex].id, 'p2');
+});
+
+test('Legge Ivan revives first dying player(s) with 1 life once per match, with no +1 life bonus', () => {
+  let state = createMatch(
+    [
+      { id: 'p0', name: 'Capitano', isBot: false },
+      { id: 'p1', name: 'Jack', isBot: true },
+      { id: 'p2', name: 'Davy', isBot: true },
+      { id: 'p3', name: 'Barbossa', isBot: true },
+    ],
+    { ...DEFAULT_BISCA_RULES, initialLives: 4, initialCards: 3 }
+  );
+
+  // Round 1: p0 gets 3/3 exact (must NOT gain +1 life), p1 and p2 both drop to 0 simultaneously -> both revive with 1 life!
+  state = {
+    ...state,
+    phase: 'TRICK_COMPLETE',
+    players: state.players.map((p, idx) => {
+      if (idx === 0) return { ...p, lives: 2, hand: [], declaration: 3, tricksWon: 3 };
+      if (idx === 1 || idx === 2) return { ...p, lives: 1, hand: [], declaration: 2, tricksWon: 0 };
+      return { ...p, lives: 3, hand: [], declaration: 0, tricksWon: 0 };
+    }),
+  };
+
+  const afterFirst = advanceAfterTrick(state);
+  assert.equal(afterFirst.phase, 'ROUND_SUMMARY');
+  assert.equal(afterFirst.leggeIvanUsed, true);
+  assert.equal(afterFirst.history[0].leggeIvanTriggered, true);
+
+  const p0 = afterFirst.players.find((p) => p.id === 'p0');
+  const p1 = afterFirst.players.find((p) => p.id === 'p1');
+  const p2 = afterFirst.players.find((p) => p.id === 'p2');
+  assert.equal(p0?.lives, 2); // no +1 bonus
+  assert.equal(p1?.lives, 1);
+  assert.equal(p1?.eliminated, false);
+  assert.equal(p2?.lives, 1);
+  assert.equal(p2?.eliminated, false);
+
+  const p1Res = afterFirst.history[0].results.find((r) => r.playerId === 'p1');
+  assert.equal(p1Res?.revivedByLeggeIvan, true);
+  assert.equal(p1Res?.eliminatedNow, false);
+
+  // Round 2: Legge Ivan is already used, so next player reaching 0 lives is permanently eliminated
+  const round2State = {
+    ...afterFirst,
+    roundIndex: 1,
+    phase: 'TRICK_COMPLETE' as const,
+    players: afterFirst.players.map((p) =>
+      p.id === 'p1'
+        ? { ...p, hand: [], declaration: 2, tricksWon: 0 }
+        : { ...p, hand: [], declaration: 0, tricksWon: 0 }
+    ),
+  };
+
+  const afterSecond = advanceAfterTrick(round2State);
+  const p1Second = afterSecond.players.find((p) => p.id === 'p1');
+  const p1SecondRes = afterSecond.history[1].results.find((r) => r.playerId === 'p1');
+  assert.equal(afterSecond.history[1].leggeIvanTriggered, false);
+  assert.equal(p1Second?.lives, 0);
+  assert.equal(p1Second?.eliminated, true);
+  assert.equal(p1SecondRes?.revivedByLeggeIvan, false);
+  assert.equal(p1SecondRes?.eliminatedNow, true);
+
+  const ivanIds = getLeggeIvanPlayerIds(afterSecond.history);
+  assert.equal(ivanIds.has('p1'), true);
+  assert.equal(ivanIds.has('p2'), true);
+  assert.equal(ivanIds.has('p0'), false);
+});
+
+test('1-card blind round allows human player to declare and play their blind card cleanly', () => {
+  let state = createMatch(
+    [
+      { id: 'p0', name: 'Capitano', isBot: false },
+      { id: 'p1', name: 'Jack', isBot: true },
+      { id: 'p2', name: 'Davy', isBot: true },
+    ],
+    { ...DEFAULT_BISCA_RULES, initialCards: 1, initialLives: 3 }
+  );
+  assert.deepEqual(state.roundSequence, [1]);
+  assert.equal(state.players[0].hand.length, 1);
+
+  while (state.phase === 'BIDDING') {
+    const actor = state.players[state.turnIndex];
+    const bid = actor.isBot ? chooseBotDeclaration(state, actor.id) : 1;
+    state = submitDeclaration(state, actor.id, bid);
+  }
+  assert.equal(state.phase, 'PLAYING');
+
+  while (state.phase === 'PLAYING') {
+    const actor = state.players[state.turnIndex];
+    const cardId = actor.hand[0].id;
+    state = playCard(state, actor.id, cardId, 'max');
+  }
+  assert.equal(state.phase, 'TRICK_COMPLETE');
+  const after = advanceAfterTrick(state);
+  assert.ok(after.phase === 'ROUND_SUMMARY' || after.phase === 'GAME_OVER');
+});
+
+test('full simulated 3-player Bisca round advances cleanly to ROUND_SUMMARY and next round', () => {
+  let state = createMatch(
+    [
+      { id: 'p0', name: 'Capitano', isBot: false },
+      { id: 'p1', name: 'Jack', isBot: true },
+      { id: 'p2', name: 'Davy', isBot: true },
+    ],
+    { ...DEFAULT_BISCA_RULES, initialCards: 3, initialLives: 3 }
+  );
+
+  while (state.phase === 'BIDDING') {
+    const actor = state.players[state.turnIndex];
+    const bid = chooseBotDeclaration(state, actor.id);
+    state = submitDeclaration(state, actor.id, bid);
+  }
+  assert.equal(state.phase, 'PLAYING');
+
+  let safety = 0;
+  while (state.phase === 'PLAYING' || state.phase === 'TRICK_COMPLETE') {
+    safety++;
+    assert.ok(safety < 50);
+    if (state.phase === 'PLAYING') {
+      const actor = state.players[state.turnIndex];
+      const move = chooseBotPlay(state, actor.id);
+      state = playCard(state, actor.id, move.cardId, move.aceChoice);
+    } else {
+      state = advanceAfterTrick(state);
+    }
+  }
+
+  assert.ok(state.phase === 'ROUND_SUMMARY' || state.phase === 'GAME_OVER');
+  assert.equal(state.history.length, 1);
+  assert.equal(state.history[0].cardsCount, 3);
+
+  if (state.phase === 'ROUND_SUMMARY') {
+    const next = startNextRound(state);
+    assert.equal(next.roundIndex, 1);
+    assert.equal(next.phase, 'BIDDING');
+    const alive = next.players.filter((p) => !p.eliminated);
+    for (const p of alive) {
+      assert.equal(p.hand.length, 2);
+    }
+  }
+});
+
+test('Intermedio and Difficile bots save strong cards on lost tricks, win cheaply when last, and shed high losing cards when full', () => {
+  const base = createMatch(
+    [
+      { id: 'p0', name: 'A', isBot: false },
+      { id: 'p1', name: 'Bot', isBot: true },
+      { id: 'p2', name: 'C', isBot: true },
+    ],
+    { ...DEFAULT_BISCA_RULES, initialCards: 3, botDifficulty: 'difficile' }
+  );
+
+  // 1a) Bot needs 2 tricks, is last to play, table has Re di Coppe (310), bot holds Re di Denari (410), 2 di Denari (402), 3 di Bastoni (103)
+  // Must win cheaply with 2 di Denari and KEEP Re di Denari for the 2nd trick!
+  const cheapWinState = {
+    ...base,
+    phase: 'PLAYING' as const,
+    turnIndex: 1,
+    tableTrick: [
+      { playerId: 'p0', card: { id: 'coppe-10', suit: 'coppe' as const, rank: 10 as const } },
+      { playerId: 'p2', card: { id: 'bastoni-5', suit: 'bastoni' as const, rank: 5 as const } },
+    ],
+    players: base.players.map((p, idx) =>
+      idx === 1
+        ? {
+            ...p,
+            declaration: 2,
+            tricksWon: 0,
+            hand: [
+              { id: 'denari-10', suit: 'denari' as const, rank: 10 as const },
+              { id: 'denari-2', suit: 'denari' as const, rank: 2 as const },
+              { id: 'bastoni-3', suit: 'bastoni' as const, rank: 3 as const },
+            ],
+          }
+        : p
+    ),
+  };
+  assert.equal(chooseBotPlay(cheapWinState, 'p1').cardId, 'denari-2');
+
+  // 1b) If bot only needs 1 trick total, winning with Re di Denari sheds the trap card so 2 di Denari can lose safely later
+  const shedTrapWinState = {
+    ...cheapWinState,
+    players: cheapWinState.players.map((p, idx) =>
+      idx === 1 ? { ...p, declaration: 1, tricksWon: 0 } : p
+    ),
+  };
+  assert.equal(chooseBotPlay(shedTrapWinState, 'p1').cardId, 'denari-10');
+
+  // 2) Bot needs tricks, table has Asso di Denari MAX (10000) which cannot be beaten -> must dump weakest card (3 di Bastoni), NOT Re di Denari!
+  const lostTrickState = {
+    ...cheapWinState,
+    tableTrick: [
+      {
+        playerId: 'p0',
+        card: { id: 'denari-1', suit: 'denari' as const, rank: 1 as const },
+        aceChoice: 'max' as const,
+      },
+      { playerId: 'p2', card: { id: 'bastoni-5', suit: 'bastoni' as const, rank: 5 as const } },
+    ],
+  };
+  assert.equal(chooseBotPlay(lostTrickState, 'p1').cardId, 'bastoni-3');
+
+  // 3) Bot is already full (tricksWon == declared == 1) and table has Re di Denari (410) -> sheds its highest dangerous card (7 di Denari) safely underneath!
+  const shedDangerState = {
+    ...cheapWinState,
+    tableTrick: [
+      { playerId: 'p0', card: { id: 'denari-10', suit: 'denari' as const, rank: 10 as const } },
+      { playerId: 'p2', card: { id: 'spade-4', suit: 'spade' as const, rank: 4 as const } },
+    ],
+    players: base.players.map((p, idx) =>
+      idx === 1
+        ? {
+            ...p,
+            declaration: 1,
+            tricksWon: 1,
+            hand: [
+              { id: 'denari-7', suit: 'denari' as const, rank: 7 as const },
+              { id: 'bastoni-2', suit: 'bastoni' as const, rank: 2 as const },
+            ],
+          }
+        : p
+    ),
+  };
+  assert.equal(chooseBotPlay(shedDangerState, 'p1').cardId, 'denari-7');
+
+  // 4) Difficile blind 1-card round: opponent has Re di Denari -> bid 0; opponents have 2 and 3 di Bastoni -> bid 1
+  const blindLoseState = {
+    ...base,
+    roundSequence: [1],
+    roundIndex: 0,
+    phase: 'BIDDING' as const,
+    turnIndex: 1,
+    players: base.players.map((p, idx) => {
+      if (idx === 0) return { ...p, hand: [{ id: 'denari-10', suit: 'denari' as const, rank: 10 as const }] };
+      if (idx === 1) return { ...p, hand: [{ id: 'coppe-5', suit: 'coppe' as const, rank: 5 as const }] };
+      return { ...p, hand: [{ id: 'bastoni-2', suit: 'bastoni' as const, rank: 2 as const }] };
+    }),
+  };
+  assert.equal(chooseBotDeclaration(blindLoseState, 'p1'), 0);
+
+  const blindWinState = {
+    ...blindLoseState,
+    players: base.players.map((p, idx) => {
+      if (idx === 0) return { ...p, hand: [{ id: 'bastoni-3', suit: 'bastoni' as const, rank: 3 as const }] };
+      if (idx === 1) return { ...p, hand: [{ id: 'coppe-5', suit: 'coppe' as const, rank: 5 as const }] };
+      return { ...p, hand: [{ id: 'bastoni-2', suit: 'bastoni' as const, rank: 2 as const }] };
+    }),
+  };
+  assert.equal(chooseBotDeclaration(blindWinState, 'p1'), 1);
+});
+
+test('Intermedio and Difficile adapt declarations and plays to opponent bids and needs', () => {
+  // 1) In blind 1-card round, if opponent holding Asso di Denari declared 0, Intermedio also recognizes MIN threat
+  const base = createMatch(
+    [
+      { id: 'p0', name: 'A', isBot: false },
+      { id: 'p1', name: 'Bot', isBot: true },
+      { id: 'p2', name: 'C', isBot: true },
+    ],
+    { ...DEFAULT_BISCA_RULES, initialCards: 1, botDifficulty: 'intermedio' }
+  );
+
+  const blindAceZeroState = {
+    ...base,
+    roundSequence: [1],
+    roundIndex: 0,
+    phase: 'BIDDING' as const,
+    turnIndex: 1,
+    players: base.players.map((p, idx) => {
+      if (idx === 0) {
+        return {
+          ...p,
+          declaration: 0,
+          hand: [{ id: 'denari-1', suit: 'denari' as const, rank: 1 as const }],
+        };
+      }
+      if (idx === 1) {
+        return {
+          ...p,
+          hand: [{ id: 'coppe-8', suit: 'coppe' as const, rank: 8 as const }],
+        };
+      }
+      return {
+        ...p,
+        declaration: 0,
+        hand: [{ id: 'bastoni-2', suit: 'bastoni' as const, rank: 2 as const }],
+      };
+    }),
+  };
+  assert.equal(chooseBotDeclaration(blindAceZeroState, 'p1'), 1);
+
+  // 2) Following a trick (counter-clockwise: p2 -> p1 -> p0) when bot needs 2 tricks from [Re di Denari, 6 di Spade] against 4 di Bastoni:
+  // Intermedio wins cheaply with 6 di Spade instead of overkilling with Re di Denari!
+  const playBase = createMatch(
+    [
+      { id: 'p0', name: 'A', isBot: false },
+      { id: 'p1', name: 'Bot', isBot: true },
+      { id: 'p2', name: 'C', isBot: true },
+    ],
+    { ...DEFAULT_BISCA_RULES, initialCards: 2, botDifficulty: 'intermedio' }
+  );
+  const cheapWhenTrailingFull = {
+    ...playBase,
+    phase: 'PLAYING' as const,
+    turnIndex: 1,
+    tableTrick: [
+      { playerId: 'p2', card: { id: 'bastoni-4', suit: 'bastoni' as const, rank: 4 as const } },
+    ],
+    players: playBase.players.map((p, idx) => {
+      if (idx === 0) {
+        return {
+          ...p,
+          declaration: 0,
+          tricksWon: 0,
+          hand: [
+            { id: 'coppe-2', suit: 'coppe' as const, rank: 2 as const },
+            { id: 'spade-2', suit: 'spade' as const, rank: 2 as const },
+          ],
+        };
+      }
+      if (idx === 1) {
+        return {
+          ...p,
+          declaration: 2,
+          tricksWon: 0,
+          hand: [
+            { id: 'denari-10', suit: 'denari' as const, rank: 10 as const },
+            { id: 'spade-6', suit: 'spade' as const, rank: 6 as const },
+          ],
+        };
+      }
+      return {
+        ...p,
+        declaration: 0,
+        tricksWon: 0,
+        hand: [{ id: 'bastoni-3', suit: 'bastoni' as const, rank: 3 as const }],
+      };
+    }),
+  };
+  assert.equal(chooseBotPlay(cheapWhenTrailingFull, 'p1').cardId, 'spade-6');
+});
+
+test('RL bidding accounts for trap vs escape hands, cards in play, and playedInRound card counting', () => {
+  const base4p = createMatch(
+    [
+      { id: 'p0', name: 'A', isBot: true },
+      { id: 'p1', name: 'B', isBot: true },
+      { id: 'p2', name: 'C', isBot: true },
+      { id: 'p3', name: 'D', isBot: true },
+    ],
+    { ...DEFAULT_BISCA_RULES, initialCards: 5, botDifficulty: 'difficile' }
+  );
+
+  // Trap hand with zero low Bastoni/Spade escapes forces a higher bid than an escape-rich hand
+  const trapState = {
+    ...base4p,
+    phase: 'BIDDING' as const,
+    turnIndex: 1,
+    players: base4p.players.map((p, idx) =>
+      idx === 1
+        ? {
+            ...p,
+            hand: [
+              { id: 'denari-9', suit: 'denari' as const, rank: 9 as const },
+              { id: 'coppe-10', suit: 'coppe' as const, rank: 10 as const },
+              { id: 'spade-9', suit: 'spade' as const, rank: 9 as const },
+              { id: 'coppe-8', suit: 'coppe' as const, rank: 8 as const },
+              { id: 'denari-3', suit: 'denari' as const, rank: 3 as const },
+            ],
+          }
+        : p
+    ),
+  };
+
+  const escapeState = {
+    ...base4p,
+    phase: 'BIDDING' as const,
+    turnIndex: 1,
+    players: base4p.players.map((p, idx) =>
+      idx === 1
+        ? {
+            ...p,
+            hand: [
+              { id: 'denari-9', suit: 'denari' as const, rank: 9 as const },
+              { id: 'coppe-10', suit: 'coppe' as const, rank: 10 as const },
+              { id: 'bastoni-2', suit: 'bastoni' as const, rank: 2 as const },
+              { id: 'bastoni-3', suit: 'bastoni' as const, rank: 3 as const },
+              { id: 'bastoni-4', suit: 'bastoni' as const, rank: 4 as const },
+            ],
+          }
+        : { ...p, declaration: 1 }
+    ),
+  };
+
+  const trapBid = chooseBotDeclaration(trapState, 'p1');
+  const escapeBid = chooseBotDeclaration(escapeState, 'p1');
+  assert.ok(trapBid > escapeBid, `Expected trapBid (${trapBid}) > escapeBid (${escapeBid})`);
+
+  // Sparse 2p table vs dense 6p table with identical medium hand
+  const medHand = [
+    { id: 'coppe-8', suit: 'coppe' as const, rank: 8 as const },
+    { id: 'spade-7', suit: 'spade' as const, rank: 7 as const },
+    { id: 'bastoni-5', suit: 'bastoni' as const, rank: 5 as const },
+    { id: 'bastoni-2', suit: 'bastoni' as const, rank: 2 as const },
+  ];
+  const sparse2p = createMatch(
+    [
+      { id: 'p0', name: 'A', isBot: true },
+      { id: 'p1', name: 'B', isBot: true },
+    ],
+    { ...DEFAULT_BISCA_RULES, initialCards: 4, botDifficulty: 'intermedio' }
+  );
+  const dense6p = createMatch(
+    [
+      { id: 'p0', name: 'A', isBot: true },
+      { id: 'p1', name: 'B', isBot: true },
+      { id: 'p2', name: 'C', isBot: true },
+      { id: 'p3', name: 'D', isBot: true },
+      { id: 'p4', name: 'E', isBot: true },
+      { id: 'p5', name: 'F', isBot: true },
+    ],
+    { ...DEFAULT_BISCA_RULES, initialCards: 4, botDifficulty: 'intermedio' }
+  );
+  const sparseBid = chooseBotDeclaration(
+    { ...sparse2p, phase: 'BIDDING', turnIndex: 1, players: sparse2p.players.map((p, i) => (i === 1 ? { ...p, hand: medHand } : p)) },
+    'p1'
+  );
+  const denseBid = chooseBotDeclaration(
+    { ...dense6p, phase: 'BIDDING', turnIndex: 1, players: dense6p.players.map((p, i) => (i === 1 ? { ...p, hand: medHand } : p)) },
+    'p1'
+  );
+  assert.ok(sparseBid >= denseBid, `Expected sparseBid (${sparseBid}) >= denseBid (${denseBid})`);
+
+  // Card-counting check: Asso di Denari and Re di Denari already played in round -> Cavallo di Denari (9) is unstoppable master;
+  // when bot needs 1 trick out of 2 ([denari-9, spade-8]) against coppe-4 on table, bot sheds spade-8 underneath and guarantees Trick 2 with counted master denari-9
+  const countedBase = createMatch(
+    [
+      { id: 'p0', name: 'A', isBot: false },
+      { id: 'p1', name: 'Bot', isBot: true },
+      { id: 'p2', name: 'C', isBot: true },
+    ],
+    { ...DEFAULT_BISCA_RULES, initialCards: 3, botDifficulty: 'difficile' }
+  );
+  const countedState = {
+    ...countedBase,
+    phase: 'PLAYING' as const,
+    turnIndex: 1,
+    playedInRound: [
+      { id: 'denari-1', suit: 'denari' as const, rank: 1 as const },
+      { id: 'denari-10', suit: 'denari' as const, rank: 10 as const },
+    ],
+    tableTrick: [
+      { playerId: 'p0', card: { id: 'coppe-4', suit: 'coppe' as const, rank: 4 as const } },
+      { playerId: 'p2', card: { id: 'spade-3', suit: 'spade' as const, rank: 3 as const } },
+    ],
+    players: countedBase.players.map((p, idx) =>
+      idx === 1
+        ? {
+            ...p,
+            declaration: 1,
+            tricksWon: 0,
+            hand: [
+              { id: 'denari-9', suit: 'denari' as const, rank: 9 as const },
+              { id: 'spade-8', suit: 'spade' as const, rank: 8 as const },
+            ],
+          }
+        : { ...p, declaration: 1, tricksWon: 0, hand: [{ id: 'coppe-6', suit: 'coppe' as const, rank: 6 as const }] }
+    ),
+  };
+  assert.equal(chooseBotPlay(countedState, 'p1').cardId, 'spade-8');
+});
+
+test('convertPlayerToBot transfers human seat cleanly and computeMatchStandings assigns new pirate awards', () => {
+  let state = createMatch(
+    [
+      { id: 'u1', name: 'Marco', isBot: false },
+      { id: 'u2', name: 'Luca', isBot: false },
+      { id: 'b1', name: 'Jack', isBot: true },
+    ],
+    { ...DEFAULT_BISCA_RULES, initialLives: 2, initialCards: 3 }
+  );
+
+  state = convertPlayerToBot(state, 'u2');
+  assert.equal(state.players.find((p) => p.id === 'u2')?.isBot, true);
+  assert.equal(state.players.find((p) => p.id === 'u1')?.isBot, false);
+
+  const finished = {
+    ...state,
+    phase: 'GAME_OVER' as const,
+    winnerIds: ['u1'],
+    players: [
+      { ...state.players[0], lives: 2, eliminated: false },
+      { ...state.players[1], lives: 0, eliminated: true },
+      { ...state.players[2], lives: 0, eliminated: true },
+    ],
+    history: [
+      {
+        roundNumber: 1,
+        cardsCount: 3,
+        isBlind: false,
+        leggeIvanTriggered: true,
+        results: [
+          { playerId: 'u1', name: 'Marco', declared: 1, won: 1, livesDelta: 0, livesAfter: 2, eliminatedNow: false, revivedByLeggeIvan: false },
+          { playerId: 'u2', name: 'Luca', declared: 3, won: 1, livesDelta: -2, livesAfter: 1, eliminatedNow: false, revivedByLeggeIvan: true },
+          { playerId: 'b1', name: 'Jack', declared: 0, won: 1, livesDelta: -1, livesAfter: 1, eliminatedNow: false, revivedByLeggeIvan: false },
+        ],
+      },
+      {
+        roundNumber: 2,
+        cardsCount: 2,
+        isBlind: false,
+        leggeIvanTriggered: false,
+        results: [
+          { playerId: 'u1', name: 'Marco', declared: 1, won: 1, livesDelta: 0, livesAfter: 2, eliminatedNow: false, revivedByLeggeIvan: false },
+          { playerId: 'u2', name: 'Luca', declared: 2, won: 0, livesDelta: -2, livesAfter: 0, eliminatedNow: true, revivedByLeggeIvan: false },
+          { playerId: 'b1', name: 'Jack', declared: 1, won: 0, livesDelta: -1, livesAfter: 0, eliminatedNow: true, revivedByLeggeIvan: false },
+        ],
+      },
+    ],
+    awardEvents: [
+      { kind: 'attonnato' as const, playerId: 'u2', roundNumber: 1 },
+      { kind: 'serpente' as const, playerId: 'u1', roundNumber: 1 },
+      { kind: 'piccionato' as const, playerId: 'b1', roundNumber: 2 },
+      { kind: 'serpente' as const, playerId: 'u1', roundNumber: 2 },
+    ],
+  };
+
+  const standings = computeMatchStandings(finished);
+  assert.equal(standings[0].playerId, 'u1');
+  assert.ok(standings[0].awards.some((a) => a.id === 're_dei_pirati'));
+  assert.ok(standings[0].awards.some((a) => a.id === 'serpiente'));
+  assert.ok(!standings[0].awards.some((a) => a.id === 'miracolato'));
+
+  const luca = standings.find((s) => s.playerId === 'u2');
+  assert.ok(luca?.awards.some((a) => a.id === 'kamikaze'));
+  assert.ok(luca?.awards.some((a) => a.id === 'attonnato'));
+  assert.ok(luca?.awards.some((a) => a.id === 'ivano'));
+  assert.ok(!luca?.awards.some((a) => a.id === 'miracolato'));
+  assert.ok(!luca?.awards.some((a) => a.id === 'vile'));
+
+  const jack = standings.find((s) => s.playerId === 'b1');
+  assert.ok(jack?.awards.some((a) => a.id === 'piccionato'));
+  assert.ok(jack?.awards.some((a) => a.id === 'vile'));
+  assert.ok(!jack?.awards.some((a) => a.id === 'ivano'));
+
+  // Winner revived by Legge Ivan earns Miracolato instead of Re dei Pirati
+  const miracleWin = {
+    ...finished,
+    winnerIds: ['u2'],
+    players: [
+      { ...state.players[0], lives: 0, eliminated: true },
+      { ...state.players[1], lives: 1, eliminated: false },
+      { ...state.players[2], lives: 0, eliminated: true },
+    ],
+  };
+  const miracleStandings = computeMatchStandings(miracleWin);
+  const miracleLuca = miracleStandings.find((s) => s.playerId === 'u2');
+  assert.ok(miracleLuca?.awards.some((a) => a.id === 'miracolato'));
+  assert.ok(!miracleLuca?.awards.some((a) => a.id === 're_dei_pirati'));
+
+  assert.equal(PIRATE_AWARD_DEFINITIONS.length, 9);
+  assert.deepEqual(
+    PIRATE_AWARD_DEFINITIONS.map((d) => d.id),
+    ['re_dei_pirati', 'miracolato', 'attonnato', 'piccionato', 'serpiente', 'kamikaze', 'vile', 'pazzo', 'ivano']
+  );
+  for (const def of PIRATE_AWARD_DEFINITIONS) {
+    assert.ok(def.label.length > 0 && def.description.length > 0);
+    assert.ok(!def.description.toLowerCase().includes('fregat'));
+  }
+  assert.equal(
+    PIRATE_AWARD_DEFINITIONS.find((d) => d.id === 'attonnato')?.description,
+    'Beffato di misura.'
+  );
+});
+
+test('Pazzo badge requires >= 3 in 3+ player hands and >= 4 in 1vs1 hands', () => {
+  const state = createMatch(
+    [
+      { id: 'p1', name: 'Uno', isBot: false },
+      { id: 'p2', name: 'Due', isBot: false },
+      { id: 'p3', name: 'Tre', isBot: true },
+    ],
+    { ...DEFAULT_BISCA_RULES, initialCards: 5 }
+  );
+
+  // Case A: max single-hand declaration is 2 in 3-player hand, and 3 in 1vs1 hand -> NO Pazzo awarded
+  const belowThreshold = {
+    ...state,
+    phase: 'GAME_OVER' as const,
+    winnerIds: ['p1'],
+    players: [
+      { ...state.players[0], lives: 2, eliminated: false },
+      { ...state.players[1], lives: 0, eliminated: true },
+      { ...state.players[2], lives: 0, eliminated: true },
+    ],
+    history: [
+      {
+        roundNumber: 1,
+        cardsCount: 5,
+        isBlind: false,
+        leggeIvanTriggered: false,
+        results: [
+          { playerId: 'p1', name: 'Uno', declared: 2, won: 2, livesDelta: 0, livesAfter: 3, eliminatedNow: false, revivedByLeggeIvan: false },
+          { playerId: 'p2', name: 'Due', declared: 2, won: 2, livesDelta: 0, livesAfter: 3, eliminatedNow: false, revivedByLeggeIvan: false },
+          { playerId: 'p3', name: 'Tre', declared: 0, won: 1, livesDelta: -1, livesAfter: 0, eliminatedNow: true, revivedByLeggeIvan: false },
+        ],
+      },
+      {
+        roundNumber: 2,
+        cardsCount: 4,
+        isBlind: false,
+        leggeIvanTriggered: false,
+        results: [
+          { playerId: 'p1', name: 'Uno', declared: 3, won: 3, livesDelta: 0, livesAfter: 3, eliminatedNow: false, revivedByLeggeIvan: false },
+          { playerId: 'p2', name: 'Due', declared: 2, won: 1, livesDelta: -1, livesAfter: 0, eliminatedNow: true, revivedByLeggeIvan: false },
+        ],
+      },
+    ],
+  };
+  const standingsA = computeMatchStandings(belowThreshold);
+  assert.ok(standingsA.every((s) => !s.awards.some((a) => a.id === 'pazzo')));
+
+  // Case B: p2 declares 3 in 3-player hand -> p2 earns Pazzo; p1 declaring 3 in 1vs1 still does not qualify
+  const p2ThreeInMultiplayer = {
+    ...belowThreshold,
+    history: [
+      {
+        roundNumber: 1,
+        cardsCount: 5,
+        isBlind: false,
+        leggeIvanTriggered: false,
+        results: [
+          { playerId: 'p1', name: 'Uno', declared: 1, won: 1, livesDelta: 0, livesAfter: 3, eliminatedNow: false, revivedByLeggeIvan: false },
+          { playerId: 'p2', name: 'Due', declared: 3, won: 3, livesDelta: 0, livesAfter: 3, eliminatedNow: false, revivedByLeggeIvan: false },
+          { playerId: 'p3', name: 'Tre', declared: 0, won: 1, livesDelta: -1, livesAfter: 0, eliminatedNow: true, revivedByLeggeIvan: false },
+        ],
+      },
+      belowThreshold.history[1],
+    ],
+  };
+  const standingsB = computeMatchStandings(p2ThreeInMultiplayer);
+  assert.ok(standingsB.find((s) => s.playerId === 'p2')?.awards.some((a) => a.id === 'pazzo'));
+  assert.ok(!standingsB.find((s) => s.playerId === 'p1')?.awards.some((a) => a.id === 'pazzo'));
+
+  // Case C: p1 declares 4 in 1vs1 hand -> qualifies and beats p2's 3
+  const p1FourIn1v1 = {
+    ...p2ThreeInMultiplayer,
+    history: [
+      p2ThreeInMultiplayer.history[0],
+      {
+        roundNumber: 2,
+        cardsCount: 4,
+        isBlind: false,
+        leggeIvanTriggered: false,
+        results: [
+          { playerId: 'p1', name: 'Uno', declared: 4, won: 4, livesDelta: 0, livesAfter: 3, eliminatedNow: false, revivedByLeggeIvan: false },
+          { playerId: 'p2', name: 'Due', declared: 1, won: 0, livesDelta: -1, livesAfter: 0, eliminatedNow: true, revivedByLeggeIvan: false },
+        ],
+      },
+    ],
+  };
+  const standingsC = computeMatchStandings(p1FourIn1v1);
+  assert.ok(standingsC.find((s) => s.playerId === 'p1')?.awards.some((a) => a.id === 'pazzo'));
+  assert.ok(!standingsC.find((s) => s.playerId === 'p2')?.awards.some((a) => a.id === 'pazzo'));
+});
+
+test('playCard records Attonnato, Piccionato, and Serpiente events for upward and downward traps', () => {
+  const base = createMatch(
+    [
+      { id: 'p0', name: 'A', isBot: false },
+      { id: 'p1', name: 'B', isBot: false },
+      { id: 'p2', name: 'C', isBot: false },
+    ],
+    { ...DEFAULT_BISCA_RULES, initialCards: 2 }
+  );
+
+  // 1) Upward Attonnato: p2 wants tricks, throws 8 di Denari; p1 wins with 9 di Denari
+  const upAttonnatoState = {
+    ...base,
+    phase: 'PLAYING' as const,
+    turnIndex: 0,
+    players: [
+      { ...base.players[0], declaration: 0, tricksWon: 0, hand: [{ id: 'bastoni-5', suit: 'bastoni' as const, rank: 5 as const }] },
+      { ...base.players[1], declaration: 1, tricksWon: 0, hand: [{ id: 'denari-9', suit: 'denari' as const, rank: 9 as const }] },
+      { ...base.players[2], declaration: 1, tricksWon: 0, hand: [{ id: 'denari-8', suit: 'denari' as const, rank: 8 as const }] },
+    ],
+  };
+  let s1 = playCard(upAttonnatoState, 'p0', 'bastoni-5');
+  s1 = playCard(s1, 'p2', 'denari-8');
+  s1 = playCard(s1, 'p1', 'denari-9');
+  assert.ok(s1.awardEvents?.some((e) => e.kind === 'attonnato' && e.playerId === 'p2'));
+  assert.ok(s1.awardEvents?.some((e) => e.kind === 'serpente' && e.playerId === 'p1'));
+
+  // 2) Downward Attonnato: p2 does NOT want tricks (0/0), throws 2 di Bastoni; p1 ducks under with Asso di Bastoni, forcing p2 to win
+  const downAttonnatoState = {
+    ...base,
+    phase: 'PLAYING' as const,
+    turnIndex: 0,
+    players: [
+      { ...base.players[0], declaration: 0, tricksWon: 0, hand: [{ id: 'denari-1', suit: 'denari' as const, rank: 1 as const }] },
+      { ...base.players[1], declaration: 0, tricksWon: 0, hand: [{ id: 'bastoni-1', suit: 'bastoni' as const, rank: 1 as const }] },
+      { ...base.players[2], declaration: 0, tricksWon: 0, hand: [{ id: 'bastoni-2', suit: 'bastoni' as const, rank: 2 as const }] },
+    ],
+  };
+  let s2 = playCard(downAttonnatoState, 'p0', 'denari-1', 'min');
+  s2 = playCard(s2, 'p2', 'bastoni-2');
+  s2 = playCard(s2, 'p1', 'bastoni-1');
+  assert.ok(s2.awardEvents?.some((e) => e.kind === 'attonnato' && e.playerId === 'p2'));
+  assert.ok(s2.awardEvents?.some((e) => e.kind === 'serpente' && e.playerId === 'p1'));
+
+  // 3) Upward & Downward Piccionato:
+  // Upward: p2 wants trick, plays 10 di Denari -> beaten by p1's Asso di Denari (MAX)
+  const upPicState = {
+    ...base,
+    phase: 'PLAYING' as const,
+    turnIndex: 0,
+    players: [
+      { ...base.players[0], declaration: 0, tricksWon: 0, hand: [{ id: 'coppe-4', suit: 'coppe' as const, rank: 4 as const }] },
+      { ...base.players[1], declaration: 1, tricksWon: 0, hand: [{ id: 'denari-1', suit: 'denari' as const, rank: 1 as const }] },
+      { ...base.players[2], declaration: 1, tricksWon: 0, hand: [{ id: 'denari-10', suit: 'denari' as const, rank: 10 as const }] },
+    ],
+  };
+  let s3 = playCard(upPicState, 'p0', 'coppe-4');
+  s3 = playCard(s3, 'p2', 'denari-10');
+  s3 = playCard(s3, 'p1', 'denari-1', 'max');
+  assert.ok(s3.awardEvents?.some((e) => e.kind === 'piccionato' && e.playerId === 'p2'));
+  assert.ok(s3.awardEvents?.some((e) => e.kind === 'serpente' && e.playerId === 'p1'));
+
+  // Downward: 2 survivors left (p0 eliminated); p2 does NOT want trick, plays Asso di Bastoni -> forced to win by p1's Asso di Denari (MIN)
+  const downPicState = {
+    ...base,
+    phase: 'PLAYING' as const,
+    turnIndex: 2,
+    players: [
+      { ...base.players[0], eliminated: true, hand: [] },
+      { ...base.players[1], declaration: 0, tricksWon: 0, hand: [{ id: 'denari-1', suit: 'denari' as const, rank: 1 as const }] },
+      { ...base.players[2], declaration: 0, tricksWon: 0, hand: [{ id: 'bastoni-1', suit: 'bastoni' as const, rank: 1 as const }] },
+    ],
+  };
+  let s4 = playCard(downPicState, 'p2', 'bastoni-1');
+  s4 = playCard(s4, 'p1', 'denari-1', 'min');
+  assert.ok(s4.awardEvents?.some((e) => e.kind === 'piccionato' && e.playerId === 'p2'));
+  assert.ok(s4.awardEvents?.some((e) => e.kind === 'serpente' && e.playerId === 'p1'));
+
+  // 4) Generalized Attonnato across suits (10 di Coppe beaten by 2 di Denari) + requires losing a life in advanceAfterTrick
+  const genLostState = {
+    ...base,
+    roundSequence: [1, 1, 1],
+    phase: 'PLAYING' as const,
+    turnIndex: 0,
+    players: [
+      { ...base.players[0], declaration: 0, tricksWon: 0, hand: [{ id: 'bastoni-4', suit: 'bastoni' as const, rank: 4 as const }] },
+      { ...base.players[1], declaration: 1, tricksWon: 0, hand: [{ id: 'denari-2', suit: 'denari' as const, rank: 2 as const }] },
+      { ...base.players[2], declaration: 1, tricksWon: 0, hand: [{ id: 'coppe-10', suit: 'coppe' as const, rank: 10 as const }] },
+    ],
+  };
+  let s5 = playCard(genLostState, 'p0', 'bastoni-4');
+  s5 = playCard(s5, 'p2', 'coppe-10');
+  s5 = playCard(s5, 'p1', 'denari-2');
+  const afterLost = advanceAfterTrick(s5);
+  assert.ok(afterLost.awardEvents?.some((e) => e.kind === 'attonnato' && e.playerId === 'p2'));
+
+  // If victim was beaten by next card up in trick 1 of 2, but still hit 1/1 (livesDelta === 0) on trick 2, Attonnato is NOT awarded
+  const twoCardSalvo = {
+    ...base,
+    phase: 'PLAYING' as const,
+    turnIndex: 0,
+    players: [
+      { ...base.players[0], declaration: 0, tricksWon: 0, hand: [{ id: 'bastoni-2', suit: 'bastoni' as const, rank: 2 as const }, { id: 'bastoni-3', suit: 'bastoni' as const, rank: 3 as const }] },
+      { ...base.players[1], declaration: 1, tricksWon: 0, hand: [{ id: 'coppe-6', suit: 'coppe' as const, rank: 6 as const }, { id: 'bastoni-4', suit: 'bastoni' as const, rank: 4 as const }] },
+      { ...base.players[2], declaration: 1, tricksWon: 0, hand: [{ id: 'coppe-5', suit: 'coppe' as const, rank: 5 as const }, { id: 'denari-10', suit: 'denari' as const, rank: 10 as const }] },
+    ],
+  };
+  let s6 = playCard(twoCardSalvo, 'p0', 'bastoni-2');
+  s6 = playCard(s6, 'p2', 'coppe-5');
+  s6 = playCard(s6, 'p1', 'coppe-6');
+  s6 = advanceAfterTrick(s6);
+  s6 = playCard(s6, 'p1', 'bastoni-4');
+  s6 = playCard(s6, 'p0', 'bastoni-3');
+  s6 = playCard(s6, 'p2', 'denari-10');
+  const afterSalvo = advanceAfterTrick(s6);
+  assert.ok(!afterSalvo.awardEvents?.some((e) => e.kind === 'attonnato' && e.playerId === 'p2'));
+});
+
+test('computeRoundSummaryRows orders players by remaining lives and scales ranks on ties', () => {
+  const rows = computeRoundSummaryRows([
+    { playerId: 'a', name: 'Davy', declared: 2, won: 0, livesDelta: -2, livesAfter: 1, eliminatedNow: false, revivedByLeggeIvan: false },
+    { playerId: 'b', name: 'Jack', declared: 1, won: 1, livesDelta: 0, livesAfter: 3, eliminatedNow: false, revivedByLeggeIvan: false },
+    { playerId: 'c', name: 'Capitano', declared: 2, won: 1, livesDelta: -1, livesAfter: 2, eliminatedNow: false, revivedByLeggeIvan: false },
+    { playerId: 'd', name: 'Barbossa', declared: 1, won: 1, livesDelta: 0, livesAfter: 2, eliminatedNow: false, revivedByLeggeIvan: false },
+  ]);
+  assert.deepEqual(
+    rows.map((r) => ({ name: r.result.name, rank: r.rank, lives: r.result.livesAfter })),
+    [
+      { name: 'Jack', rank: 1, lives: 3 },
+      { name: 'Barbossa', rank: 2, lives: 2 },
+      { name: 'Capitano', rank: 2, lives: 2 },
+      { name: 'Davy', rank: 4, lives: 1 },
+    ]
+  );
+});
+
+test('Intermedio and Difficile bots do not blindly throw their highest card on leads or partial follows', () => {
+  for (const diff of ['intermedio', 'difficile'] as const) {
+    const base = createMatch(
+      [
+        { id: 'p0', name: 'A', isBot: false },
+        { id: 'p1', name: 'Bot', isBot: true },
+        { id: 'p2', name: 'C', isBot: true },
+        { id: 'p3', name: 'D', isBot: true },
+      ],
+      { ...DEFAULT_BISCA_RULES, initialCards: 4, botDifficulty: diff }
+    );
+
+    // Leading Trick 1 of 4 with declaration 1 and holding Re di Denari + weaker cards:
+    // smart bots bait/conserve rather than slamming Re di Denari on Trick 1
+    const leadState = {
+      ...base,
+      phase: 'PLAYING' as const,
+      turnIndex: 1,
+      tableTrick: [],
+      players: base.players.map((p, idx) =>
+        idx === 1
+          ? {
+              ...p,
+              declaration: 1,
+              tricksWon: 0,
+              hand: [
+                { id: 'denari-10', suit: 'denari' as const, rank: 10 as const },
+                { id: 'coppe-9', suit: 'coppe' as const, rank: 9 as const },
+                { id: 'spade-4', suit: 'spade' as const, rank: 4 as const },
+                { id: 'bastoni-2', suit: 'bastoni' as const, rank: 2 as const },
+              ],
+            }
+          : { ...p, declaration: 1, tricksWon: 0 }
+      ),
+    };
+    const leadMove = chooseBotPlay(leadState, 'p1');
+    assert.notEqual(leadMove.cardId, 'denari-10');
+
+    // Following on Trick 1 of 3 with spade-5 on table and needing 2 tricks:
+    // smart bots do not blindly burn denari-10 when coppe-9 or bastoni-2 preserves a 2-trick line
+    const followState = {
+      ...base,
+      roundSequence: [3, 2, 1],
+      phase: 'PLAYING' as const,
+      turnIndex: 1,
+      tableTrick: [
+        { playerId: 'p2', card: { id: 'spade-5', suit: 'spade' as const, rank: 5 as const } },
+      ],
+      players: base.players.map((p, idx) =>
+        idx === 1
+          ? {
+              ...p,
+              declaration: 2,
+              tricksWon: 0,
+              hand: [
+                { id: 'denari-10', suit: 'denari' as const, rank: 10 as const },
+                { id: 'coppe-9', suit: 'coppe' as const, rank: 9 as const },
+                { id: 'bastoni-2', suit: 'bastoni' as const, rank: 2 as const },
+              ],
+            }
+          : { ...p, declaration: 1, tricksWon: 0 }
+      ),
+    };
+    const followMove = chooseBotPlay(followState, 'p1');
+    assert.notEqual(followMove.cardId, 'denari-10');
+  }
+});
+
+
+
+

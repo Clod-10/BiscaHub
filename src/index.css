@@ -1,0 +1,96 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --font-display: "Cinzel", Georgia, serif;
+    --font-sans: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+    --font-mono: "JetBrains Mono", ui-monospace, monospace;
+  }
+
+  body {
+    font-family: var(--font-sans);
+    background-color: #0f0b08;
+    color: #f5ecd8;
+  }
+
+  h1, h2, h3, .font-display {
+    font-family: var(--font-display);
+  }
+
+  .font-mono-num {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+.felt-surface {
+  background:
+    radial-gradient(ellipse at 50% 42%, rgba(20, 92, 58, 0.96) 0%, rgba(10, 52, 33, 0.98) 58%, rgba(6, 30, 19, 1) 100%);
+}
+
+.mahogany-rim {
+  background: linear-gradient(145deg, #3b2315 0%, #24140b 52%, #190d07 100%);
+  box-shadow:
+    inset 0 1px 1px rgba(235, 199, 128, 0.2),
+    inset 0 -3px 8px rgba(0, 0, 0, 0.65),
+    0 24px 60px rgba(0, 0, 0, 0.72);
+}
+
+@keyframes card-enter {
+  0% {
+    opacity: 0;
+    transform: translateY(14px) scale(0.92);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes winner-pulse {
+  0%, 100% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(1.03);
+  }
+}
+
+@keyframes emote-pop {
+  0% {
+    opacity: 0;
+    transform: translateY(6px) scale(0.84);
+  }
+  15% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  85% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.96);
+  }
+}
+
+.animate-card-enter {
+  animation: card-enter 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-winner-pulse {
+  animation: winner-pulse 800ms ease-in-out infinite;
+}
+
+.animate-emote-pop {
+  animation: emote-pop 3.2s ease-out both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

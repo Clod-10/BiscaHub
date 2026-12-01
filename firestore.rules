@@ -1,0 +1,321 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isTrustedPlayerAuth() {
+      return isSignedIn() && (
+        request.auth.token.email_verified == true ||
+        request.auth.token.firebase.sign_in_provider == 'anonymous'
+      );
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidRoomCode(code) {
+      return code is string && code.size() >= 4 && code.size() <= 12 && code.matches('^[A-Z0-9]{4,12}$');
+    }
+
+    function isValidRules(r) {
+      return r is map
+        && r.keys().hasOnly(['initialLives', 'initialCards', 'turnTimerSeconds', 'botDifficulty'])
+        && r.keys().size() == 4
+        && r.initialLives in [1, 2, 3, 5]
+        && r.initialCards in [3, 4, 5, 8]
+        && r.turnTimerSeconds in [0, 15, 20, 30]
+        && r.botDifficulty in ['principiante', 'intermedio', 'difficile'];
+    }
+
+    function isValidMatchPlayer(p) {
+      return p is map
+        && p.keys().hasOnly(['id', 'name', 'isBot', 'lives', 'eliminated', 'hand', 'declaration', 'tricksWon'])
+        && p.keys().size() == 8
+        && p.id is string && p.id.size() >= 1 && p.id.size() <= 128
+        && p.name is string && p.name.size() >= 1 && p.name.size() <= 24
+        && p.isBot is bool
+        && p.lives is int && p.lives >= 0 && p.lives <= 10
+        && p.eliminated is bool
+        && p.hand is list && p.hand.size() <= 8
+        && (p.declaration == null || (p.declaration is int && p.declaration >= 0 && p.declaration <= 8))
+        && p.tricksWon is int && p.tricksWon >= 0 && p.tricksWon <= 8;
+    }
+
+    function isValidMatch(m) {
+      return m is map
+        && m.keys().hasOnly([
+          'rules', 'players', 'roundIndex', 'roundSequence',
+          'dealerIndex', 'turnIndex', 'leadPlayerIndex', 'phase',
+          'tableTrick', 'playedInRound', 'lastTrickWinnerId',
+          'lastTrickMessage', 'leggeIvanUsed', 'history', 'winnerIds', 'awardEvents'
+        ])
+        && (('awardEvents' in m && m.keys().size() == 16 && m.awardEvents is list && m.awardEvents.size() <= 100)
+            || (!('awardEvents' in m) && m.keys().size() == 15))
+        && m.rules is map
+        && m.players is list && m.players.size() >= 2 && m.players.size() <= 8
+        && isValidMatchPlayer(m.players[0])
+        && m.roundIndex is int && m.roundIndex >= 0 && m.roundIndex <= 200
+        && m.roundSequence is list && m.roundSequence.size() >= 1 && m.roundSequence.size() <= 8
+        && m.dealerIndex in [0, 1, 2, 3, 4, 5, 6, 7]
+        && m.turnIndex in [0, 1, 2, 3, 4, 5, 6, 7]
+        && m.leadPlayerIndex in [0, 1, 2, 3, 4, 5, 6, 7]
+        && m.phase in ['BIDDING', 'PLAYING', 'TRICK_COMPLETE', 'ROUND_SUMMARY', 'GAME_OVER']
+        && m.tableTrick is list && m.tableTrick.size() <= 8
+        && m.playedInRound is list && m.playedInRound.size() <= 40
+        && (m.lastTrickWinnerId == null || (m.lastTrickWinnerId is string && m.lastTrickWinnerId.size() <= 128))
+        && (m.lastTrickMessage == null || (m.lastTrickMessage is string && m.lastTrickMessage.size() <= 200))
+        && m.leggeIvanUsed is bool
+        && m.history is list && m.history.size() <= 200
+        && m.winnerIds is list && m.winnerIds.size() <= 8;
+    }
+
+    function isValidBotReaction(r) {
+      return r is map
+        && r.keys().hasOnly(['botId', 'emoji', 'text', 'sentAt'])
+        && r.keys().size() == 4
+        && isValidId(r.botId)
+        && r.emoji is string && r.emoji.size() >= 1 && r.emoji.size() <= 8
+        && r.text is string && r.text.size() >= 1 && r.text.size() <= 40
+        && r.sentAt is timestamp;
+    }
+
+    function isValidRoom(data, roomCode) {
+      return data is map
+        && data.keys().hasOnly([
+          'roomCode', 'hostUid', 'hostName', 'status',
+          'memberUids', 'lobbyPlayers', 'rules', 'match',
+          'hostPingAt', 'playerPings', 'reactions', 'botReaction', 'createdAt', 'updatedAt'
+        ])
+        && data.roomCode == roomCode
+        && isValidId(data.hostUid)
+        && data.hostName is string && data.hostName.size() >= 1 && data.hostName.size() <= 24
+        && data.status in ['LOBBY', 'PLAYING']
+        && data.memberUids is list && data.memberUids.size() >= 1 && data.memberUids.size() <= 8
+        && data.memberUids[0] is string
+        && data.hostUid in data.memberUids
+        && data.lobbyPlayers is list && data.lobbyPlayers.size() >= 1 && data.lobbyPlayers.size() <= 8
+        && data.lobbyPlayers[0] is map
+        && data.lobbyPlayers[0].keys().hasOnly(['id', 'name', 'isBot'])
+        && data.lobbyPlayers[0].keys().size() == 3
+        && data.lobbyPlayers[0].isBot == false
+        && isValidRules(data.rules)
+        && ((data.status == 'LOBBY' && data.match == null) || (data.status == 'PLAYING' && isValidMatch(data.match)))
+        && (!('hostPingAt' in data) || data.hostPingAt is timestamp)
+        && (!('playerPings' in data) || (data.playerPings is map && data.playerPings.size() <= 8 && data.playerPings.keys().hasOnly(data.memberUids)))
+        && (!('reactions' in data) || (data.reactions is map && data.reactions.size() <= 8 && data.reactions.keys().hasOnly(data.memberUids)))
+        && (!('botReaction' in data) || isValidBotReaction(data.botReaction))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAppendedHumanSeat(seat) {
+      return seat is map
+        && seat.keys().hasOnly(['id', 'name', 'isBot'])
+        && seat.keys().size() == 3
+        && seat.id == request.auth.uid
+        && seat.isBot == false
+        && seat.name is string && seat.name.size() >= 1 && seat.name.size() <= 24;
+    }
+
+    function isImmutableHostIdentity() {
+      return incoming().hostUid == existing().hostUid
+        && incoming().hostName == existing().hostName;
+    }
+
+    function isJoinLobbyAction() {
+      return isImmutableHostIdentity()
+        && existing().status == 'LOBBY'
+        && incoming().status == 'LOBBY'
+        && !(request.auth.uid in existing().memberUids)
+        && request.auth.uid in incoming().memberUids
+        && incoming().memberUids.size() == existing().memberUids.size() + 1
+        && incoming().memberUids.hasAll(existing().memberUids)
+        && incoming().lobbyPlayers.size() == existing().lobbyPlayers.size() + 1
+        && incoming().lobbyPlayers.hasAll(existing().lobbyPlayers)
+        && isValidAppendedHumanSeat(incoming().lobbyPlayers[existing().lobbyPlayers.size()])
+        && incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'lobbyPlayers', 'updatedAt']);
+    }
+
+    function isLeaveLobbyAction() {
+      return isImmutableHostIdentity()
+        && existing().status == 'LOBBY'
+        && incoming().status == 'LOBBY'
+        && request.auth.uid != existing().hostUid
+        && request.auth.uid in existing().memberUids
+        && !(request.auth.uid in incoming().memberUids)
+        && incoming().memberUids.size() == existing().memberUids.size() - 1
+        && existing().memberUids.hasAll(incoming().memberUids)
+        && incoming().lobbyPlayers.size() == existing().lobbyPlayers.size() - 1
+        && existing().lobbyPlayers.hasAll(incoming().lobbyPlayers)
+        && (!('playerPings' in incoming().diff(existing()).affectedKeys())
+            || (('playerPings' in existing()) && incoming().playerPings.diff(existing().playerPings).affectedKeys().hasOnly([request.auth.uid]) && !(request.auth.uid in incoming().playerPings)))
+        && (!('reactions' in incoming().diff(existing()).affectedKeys())
+            || (('reactions' in existing()) && incoming().reactions.diff(existing().reactions).affectedKeys().hasOnly([request.auth.uid]) && !(request.auth.uid in incoming().reactions)))
+        && incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'lobbyPlayers', 'playerPings', 'reactions', 'updatedAt']);
+    }
+
+    function isHostManageAction() {
+      return isImmutableHostIdentity()
+        && request.auth.uid == existing().hostUid
+        && existing().hostUid in incoming().memberUids
+        && existing().memberUids.hasAll(incoming().memberUids)
+        && (!('hostPingAt' in incoming().diff(existing()).affectedKeys()) || incoming().hostPingAt == request.time)
+        && (!('playerPings' in incoming().diff(existing()).affectedKeys())
+            || (('playerPings' in existing()) && incoming().playerPings.diff(existing().playerPings).addedKeys().size() == 0 && incoming().playerPings.diff(existing().playerPings).changedKeys().size() == 0))
+        && (!('reactions' in incoming().diff(existing()).affectedKeys())
+            || (('reactions' in existing()) && incoming().reactions.diff(existing().reactions).addedKeys().size() == 0 && incoming().reactions.diff(existing().reactions).changedKeys().size() == 0))
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'rules',
+          'lobbyPlayers',
+          'memberUids',
+          'status',
+          'match',
+          'hostPingAt',
+          'playerPings',
+          'reactions',
+          'updatedAt'
+        ]);
+    }
+
+    function isMemberMatchUpdateAction() {
+      return isImmutableHostIdentity()
+        && existing().status == 'PLAYING'
+        && incoming().status == 'PLAYING'
+        && existing().match.phase != 'GAME_OVER'
+        && request.auth.uid in existing().memberUids
+        && incoming().match.rules == existing().match.rules
+        && incoming().match.players.size() == existing().match.players.size()
+        && (!('hostPingAt' in incoming().diff(existing()).affectedKeys())
+            || (request.auth.uid == existing().hostUid && incoming().hostPingAt == request.time))
+        && incoming().diff(existing()).affectedKeys().hasOnly(['match', 'hostPingAt', 'updatedAt']);
+    }
+
+    function isPingPresenceAction() {
+      return isImmutableHostIdentity()
+        && request.auth.uid in existing().memberUids
+        && 'playerPings' in incoming()
+        && request.auth.uid in incoming().playerPings
+        && incoming().playerPings[request.auth.uid] == request.time
+        && (
+          (!('playerPings' in existing()) && incoming().playerPings.keys().hasOnly([request.auth.uid]))
+          || (('playerPings' in existing()) && incoming().playerPings.diff(existing().playerPings).affectedKeys().hasOnly([request.auth.uid]))
+        )
+        && (!('hostPingAt' in incoming().diff(existing()).affectedKeys())
+            || (request.auth.uid == existing().hostUid && incoming().hostPingAt == request.time))
+        && incoming().diff(existing()).affectedKeys().hasOnly(['playerPings', 'hostPingAt', 'updatedAt']);
+    }
+
+    function isValidReactionEntry(entry) {
+      return entry is map
+        && entry.keys().hasOnly(['emoji', 'text', 'sentAt'])
+        && entry.keys().size() == 3
+        && entry.emoji is string && entry.emoji.size() >= 1 && entry.emoji.size() <= 8
+        && entry.text is string && entry.text.size() >= 1 && entry.text.size() <= 40
+        && entry.sentAt == request.time;
+    }
+
+    function isReactionAction() {
+      return isImmutableHostIdentity()
+        && request.auth.uid in existing().memberUids
+        && 'reactions' in incoming()
+        && request.auth.uid in incoming().reactions
+        && isValidReactionEntry(incoming().reactions[request.auth.uid])
+        && (
+          (!('reactions' in existing()) && incoming().reactions.keys().hasOnly([request.auth.uid]))
+          || (('reactions' in existing()) && incoming().reactions.diff(existing().reactions).affectedKeys().hasOnly([request.auth.uid]))
+        )
+        && incoming().diff(existing()).affectedKeys().hasOnly(['reactions', 'updatedAt']);
+    }
+
+    function isBotReactionAction() {
+      return isImmutableHostIdentity()
+        && request.auth.uid == existing().hostUid
+        && 'botReaction' in incoming()
+        && incoming().botReaction.sentAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['botReaction', 'updatedAt']);
+    }
+
+    function isTakeoverHostAction() {
+      return request.auth.uid != existing().hostUid
+        && request.auth.uid in existing().memberUids
+        && incoming().hostUid == request.auth.uid
+        && (!('hostPingAt' in existing()) || request.time > existing().hostPingAt + duration.value(20, 's'))
+        && incoming().hostPingAt == request.time
+        && (!('playerPings' in incoming().diff(existing()).affectedKeys())
+            || (
+              request.auth.uid in incoming().playerPings
+              && incoming().playerPings[request.auth.uid] == request.time
+              && (
+                (!('playerPings' in existing()) && incoming().playerPings.keys().hasOnly([request.auth.uid]))
+                || (('playerPings' in existing()) && incoming().playerPings.diff(existing().playerPings).affectedKeys().hasOnly([request.auth.uid]))
+              )
+            ))
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'hostUid',
+          'hostName',
+          'hostPingAt',
+          'playerPings',
+          'updatedAt'
+        ]);
+    }
+
+    match /rooms/{roomCode} {
+      // Any authenticated player (anonymous or verified Google) who knows the room code can read the room
+      allow get: if isTrustedPlayerAuth() && isValidRoomCode(roomCode);
+
+      // Listing rooms is strictly scoped to rooms the authenticated user belongs to
+      allow list: if isTrustedPlayerAuth() && request.auth.uid in resource.data.memberUids;
+
+      allow create: if isTrustedPlayerAuth()
+        && isValidRoomCode(roomCode)
+        && isValidRoom(incoming(), roomCode)
+        && incoming().hostUid == request.auth.uid
+        && incoming().status == 'LOBBY'
+        && incoming().memberUids == [request.auth.uid]
+        && incoming().lobbyPlayers.size() == 1
+        && incoming().lobbyPlayers[0].id == request.auth.uid
+        && (!('hostPingAt' in incoming()) || incoming().hostPingAt == request.time)
+        && (!('playerPings' in incoming()) || incoming().playerPings.keys().hasOnly([request.auth.uid]))
+        && (!('reactions' in incoming()) || incoming().reactions.size() == 0)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isTrustedPlayerAuth()
+        && isValidRoomCode(roomCode)
+        && isValidRoom(incoming(), roomCode)
+        && incoming().roomCode == existing().roomCode
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isHostManageAction()
+          || isMemberMatchUpdateAction()
+          || isJoinLobbyAction()
+          || isLeaveLobbyAction()
+          || isPingPresenceAction()
+          || isReactionAction()
+          || isBotReactionAction()
+          || isTakeoverHostAction()
+        );
+
+      allow delete: if isTrustedPlayerAuth()
+        && isValidRoomCode(roomCode)
+        && existing().hostUid == request.auth.uid;
+    }
+  }
+}

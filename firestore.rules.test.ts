@@ -1,0 +1,67 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { createMatch, playCard, submitDeclaration } from './src/game/biscaEngine';
+
+function sanitizeRoomCode(raw: string): string {
+  return raw.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 12);
+}
+
+function isValidRoomCode(code: string): boolean {
+  return /^[A-Z0-9]{4,12}$/.test(code);
+}
+
+test('room code sanitizer enforces uppercase alphanumeric 4..12 pattern', () => {
+  assert.equal(sanitizeRoomCode(' fake-raschio! '), 'FAKERASCHIO');
+  assert.equal(isValidRoomCode('FAKERASCHIO'), true);
+  assert.equal(isValidRoomCode('AB12'), true);
+  assert.equal(isValidRoomCode('AB'), false);
+  assert.equal(isValidRoomCode('bad_code'), false);
+});
+
+test('firestore.rules enforces trusted auth (anonymous or verified email), bounded arrays, and action-scoped updates', () => {
+  const rulesText = fs.readFileSync('firestore.rules', 'utf8');
+  assert.match(rulesText, /rules_version = '2'/);
+  assert.match(rulesText, /match \/\{document=\*\*\} \{\s*allow read, write: if false;/);
+  assert.match(rulesText, /request\.auth\.token\.email_verified == true/);
+  assert.match(rulesText, /request\.auth\.token\.firebase\.sign_in_provider == 'anonymous'/);
+  assert.match(rulesText, /request\.auth\.uid in resource\.data\.memberUids/);
+  assert.match(rulesText, /affectedKeys\(\)\.hasOnly/);
+  assert.match(rulesText, /isValidRoom\(incoming\(\), roomCode\)/);
+  assert.match(rulesText, /incoming\(\)\.createdAt == request\.time/);
+  assert.match(rulesText, /incoming\(\)\.updatedAt == request\.time/);
+  assert.match(rulesText, /existing\(\)\.match\.phase != 'GAME_OVER'/);
+  assert.match(rulesText, /existing\(\)\.memberUids\.hasAll\(incoming\(\)\.memberUids\)/);
+  assert.match(rulesText, /isTakeoverHostAction\(\)/);
+  assert.match(rulesText, /isPingPresenceAction\(\)/);
+  assert.match(rulesText, /isReactionAction\(\)/);
+  assert.match(rulesText, /isBotReactionAction\(\)/);
+  assert.match(rulesText, /duration\.value\(20, 's'\)/);
+});
+
+test('serialized match payload contains zero undefined properties for Firestore compatibility', () => {
+  let match = createMatch(
+    [
+      { id: 'uid-1', name: 'Capitano', isBot: false },
+      { id: 'uid-2', name: 'Mozzo', isBot: false },
+      { id: 'bot-1', name: 'Barbossa', isBot: true },
+    ],
+    { initialLives: 3, initialCards: 3, turnTimerSeconds: 30, botDifficulty: 'intermedio' },
+    () => 0.3
+  );
+
+  // Advance through all bids
+  for (let i = 0; i < 3; i++) {
+    const p = match.players[match.turnIndex];
+    match = submitDeclaration(match, p.id, i === 2 ? 1 : 0);
+  }
+
+  // Play one card (non-ace omits aceChoice)
+  const p = match.players[match.turnIndex];
+  const nonAce = p.hand.find((c) => !(c.suit === 'denari' && c.rank === 1)) ?? p.hand[0];
+  match = playCard(match, p.id, nonAce.id);
+
+  // Strip undefined recursively like roomService.sanitizeMatchForFirestore
+  const clean = JSON.parse(JSON.stringify(match));
+  assert.equal('aceChoice' in clean.tableTrick[0], nonAce.suit === 'denari' && nonAce.rank === 1);
+});

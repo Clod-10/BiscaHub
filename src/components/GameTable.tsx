@@ -1,0 +1,1481 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Award,
+  BookOpen,
+  Bot,
+  Heart,
+  History,
+  LogOut,
+  MessageCircle,
+  RotateCcw,
+  Volume2,
+  VolumeX,
+} from 'lucide-react';
+import {
+  advanceAfterTrick,
+  chooseBotDeclaration,
+  chooseBotPlay,
+  computeMatchStandings,
+  computeRoundSummaryRows,
+  getCardsForRound,
+  getForbiddenDeclaration,
+  getLegalCardsForPlay,
+  getLeggeIvanPlayerIds,
+  isAceOfDenari,
+  PIRATE_AWARD_DEFINITIONS,
+  playCard,
+  startNextRound,
+  submitDeclaration,
+  type AceDenariChoice,
+  type BiscaMatchState,
+} from '../game/biscaEngine';
+import { PirateCard } from './PirateCard';
+import { HistoryDrawer } from './HistoryDrawer';
+import { soundFx } from '../utils/sound';
+import { firestoreTimestampToMillis, type RoomBotReaction, type RoomReaction } from '../services/roomService';
+
+const PIRATE_QUICK_REACTIONS: { emoji: string; text: string }[] = [
+  { emoji: '🦜', text: 'Attonnato!' },
+  { emoji: '😏', text: 'Lo zì...' },
+  { emoji: '😭', text: 'Stai a fa il bambino' },
+  { emoji: '🤬', text: 'JAMOOOO' },
+  { emoji: '🍺', text: 'Beers?' },
+  { emoji: '🐍', text: 'Serpiente!' }
+];
+
+const BOT_EMOTE_MATCH_COUNTER_KEY = 'biscahub_bot_emote_match_v1';
+
+interface VisibleReactionBubble {
+  emoji: string;
+  text: string;
+  key: string;
+  expiresAt: number;
+}
+
+interface GameTableProps {
+  match: BiscaMatchState;
+  humanId: string;
+  isOnline: boolean;
+  isHost: boolean;
+  playerPings?: Record<string, unknown>;
+  reactions?: Record<string, RoomReaction>;
+  botReaction?: RoomBotReaction;
+  onSendReaction?: (emoji: string, text: string) => void;
+  onSendBotReaction?: (botId: string, emoji: string, text: string) => void;
+  onConvertPlayerToBot?: (playerId: string) => void;
+  onMatchTransition: (updater: (current: BiscaMatchState) => BiscaMatchState | null) => void;
+  onRestartMatch: () => void;
+  onOpenRules: () => void;
+  onLeave: () => void;
+}
+
+export const GameTable: React.FC<GameTableProps> = ({
+  match,
+  humanId,
+  isOnline,
+  isHost,
+  playerPings,
+  reactions,
+  botReaction,
+  onSendReaction,
+  onSendBotReaction,
+  onConvertPlayerToBot,
+  onMatchTransition,
+  onRestartMatch,
+  onOpenRules,
+  onLeave,
+}) => {
+  const [muted, setMuted] = useState(soundFx.muted);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [pendingAceCardId, setPendingAceCardId] = useState<string | null>(null);
+  const [reactionsOpen, setReactionsOpen] = useState(false);
+  const [visibleReactions, setVisibleReactions] = useState<Record<string, VisibleReactionBubble>>({});
+  const [lastSentTrickKey, setLastSentTrickKey] = useState<string | null>(null);
+  const [confirmBotId, setConfirmBotId] = useState<string | null>(null);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const playedIvanSoundRoundRef = useRef<number | null>(null);
+  const seenReactionSigsRef = useRef<Set<string>>(new Set());
+  const mountedAtRef = useRef<number>(Date.now());
+  const botMatchSerialRef = useRef<number>(0);
+  const initializedFreshMatchRef = useRef<boolean>(false);
+  const botsSpokenThisMatchRef = useRef<Set<string>>(new Set());
+  const lastBotEmoteTrickKeyRef = useRef<string>('');
+
+  const turnKey = `${match.roundIndex}-${match.phase}-${match.turnIndex}-${match.tableTrick.length}`;
+  const [timerState, setTimerState] = useState({
+    key: turnKey,
+    remaining: match.rules.turnTimerSeconds,
+  });
+
+  const cardsCount = getCardsForRound(match.roundIndex, match.roundSequence);
+  const isBlindRound = cardsCount === 1;
+  const activePlayer = match.players[match.turnIndex];
+  const humanIndex = match.players.findIndex((p) => p.id === humanId);
+  const humanPlayer = match.players[humanIndex] ?? match.players[0];
+
+  const opponents = useMemo(() => {
+    const ordered = [];
+    for (let i = 1; i < match.players.length; i++) {
+      ordered.push(match.players[(humanIndex + i) % match.players.length]);
+    }
+    return ordered;
+  }, [match.players, humanIndex]);
+
+  const ivanPlayerIds = useMemo(
+    () => getLeggeIvanPlayerIds(match.history),
+    [match.history]
+  );
+
+  const forbiddenBid =
+    match.phase === 'BIDDING' && activePlayer?.id === humanPlayer.id
+      ? getForbiddenDeclaration(match, match.turnIndex)
+      : null;
+
+  const totalDeclared = match.players
+    .filter((p) => !p.eliminated)
+    .reduce((acc, p) => acc + (p.declaration ?? 0), 0);
+
+  const legalHumanCards = useMemo(() => {
+    if (match.phase !== 'PLAYING' || activePlayer?.id !== humanPlayer.id) {
+      return new Set<string>();
+    }
+    return new Set(getLegalCardsForPlay(humanPlayer.hand).map((c) => c.id));
+  }, [match.phase, activePlayer?.id, humanPlayer.id, humanPlayer.hand]);
+
+  const completedTricksInRound = match.players.reduce((acc, p) => acc + p.tricksWon, 0);
+  const currentTrickKey = `${match.roundIndex}-${completedTricksInRound}`;
+  const reactionLockedThisTrick = isOnline && lastSentTrickKey === currentTrickKey;
+
+  // Track fresh match starts to alternate which bots drop 1 phrase every 2 matches
+  const isAtFreshMatchStart =
+    match.history.length === 0 &&
+    match.roundIndex === 0 &&
+    match.tableTrick.length === 0 &&
+    match.phase === 'BIDDING' &&
+    match.players.every((p) => p.declaration === null);
+
+  useEffect(() => {
+    if (isAtFreshMatchStart) {
+      if (!initializedFreshMatchRef.current) {
+        initializedFreshMatchRef.current = true;
+        botsSpokenThisMatchRef.current = new Set();
+        lastBotEmoteTrickKeyRef.current = '';
+        let nextSerial = 0;
+        try {
+          const prev = Number(window.localStorage.getItem(BOT_EMOTE_MATCH_COUNTER_KEY) ?? '-1');
+          nextSerial = Number.isFinite(prev) ? prev + 1 : 0;
+          window.localStorage.setItem(BOT_EMOTE_MATCH_COUNTER_KEY, String(nextSerial));
+        } catch {
+          nextSerial = botMatchSerialRef.current + 1;
+        }
+        botMatchSerialRef.current = nextSerial;
+      }
+    } else {
+      initializedFreshMatchRef.current = false;
+    }
+  }, [isAtFreshMatchStart]);
+
+  // Close reactions drawer automatically if locked for current online trick
+  useEffect(() => {
+    if (reactionLockedThisTrick && reactionsOpen) {
+      setReactionsOpen(false);
+    }
+  }, [reactionLockedThisTrick, reactionsOpen]);
+
+  // Periodic clock for online presence dots & cleaning up expired reaction bubbles
+  const hasVisibleBubbles = Object.keys(visibleReactions).length > 0;
+  useEffect(() => {
+    if (!isOnline && !hasVisibleBubbles) return;
+    const interval = setInterval(() => {
+      const now = Date.now();
+      if (isOnline) {
+        setNowMs(now);
+      }
+      if (hasVisibleBubbles) {
+        setVisibleReactions((prev) => {
+          let changed = false;
+          const next: Record<string, VisibleReactionBubble> = {};
+          for (const [pid, bubble] of Object.entries(prev)) {
+            if (bubble.expiresAt > now) {
+              next[pid] = bubble;
+            } else {
+              changed = true;
+            }
+          }
+          return changed ? next : prev;
+        });
+      }
+    }, 500);
+    return () => clearInterval(interval);
+  }, [isOnline, hasVisibleBubbles]);
+
+  // Play Legge Ivan audio chime when Legge Ivan triggers on round summary
+  useEffect(() => {
+    if (match.phase === 'ROUND_SUMMARY') {
+      const latest = match.history[match.history.length - 1];
+      if (latest?.leggeIvanTriggered && playedIvanSoundRoundRef.current !== latest.roundNumber) {
+        playedIvanSoundRoundRef.current = latest.roundNumber;
+        soundFx.playLeggeIvan();
+      }
+    }
+  }, [match.phase, match.history]);
+
+  // Universal online reaction listener (shows phrases from ANY online user & host-driven bots regardless of clock skew)
+  useEffect(() => {
+    const incomingList: { playerId: string; sig: string; emoji: string; text: string }[] = [];
+
+    if (reactions) {
+      for (const [uid, r] of Object.entries(reactions)) {
+        const ms = firestoreTimestampToMillis(r.sentAt);
+        if (ms === null) continue;
+        const sig = `u|${uid}|${ms}|${r.text}`;
+        if (seenReactionSigsRef.current.has(sig)) continue;
+        seenReactionSigsRef.current.add(sig);
+        if (ms < mountedAtRef.current - 15_000) continue;
+        if (uid === humanPlayer.id) continue;
+        incomingList.push({ playerId: uid, sig, emoji: r.emoji, text: r.text });
+      }
+    }
+
+    if (botReaction) {
+      const ms = firestoreTimestampToMillis(botReaction.sentAt);
+      if (ms !== null) {
+        const sig = `b|${botReaction.botId}|${ms}|${botReaction.text}`;
+        if (!seenReactionSigsRef.current.has(sig)) {
+          seenReactionSigsRef.current.add(sig);
+          if (ms >= mountedAtRef.current - 15_000) {
+            incomingList.push({
+              playerId: botReaction.botId,
+              sig,
+              emoji: botReaction.emoji,
+              text: botReaction.text,
+            });
+          }
+        }
+      }
+    }
+
+    if (incomingList.length > 0) {
+      const now = Date.now();
+      setVisibleReactions((prev) => {
+        const next = { ...prev };
+        for (const item of incomingList) {
+          next[item.playerId] = {
+            emoji: item.emoji,
+            text: item.text,
+            key: item.sig,
+            expiresAt: now + 4000,
+          };
+        }
+        return next;
+      });
+      soundFx.playEmote();
+    }
+  }, [reactions, botReaction, humanPlayer.id]);
+
+  // Alternating bot reactions: each bot sends at most 1 phrase every 2 matches
+  useEffect(() => {
+    if (isOnline && !isHost) return;
+    if (match.phase !== 'TRICK_COMPLETE') return;
+    if (lastBotEmoteTrickKeyRef.current === currentTrickKey) return;
+
+    const allBots = match.players.filter((p) => p.isBot);
+    const matchParity = botMatchSerialRef.current % 2;
+    const eligibleBots = allBots.filter(
+      (bot, idx) => !bot.eliminated && idx % 2 === matchParity && !botsSpokenThisMatchRef.current.has(bot.id)
+    );
+    if (eligibleBots.length === 0) return;
+
+    const winningEligibleBot = eligibleBots.find((b) => b.id === match.lastTrickWinnerId);
+    const speaker = winningEligibleBot ?? eligibleBots[Math.floor(Math.random() * eligibleBots.length)];
+    const triggerChance = match.roundIndex >= 1 ? 0.72 : 0.42;
+    if (Math.random() > triggerChance) return;
+
+    lastBotEmoteTrickKeyRef.current = currentTrickKey;
+    botsSpokenThisMatchRef.current.add(speaker.id);
+
+    const winPool = [
+      PIRATE_QUICK_REACTIONS[0], // Attonnato!
+      PIRATE_QUICK_REACTIONS[3], // JAMOOOO
+      PIRATE_QUICK_REACTIONS[4], // Beers?
+    ];
+    const banterPool = [
+      PIRATE_QUICK_REACTIONS[1], // Lo zì...
+      PIRATE_QUICK_REACTIONS[2], // Stai a fa il bambino
+      PIRATE_QUICK_REACTIONS[4], // Beers?
+    ];
+    const pool = speaker.id === match.lastTrickWinnerId ? winPool : banterPool;
+    const picked = pool[Math.floor(Math.random() * pool.length)];
+
+    const timer = setTimeout(() => {
+      const now = Date.now();
+      setVisibleReactions((prev) => ({
+        ...prev,
+        [speaker.id]: {
+          emoji: picked.emoji,
+          text: picked.text,
+          key: `bot-${speaker.id}-${now}`,
+          expiresAt: now + 4000,
+        },
+      }));
+      soundFx.playEmote();
+      if (isOnline && isHost && onSendBotReaction) {
+        onSendBotReaction(speaker.id, picked.emoji, picked.text);
+      }
+    }, 320);
+
+    return () => clearTimeout(timer);
+  }, [
+    isOnline,
+    isHost,
+    match.phase,
+    match.roundIndex,
+    match.players,
+    match.lastTrickWinnerId,
+    currentTrickKey,
+    onSendBotReaction,
+  ]);
+
+  // Turn timer countdown (only when turnTimerSeconds > 0)
+  useEffect(() => {
+    setTimerState({ key: turnKey, remaining: match.rules.turnTimerSeconds });
+    if (
+      match.rules.turnTimerSeconds <= 0 ||
+      (match.phase !== 'BIDDING' && match.phase !== 'PLAYING')
+    ) {
+      return;
+    }
+    const interval = setInterval(() => {
+      setTimerState((prev) =>
+        prev.key === turnKey
+          ? { key: prev.key, remaining: prev.remaining > 0 ? prev.remaining - 1 : 0 }
+          : prev
+      );
+    }, 1000);
+    return () => clearInterval(interval);
+  }, [turnKey, match.phase, match.rules.turnTimerSeconds]);
+
+  // Enforce automatic fallback when human decision timer hits 0
+  useEffect(() => {
+    if (
+      match.rules.turnTimerSeconds <= 0 ||
+      timerState.key !== turnKey ||
+      timerState.remaining > 0
+    ) {
+      return;
+    }
+    if (!activePlayer || activePlayer.isBot) return;
+
+    const isMyTurn = activePlayer.id === humanPlayer.id;
+    const isHostBackup = isOnline && isHost && activePlayer.id !== humanPlayer.id;
+    if (!isMyTurn && !isHostBackup) return;
+
+    const expectedRound = match.roundIndex;
+    const expectedTurn = match.turnIndex;
+    const expectedTrickLen = match.tableTrick.length;
+    const expectedPhase = match.phase;
+    const targetId = activePlayer.id;
+
+    const dispatchTimeoutMove = () => {
+      if (expectedPhase === 'BIDDING') {
+        soundFx.playCardSnap();
+        onMatchTransition((current) => {
+          if (
+            current.phase !== 'BIDDING' ||
+            current.roundIndex !== expectedRound ||
+            current.turnIndex !== expectedTurn ||
+            current.players[current.turnIndex]?.id !== targetId
+          ) {
+            return null;
+          }
+          const autoBid = chooseBotDeclaration(current, targetId);
+          return submitDeclaration(current, targetId, autoBid);
+        });
+      } else if (expectedPhase === 'PLAYING') {
+        if (isMyTurn && pendingAceCardId) {
+          const id = pendingAceCardId;
+          setPendingAceCardId(null);
+          soundFx.playCardSnap();
+          onMatchTransition((current) => {
+            if (
+              current.phase !== 'PLAYING' ||
+              current.roundIndex !== expectedRound ||
+              current.turnIndex !== expectedTurn ||
+              current.tableTrick.length !== expectedTrickLen ||
+              current.players[current.turnIndex]?.id !== targetId
+            ) {
+              return null;
+            }
+            return playCard(current, targetId, id, 'max');
+          });
+          return;
+        }
+        soundFx.playCardSnap();
+        onMatchTransition((current) => {
+          if (
+            current.phase !== 'PLAYING' ||
+            current.roundIndex !== expectedRound ||
+            current.turnIndex !== expectedTurn ||
+            current.tableTrick.length !== expectedTrickLen ||
+            current.players[current.turnIndex]?.id !== targetId
+          ) {
+            return null;
+          }
+          const move = chooseBotPlay(current, targetId);
+          return playCard(current, targetId, move.cardId, move.aceChoice);
+        });
+      }
+    };
+
+    if (isHostBackup) {
+      // Give remote player 4 seconds of network grace before Host acts as safety fallback
+      const graceTimer = setTimeout(dispatchTimeoutMove, 4000);
+      return () => clearTimeout(graceTimer);
+    }
+
+    dispatchTimeoutMove();
+  }, [
+    turnKey,
+    timerState,
+    match.roundIndex,
+    match.turnIndex,
+    match.tableTrick.length,
+    match.phase,
+    match.rules.turnTimerSeconds,
+    activePlayer,
+    humanPlayer.id,
+    isOnline,
+    isHost,
+    pendingAceCardId,
+    onMatchTransition,
+  ]);
+
+  // Automated Bot Turn Driver & Trick Clear Driver (only Host or offline mode runs this)
+  useEffect(() => {
+    if (isOnline && !isHost) return;
+
+    if (match.phase === 'TRICK_COMPLETE') {
+      const expectedRound = match.roundIndex;
+      const expectedTrickLen = match.tableTrick.length;
+      const timer = setTimeout(() => {
+        onMatchTransition((current) => {
+          if (
+            current.phase !== 'TRICK_COMPLETE' ||
+            current.roundIndex !== expectedRound ||
+            current.tableTrick.length !== expectedTrickLen
+          ) {
+            return null;
+          }
+          const next = advanceAfterTrick(current);
+          if (next.phase === 'ROUND_SUMMARY' || next.phase === 'GAME_OVER') {
+            const humanEntry = next.history[next.history.length - 1]?.results.find(
+              (r) => r.playerId === humanPlayer.id
+            );
+            if (humanEntry && humanEntry.livesDelta < 0) {
+              soundFx.playLifeLost();
+            } else {
+              soundFx.playTrickWin();
+            }
+          }
+          return next;
+        });
+      }, 1150);
+      return () => clearTimeout(timer);
+    }
+
+    if ((match.phase === 'BIDDING' || match.phase === 'PLAYING') && activePlayer?.isBot) {
+      const expectedRound = match.roundIndex;
+      const expectedTurn = match.turnIndex;
+      const expectedTrickLen = match.tableTrick.length;
+      const expectedPhase = match.phase;
+      const botId = activePlayer.id;
+
+      const timer = setTimeout(() => {
+        soundFx.playCardSnap();
+        onMatchTransition((current) => {
+          if (
+            current.phase !== expectedPhase ||
+            current.roundIndex !== expectedRound ||
+            current.turnIndex !== expectedTurn ||
+            current.tableTrick.length !== expectedTrickLen ||
+            current.players[current.turnIndex]?.id !== botId
+          ) {
+            return null;
+          }
+          if (current.phase === 'BIDDING') {
+            const bid = chooseBotDeclaration(current, botId);
+            return submitDeclaration(current, botId, bid);
+          }
+          const move = chooseBotPlay(current, botId);
+          const next = playCard(current, botId, move.cardId, move.aceChoice);
+          if (next.phase === 'TRICK_COMPLETE') {
+            soundFx.playTrickWin();
+          }
+          return next;
+        });
+      }, 650);
+      return () => clearTimeout(timer);
+    }
+  }, [
+    isOnline,
+    isHost,
+    match.phase,
+    match.roundIndex,
+    match.turnIndex,
+    match.tableTrick.length,
+    activePlayer,
+    humanPlayer.id,
+    onMatchTransition,
+  ]);
+
+  const handleHumanPlayCard = (cardId: string) => {
+    if (match.phase !== 'PLAYING' || activePlayer?.id !== humanPlayer.id) return;
+    if (!legalHumanCards.has(cardId)) return;
+    const card = humanPlayer.hand.find((c) => c.id === cardId);
+    if (!card) return;
+
+    if (isAceOfDenari(card)) {
+      setPendingAceCardId(cardId);
+      return;
+    }
+    const actorId = humanPlayer.id;
+    const expectedRound = match.roundIndex;
+    const expectedTurn = match.turnIndex;
+    soundFx.playCardSnap();
+    onMatchTransition((current) => {
+      if (
+        current.phase !== 'PLAYING' ||
+        current.roundIndex !== expectedRound ||
+        current.turnIndex !== expectedTurn ||
+        current.players[current.turnIndex]?.id !== actorId
+      ) {
+        return null;
+      }
+      const next = playCard(current, actorId, cardId);
+      if (next.phase === 'TRICK_COMPLETE') soundFx.playTrickWin();
+      return next;
+    });
+  };
+
+  const confirmAceChoice = (choice: AceDenariChoice) => {
+    if (!pendingAceCardId) return;
+    const id = pendingAceCardId;
+    const actorId = humanPlayer.id;
+    const expectedRound = match.roundIndex;
+    const expectedTurn = match.turnIndex;
+    setPendingAceCardId(null);
+    soundFx.playCardSnap();
+    onMatchTransition((current) => {
+      if (
+        current.phase !== 'PLAYING' ||
+        current.roundIndex !== expectedRound ||
+        current.turnIndex !== expectedTurn ||
+        current.players[current.turnIndex]?.id !== actorId
+      ) {
+        return null;
+      }
+      const next = playCard(current, actorId, id, choice);
+      if (next.phase === 'TRICK_COMPLETE') soundFx.playTrickWin();
+      return next;
+    });
+  };
+
+  const toggleMute = () => {
+    soundFx.muted = !soundFx.muted;
+    setMuted(soundFx.muted);
+  };
+
+  const handlePickReaction = (emoji: string, text: string) => {
+    if (isOnline && lastSentTrickKey === currentTrickKey) return;
+    setReactionsOpen(false);
+    if (isOnline) {
+      setLastSentTrickKey(currentTrickKey);
+    }
+    const now = Date.now();
+    setVisibleReactions((prev) => ({
+      ...prev,
+      [humanPlayer.id]: {
+        emoji,
+        text,
+        key: `local-${now}`,
+        expiresAt: now + 4000,
+      },
+    }));
+    soundFx.playEmote();
+    if (isOnline && onSendReaction) {
+      onSendReaction(emoji, text);
+    }
+  };
+
+  const getActiveReaction = (playerId: string): { emoji: string; text: string; key: string } | null => {
+    const entry = visibleReactions[playerId];
+    if (!entry || entry.expiresAt <= Date.now()) return null;
+    return { emoji: entry.emoji, text: entry.text, key: entry.key };
+  };
+
+  const standings = useMemo(
+    () => (match.phase === 'GAME_OVER' ? computeMatchStandings(match) : []),
+    [match]
+  );
+
+  const isHumanTurnToBid = match.phase === 'BIDDING' && activePlayer?.id === humanPlayer.id;
+  const isHumanTurnToPlay = match.phase === 'PLAYING' && activePlayer?.id === humanPlayer.id;
+  const mobileOppColsClass = opponents.length <= 2 ? 'grid-cols-2' : 'grid-cols-3';
+
+  return (
+    <div className="min-h-screen flex flex-col bg-[#0d0907] text-[#f5ecd8]">
+      {/* Compact Game HUD Header */}
+      <header className="flex items-center justify-between gap-2 px-3 sm:px-5 py-2.5 border-b border-white/10 bg-[#140e0a]">
+        <div className="flex items-center gap-2 min-w-0">
+          <img
+            src="/favicon.png"
+            alt=""
+            className="w-5 h-5 rounded-full shrink-0"
+          />
+          <span className="font-display text-sm sm:text-base font-bold text-[#fdf8ec] whitespace-nowrap">
+            BiscaHub
+          </span>
+        </div>
+
+        <div className="flex items-center gap-1.5 sm:gap-2 text-[11px] sm:text-xs font-mono-num text-[#e7c97f] whitespace-nowrap shrink-0">
+          <span>
+            <span className="hidden sm:inline">Round </span>
+            <span className="sm:hidden">R</span>
+            {match.roundIndex + 1}
+          </span>
+          <span aria-hidden="true">·</span>
+          <span>
+            {cardsCount}
+            <span className="hidden sm:inline"> {cardsCount === 1 ? 'carta' : 'carte'}</span>
+            <span className="sm:hidden">c</span>
+          </span>
+          {isBlindRound && (
+            <>
+              <span aria-hidden="true">·</span>
+              <span className="text-[#f59e0b]">Cieca</span>
+            </>
+          )}
+        </div>
+
+        <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
+          <button
+            type="button"
+            onClick={() => setHistoryOpen(true)}
+            aria-label="Apri diario"
+            className="inline-flex items-center gap-1.5 p-2 sm:px-2.5 sm:py-1.5 rounded-lg border border-white/12 text-xs text-[#d6cbb8] hover:text-white hover:bg-white/5 cursor-pointer whitespace-nowrap"
+          >
+            <History className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">Diario</span>
+          </button>
+          <button
+            type="button"
+            onClick={onOpenRules}
+            aria-label="Apri regole"
+            className="inline-flex items-center gap-1.5 p-2 sm:px-2.5 sm:py-1.5 rounded-lg border border-white/12 text-xs text-[#d6cbb8] hover:text-white hover:bg-white/5 cursor-pointer whitespace-nowrap"
+          >
+            <BookOpen className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">Regole</span>
+          </button>
+          <button
+            type="button"
+            onClick={toggleMute}
+            aria-label={muted ? 'Attiva suoni' : 'Disattiva suoni'}
+            className="p-2 rounded-lg border border-white/12 text-[#d6cbb8] hover:text-white hover:bg-white/5 cursor-pointer"
+          >
+            {muted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
+          </button>
+          <button
+            type="button"
+            onClick={onLeave}
+            aria-label="Esci dalla partita"
+            className="inline-flex items-center gap-1.5 p-2 sm:px-2.5 sm:py-1.5 rounded-lg border border-white/12 text-xs text-[#d6cbb8] hover:text-white hover:bg-white/5 cursor-pointer whitespace-nowrap"
+          >
+            <LogOut className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">Esci</span>
+          </button>
+        </div>
+      </header>
+
+      {/* Main Felt Table */}
+      <main className="flex-1 flex flex-col justify-between p-2 sm:p-6 gap-2 sm:gap-4 max-w-7xl w-full mx-auto">
+        {/* Mahogany + Emerald Felt Arena */}
+        <div className="relative flex-1 min-h-[215px] sm:min-h-[420px] rounded-[22px] sm:rounded-[36px] p-2 sm:p-3 mahogany-rim flex flex-col">
+          <div className="flex-1 rounded-[16px] sm:rounded-[26px] felt-surface border border-[#d4a74a]/20 p-2 sm:p-6 pt-3 sm:pt-6 flex flex-col justify-between relative overflow-visible">
+            {/* Opponents Row (compact 2/3-col grid on smartphone, classic centered flex row on desktop) */}
+            <div className={`grid ${mobileOppColsClass} sm:flex sm:flex-wrap items-start justify-center gap-1.5 sm:gap-8`}>
+              {opponents.map((opp) => {
+                const isTurn =
+                  (match.phase === 'BIDDING' || match.phase === 'PLAYING') &&
+                  activePlayer?.id === opp.id;
+                const isDealer = match.players[match.dealerIndex]?.id === opp.id;
+                const pingMs = firestoreTimestampToMillis(playerPings?.[opp.id]);
+                const isOppOnline =
+                  !isOnline || opp.isBot || pingMs === null || nowMs - pingMs < 38_000;
+                const activeBubble = getActiveReaction(opp.id);
+                return (
+                  <div
+                    key={opp.id}
+                    className="relative flex flex-col items-center gap-1 sm:gap-2"
+                  >
+                    {activeBubble && (
+                      <div
+                        key={activeBubble.key}
+                        className="animate-emote-pop absolute -top-3 z-30 pointer-events-none rounded-full bg-[#19120d]/95 border border-[#d4a74a] px-2.5 py-0.5 text-[11px] font-semibold text-[#fdf8ec] shadow-xl whitespace-nowrap"
+                      >
+                        <span className="mr-1">{activeBubble.emoji}</span>
+                        {activeBubble.text}
+                      </div>
+                    )}
+
+                    <div
+                      className={`rounded-xl px-2 py-1.5 sm:px-3.5 sm:py-2 border text-[11px] sm:text-xs w-full sm:w-auto sm:min-w-[156px] transition-opacity ${
+                        opp.eliminated ? 'opacity-40' : ''
+                      } ${
+                        isTurn
+                          ? 'bg-[#1a130d]/95 border-[#d4a74a] shadow-[0_0_18px_rgba(212,167,74,0.3)]'
+                          : 'bg-[#120d0a]/85 border-white/10'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-1.5">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          {isOnline && !opp.isBot && (
+                            <span
+                              className={`inline-block w-1.5 h-1.5 sm:w-2 sm:h-2 rounded-full shrink-0 ${
+                                isOppOnline ? 'bg-[#34d399]' : 'bg-[#ef4444]'
+                              }`}
+                              title={isOppOnline ? 'Connesso' : 'Offline'}
+                            />
+                          )}
+                          {opp.isBot && isOnline && (
+                            <Bot className="w-3 h-3 text-[#d4a74a] shrink-0" aria-hidden="true" />
+                          )}
+                          <span className="font-semibold text-[#fdf8ec] truncate">{opp.name}</span>
+                        </div>
+                        {isDealer && (
+                          <span
+                            title="Mazziere di questo round"
+                            className="font-mono-num text-[10px] font-bold text-[#d4a74a] shrink-0"
+                          >
+                            M
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="flex items-center justify-between gap-2 mt-0.5 sm:mt-1 text-[10px] sm:text-[11px] font-mono-num">
+                        {(() => {
+                          const isIvanOne =
+                            !opp.eliminated && opp.lives === 1 && ivanPlayerIds.has(opp.id);
+                          return (
+                            <span
+                              className={`inline-flex items-center gap-0.5 sm:gap-1 ${
+                                isIvanOne ? 'text-[#6ee7b7]' : 'text-[#fca5a5]'
+                              }`}
+                              title={isIvanOne ? 'Rientrato con Legge Ivan' : undefined}
+                            >
+                              <Heart
+                                className={`w-2.5 h-2.5 sm:w-3 sm:h-3 ${
+                                  isIvanOne
+                                    ? 'fill-[#34d399] text-[#34d399]'
+                                    : 'fill-[#dc2626] text-[#dc2626]'
+                                }`}
+                              />
+                              {opp.lives}
+                            </span>
+                          );
+                        })()}
+                        <span className="text-[#cbbba0]">
+                          <span className="hidden sm:inline">Prese: </span>
+                          {opp.tricksWon}/{opp.declaration ?? '—'}
+                        </span>
+                      </div>
+
+                      {isOnline && isHost && !opp.isBot && !opp.eliminated && onConvertPlayerToBot && (
+                        <div className="mt-1 pt-1 border-t border-white/10 flex justify-end">
+                          {confirmBotId === opp.id ? (
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setConfirmBotId(null);
+                                  onConvertPlayerToBot(opp.id);
+                                }}
+                                className="text-[10px] font-semibold text-[#f5d078] hover:underline cursor-pointer"
+                              >
+                                Conferma Bot
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmBotId(null)}
+                                className="text-[10px] text-[#9e8d73] hover:text-white cursor-pointer"
+                              >
+                                Annulla
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setConfirmBotId(opp.id)}
+                              className={`inline-flex items-center gap-1 text-[10px] cursor-pointer transition-colors ${
+                                isOppOnline
+                                  ? 'text-[#9e8d73] hover:text-[#f5d078]'
+                                  : 'text-[#f87171] font-semibold hover:text-[#fca5a5]'
+                              }`}
+                            >
+                              <Bot className="w-2.5 h-2.5" />
+                              {isOppOnline ? 'Passa a Bot' : 'Offline · Passa a Bot'}
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Opponent cards: hidden in normal rounds, FACE-UP in blind 1-card round! */}
+                    {!opp.eliminated && opp.hand.length > 0 && (
+                      <>
+                        <div className="flex sm:hidden items-center justify-center -space-x-8">
+                          {opp.hand.map((card) => (
+                            <PirateCard
+                              key={card.id}
+                              suit={card.suit}
+                              rank={card.rank}
+                              size="xs"
+                              faceDown={!isBlindRound}
+                            />
+                          ))}
+                        </div>
+                        <div className="hidden sm:flex items-center justify-center -space-x-4">
+                          {opp.hand.map((card) => (
+                            <PirateCard
+                              key={card.id}
+                              suit={card.suit}
+                              rank={card.rank}
+                              size="sm"
+                              faceDown={!isBlindRound}
+                            />
+                          ))}
+                        </div>
+                      </>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Center Trick Zone */}
+            <div className="my-auto py-1 sm:py-4 flex flex-col items-center justify-center gap-1.5 sm:gap-3">
+              {isBlindRound && (match.phase === 'BIDDING' || match.phase === 'PLAYING') && (
+                <div className="rounded-lg bg-[#19120d]/85 border border-[#f59e0b]/45 px-3 py-1 text-[11px] sm:text-xs text-[#fcd34d] text-center max-w-md">
+                  Giro alla cieca: non vedi la tua carta, ma vedi quelle degli altri pirati
+                </div>
+              )}
+
+              <div className="text-center">
+                {match.phase === 'BIDDING' && (
+                  <>
+                    <div className="text-xs sm:text-base font-semibold text-[#fdf8ec]">
+                      {isHumanTurnToBid
+                        ? 'Tocca a te dichiarare quante prese farai'
+                        : `Dichiarazione di ${activePlayer?.name}...`}
+                    </div>
+                    <div className="text-[11px] sm:text-xs text-[#b8d8c5] font-mono-num mt-0.5">
+                      Somma dichiarata: {totalDeclared} · Carte sul tavolo: {cardsCount}
+                    </div>
+                  </>
+                )}
+                {match.phase === 'PLAYING' && (
+                  <div className="text-xs sm:text-base font-semibold text-[#fdf8ec]">
+                    {isHumanTurnToPlay
+                      ? isBlindRound
+                        ? 'Tocca a te: clicca la tua carta coperta per buttarla in tavola'
+                        : 'Tocca a te giocare una carta'
+                      : `Turno di ${activePlayer?.name}...`}
+                  </div>
+                )}
+                {match.phase === 'TRICK_COMPLETE' && (
+                  <div className="animate-winner-pulse text-sm sm:text-base font-display font-bold text-[#f5d078]">
+                    {match.lastTrickMessage}
+                  </div>
+                )}
+              </div>
+
+              {/* Played Cards on Felt */}
+              <div className="min-h-[84px] sm:min-h-[150px] flex flex-wrap items-center justify-center gap-2 sm:gap-4 px-2 sm:px-4">
+                {match.tableTrick.length === 0 ? (
+                  <div className="w-16 h-20 sm:w-24 sm:h-36 rounded-xl border border-dashed border-white/20 flex items-center justify-center text-center text-[10px] sm:text-[11px] text-[#a5cbb4] px-1.5">
+                    {match.phase === 'BIDDING' ? 'Fase dichiarazioni' : 'Banco pronto'}
+                  </div>
+                ) : (
+                  match.tableTrick.map((play, idx) => {
+                    const p = match.players.find((pl) => pl.id === play.playerId);
+                    const isWinner =
+                      match.phase === 'TRICK_COMPLETE' &&
+                      match.lastTrickWinnerId === play.playerId;
+                    const badge = play.aceChoice
+                      ? play.aceChoice === 'max'
+                        ? 'MAX'
+                        : 'MIN'
+                      : idx === 0
+                        ? 'APRE'
+                        : undefined;
+                    return (
+                      <div
+                        key={play.card.id}
+                        className={`animate-card-enter flex flex-col items-center gap-1 sm:gap-1.5 ${
+                          isWinner ? 'animate-winner-pulse' : ''
+                        }`}
+                      >
+                        <div className="sm:hidden">
+                          <PirateCard
+                            suit={play.card.suit}
+                            rank={play.card.rank}
+                            size="sm"
+                            highlight={isWinner ? 'winner' : 'none'}
+                            badgeText={badge}
+                          />
+                        </div>
+                        <div className="hidden sm:block">
+                          <PirateCard
+                            suit={play.card.suit}
+                            rank={play.card.rank}
+                            size="md"
+                            highlight={isWinner ? 'winner' : 'none'}
+                            badgeText={badge}
+                          />
+                        </div>
+                        <span
+                          className={`text-[10px] sm:text-[11px] font-medium ${
+                            isWinner ? 'text-[#f5d078] font-bold' : 'text-[#cce3d5]'
+                          }`}
+                        >
+                          {p?.name}
+                        </span>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Bottom Player Dock */}
+        <section className="relative rounded-2xl bg-[#16100c] border border-[#d4a74a]/25 p-2 sm:p-4 space-y-2 sm:space-y-4">
+          {(() => {
+            const myBubble = getActiveReaction(humanPlayer.id);
+            if (!myBubble) return null;
+            return (
+              <div
+                key={myBubble.key}
+                className="animate-emote-pop absolute -top-3 left-1/2 -translate-x-1/2 z-30 pointer-events-none rounded-full bg-[#19120d]/95 border border-[#d4a74a] px-3 py-1 text-xs font-semibold text-[#fdf8ec] shadow-xl whitespace-nowrap"
+              >
+                <span className="mr-1.5">{myBubble.emoji}</span>
+                {myBubble.text}
+              </div>
+            );
+          })()}
+
+          {reactionsOpen && (
+            <div className="rounded-xl bg-[#1d140e] border border-[#d4a74a]/40 p-2 flex flex-wrap sm:grid sm:grid-cols-5 gap-1.5 justify-center">
+              {PIRATE_QUICK_REACTIONS.map((item) => (
+                <button
+                  key={item.text}
+                  type="button"
+                  onClick={() => handlePickReaction(item.emoji, item.text)}
+                  className="inline-flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-lg bg-[#120d0a] border border-white/10 text-xs font-medium text-[#fdf8ec] hover:border-[#d4a74a]/60 hover:bg-[#2a1d14] transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  <span>{item.emoji}</span>
+                  <span>{item.text}</span>
+                </button>
+              ))}
+            </div>
+          )}
+
+          {/* Bidding Prompt Bar when it's player's turn to declare */}
+          {isHumanTurnToBid && (
+            <div className="flex flex-wrap items-center justify-between gap-2 sm:gap-3 rounded-xl bg-[#1f1610] border border-[#d4a74a]/35 px-3 py-2 sm:px-4 sm:py-3">
+              <div>
+                <div className="text-xs sm:text-sm font-semibold text-[#fdf8ec]">
+                  Quante prese dichiari di fare?
+                </div>
+                <div className="text-[11px] sm:text-xs text-[#cbbba0]">
+                  {forbiddenBid !== null
+                    ? `Come mazziere non puoi dichiarare ${forbiddenBid} (chiuderebbe la somma esatta).`
+                    : `Scegli un numero esatto da 0 a ${cardsCount}.`}
+                </div>
+              </div>
+              <div className="flex flex-wrap gap-1.5 sm:gap-2">
+                {Array.from({ length: cardsCount + 1 }, (_, n) => {
+                  const isForbidden = forbiddenBid === n;
+                  return (
+                    <button
+                      key={n}
+                      type="button"
+                      disabled={isForbidden}
+                      onClick={() => {
+                        const actorId = humanPlayer.id;
+                        const expectedRound = match.roundIndex;
+                        const expectedTurn = match.turnIndex;
+                        soundFx.playCardSnap();
+                        onMatchTransition((current) => {
+                          if (
+                            current.phase !== 'BIDDING' ||
+                            current.roundIndex !== expectedRound ||
+                            current.turnIndex !== expectedTurn ||
+                            current.players[current.turnIndex]?.id !== actorId
+                          ) {
+                            return null;
+                          }
+                          return submitDeclaration(current, actorId, n);
+                        });
+                      }}
+                      className={`w-9 h-9 sm:w-11 sm:h-11 rounded-lg font-mono-num font-bold text-xs sm:text-sm transition-colors ${
+                        isForbidden
+                          ? 'bg-white/5 text-[#6d5f4b] line-through cursor-not-allowed'
+                          : 'bg-[#d4a74a] text-[#140e09] hover:bg-[#e5b95f] cursor-pointer'
+                      }`}
+                    >
+                      {n}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* Player Info + Cards */}
+          <div className="flex flex-col md:flex-row items-center justify-between gap-2.5 sm:gap-4">
+            <div className="flex items-center gap-2 w-full md:w-auto justify-between md:justify-start">
+              <div
+                className={`flex-1 md:flex-initial rounded-xl px-3 py-2 sm:px-4 sm:py-3 border flex items-center justify-between md:justify-start gap-3 sm:gap-4 text-xs ${
+                  isHumanTurnToBid || isHumanTurnToPlay
+                    ? 'bg-[#11241a] border-[#34d399]/60 shadow-[0_0_20px_rgba(16,185,129,0.2)]'
+                    : 'bg-[#110c09] border-white/10'
+                }`}
+              >
+                <div className="min-w-0">
+                  <div className="font-semibold text-xs sm:text-sm text-[#fdf8ec] truncate">
+                    {humanPlayer.name}{' '}
+                    <span className="text-[#d4a74a] text-[11px] sm:text-xs font-normal">(Tu)</span>
+                    {match.players[match.dealerIndex]?.id === humanPlayer.id && (
+                      <span className="ml-1.5 font-mono-num text-[10px] text-[#e7c97f]">Mazziere</span>
+                    )}
+                  </div>
+                  {humanPlayer.eliminated && (
+                    <div className="text-[11px] text-[#f87171]">Eliminato dalla ciurma</div>
+                  )}
+                </div>
+                <div className="flex items-center gap-2.5 sm:gap-3 font-mono-num shrink-0">
+                  {(() => {
+                    const isHumanIvanOne =
+                      !humanPlayer.eliminated &&
+                      humanPlayer.lives === 1 &&
+                      ivanPlayerIds.has(humanPlayer.id);
+                    return (
+                      <span
+                        className={`inline-flex items-center gap-1 ${
+                          isHumanIvanOne ? 'text-[#6ee7b7]' : 'text-[#fca5a5]'
+                        }`}
+                        title={isHumanIvanOne ? 'Rientrato con Legge Ivan' : undefined}
+                      >
+                        <Heart
+                          className={`w-3.5 h-3.5 ${
+                            isHumanIvanOne
+                              ? 'fill-[#34d399] text-[#34d399]'
+                              : 'fill-[#dc2626] text-[#dc2626]'
+                          }`}
+                        />
+                        {humanPlayer.lives}
+                      </span>
+                    );
+                  })()}
+                  <span className="text-[#cbbba0]">
+                    <span className="hidden sm:inline">Prese: </span>
+                    <strong className="text-[#fdf8ec]">{humanPlayer.tricksWon}</strong>/{humanPlayer.declaration ?? '—'}
+                  </span>
+                  <span className="text-[#b4a489]">
+                    {match.rules.turnTimerSeconds === 0
+                      ? '∞'
+                      : `${timerState.key === turnKey ? timerState.remaining : match.rules.turnTimerSeconds}s`}
+                  </span>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                disabled={reactionLockedThisTrick}
+                onClick={() => setReactionsOpen((v) => !v)}
+                aria-expanded={reactionsOpen}
+                aria-label="Invia frase pirata"
+                title={
+                  reactionLockedThisTrick
+                    ? 'Hai già mandato una frase per questa presa'
+                    : 'Invia una frase al tavolo'
+                }
+                className={`inline-flex items-center gap-1.5 px-2.5 py-2 sm:px-3 sm:py-3 rounded-xl border text-xs font-medium transition-colors shrink-0 ${
+                  reactionLockedThisTrick
+                    ? 'bg-[#110c09] border-white/5 text-[#6d5f4b] cursor-not-allowed'
+                    : reactionsOpen
+                      ? 'bg-[#d4a74a] text-[#140e09] border-[#d4a74a] cursor-pointer'
+                      : 'bg-[#110c09] border-white/12 text-[#e7c97f] hover:border-[#d4a74a]/50 cursor-pointer'
+                }`}
+              >
+                <MessageCircle className="w-4 h-4" />
+                <span className="hidden sm:inline">
+                  {reactionLockedThisTrick ? 'Usata' : 'Frasi'}
+                </span>
+              </button>
+            </div>
+
+            {/* Player Hand (md on narrow smartphone, lg on desktop) */}
+            <div className="flex flex-wrap items-center justify-center gap-1.5 sm:gap-2.5">
+              {humanPlayer.hand.map((card) => {
+                const isLegal = isHumanTurnToPlay && legalHumanCards.has(card.id);
+                const isDimmed = isHumanTurnToPlay && !isLegal;
+                return (
+                  <React.Fragment key={card.id}>
+                    <div className="sm:hidden">
+                      <PirateCard
+                        suit={card.suit}
+                        rank={card.rank}
+                        size="md"
+                        faceDown={isBlindRound}
+                        highlight={isLegal ? 'playable' : isDimmed ? 'dimmed' : 'none'}
+                        disabled={!isLegal}
+                        onClick={isLegal ? () => handleHumanPlayCard(card.id) : undefined}
+                      />
+                    </div>
+                    <div className="hidden sm:block">
+                      <PirateCard
+                        suit={card.suit}
+                        rank={card.rank}
+                        size="lg"
+                        faceDown={isBlindRound}
+                        highlight={isLegal ? 'playable' : isDimmed ? 'dimmed' : 'none'}
+                        disabled={!isLegal}
+                        onClick={isLegal ? () => handleHumanPlayCard(card.id) : undefined}
+                      />
+                    </div>
+                  </React.Fragment>
+                );
+              })}
+              {humanPlayer.hand.length === 0 && !humanPlayer.eliminated && (
+                <div className="text-xs text-[#9e8d73] py-3 sm:py-6">Mano completata</div>
+              )}
+            </div>
+          </div>
+        </section>
+      </main>
+
+      {/* Asso di Denari Choice Modal */}
+      {pendingAceCardId && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="w-full max-w-md rounded-xl bg-[#19120d] border border-[#d4a74a]/45 p-6 text-center space-y-4">
+            <h3 className="font-display text-xl font-bold text-[#fdf8ec]">
+              Asso di Denari — Scelta Strategica
+            </h3>
+            <p className="text-sm text-[#cbbba0]">
+              {isBlindRound ? 'Carta scoperta: hai pescato l’Asso di Denari! ' : ''}
+              Vuoi che l’Asso di Denari valga come carta più forte o più debole della presa?
+            </p>
+            <div className="grid grid-cols-2 gap-3 pt-2">
+              <button
+                type="button"
+                onClick={() => confirmAceChoice('max')}
+                className="py-3 px-4 rounded-lg bg-[#d4a74a] text-[#140e09] font-semibold text-sm hover:bg-[#e5b95f] cursor-pointer"
+              >
+                Massimo (Prende)
+              </button>
+              <button
+                type="button"
+                onClick={() => confirmAceChoice('min')}
+                className="py-3 px-4 rounded-lg bg-[#271c15] border border-white/15 text-[#fdf8ec] font-semibold text-sm hover:bg-[#33241b] cursor-pointer"
+              >
+                Minimo (Lascia)
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Round Summary Modal */}
+      {match.phase === 'ROUND_SUMMARY' && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="w-full max-w-lg rounded-xl bg-[#19120d] border border-[#d4a74a]/40 p-6 space-y-4">
+            <div>
+              <h2 className="font-display text-2xl font-bold text-[#fdf8ec]">
+                Riepilogo vite
+              </h2>
+              <p className="text-xs text-[#cbbba0] mt-0.5">
+                Round a {cardsCount} {cardsCount === 1 ? 'carta' : 'carte'}
+              </p>
+            </div>
+
+            {match.history[match.history.length - 1]?.leggeIvanTriggered && (() => {
+              const revived = match.history[match.history.length - 1].results.filter(
+                (r) => r.revivedByLeggeIvan
+              );
+              return (
+                <div className="rounded-lg bg-[#0f2419] border border-[#34d399]/40 px-3.5 py-2.5 text-xs text-[#6ee7b7]">
+                  <strong>Legge Ivan attivata:</strong>{' '}
+                  {revived.map((r) => r.name).join(', ')}{' '}
+                  {revived.length > 1
+                    ? 'tornano in vita con una vita!'
+                    : 'torna in vita con una vita!'}
+                </div>
+              );
+            })()}
+
+            <div className="space-y-2">
+              {computeRoundSummaryRows(match.history[match.history.length - 1]?.results ?? []).map(
+                ({ rank, result: r }) => (
+                  <div
+                    key={r.playerId}
+                    className="flex items-center justify-between rounded-lg bg-[#110c09] border border-white/10 px-4 py-2.5 text-sm"
+                  >
+                    <div className="flex items-center min-w-0">
+                      <span className="font-mono-num font-bold text-[#d4a74a] mr-2.5 shrink-0">
+                        #{rank}
+                      </span>
+                      <span className="font-medium text-[#fdf8ec] truncate">{r.name}</span>
+                      {r.revivedByLeggeIvan && (
+                        <span className="ml-2 text-xs text-[#34d399] shrink-0">
+                          Legge Ivan · 1 ♥
+                        </span>
+                      )}
+                      {r.eliminatedNow && (
+                        <span className="ml-2 text-xs text-[#f87171] shrink-0">Eliminato</span>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-4 font-mono-num text-xs shrink-0">
+                      <span className="text-[#cbbba0]">
+                        Prese {r.won}/{r.declared}
+                      </span>
+                      <span
+                        className={
+                          r.livesDelta < 0 ? 'text-[#f87171]' : 'text-[#a6957a]'
+                        }
+                      >
+                        {r.livesDelta === 0
+                          ? 'Salvo'
+                          : r.livesDelta === -1
+                            ? '-1 vita'
+                            : `${r.livesDelta} vite`}
+                      </span>
+                      <span
+                        className={
+                          r.livesAfter === 1 && ivanPlayerIds.has(r.playerId)
+                            ? 'text-[#6ee7b7]'
+                            : 'text-[#f5d078]'
+                        }
+                      >
+                        {r.livesAfter} ♥
+                      </span>
+                    </div>
+                  </div>
+                )
+              )}
+            </div>
+
+            {!isOnline || isHost ? (
+              <button
+                type="button"
+                onClick={() => {
+                  const expectedRound = match.roundIndex;
+                  onMatchTransition((current) => {
+                    if (
+                      current.phase !== 'ROUND_SUMMARY' ||
+                      current.roundIndex !== expectedRound
+                    ) {
+                      return null;
+                    }
+                    return startNextRound(current);
+                  });
+                }}
+                className="w-full py-3 rounded-lg bg-[#d4a74a] text-[#140e09] font-semibold text-sm hover:bg-[#e5b95f] cursor-pointer"
+              >
+                Prossimo Round
+              </button>
+            ) : (
+              <div className="w-full rounded-lg border border-[#d4a74a]/30 bg-[#110c09] py-3 px-4 text-center text-xs text-[#e7c97f]">
+                In attesa che l’host avvii il prossimo round...
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Game Over Modal with Final Crew Standings & Pirate Titles */}
+      {match.phase === 'GAME_OVER' && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="w-full max-w-xl max-h-[90vh] overflow-y-auto rounded-xl bg-[#19120d] border border-[#d4a74a]/50 p-5 sm:p-6 text-center space-y-4">
+            <div>
+              <div className="text-xs uppercase tracking-widest text-[#d4a74a] font-semibold">
+                Partita Conclusa
+              </div>
+              <h2 className="font-display text-2xl sm:text-3xl font-bold text-[#fdf8ec] mt-1">
+                {match.winnerIds.includes(humanPlayer.id)
+                  ? 'Sei il re dei piccioni'
+                  : "Cent'anni sull'Olandese per te"}
+              </h2>
+              <p className="text-sm text-[#cbbba0] mt-1.5">
+                Vincitore:{' '}
+                <strong className="text-[#f5d078]">
+                  {match.players
+                    .filter((p) => match.winnerIds.includes(p.id))
+                    .map((p) => p.name)
+                    .join(', ')}
+                </strong>
+              </p>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3 text-left">
+              <div className="rounded-lg bg-[#110c09] border border-white/10 p-3">
+                <div className="text-[11px] text-[#9e8d73]">Round giocati</div>
+                <div className="font-mono-num text-lg sm:text-xl font-bold text-[#fdf8ec]">
+                  {match.history.length}
+                </div>
+              </div>
+              <div className="rounded-lg bg-[#110c09] border border-white/10 p-3">
+                <div className="text-[11px] text-[#9e8d73]">Le tue vite rimaste</div>
+                <div className="font-mono-num text-lg sm:text-xl font-bold text-[#f5d078]">
+                  {humanPlayer.lives}
+                </div>
+              </div>
+            </div>
+
+            {/* Standings & Pirate Badges */}
+            <div className="text-left space-y-2">
+              <div className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-[#d4a74a]">
+                <Award className="w-3.5 h-3.5" />
+                Classifica
+              </div>
+              <div className="space-y-1.5">
+                {standings.map((s) => (
+                  <div
+                    key={s.playerId}
+                    className={`rounded-lg border px-3 py-2 text-xs ${
+                      s.isWinner
+                        ? 'bg-[#1c1a0f] border-[#d4a74a]/50'
+                        : 'bg-[#110c09] border-white/10'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className="font-mono-num font-bold text-[#d4a74a]">#{s.rank}</span>
+                        <span className="font-semibold text-[#fdf8ec] truncate">{s.name}</span>
+                        {s.isBot && (
+                          <span className="text-[10px] text-[#9e8d73]">Bot</span>
+                        )}
+                      </div>
+                      {s.lives > 0 && (
+                        <div className="flex items-center gap-3 font-mono-num shrink-0">
+                          <span className="text-[#f5d078]">{s.lives} ♥</span>
+                        </div>
+                      )}
+                    </div>
+                    {s.awards.length > 0 && (
+                      <div className="flex flex-wrap gap-1.5 mt-1.5">
+                        {s.awards.map((award) => (
+                          <span
+                            key={award.id}
+                            title={award.description}
+                            className="inline-flex items-center rounded bg-[#261b12] border border-[#d4a74a]/35 px-2 py-0.5 text-[10px] font-medium text-[#f5d078]"
+                          >
+                            {award.label}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* Complete Pirate Badges Legend (all badges, assigned or unassigned) */}
+            <div className="text-left rounded-lg bg-[#110c09] border border-white/10 p-3.5 space-y-2">
+              <div className="text-[11px] font-semibold uppercase tracking-wider text-[#d4a74a]">
+                Legenda Badge Pirata
+              </div>
+              <dl className="space-y-1.5 text-[11px] leading-relaxed">
+                {PIRATE_AWARD_DEFINITIONS.map((def) => {
+                  const isAssigned = standings.some((st) =>
+                    st.awards.some((a) => a.id === def.id)
+                  );
+                  return (
+                    <div
+                      key={def.id}
+                      className="flex flex-col sm:flex-row sm:items-baseline gap-0.5 sm:gap-2"
+                    >
+                      <dt
+                        className={`font-semibold shrink-0 sm:min-w-[110px] ${
+                          isAssigned ? 'text-[#f5d078]' : 'text-[#cbbba0]'
+                        }`}
+                      >
+                        {def.label}
+                      </dt>
+                      <dd className="text-[#9e8d73]">{def.description}</dd>
+                    </div>
+                  );
+                })}
+              </dl>
+            </div>
+
+            <div className="flex gap-3 pt-1">
+              {(!isOnline || isHost) ? (
+                <>
+                  <button
+                    type="button"
+                    data-start="true"
+                    onClick={onRestartMatch}
+                    className="flex-1 inline-flex items-center justify-center gap-2 py-3 rounded-lg bg-[#d4a74a] text-[#140e09] font-semibold text-sm hover:bg-[#e5b95f] cursor-pointer"
+                  >
+                    <RotateCcw className="w-4 h-4" />
+                    Gioca Ancora
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onLeave}
+                    className="px-4 py-3 rounded-lg border border-white/15 text-sm text-[#e6dac3] hover:bg-white/10 cursor-pointer"
+                  >
+                    Lobby
+                  </button>
+                </>
+              ) : (
+                <>
+                  <div className="flex-1 rounded-lg border border-[#d4a74a]/30 bg-[#110c09] py-3 px-3 text-xs text-[#e7c97f] flex items-center justify-center">
+                    In attesa dell’host...
+                  </div>
+                  <button
+                    type="button"
+                    onClick={onLeave}
+                    className="px-4 py-3 rounded-lg border border-white/15 text-sm text-[#e6dac3] hover:bg-white/10 cursor-pointer"
+                  >
+                    Esci
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      <HistoryDrawer
+        isOpen={historyOpen}
+        onClose={() => setHistoryOpen(false)}
+        history={match.history}
+      />
+    </div>
+  );
+};

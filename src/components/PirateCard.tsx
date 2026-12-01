@@ -1,0 +1,406 @@
+import React, { useState } from 'react';
+import {
+  ACE_ARTWORKS,
+  buildCardDef,
+  CARD_BACK_EMBLEM_PATH,
+  SUIT_SPRITE_PATHS,
+  type Rank,
+  type Suit,
+} from '../data/deck';
+import { ShipWatermark, SuitEmblem } from './SuitArtwork';
+
+export type CardSize = 'xs' | 'sm' | 'md' | 'lg' | 'xl';
+
+const SIZE_CLASSES: Record<CardSize, string> = {
+  xs: 'w-12 h-[72px]',
+  sm: 'w-16 h-24',
+  md: 'w-24 h-36',
+  lg: 'w-32 h-48',
+  xl: 'w-44 h-[264px]',
+};
+
+interface PirateCardBackProps {
+  size?: CardSize;
+  className?: string;
+}
+
+export const PirateCardBack: React.FC<PirateCardBackProps> = ({
+  size = 'md',
+  className = '',
+}) => {
+  const [emblemErr, setEmblemErr] = useState(false);
+
+  return (
+    <div
+      className={`relative select-none rounded-xl overflow-hidden shadow-lg bg-[#1d2426] ${SIZE_CLASSES[size]} ${className}`}
+      aria-label="Retro carta BiscaHub"
+    >
+      {/* Base vector frame + compass rays matching retro.pdf */}
+      <svg viewBox="0 0 200 300" className="w-full h-full block" role="img" aria-label="BiscaHub">
+        <defs>
+          <pattern id="pirateDiamondPattern" width="20" height="20" patternUnits="userSpaceOnUse">
+            <path d="M10 4L14 10L10 16L6 10Z" fill="#293437" />
+          </pattern>
+        </defs>
+        <rect x="0" y="0" width="200" height="300" rx="14" fill="#d8b979" />
+        <rect x="6" y="6" width="188" height="288" rx="10" fill="#1d2426" />
+        <rect x="10" y="10" width="180" height="280" rx="8" fill="url(#pirateDiamondPattern)" />
+        <rect x="12" y="12" width="176" height="276" rx="7" fill="none" stroke="#d8b979" strokeWidth="2.2" />
+        <rect x="17" y="17" width="166" height="266" rx="5" fill="none" stroke="#d8b979" strokeWidth="0.9" opacity="0.8" />
+
+        {/* Compass rose spikes behind the medallion */}
+        <g transform="translate(100 126)">
+          <polygon points="0,-64 5,-20 -5,-20" fill="#d8b979" opacity="0.82" />
+          <polygon points="0,64 5,20 -5,20" fill="#d8b979" opacity="0.82" />
+          <polygon points="-64,0 -20,5 -20,-5" fill="#d8b979" opacity="0.82" />
+          <polygon points="64,0 20,5 20,-5" fill="#d8b979" opacity="0.82" />
+          <polygon points="-44,-44 -12,-18 -18,-12" fill="#d8b979" opacity="0.52" />
+          <polygon points="44,-44 12,-18 18,-12" fill="#d8b979" opacity="0.52" />
+          <polygon points="-44,44 -12,18 -18,12" fill="#d8b979" opacity="0.52" />
+          <polygon points="44,44 12,18 18,12" fill="#d8b979" opacity="0.52" />
+          <circle cx="0" cy="0" r="52" fill="#1d2426" stroke="#d8b979" strokeWidth="2.8" />
+          <circle cx="0" cy="0" r="47" fill="none" stroke="#d8b979" strokeWidth="0.8" opacity="0.7" />
+        </g>
+
+        {/* Bottom Branding: BISCAHUB */}
+        <text
+          x="100"
+          y="243"
+          textAnchor="middle"
+          fill="#d8b979"
+          fontFamily="Cinzel, Georgia, serif"
+          fontWeight="700"
+          fontSize="13.5"
+          letterSpacing="1.6"
+        >
+          BISCAHUB
+        </text>
+      </svg>
+
+      {/* Center Pirates of the Caribbean Skull & Crossed Cutlasses Emblem */}
+      {!emblemErr && (
+        <div
+          className="absolute left-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full overflow-hidden pointer-events-none border border-[#d8b979]/85 bg-[#1d2426]"
+          style={{ top: '42%', width: '48%', aspectRatio: '1 / 1' }}
+        >
+          <img
+            src={CARD_BACK_EMBLEM_PATH}
+            alt="Emblema Corsaro BiscaHub"
+            onError={() => setEmblemErr(true)}
+            className="w-full h-full object-cover scale-[1.06]"
+          />
+        </div>
+      )}
+    </div>
+  );
+};
+
+// Pip grid coordinates (x%, y%) inside the card body for ranks 1..7
+const PIP_LAYOUTS: Record<number, { x: number; y: number; flip?: boolean }[]> = {
+  1: [{ x: 50, y: 50 }],
+  2: [
+    { x: 50, y: 29 },
+    { x: 50, y: 71, flip: true },
+  ],
+  3: [
+    { x: 50, y: 24 },
+    { x: 50, y: 50 },
+    { x: 50, y: 76, flip: true },
+  ],
+  4: [
+    { x: 34, y: 28 },
+    { x: 66, y: 28 },
+    { x: 34, y: 72, flip: true },
+    { x: 66, y: 72, flip: true },
+  ],
+  5: [
+    { x: 34, y: 26 },
+    { x: 66, y: 26 },
+    { x: 50, y: 50 },
+    { x: 34, y: 74, flip: true },
+    { x: 66, y: 74, flip: true },
+  ],
+  6: [
+    { x: 34, y: 24 },
+    { x: 66, y: 24 },
+    { x: 34, y: 50 },
+    { x: 66, y: 50 },
+    { x: 34, y: 76, flip: true },
+    { x: 66, y: 76, flip: true },
+  ],
+  7: [
+    { x: 34, y: 23 },
+    { x: 66, y: 23 },
+    { x: 50, y: 37 },
+    { x: 34, y: 53 },
+    { x: 66, y: 53 },
+    { x: 34, y: 77, flip: true },
+    { x: 66, y: 77, flip: true },
+  ],
+};
+
+function getPipDimensions(suit: Suit, rank: Rank, size: CardSize): string {
+  const isTall = suit === 'spade' || suit === 'bastoni';
+  if (rank === 1) {
+    if (isTall) {
+      switch (size) {
+        case 'xl':
+          return 'w-16 h-36';
+        case 'lg':
+          return 'w-12 h-26';
+        case 'md':
+          return 'w-9 h-20';
+        default:
+          return 'w-6 h-12';
+      }
+    }
+    switch (size) {
+      case 'xl':
+        return 'w-28 h-28';
+      case 'lg':
+        return 'w-20 h-20';
+      case 'md':
+        return 'w-14 h-14';
+      default:
+        return 'w-9 h-9';
+    }
+  }
+
+  if (isTall) {
+    switch (size) {
+      case 'xl':
+        return 'w-8 h-16';
+      case 'lg':
+        return 'w-6 h-12';
+      case 'md':
+        return 'w-4 h-8';
+      default:
+        return 'w-2.5 h-5';
+    }
+  }
+
+  switch (size) {
+    case 'xl':
+      return 'w-11 h-11';
+    case 'lg':
+      return 'w-7 h-7';
+    case 'md':
+      return 'w-[21px] h-[21px]';
+    default:
+      return 'w-3 h-3';
+  }
+}
+
+interface PirateCardProps {
+  suit: Suit;
+  rank: Rank;
+  size?: CardSize;
+  faceDown?: boolean;
+  highlight?: 'playable' | 'winner' | 'selected' | 'dimmed' | 'none';
+  badgeText?: string;
+  onClick?: () => void;
+  disabled?: boolean;
+  className?: string;
+}
+
+export const PirateCard: React.FC<PirateCardProps> = ({
+  suit,
+  rank,
+  size = 'md',
+  faceDown = false,
+  highlight = 'none',
+  badgeText,
+  onClick,
+  disabled = false,
+  className = '',
+}) => {
+  const [imgError, setImgError] = useState(false);
+  const [aceImgError, setAceImgError] = useState(false);
+  const [spriteError, setSpriteError] = useState(false);
+
+  const ringClass =
+    highlight === 'winner'
+      ? 'ring-2 ring-[#eab308] shadow-[0_0_24px_rgba(234,179,8,0.45)]'
+      : highlight === 'playable'
+        ? 'ring-2 ring-[#d4a74a]/80 hover:-translate-y-2.5 hover:ring-[#f5d078] cursor-pointer'
+        : highlight === 'selected'
+          ? 'ring-2 ring-[#f5d078] -translate-y-2'
+          : highlight === 'dimmed'
+            ? 'opacity-45 grayscale-[30%] cursor-not-allowed'
+            : '';
+
+  if (faceDown) {
+    if (onClick) {
+      return (
+        <button
+          type="button"
+          onClick={onClick}
+          disabled={disabled}
+          aria-label="Gioca carta coperta"
+          className={`rounded-xl focus:outline-none focus-visible:ring-2 focus-visible:ring-[#f5d078] disabled:cursor-not-allowed ${className}`}
+        >
+          <PirateCardBack
+            size={size}
+            className={`transition-transform duration-150 ${ringClass}`}
+          />
+        </button>
+      );
+    }
+    return <PirateCardBack size={size} className={`${ringClass} ${className}`} />;
+  }
+
+  const def = buildCardDef(suit, rank);
+  const isSmall = size === 'xs' || size === 'sm';
+  const indexColor =
+    suit === 'coppe' ? 'text-[#8b1a1a]' : suit === 'bastoni' ? 'text-[#14532d]' : 'text-[#2b1d0e]';
+
+  const pipSizeClass = getPipDimensions(suit, rank, size);
+  const spriteSrc = SUIT_SPRITE_PATHS[suit];
+
+  const renderCornerSuit = (cls: string) =>
+    !spriteError ? (
+      <img
+        src={spriteSrc}
+        alt=""
+        onError={() => setSpriteError(true)}
+        className={`${cls} object-contain pointer-events-none select-none`}
+      />
+    ) : (
+      <SuitEmblem suit={suit} className={cls} />
+    );
+
+  const content = (
+    <div
+      className={`relative select-none rounded-xl overflow-hidden border border-[#7c5c2e]/85 shadow-[0_8px_20px_rgba(0,0,0,0.55)] transition-transform duration-150 ${SIZE_CLASSES[size]} ${ringClass} ${className}`}
+      style={{
+        background:
+          'radial-gradient(circle at 50% 45%, #f6ebd1 0%, #ead8b3 68%, #d7c090 100%)',
+      }}
+    >
+      {/* Inner parchment hairline */}
+      <div className="absolute inset-[4px] rounded-[8px] border border-[#8a6a3b]/50 pointer-events-none z-20" />
+
+      {/* Top-left index — clean directly on parchment (never inside a contrasting box) */}
+      <div
+        className={`absolute top-1.5 left-1.5 z-30 flex flex-col items-center leading-none ${indexColor}`}
+        style={{ textShadow: '0 1px 0 rgba(246,235,209,0.95), 0 0 4px rgba(246,235,209,0.9)' }}
+      >
+        <span className={`font-display font-bold ${isSmall ? 'text-[10px]' : size === 'xl' ? 'text-lg' : 'text-xs'}`}>
+          {def.shortIndex}
+        </span>
+        {renderCornerSuit(
+          isSmall ? 'w-2.5 h-2.5 mt-0.5' : size === 'xl' ? 'w-4 h-4 mt-0.5' : 'w-3 h-3 mt-0.5'
+        )}
+      </div>
+
+      {/* Bottom-right inverted index (1-7 cards only so figure nameplate stays clean) */}
+      {!isSmall && !def.isFigure && (
+        <div
+          className={`absolute bottom-1.5 right-1.5 z-30 flex flex-col items-center leading-none rotate-180 ${indexColor}`}
+        >
+          <span className={`font-display font-bold ${size === 'xl' ? 'text-lg' : 'text-xs'}`}>
+            {def.shortIndex}
+          </span>
+          {renderCornerSuit(size === 'xl' ? 'w-4 h-4 mt-0.5' : 'w-3 h-3 mt-0.5')}
+        </div>
+      )}
+
+      {/* Card Body: Vintage Figure Illustration (8-10), Illustrated Ace (1), OR Pips (2-7) */}
+      {def.isFigure && def.character ? (
+        <div className="absolute inset-[5px] rounded-[7px] overflow-hidden">
+          {!imgError ? (
+            <img
+              src={def.character.imagePath}
+              alt={`${def.character.name} - ${def.label}`}
+              referrerPolicy="no-referrer"
+              onError={() => setImgError(true)}
+              className="w-full h-full object-cover object-top mix-blend-multiply"
+            />
+          ) : (
+            <div className="w-full h-full flex flex-col items-center justify-center p-2 text-center">
+              <SuitEmblem suit={suit} className="w-8 h-8 mb-1" />
+              <span className="font-display text-[10px] text-[#2b1d0e]">{def.character.name}</span>
+            </div>
+          )}
+
+          {/* Vintage Parchment Nameplate showing Character Name cleanly */}
+          <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-[#eddab2] via-[#eddab2]/95 to-transparent pt-4 pb-1.5 px-1 text-center">
+            <div
+              className={`font-display font-bold text-[#1f1207] truncate leading-tight ${
+                isSmall
+                  ? 'text-[7px]'
+                  : size === 'xl'
+                    ? 'text-[11.5px]'
+                    : def.character.name.length > 13
+                      ? 'text-[8px] tracking-tight'
+                      : 'text-[9px]'
+              }`}
+            >
+              {def.character.name}
+            </div>
+          </div>
+        </div>
+      ) : rank === 1 ? (
+        <div className="absolute inset-[5px] rounded-[7px] overflow-hidden pointer-events-none">
+          {!aceImgError ? (
+            <img
+              src={ACE_ARTWORKS[suit]}
+              alt={def.label}
+              referrerPolicy="no-referrer"
+              onError={() => setAceImgError(true)}
+              className="w-full h-full object-cover object-center scale-[1.06] mix-blend-multiply"
+            />
+          ) : (
+            <div className="w-full h-full flex items-center justify-center">
+              <SuitEmblem suit={suit} className={pipSizeClass} />
+            </div>
+          )}
+        </div>
+      ) : (
+        <div className="absolute inset-0 pointer-events-none">
+          <ShipWatermark className="absolute inset-0 m-auto w-[66%] h-[66%]" />
+          {(PIP_LAYOUTS[rank] ?? []).map((pip, idx) => (
+            <div
+              key={idx}
+              className={`absolute -translate-x-1/2 -translate-y-1/2 ${pip.flip ? 'rotate-180' : ''}`}
+              style={{ left: `${pip.x}%`, top: `${pip.y}%` }}
+            >
+              {!spriteError ? (
+                <img
+                  src={spriteSrc}
+                  alt=""
+                  onError={() => setSpriteError(true)}
+                  className={`${pipSizeClass} object-contain drop-shadow-[0_1px_1px_rgba(43,29,14,0.22)]`}
+                />
+              ) : (
+                <SuitEmblem suit={suit} className={pipSizeClass} />
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+
+      {badgeText && (
+        <div className="absolute top-1.5 right-1.5 z-30 px-1.5 py-0.5 rounded bg-[#140e0a]/90 border border-[#d4a74a]/70 text-[9px] font-mono-num font-bold text-[#f7d98e]">
+          {badgeText}
+        </div>
+      )}
+    </div>
+  );
+
+  if (onClick) {
+    return (
+      <button
+        type="button"
+        onClick={onClick}
+        disabled={disabled}
+        aria-label={def.label}
+        className="focus:outline-none focus-visible:ring-2 focus-visible:ring-[#f5d078] rounded-xl text-left"
+      >
+        {content}
+      </button>
+    );
+  }
+
+  return content;
+};

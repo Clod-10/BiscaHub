@@ -1,0 +1,102 @@
+{
+  "entities": {
+    "Room": {
+      "title": "Room",
+      "description": "Online Bisca multiplayer room holding crew seats, rules, and live synchronized match state.",
+      "type": "object",
+      "properties": {
+        "roomCode": {
+          "type": "string",
+          "description": "Unique uppercase alphanumeric room code used to join the table.",
+          "minLength": 4,
+          "maxLength": 12,
+          "pattern": "^[A-Z0-9]{4,12}$"
+        },
+        "hostUid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the room host.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "hostName": {
+          "type": "string",
+          "description": "Display nickname of the host at the table.",
+          "minLength": 1,
+          "maxLength": 24
+        },
+        "status": {
+          "type": "string",
+          "description": "Current room lifecycle state.",
+          "enum": ["LOBBY", "PLAYING"]
+        },
+        "memberUids": {
+          "type": "array",
+          "description": "Bounded list (1 to 8) of Firebase Auth UIDs belonging to human players in this room."
+        },
+        "lobbyPlayers": {
+          "type": "array",
+          "description": "Bounded list (1 to 8) of lobby seat definitions (human players and bots)."
+        },
+        "rules": {
+          "type": "object",
+          "description": "Configurable match rules: initialLives, initialCards, turnTimerSeconds, botDifficulty."
+        },
+        "match": {
+          "type": "object",
+          "description": "Active BiscaMatchState map synchronized across all room members, or null when in LOBBY."
+        },
+        "hostPingAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of latest host heartbeat/activity for automatic failover."
+        },
+        "playerPings": {
+          "type": "object",
+          "description": "Map of memberUid to server timestamp tracking online presence in the room."
+        },
+        "reactions": {
+          "type": "object",
+          "description": "Map of memberUid to latest pirate quick reaction ({ emoji, text, sentAt })."
+        },
+        "botReaction": {
+          "type": "object",
+          "description": "Latest host-triggered bot pirate reaction ({ botId, emoji, text, sentAt })."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the room was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest room mutation."
+        }
+      },
+      "required": [
+        "roomCode",
+        "hostUid",
+        "hostName",
+        "status",
+        "memberUids",
+        "lobbyPlayers",
+        "rules",
+        "match",
+        "hostPingAt",
+        "playerPings",
+        "reactions",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/rooms/{roomCode}": {
+      "schema": {
+        "$ref": "#/entities/Room"
+      },
+      "description": "Synchronized Bisca online rooms keyed by uppercase room code."
+    }
+  }
+}
