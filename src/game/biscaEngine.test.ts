@@ -942,6 +942,83 @@ test('Intermedio and Difficile bots do not blindly throw their highest card on l
   }
 });
 
+test('Ivano badge is NOT awarded if another player is eliminated earlier after Legge Ivan', async () => {
+  const { pickHomepageShowcaseCards } = await import('../data/deck');
+
+  const state = createMatch(
+    [
+      { id: 'u1', name: 'Marco', isBot: false },
+      { id: 'u2', name: 'Luca', isBot: false },
+      { id: 'b1', name: 'Jack', isBot: true },
+    ],
+    { ...DEFAULT_BISCA_RULES, initialLives: 2, initialCards: 3 }
+  );
+
+  // Luca uses Legge Ivan in Round 1, Jack dies first in Round 2, Luca dies in Round 3 -> Luca must NOT get Ivano
+  const finished = {
+    ...state,
+    phase: 'GAME_OVER' as const,
+    winnerIds: ['u1'],
+    players: [
+      { ...state.players[0], lives: 2, eliminated: false },
+      { ...state.players[1], lives: 0, eliminated: true },
+      { ...state.players[2], lives: 0, eliminated: true },
+    ],
+    history: [
+      {
+        roundNumber: 1,
+        cardsCount: 3,
+        isBlind: false,
+        leggeIvanTriggered: true,
+        results: [
+          { playerId: 'u1', name: 'Marco', declared: 1, won: 1, livesDelta: 0, livesAfter: 2, eliminatedNow: false, revivedByLeggeIvan: false },
+          { playerId: 'u2', name: 'Luca', declared: 3, won: 1, livesDelta: -2, livesAfter: 1, eliminatedNow: false, revivedByLeggeIvan: true },
+          { playerId: 'b1', name: 'Jack', declared: 0, won: 0, livesDelta: 0, livesAfter: 2, eliminatedNow: false, revivedByLeggeIvan: false },
+        ],
+      },
+      {
+        roundNumber: 2,
+        cardsCount: 2,
+        isBlind: false,
+        leggeIvanTriggered: false,
+        results: [
+          { playerId: 'u1', name: 'Marco', declared: 1, won: 1, livesDelta: 0, livesAfter: 2, eliminatedNow: false, revivedByLeggeIvan: false },
+          { playerId: 'u2', name: 'Luca', declared: 1, won: 1, livesDelta: 0, livesAfter: 1, eliminatedNow: false, revivedByLeggeIvan: false },
+          { playerId: 'b1', name: 'Jack', declared: 2, won: 0, livesDelta: -2, livesAfter: 0, eliminatedNow: true, revivedByLeggeIvan: false },
+        ],
+      },
+      {
+        roundNumber: 3,
+        cardsCount: 1,
+        isBlind: true,
+        leggeIvanTriggered: false,
+        results: [
+          { playerId: 'u1', name: 'Marco', declared: 1, won: 1, livesDelta: 0, livesAfter: 2, eliminatedNow: false, revivedByLeggeIvan: false },
+          { playerId: 'u2', name: 'Luca', declared: 1, won: 0, livesDelta: -1, livesAfter: 0, eliminatedNow: true, revivedByLeggeIvan: false },
+        ],
+      },
+    ],
+  };
+
+  const standings = computeMatchStandings(finished);
+  const luca = standings.find((s) => s.playerId === 'u2');
+  assert.ok(!luca?.awards.some((a) => a.id === 'ivano'));
+
+  // Homepage showcase picks 4 distinct items from card back, aces, and figures
+  for (let i = 0; i < 10; i++) {
+    const picked = pickHomepageShowcaseCards();
+    assert.equal(picked.length, 4);
+    const keys = new Set(picked.map((item) => item.key));
+    assert.equal(keys.size, 4);
+    for (const item of picked) {
+      if (item.kind === 'card') {
+        assert.ok(item.rank === 1 || item.rank >= 8);
+      }
+    }
+  }
+});
+
+
 
 
 

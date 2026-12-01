@@ -183,3 +183,39 @@ export const BOT_CREW_ROSTER = [
   { name: 'Barbanera', avatarTitle: 'Artigliere' },
   { name: 'Tia Dalma', avatarTitle: 'Cartomante' },
 ];
+
+export type HomepageShowcaseItem =
+  | { kind: 'back'; key: string }
+  | { kind: 'card'; key: string; suit: Suit; rank: Rank };
+
+const HOMEPAGE_SHOWCASE_POOL: HomepageShowcaseItem[] = [
+  { kind: 'back', key: 'back' },
+  ...ALL_SUITS.map((suit) => ({
+    kind: 'card' as const,
+    key: `${suit}-1`,
+    suit,
+    rank: 1 as Rank,
+  })),
+  ...ALL_SUITS.flatMap((suit) =>
+    ([8, 9, 10] as Rank[]).map((rank) => ({
+      kind: 'card' as const,
+      key: `${suit}-${rank}`,
+      suit,
+      rank,
+    }))
+  ),
+];
+
+export function pickHomepageShowcaseCards(
+  rng: () => number = Math.random
+): HomepageShowcaseItem[] {
+  const pool = [...HOMEPAGE_SHOWCASE_POOL];
+  for (let i = pool.length - 1; i > 0; i--) {
+    const j = Math.floor(rng() * (i + 1));
+    const tmp = pool[i];
+    pool[i] = pool[j];
+    pool[j] = tmp;
+  }
+  return pool.slice(0, 4);
+}
+

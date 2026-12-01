@@ -32,7 +32,12 @@ import {
 import { PirateCard } from './PirateCard';
 import { HistoryDrawer } from './HistoryDrawer';
 import { soundFx } from '../utils/sound';
-import { firestoreTimestampToMillis, type RoomBotReaction, type RoomReaction } from '../services/roomService';
+import {
+  firestoreTimestampToMillis,
+  isPlayerPingRecent,
+  type RoomBotReaction,
+  type RoomReaction,
+} from '../services/roomService';
 
 const PIRATE_QUICK_REACTIONS: { emoji: string; text: string }[] = [
   { emoji: '🦜', text: 'Attonnato!' },
@@ -58,6 +63,7 @@ interface GameTableProps {
   isOnline: boolean;
   isHost: boolean;
   playerPings?: Record<string, unknown>;
+  serverClockOffsetMs?: number;
   reactions?: Record<string, RoomReaction>;
   botReaction?: RoomBotReaction;
   onSendReaction?: (emoji: string, text: string) => void;
@@ -75,6 +81,7 @@ export const GameTable: React.FC<GameTableProps> = ({
   isOnline,
   isHost,
   playerPings,
+  serverClockOffsetMs = 0,
   reactions,
   botReaction,
   onSendReaction,
@@ -708,9 +715,10 @@ export const GameTable: React.FC<GameTableProps> = ({
                   (match.phase === 'BIDDING' || match.phase === 'PLAYING') &&
                   activePlayer?.id === opp.id;
                 const isDealer = match.players[match.dealerIndex]?.id === opp.id;
-                const pingMs = firestoreTimestampToMillis(playerPings?.[opp.id]);
                 const isOppOnline =
-                  !isOnline || opp.isBot || pingMs === null || nowMs - pingMs < 38_000;
+                  !isOnline ||
+                  opp.isBot ||
+                  isPlayerPingRecent(playerPings?.[opp.id], nowMs + serverClockOffsetMs);
                 const activeBubble = getActiveReaction(opp.id);
                 return (
                   <div
@@ -998,9 +1006,7 @@ export const GameTable: React.FC<GameTableProps> = ({
                   Quante prese dichiari di fare?
                 </div>
                 <div className="text-[11px] sm:text-xs text-[#cbbba0]">
-                  {forbiddenBid !== null
-                    ? `Come mazziere non puoi dichiarare ${forbiddenBid} (chiuderebbe la somma esatta).`
-                    : `Scegli un numero esatto da 0 a ${cardsCount}.`}
+                  Scegli un numero esatto da 0 a {cardsCount}.
                 </div>
               </div>
               <div className="flex flex-wrap gap-1.5 sm:gap-2">

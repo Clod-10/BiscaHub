@@ -56,6 +56,36 @@ export function firestoreTimestampToMillis(value: unknown): number | null {
   return null;
 }
 
+export const ONLINE_PRESENCE_TIMEOUT_MS = 75_000;
+export const HOST_FAILOVER_TIMEOUT_MS = 60_000;
+
+export function estimateServerClockOffsetMs(
+  room: OnlineRoomDoc | null | undefined,
+  myUid: string | null | undefined,
+  localNowMs: number = Date.now()
+): number | null {
+  if (!room) return null;
+  const myPingMs = myUid ? firestoreTimestampToMillis(room.playerPings?.[myUid]) : null;
+  if (myPingMs !== null) {
+    return myPingMs - localNowMs;
+  }
+  const updatedMs = firestoreTimestampToMillis(room.updatedAt);
+  if (updatedMs !== null) {
+    return updatedMs - localNowMs;
+  }
+  return null;
+}
+
+export function isPlayerPingRecent(
+  pingValue: unknown,
+  serverNowMs: number,
+  timeoutMs: number = ONLINE_PRESENCE_TIMEOUT_MS
+): boolean {
+  const pingMs = firestoreTimestampToMillis(pingValue);
+  if (pingMs === null) return true;
+  return serverNowMs - pingMs < timeoutMs;
+}
+
 export class RoomActionError extends Error {
   code: 'INVALID_CODE' | 'NOT_FOUND' | 'ALREADY_STARTED' | 'ROOM_FULL';
   constructor(
@@ -237,6 +267,10 @@ export async function joinOnlineRoom(
 
       const data = snap.data() as OnlineRoomDoc;
       if (data.memberUids.includes(userUid)) {
+        tx.update(roomRef, {
+          [`playerPings.${userUid}`]: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
         return data;
       }
 
@@ -374,6 +408,17 @@ export async function hostUpdateOnlineRoom(
   }
 }
 
+function isTransientFirestoreError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  const code = (error as { code?: unknown }).code;
+  return (
+    code === 'aborted' ||
+    code === 'unavailable' ||
+    code === 'deadline-exceeded' ||
+    code === 'resource-exhausted'
+  );
+}
+
 export async function submitOnlineMatchTransition(
   roomCode: string,
   updater: (currentMatch: BiscaMatchState) => BiscaMatchState | null,
@@ -383,28 +428,49 @@ export async function submitOnlineMatchTransition(
   const path = `rooms/${cleanCode}`;
   const roomRef = doc(db, 'rooms', cleanCode);
 
-  try {
-    await runTransaction(db, async (tx) => {
-      const snap = await tx.get(roomRef);
-      if (!snap.exists()) return;
-      const data = snap.data() as OnlineRoomDoc;
-      if (data.status !== 'PLAYING' || !data.match) return;
+  const maxAttempts = 3;
+  let lastError: unknown = null;
 
-      const nextMatch = updater(data.match);
-      if (!nextMatch) return;
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    try {
+      let committedAsHost: boolean | null = null;
+      await runTransaction(db, async (tx) => {
+        const snap = await tx.get(roomRef);
+        if (!snap.exists()) return;
+        const data = snap.data() as OnlineRoomDoc;
+        if (data.status !== 'PLAYING' || !data.match) return;
 
-      const payload: Record<string, unknown> = {
-        match: sanitizeMatchForFirestore(nextMatch),
-        updatedAt: serverTimestamp(),
-      };
-      if (actorUid && actorUid === data.hostUid) {
-        payload.hostPingAt = serverTimestamp();
+        const nextMatch = updater(data.match);
+        if (!nextMatch) return;
+
+        const payload: Record<string, unknown> = {
+          match: sanitizeMatchForFirestore(nextMatch),
+          updatedAt: serverTimestamp(),
+        };
+        const isActorHost = Boolean(actorUid && actorUid === data.hostUid);
+        if (isActorHost) {
+          payload.hostPingAt = serverTimestamp();
+        }
+        committedAsHost = isActorHost;
+
+        tx.update(roomRef, payload);
+      });
+      if (committedAsHost !== null && actorUid) {
+        void pingRoomPresence(cleanCode, actorUid, committedAsHost);
       }
+      return;
+    } catch (error) {
+      lastError = error;
+      if (attempt < maxAttempts - 1 && isTransientFirestoreError(error)) {
+        await new Promise((resolve) => setTimeout(resolve, 120 * (attempt + 1)));
+        continue;
+      }
+      break;
+    }
+  }
 
-      tx.update(roomRef, payload);
-    });
-  } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, path);
+  if (lastError) {
+    handleFirestoreError(lastError, OperationType.UPDATE, path);
   }
 }
 
@@ -484,7 +550,8 @@ export async function sendRoomBotReaction(
 export async function claimHostTakeover(
   roomCode: string,
   candidateUid: string,
-  candidateName: string
+  candidateName: string,
+  serverClockOffsetMs: number = 0
 ): Promise<boolean> {
   const cleanCode = sanitizeRoomCode(roomCode);
   if (!isValidRoomCode(cleanCode)) return false;
@@ -500,7 +567,8 @@ export async function claimHostTakeover(
       }
 
       const lastPingMs = firestoreTimestampToMillis(data.hostPingAt);
-      if (lastPingMs !== null && Date.now() - lastPingMs < 20_500) {
+      const serverNowMs = Date.now() + serverClockOffsetMs;
+      if (lastPingMs !== null && serverNowMs - lastPingMs < HOST_FAILOVER_TIMEOUT_MS - 5_000) {
         return false;
       }
 
@@ -525,7 +593,8 @@ export async function claimHostTakeover(
 export function subscribeToOnlineRoom(
   roomCode: string,
   onRoom: (room: OnlineRoomDoc) => void,
-  onMissing: () => void
+  onMissing: () => void,
+  onError?: (error: unknown) => void
 ): Unsubscribe {
   const cleanCode = sanitizeRoomCode(roomCode);
   const path = `rooms/${cleanCode}`;
@@ -541,6 +610,10 @@ export function subscribeToOnlineRoom(
       onRoom(snap.data() as OnlineRoomDoc);
     },
     (error) => {
+      if (onError) {
+        onError(error);
+        return;
+      }
       handleFirestoreError(error, OperationType.GET, path);
     }
   );

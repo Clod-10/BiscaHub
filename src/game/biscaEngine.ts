@@ -750,7 +750,7 @@ export const PIRATE_AWARD_DEFINITIONS: PirateAward[] = [
   {
     id: 'ivano',
     label: 'Ivano',
-    description: 'Primo eliminato dopo aver usato la Legge Ivan.',
+    description: 'Primo eliminato in assoluto dopo aver usato la Legge Ivan.',
   },
 ];
 
@@ -958,7 +958,7 @@ export function computeMatchStandings(state: BiscaMatchState): PlayerStanding[] 
       awards.push({
         id: 'ivano',
         label: 'Ivano',
-        description: 'Primo eliminato dopo aver usato la Legge Ivan',
+        description: 'Primo eliminato in assoluto dopo aver usato la Legge Ivan',
       });
     }
 

@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { BookOpen, Bot, Globe, LogOut, RotateCcw, X } from 'lucide-react';
 import { onAuthStateChanged, signInAnonymously, signOut, type User } from 'firebase/auth';
-import { BOT_CREW_ROSTER } from './data/deck';
+import { BOT_CREW_ROSTER, pickHomepageShowcaseCards } from './data/deck';
 import {
   convertPlayerToBot,
   createMatch,
@@ -19,7 +19,9 @@ import { auth } from './firebase';
 import {
   claimHostTakeover,
   createOnlineRoom,
+  estimateServerClockOffsetMs,
   firestoreTimestampToMillis,
+  HOST_FAILOVER_TIMEOUT_MS,
   hostUpdateOnlineRoom,
   isValidRoomCode,
   joinOnlineRoom,
@@ -126,9 +128,14 @@ export default function App() {
   const [onlineRoom, setOnlineRoom] = useState<OnlineRoomDoc | null>(null);
   const [roomBusy, setRoomBusy] = useState(false);
   const [roomError, setRoomError] = useState<string | null>(null);
+  const [serverClockOffsetMs, setServerClockOffsetMs] = useState(0);
   const [savedSession, setSavedSession] = useState<SavedRoomSession | null>(() =>
     loadSavedRoomSession()
   );
+  const [showcaseCards] = useState(() => pickHomepageShowcaseCards());
+  const playerNameRef = useRef(playerName);
+  playerNameRef.current = playerName;
+  const lastMyPingMsRef = useRef<number | null>(null);
 
   // Listen to Firebase Auth state (never pre-fill suggested names)
   useEffect(() => {
@@ -142,16 +149,28 @@ export default function App() {
   // Subscribe to active online Firestore room only when authenticated and room code is set
   useEffect(() => {
     if (!authReady || !authUser || !onlineRoomCode) {
+      lastMyPingMsRef.current = null;
       return;
     }
 
+    lastMyPingMsRef.current = null;
     const unsub = subscribeToOnlineRoom(
       onlineRoomCode,
       (room) => {
         setOnlineRoom(room);
+        const myPingMs = firestoreTimestampToMillis(room.playerPings?.[authUser.uid]);
+        if (myPingMs !== null && myPingMs !== lastMyPingMsRef.current) {
+          lastMyPingMsRef.current = myPingMs;
+          setServerClockOffsetMs(myPingMs - Date.now());
+        } else if (lastMyPingMsRef.current === null) {
+          const fallbackOffset = estimateServerClockOffsetMs(room, authUser.uid);
+          if (fallbackOffset !== null) {
+            setServerClockOffsetMs(fallbackOffset);
+          }
+        }
         const mySeatName =
           room.lobbyPlayers.find((p) => p.id === authUser.uid)?.name ??
-          playerName.trim() ??
+          playerNameRef.current.trim() ??
           'Pirata';
         if (mySeatName) {
           setSavedSession(saveRoomSession(room.roomCode, mySeatName));
@@ -170,11 +189,14 @@ export default function App() {
         setOnlineRoomCode(null);
         setScreen('TITLE');
         setRoomError('La stanza è stata chiusa dall’host.');
+      },
+      () => {
+        setRoomError('Connessione instabile con la stanza. Riconnessione in corso...');
       }
     );
 
     return () => unsub();
-  }, [authReady, authUser, onlineRoomCode, playerName]);
+  }, [authReady, authUser, onlineRoomCode]);
 
   const isOnline = Boolean(onlineRoomCode && onlineRoom && authUser);
   const isHost = isOnline ? onlineRoom!.hostUid === authUser!.uid : true;
@@ -186,17 +208,31 @@ export default function App() {
     ? authUser!.uid
     : (lobbyPlayers[0]?.id ?? 'human-1');
 
-  // Presence heartbeat while connected to an online room
+  // Presence heartbeat while connected to an online room (plus resume on focus/visibility/online)
   useEffect(() => {
     if (!authReady || !authUser || !onlineRoomCode) return;
-    void pingRoomPresence(onlineRoomCode, authUser.uid, isHost);
-    const interval = setInterval(() => {
+    const sendPing = () => {
       void pingRoomPresence(onlineRoomCode, authUser.uid, isHost);
-    }, 15_000);
-    return () => clearInterval(interval);
+    };
+    sendPing();
+    const interval = setInterval(sendPing, 10_000);
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') {
+        sendPing();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('focus', sendPing);
+    window.addEventListener('online', sendPing);
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('focus', sendPing);
+      window.removeEventListener('online', sendPing);
+    };
   }, [authReady, authUser, onlineRoomCode, isHost]);
 
-  // Automatic Host failover if host heartbeat goes silent > 22s (+ staggered backoff)
+  // Automatic Host failover if host heartbeat goes silent > 60s (+ staggered backoff)
   useEffect(() => {
     if (!isOnline || isHost || !onlineRoomCode || !onlineRoom || !authUser) return;
     const room = onlineRoom;
@@ -206,16 +242,22 @@ export default function App() {
       const lastHostMs = firestoreTimestampToMillis(room.hostPingAt);
       if (lastHostMs === null) return;
       const seatIndex = Math.max(0, room.memberUids.indexOf(uid) - 1);
-      const thresholdMs = 22_000 + seatIndex * 1500;
-      if (Date.now() - lastHostMs > thresholdMs) {
-        void claimHostTakeover(onlineRoomCode, uid, playerName || 'Capitano');
+      const thresholdMs = HOST_FAILOVER_TIMEOUT_MS + seatIndex * 2000;
+      const serverNowMs = Date.now() + serverClockOffsetMs;
+      if (serverNowMs - lastHostMs > thresholdMs) {
+        void claimHostTakeover(
+          onlineRoomCode,
+          uid,
+          playerNameRef.current || 'Capitano',
+          serverClockOffsetMs
+        );
       }
     };
 
     checkHostTimeout();
     const interval = setInterval(checkHostTimeout, 5_000);
     return () => clearInterval(interval);
-  }, [isOnline, isHost, onlineRoomCode, onlineRoom, authUser, playerName]);
+  }, [isOnline, isHost, onlineRoomCode, onlineRoom, authUser, serverClockOffsetMs]);
 
   // Sync body dataset state for testability and game shell conventions
   useEffect(() => {
@@ -465,7 +507,9 @@ export default function App() {
   const handleMatchTransition = useCallback(
     (updater: (current: BiscaMatchState) => BiscaMatchState | null) => {
       if (isOnline && onlineRoomCode) {
-        void submitOnlineMatchTransition(onlineRoomCode, updater, authUser?.uid);
+        void submitOnlineMatchTransition(onlineRoomCode, updater, authUser?.uid).catch(() => {
+          setRoomError('Sincronizzazione momentanea non riuscita. Riprova tra un attimo.');
+        });
         return;
       }
       setMatch((prev) => {
@@ -773,34 +817,44 @@ export default function App() {
               <div className="lg:col-span-6 flex flex-col items-center justify-center">
                 {/* Mobile compact fan so all 4 cards remain completely visible inside narrow viewports */}
                 <div className="relative flex sm:hidden items-center justify-center py-2">
-                  <div className="-rotate-12 -mr-6 transition-transform duration-200 hover:-translate-y-2">
-                    <PirateCardBack size="md" />
-                  </div>
-                  <div className="-rotate-3 -mr-6 z-10 transition-transform duration-200 hover:-translate-y-3">
-                    <PirateCard suit="denari" rank={1} size="md" />
-                  </div>
-                  <div className="rotate-6 -mr-6 z-20 transition-transform duration-200 hover:-translate-y-3">
-                    <PirateCard suit="coppe" rank={10} size="md" />
-                  </div>
-                  <div className="rotate-12 z-30 transition-transform duration-200 hover:-translate-y-3">
-                    <PirateCard suit="denari" rank={10} size="md" />
-                  </div>
+                  {showcaseCards.map((item, idx) => {
+                    const fanClasses = [
+                      '-rotate-12 -mr-6 transition-transform duration-200 hover:-translate-y-2',
+                      '-rotate-3 -mr-6 z-10 transition-transform duration-200 hover:-translate-y-3',
+                      'rotate-6 -mr-6 z-20 transition-transform duration-200 hover:-translate-y-3',
+                      'rotate-12 z-30 transition-transform duration-200 hover:-translate-y-3',
+                    ];
+                    return (
+                      <div key={item.key} className={fanClasses[idx]}>
+                        {item.kind === 'back' ? (
+                          <PirateCardBack size="md" />
+                        ) : (
+                          <PirateCard suit={item.suit} rank={item.rank} size="md" />
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
 
                 {/* Desktop / Tablet original XL fan */}
                 <div className="relative hidden sm:flex items-center justify-center py-8">
-                  <div className="-rotate-12 -mr-4 transition-transform duration-200 hover:-translate-y-2">
-                    <PirateCardBack size="xl" />
-                  </div>
-                  <div className="-rotate-3 -mr-5 z-10 transition-transform duration-200 hover:-translate-y-3">
-                    <PirateCard suit="denari" rank={1} size="xl" />
-                  </div>
-                  <div className="rotate-6 -mr-5 z-20 transition-transform duration-200 hover:-translate-y-3">
-                    <PirateCard suit="coppe" rank={10} size="xl" />
-                  </div>
-                  <div className="rotate-12 z-30 transition-transform duration-200 hover:-translate-y-3">
-                    <PirateCard suit="denari" rank={10} size="xl" />
-                  </div>
+                  {showcaseCards.map((item, idx) => {
+                    const fanClasses = [
+                      '-rotate-12 -mr-4 transition-transform duration-200 hover:-translate-y-2',
+                      '-rotate-3 -mr-5 z-10 transition-transform duration-200 hover:-translate-y-3',
+                      'rotate-6 -mr-5 z-20 transition-transform duration-200 hover:-translate-y-3',
+                      'rotate-12 z-30 transition-transform duration-200 hover:-translate-y-3',
+                    ];
+                    return (
+                      <div key={item.key} className={fanClasses[idx]}>
+                        {item.kind === 'back' ? (
+                          <PirateCardBack size="xl" />
+                        ) : (
+                          <PirateCard suit={item.suit} rank={item.rank} size="xl" />
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
             </div>
@@ -825,6 +879,7 @@ export default function App() {
           isHost={isHost}
           hostUid={onlineRoom?.hostUid}
           playerPings={onlineRoom?.playerPings}
+          serverClockOffsetMs={serverClockOffsetMs}
           players={activeLobbyPlayers}
           rules={activeRules}
           roomError={roomError}
@@ -845,6 +900,7 @@ export default function App() {
           isOnline={isOnline}
           isHost={isHost}
           playerPings={onlineRoom?.playerPings}
+          serverClockOffsetMs={serverClockOffsetMs}
           reactions={onlineRoom?.reactions}
           botReaction={onlineRoom?.botReaction}
           onSendReaction={handleSendReaction}
