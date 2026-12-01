@@ -129,6 +129,7 @@ export default function App() {
   const [roomBusy, setRoomBusy] = useState(false);
   const [roomError, setRoomError] = useState<string | null>(null);
   const [serverClockOffsetMs, setServerClockOffsetMs] = useState(0);
+  const [playingPingBlocked, setPlayingPingBlocked] = useState(false);
   const [savedSession, setSavedSession] = useState<SavedRoomSession | null>(() =>
     loadSavedRoomSession()
   );
@@ -209,10 +210,23 @@ export default function App() {
     : (lobbyPlayers[0]?.id ?? 'human-1');
 
   // Presence heartbeat while connected to an online room (plus resume on focus/visibility/online)
+  const onlineStatus = onlineRoom?.status;
   useEffect(() => {
-    if (!authReady || !authUser || !onlineRoomCode) return;
+    if (!authReady || !authUser || !onlineRoomCode) {
+      setPlayingPingBlocked(false);
+      return;
+    }
+    if (onlineStatus !== 'PLAYING') {
+      setPlayingPingBlocked(false);
+    }
     const sendPing = () => {
-      void pingRoomPresence(onlineRoomCode, authUser.uid, isHost);
+      void pingRoomPresence(onlineRoomCode, authUser.uid, isHost).then((result) => {
+        if (result === 'permission-denied') {
+          setPlayingPingBlocked(true);
+        } else if (result === 'ok') {
+          setPlayingPingBlocked(false);
+        }
+      });
     };
     sendPing();
     const interval = setInterval(sendPing, 10_000);
@@ -230,7 +244,7 @@ export default function App() {
       window.removeEventListener('focus', sendPing);
       window.removeEventListener('online', sendPing);
     };
-  }, [authReady, authUser, onlineRoomCode, isHost]);
+  }, [authReady, authUser, onlineRoomCode, isHost, onlineStatus]);
 
   // Automatic Host failover if host heartbeat goes silent > 60s (+ staggered backoff)
   useEffect(() => {
@@ -878,6 +892,7 @@ export default function App() {
           isOnline={isOnline}
           isHost={isHost}
           hostUid={onlineRoom?.hostUid}
+          hostPingAt={onlineRoom?.hostPingAt}
           playerPings={onlineRoom?.playerPings}
           serverClockOffsetMs={serverClockOffsetMs}
           players={activeLobbyPlayers}
@@ -899,7 +914,10 @@ export default function App() {
           humanId={activeHumanId}
           isOnline={isOnline}
           isHost={isHost}
+          hostUid={onlineRoom?.hostUid}
+          hostPingAt={onlineRoom?.hostPingAt}
           playerPings={onlineRoom?.playerPings}
+          playingPingBlocked={playingPingBlocked}
           serverClockOffsetMs={serverClockOffsetMs}
           reactions={onlineRoom?.reactions}
           botReaction={onlineRoom?.botReaction}

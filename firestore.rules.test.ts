@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { createMatch, playCard, submitDeclaration } from './src/game/biscaEngine';
+import { ONLINE_PRESENCE_TIMEOUT_MS, resolveOnlinePlayerStatus } from './src/services/presence';
 
 function sanitizeRoomCode(raw: string): string {
   return raw.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 12);
@@ -64,4 +65,83 @@ test('serialized match payload contains zero undefined properties for Firestore 
   // Strip undefined recursively like roomService.sanitizeMatchForFirestore
   const clean = JSON.parse(JSON.stringify(match));
   assert.equal('aceChoice' in clean.tableTrick[0], nonAce.suit === 'denari' && nonAce.rank === 1);
+});
+
+test('resolveOnlinePlayerStatus keeps active non-host players green across rounds when PLAYING pings are blocked', () => {
+  const t0 = 1_700_000_000_000;
+  const afterRound1 = t0 + ONLINE_PRESENCE_TIMEOUT_MS + 30_000;
+
+  // Non-host guest whose lobby ping froze before Round 1 stays green while PLAYING pings are blocked
+  assert.equal(
+    resolveOnlinePlayerStatus({
+      isOnline: true,
+      isBot: false,
+      playerId: 'guest-1',
+      hostUid: 'host-1',
+      hostPingAt: afterRound1 - 5_000,
+      playerPings: { 'host-1': t0, 'guest-1': t0 },
+      serverNowMs: afterRound1,
+      playingPingBlocked: true,
+      isTimedOut: false,
+    }),
+    true
+  );
+
+  // If guest timed out on their turn, show offline (red) until they play again
+  assert.equal(
+    resolveOnlinePlayerStatus({
+      isOnline: true,
+      isBot: false,
+      playerId: 'guest-1',
+      hostUid: 'host-1',
+      hostPingAt: afterRound1 - 5_000,
+      playerPings: { 'host-1': t0, 'guest-1': t0 },
+      serverNowMs: afterRound1,
+      playingPingBlocked: true,
+      isTimedOut: true,
+    }),
+    false
+  );
+
+  // Host uses hostPingAt even when playerPings is stale: green when recent, red when stale
+  assert.equal(
+    resolveOnlinePlayerStatus({
+      isOnline: true,
+      isBot: false,
+      playerId: 'host-1',
+      hostUid: 'host-1',
+      hostPingAt: afterRound1 - 10_000,
+      playerPings: { 'host-1': t0 },
+      serverNowMs: afterRound1,
+      playingPingBlocked: true,
+    }),
+    true
+  );
+  assert.equal(
+    resolveOnlinePlayerStatus({
+      isOnline: true,
+      isBot: false,
+      playerId: 'host-1',
+      hostUid: 'host-1',
+      hostPingAt: t0,
+      playerPings: { 'host-1': t0 },
+      serverNowMs: afterRound1,
+      playingPingBlocked: true,
+    }),
+    false
+  );
+
+  // When pings are NOT blocked (Lobby or updated rules), stale ping marks player offline
+  assert.equal(
+    resolveOnlinePlayerStatus({
+      isOnline: true,
+      isBot: false,
+      playerId: 'guest-1',
+      hostUid: 'host-1',
+      playerPings: { 'guest-1': t0 },
+      serverNowMs: afterRound1,
+      playingPingBlocked: false,
+    }),
+    false
+  );
 });

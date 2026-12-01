@@ -40,51 +40,23 @@ export interface OnlineRoomDoc {
   updatedAt?: unknown;
 }
 
-export function firestoreTimestampToMillis(value: unknown): number | null {
-  if (!value) return null;
-  if (typeof value === 'number' && Number.isFinite(value)) return value;
-  if (value instanceof Date) return value.getTime();
-  if (typeof value === 'object') {
-    const maybe = value as { toMillis?: () => number; seconds?: number; nanoseconds?: number };
-    if (typeof maybe.toMillis === 'function') {
-      return maybe.toMillis();
-    }
-    if (typeof maybe.seconds === 'number') {
-      return maybe.seconds * 1000 + Math.floor((maybe.nanoseconds ?? 0) / 1e6);
-    }
-  }
-  return null;
-}
+import {
+  estimateServerClockOffsetMs,
+  firestoreTimestampToMillis,
+  HOST_FAILOVER_TIMEOUT_MS,
+  isPlayerPingRecent,
+  ONLINE_PRESENCE_TIMEOUT_MS,
+  resolveOnlinePlayerStatus,
+} from './presence';
 
-export const ONLINE_PRESENCE_TIMEOUT_MS = 75_000;
-export const HOST_FAILOVER_TIMEOUT_MS = 60_000;
-
-export function estimateServerClockOffsetMs(
-  room: OnlineRoomDoc | null | undefined,
-  myUid: string | null | undefined,
-  localNowMs: number = Date.now()
-): number | null {
-  if (!room) return null;
-  const myPingMs = myUid ? firestoreTimestampToMillis(room.playerPings?.[myUid]) : null;
-  if (myPingMs !== null) {
-    return myPingMs - localNowMs;
-  }
-  const updatedMs = firestoreTimestampToMillis(room.updatedAt);
-  if (updatedMs !== null) {
-    return updatedMs - localNowMs;
-  }
-  return null;
-}
-
-export function isPlayerPingRecent(
-  pingValue: unknown,
-  serverNowMs: number,
-  timeoutMs: number = ONLINE_PRESENCE_TIMEOUT_MS
-): boolean {
-  const pingMs = firestoreTimestampToMillis(pingValue);
-  if (pingMs === null) return true;
-  return serverNowMs - pingMs < timeoutMs;
-}
+export {
+  estimateServerClockOffsetMs,
+  firestoreTimestampToMillis,
+  HOST_FAILOVER_TIMEOUT_MS,
+  isPlayerPingRecent,
+  ONLINE_PRESENCE_TIMEOUT_MS,
+  resolveOnlinePlayerStatus,
+};
 
 export class RoomActionError extends Error {
   code: 'INVALID_CODE' | 'NOT_FOUND' | 'ALREADY_STARTED' | 'ROOM_FULL';
@@ -474,13 +446,15 @@ export async function submitOnlineMatchTransition(
   }
 }
 
+export type PingPresenceResult = 'ok' | 'permission-denied' | 'error';
+
 export async function pingRoomPresence(
   roomCode: string,
   userUid: string,
   isHost: boolean
-): Promise<void> {
+): Promise<PingPresenceResult> {
   const cleanCode = sanitizeRoomCode(roomCode);
-  if (!isValidRoomCode(cleanCode)) return;
+  if (!isValidRoomCode(cleanCode)) return 'error';
   const roomRef = doc(db, 'rooms', cleanCode);
 
   const payload: Record<string, unknown> = {
@@ -493,8 +467,27 @@ export async function pingRoomPresence(
 
   try {
     await updateDoc(roomRef, payload);
-  } catch {
-    // Non-blocking heartbeat: ignore transient network or race errors
+    return 'ok';
+  } catch (error) {
+    const code =
+      error && typeof error === 'object' ? (error as { code?: unknown }).code : undefined;
+    const isPermDenied =
+      code === 'permission-denied' ||
+      (error instanceof Error && error.message.toLowerCase().includes('permission'));
+    if (isPermDenied) {
+      if (isHost) {
+        try {
+          await updateDoc(roomRef, {
+            hostPingAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        } catch {
+          // Ignore fallback errors
+        }
+      }
+      return 'permission-denied';
+    }
+    return 'error';
   }
 }
 

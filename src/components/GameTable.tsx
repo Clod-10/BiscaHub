@@ -35,7 +35,7 @@ import { HistoryDrawer } from './HistoryDrawer';
 import { soundFx } from '../utils/sound';
 import {
   firestoreTimestampToMillis,
-  isPlayerPingRecent,
+  resolveOnlinePlayerStatus,
   type RoomBotReaction,
   type RoomReaction,
 } from '../services/roomService';
@@ -63,7 +63,10 @@ interface GameTableProps {
   humanId: string;
   isOnline: boolean;
   isHost: boolean;
+  hostUid?: string;
+  hostPingAt?: unknown;
   playerPings?: Record<string, unknown>;
+  playingPingBlocked?: boolean;
   serverClockOffsetMs?: number;
   reactions?: Record<string, RoomReaction>;
   botReaction?: RoomBotReaction;
@@ -81,7 +84,10 @@ export const GameTable: React.FC<GameTableProps> = ({
   humanId,
   isOnline,
   isHost,
+  hostUid,
+  hostPingAt,
   playerPings,
+  playingPingBlocked = false,
   serverClockOffsetMs = 0,
   reactions,
   botReaction,
@@ -100,6 +106,7 @@ export const GameTable: React.FC<GameTableProps> = ({
   const [visibleReactions, setVisibleReactions] = useState<Record<string, VisibleReactionBubble>>({});
   const [lastSentTrickKey, setLastSentTrickKey] = useState<string | null>(null);
   const [confirmBotId, setConfirmBotId] = useState<string | null>(null);
+  const [timedOutPlayerIds, setTimedOutPlayerIds] = useState<Set<string>>(() => new Set());
   const [nowMs, setNowMs] = useState(() => Date.now());
   const playedIvanSoundRoundRef = useRef<number | null>(null);
   const seenReactionSigsRef = useRef<Set<string>>(new Set());
@@ -108,6 +115,8 @@ export const GameTable: React.FC<GameTableProps> = ({
   const initializedFreshMatchRef = useRef<boolean>(false);
   const botsSpokenThisMatchRef = useRef<Set<string>>(new Set());
   const lastBotEmoteTrickKeyRef = useRef<string>('');
+  const autoPlayedTurnKeysRef = useRef<Set<string>>(new Set());
+  const prevMatchRef = useRef<BiscaMatchState>(match);
 
   const turnKey = `${match.roundIndex}-${match.phase}-${match.turnIndex}-${match.tableTrick.length}`;
   const [timerState, setTimerState] = useState({
@@ -206,6 +215,41 @@ export const GameTable: React.FC<GameTableProps> = ({
       setReactionsOpen(false);
     }
   }, [reactionLockedThisTrick, reactionsOpen]);
+
+  // Clear timed-out status when a remote player actively makes a manual move
+  useEffect(() => {
+    const prev = prevMatchRef.current;
+    prevMatchRef.current = match;
+    if (prev === match) return;
+    if (prev.roundIndex !== match.roundIndex) return;
+
+    const prevTurnKey = `${prev.roundIndex}-${prev.phase}-${prev.turnIndex}-${prev.tableTrick.length}`;
+    if (autoPlayedTurnKeysRef.current.has(prevTurnKey)) {
+      return;
+    }
+
+    const actedIds: string[] = [];
+    for (const nextP of match.players) {
+      const prevP = prev.players.find((p) => p.id === nextP.id);
+      if (!prevP) continue;
+      if (
+        (prevP.declaration === null && nextP.declaration !== null) ||
+        nextP.hand.length < prevP.hand.length
+      ) {
+        actedIds.push(nextP.id);
+      }
+    }
+    if (actedIds.length > 0) {
+      setTimedOutPlayerIds((current) => {
+        let changed = false;
+        const next = new Set(current);
+        for (const id of actedIds) {
+          if (next.delete(id)) changed = true;
+        }
+        return changed ? next : current;
+      });
+    }
+  }, [match]);
 
   // Periodic clock for online presence dots & cleaning up expired reaction bubbles
   const hasVisibleBubbles = Object.keys(visibleReactions).length > 0;
@@ -454,7 +498,16 @@ export const GameTable: React.FC<GameTableProps> = ({
 
     if (isHostBackup) {
       // Give remote player 4 seconds of network grace before Host acts as safety fallback
-      const graceTimer = setTimeout(dispatchTimeoutMove, 4000);
+      const graceTimer = setTimeout(() => {
+        autoPlayedTurnKeysRef.current.add(turnKey);
+        setTimedOutPlayerIds((prev) => {
+          if (prev.has(targetId)) return prev;
+          const next = new Set(prev);
+          next.add(targetId);
+          return next;
+        });
+        dispatchTimeoutMove();
+      }, 4000);
       return () => clearTimeout(graceTimer);
     }
 
@@ -733,10 +786,17 @@ export const GameTable: React.FC<GameTableProps> = ({
                   (match.phase === 'BIDDING' || match.phase === 'PLAYING') &&
                   activePlayer?.id === opp.id;
                 const isDealer = match.players[match.dealerIndex]?.id === opp.id;
-                const isOppOnline =
-                  !isOnline ||
-                  opp.isBot ||
-                  isPlayerPingRecent(playerPings?.[opp.id], nowMs + serverClockOffsetMs);
+                const isOppOnline = resolveOnlinePlayerStatus({
+                  isOnline,
+                  isBot: opp.isBot,
+                  playerId: opp.id,
+                  hostUid,
+                  hostPingAt,
+                  playerPings,
+                  serverNowMs: nowMs + serverClockOffsetMs,
+                  playingPingBlocked,
+                  isTimedOut: timedOutPlayerIds.has(opp.id),
+                });
                 const activeBubble = getActiveReaction(opp.id);
                 return (
                   <div
