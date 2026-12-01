@@ -81,26 +81,28 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
   return (
     <div className="min-h-screen flex flex-col bg-[#0f0b08] text-[#f5ecd8]">
       {/* Compact Game Shell Header */}
-      <header className="flex items-center justify-between gap-3 sm:gap-4 px-4 sm:px-6 py-3.5 border-b border-white/10 bg-[#140e0a]">
-        <div className="flex items-center gap-2.5 min-w-0">
-          <img
-            src="/favicon.png"
-            alt=""
-            className="w-6 h-6 rounded-full shrink-0"
-          />
-          <span className="font-display text-lg font-bold text-[#fdf8ec] whitespace-nowrap">
-            BiscaHub
-          </span>
-          <span className="text-[#a6957a]" aria-hidden="true">·</span>
-          <span className="text-xs text-[#cbbba0] truncate">
+      <header className="flex items-center justify-between gap-2.5 sm:gap-4 px-3 sm:px-6 py-3 sm:py-3.5 border-b border-white/10 bg-[#140e0a]">
+        <div className="flex flex-col sm:flex-row sm:items-center gap-0.5 sm:gap-2.5 min-w-0">
+          <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
+            <img
+              src="/favicon.png"
+              alt=""
+              className="w-5 h-5 sm:w-6 sm:h-6 rounded-full shrink-0"
+            />
+            <span className="font-display text-base sm:text-lg font-bold text-[#fdf8ec] whitespace-nowrap">
+              BiscaHub
+            </span>
+          </div>
+          <span className="hidden sm:inline text-[#a6957a]" aria-hidden="true">·</span>
+          <span className="text-[11px] sm:text-xs text-[#cbbba0] leading-snug sm:truncate">
             Sala d’attesa, bevi rum per ingannare il tempo
           </span>
         </div>
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
           <button
             type="button"
             onClick={onOpenRules}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-white/15 text-xs font-medium text-[#d6cbb8] hover:text-white hover:bg-white/5 transition-colors cursor-pointer whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 sm:px-3 sm:py-2 rounded-lg border border-white/15 text-xs font-medium text-[#d6cbb8] hover:text-white hover:bg-white/5 transition-colors cursor-pointer whitespace-nowrap"
           >
             <BookOpen className="w-3.5 h-3.5" />
             Regole
@@ -108,7 +110,7 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
           <button
             type="button"
             onClick={onLeave}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-white/15 text-xs font-medium text-[#d6cbb8] hover:text-white hover:bg-white/5 transition-colors cursor-pointer whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 sm:px-3 sm:py-2 rounded-lg border border-white/15 text-xs font-medium text-[#d6cbb8] hover:text-white hover:bg-white/5 transition-colors cursor-pointer whitespace-nowrap"
           >
             <LogOut className="w-3.5 h-3.5" />
             Esci
