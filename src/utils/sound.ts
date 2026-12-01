@@ -1,9 +1,40 @@
 class SoundEngine {
   private ctx: AudioContext | null = null;
+  private unlocked = false;
   public muted = false;
+
+  constructor() {
+    if (typeof window !== 'undefined') {
+      const unlock = () => {
+        this.unlocked = true;
+        if (this.ctx && this.ctx.state === 'suspended') {
+          this.ctx.resume().catch(() => {});
+        }
+        window.removeEventListener('pointerdown', unlock, true);
+        window.removeEventListener('keydown', unlock, true);
+        window.removeEventListener('touchstart', unlock, true);
+      };
+      window.addEventListener('pointerdown', unlock, { capture: true, passive: true });
+      window.addEventListener('keydown', unlock, { capture: true, passive: true });
+      window.addEventListener('touchstart', unlock, { capture: true, passive: true });
+    }
+  }
+
+  private hasGestureActivation(): boolean {
+    if (this.unlocked) return true;
+    if (typeof navigator !== 'undefined') {
+      const ua = (navigator as Navigator & { userActivation?: { hasBeenActive?: boolean } }).userActivation;
+      if (ua?.hasBeenActive) {
+        this.unlocked = true;
+        return true;
+      }
+    }
+    return false;
+  }
 
   private ensureCtx(): AudioContext | null {
     if (this.muted || typeof window === 'undefined') return null;
+    if (!this.hasGestureActivation()) return null;
     if (!this.ctx) {
       const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       if (AudioCtx) {

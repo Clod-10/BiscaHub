@@ -1300,7 +1300,7 @@ export const GameTable: React.FC<GameTableProps> = ({
           role="dialog"
           aria-modal="true"
         >
-          <div className="w-full max-w-lg rounded-xl bg-[#19120d] border border-[#d4a74a]/40 p-6 space-y-4">
+          <div className="w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-xl bg-[#19120d] border border-[#d4a74a]/40 p-4 sm:p-6 space-y-4">
             <div>
               <h2 className="font-display text-2xl font-bold text-[#fdf8ec]">
                 Riepilogo vite
@@ -1330,23 +1330,27 @@ export const GameTable: React.FC<GameTableProps> = ({
                 ({ rank, result: r }) => (
                   <div
                     key={r.playerId}
-                    className="flex items-center justify-between rounded-lg bg-[#110c09] border border-white/10 px-4 py-2.5 text-sm"
+                    className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1.5 sm:gap-3 rounded-lg bg-[#110c09] border border-white/10 px-3.5 py-2.5 sm:px-4 text-sm"
                   >
-                    <div className="flex items-center min-w-0">
-                      <span className="font-mono-num font-bold text-[#d4a74a] mr-2.5 shrink-0">
+                    <div className="flex items-center flex-wrap gap-x-2 gap-y-0.5 min-w-0">
+                      <span className="font-mono-num font-bold text-[#d4a74a] shrink-0">
                         #{rank}
                       </span>
-                      <span className="font-medium text-[#fdf8ec] truncate">{r.name}</span>
+                      <span className="font-medium text-[#fdf8ec] truncate max-w-full">
+                        {r.name}
+                      </span>
                       {r.revivedByLeggeIvan && (
-                        <span className="ml-2 text-xs text-[#34d399] shrink-0">
+                        <span className="text-xs font-medium text-[#34d399] whitespace-nowrap">
                           Legge Ivan · 1 ♥
                         </span>
                       )}
                       {r.eliminatedNow && (
-                        <span className="ml-2 text-xs text-[#f87171] shrink-0">Eliminato</span>
+                        <span className="text-xs font-medium text-[#f87171] whitespace-nowrap">
+                          Eliminato
+                        </span>
                       )}
                     </div>
-                    <div className="flex items-center gap-4 font-mono-num text-xs shrink-0">
+                    <div className="flex items-center justify-between sm:justify-end gap-3 sm:gap-4 pl-7 sm:pl-0 font-mono-num text-xs shrink-0">
                       <span className="text-[#cbbba0]">
                         Prese {r.won}/{r.declared}
                       </span>
