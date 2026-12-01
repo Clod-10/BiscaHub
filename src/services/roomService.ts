@@ -164,8 +164,8 @@ export function sanitizeMatchForFirestore(match: BiscaMatchState): BiscaMatchSta
       suit: c.suit,
       rank: c.rank,
     })),
-    lastTrickWinnerId: match.lastTrickWinnerId ?? null,
-    lastTrickMessage: match.lastTrickMessage ?? null,
+    lastTrickWinnerId: null,
+    lastTrickMessage: null,
     leggeIvanUsed: Boolean(match.leggeIvanUsed),
     history: match.history.map((h) => ({
       roundNumber: h.roundNumber,

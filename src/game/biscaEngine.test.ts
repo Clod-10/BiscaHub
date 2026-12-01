@@ -1018,7 +1018,44 @@ test('Ivano badge is NOT awarded if another player is eliminated earlier after L
   }
 });
 
+test('advanceAfterTrick resolves trick winner from tableTrick even when lastTrickWinnerId is null', () => {
+  let match = createMatch(
+    [
+      { id: 'p0', name: 'Host', isBot: false },
+      { id: 'p1', name: 'Mike', isBot: false },
+      { id: 'p2', name: 'Clod', isBot: false },
+    ],
+    { ...DEFAULT_BISCA_RULES, initialCards: 3 },
+    () => 0.2
+  );
+  match = submitDeclaration(match, 'p2', 1);
+  match = submitDeclaration(match, 'p1', 1);
+  match = submitDeclaration(match, 'p0', 0);
 
+  // Give deterministic trick cards so p1 wins with Re di Denari
+  match = {
+    ...match,
+    players: [
+      { ...match.players[0], hand: [{ id: 'bastoni-2', suit: 'bastoni', rank: 2 }, ...match.players[0].hand.slice(1)] },
+      { ...match.players[1], hand: [{ id: 'denari-10', suit: 'denari', rank: 10 }, ...match.players[1].hand.slice(1)] },
+      { ...match.players[2], hand: [{ id: 'coppe-5', suit: 'coppe', rank: 5 }, ...match.players[2].hand.slice(1)] },
+    ],
+  };
 
+  match = playCard(match, 'p2', 'coppe-5');
+  match = playCard(match, 'p1', 'denari-10');
+  match = playCard(match, 'p0', 'bastoni-2');
+  assert.equal(match.phase, 'TRICK_COMPLETE');
 
+  const cleared = advanceAfterTrick({
+    ...match,
+    lastTrickWinnerId: null,
+    lastTrickMessage: null,
+  });
+  assert.equal(cleared.phase, 'PLAYING');
+  assert.equal(cleared.leadPlayerIndex, 1);
+  assert.equal(cleared.turnIndex, 1);
+  assert.equal(cleared.lastTrickWinnerId, null);
+  assert.equal(cleared.lastTrickMessage, null);
+});
 

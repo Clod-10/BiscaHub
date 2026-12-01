@@ -491,7 +491,10 @@ export function advanceAfterTrick(state: BiscaMatchState): BiscaMatchState {
   }
   const cardsRemaining = state.players.some((p) => !p.eliminated && p.hand.length > 0);
   if (cardsRemaining) {
-    const winnerIdx = state.players.findIndex((p) => p.id === state.lastTrickWinnerId);
+    const resolvedWinnerId =
+      state.lastTrickWinnerId ??
+      (state.tableTrick.length > 0 ? resolveTrickWinner(state.tableTrick).playerId : null);
+    const winnerIdx = state.players.findIndex((p) => p.id === resolvedWinnerId);
     const nextLead = winnerIdx >= 0 ? winnerIdx : state.leadPlayerIndex;
     return {
       ...state,
@@ -499,6 +502,7 @@ export function advanceAfterTrick(state: BiscaMatchState): BiscaMatchState {
       phase: 'PLAYING',
       turnIndex: nextLead,
       leadPlayerIndex: nextLead,
+      lastTrickWinnerId: null,
       lastTrickMessage: null,
     };
   }
@@ -619,6 +623,8 @@ export function advanceAfterTrick(state: BiscaMatchState): BiscaMatchState {
       players: updatedPlayers,
       tableTrick: [],
       phase: 'GAME_OVER',
+      lastTrickWinnerId: null,
+      lastTrickMessage: null,
       leggeIvanUsed: nextLeggeIvanUsed,
       history: [...state.history, historyEntry],
       winnerIds,
@@ -631,6 +637,8 @@ export function advanceAfterTrick(state: BiscaMatchState): BiscaMatchState {
     players: updatedPlayers,
     tableTrick: [],
     phase: 'ROUND_SUMMARY',
+    lastTrickWinnerId: null,
+    lastTrickMessage: null,
     leggeIvanUsed: nextLeggeIvanUsed,
     history: [...state.history, historyEntry],
     awardEvents: filteredAwards,

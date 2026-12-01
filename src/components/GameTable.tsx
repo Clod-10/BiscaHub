@@ -24,6 +24,7 @@ import {
   isAceOfDenari,
   PIRATE_AWARD_DEFINITIONS,
   playCard,
+  resolveTrickWinner,
   startNextRound,
   submitDeclaration,
   type AceDenariChoice,
@@ -152,6 +153,23 @@ export const GameTable: React.FC<GameTableProps> = ({
   const completedTricksInRound = match.players.reduce((acc, p) => acc + p.tricksWon, 0);
   const currentTrickKey = `${match.roundIndex}-${completedTricksInRound}`;
   const reactionLockedThisTrick = isOnline && lastSentTrickKey === currentTrickKey;
+
+  const resolvedTrickWinnerId = useMemo(() => {
+    if (match.lastTrickWinnerId) return match.lastTrickWinnerId;
+    if (match.phase === 'TRICK_COMPLETE' && match.tableTrick.length > 0) {
+      return resolveTrickWinner(match.tableTrick).playerId;
+    }
+    return null;
+  }, [match.lastTrickWinnerId, match.phase, match.tableTrick]);
+
+  const resolvedTrickMessage = useMemo(() => {
+    if (match.lastTrickMessage) return match.lastTrickMessage;
+    if (match.phase === 'TRICK_COMPLETE' && resolvedTrickWinnerId) {
+      const winner = match.players.find((p) => p.id === resolvedTrickWinnerId);
+      return winner ? `${winner.name} vince la presa` : null;
+    }
+    return null;
+  }, [match.lastTrickMessage, match.phase, resolvedTrickWinnerId, match.players]);
 
   // Track fresh match starts to alternate which bots drop 1 phrase every 2 matches
   const isAtFreshMatchStart =
@@ -293,7 +311,7 @@ export const GameTable: React.FC<GameTableProps> = ({
     );
     if (eligibleBots.length === 0) return;
 
-    const winningEligibleBot = eligibleBots.find((b) => b.id === match.lastTrickWinnerId);
+    const winningEligibleBot = eligibleBots.find((b) => b.id === resolvedTrickWinnerId);
     const speaker = winningEligibleBot ?? eligibleBots[Math.floor(Math.random() * eligibleBots.length)];
     const triggerChance = match.roundIndex >= 1 ? 0.72 : 0.42;
     if (Math.random() > triggerChance) return;
@@ -311,7 +329,7 @@ export const GameTable: React.FC<GameTableProps> = ({
       PIRATE_QUICK_REACTIONS[2], // Stai a fa il bambino
       PIRATE_QUICK_REACTIONS[4], // Beers?
     ];
-    const pool = speaker.id === match.lastTrickWinnerId ? winPool : banterPool;
+    const pool = speaker.id === resolvedTrickWinnerId ? winPool : banterPool;
     const picked = pool[Math.floor(Math.random() * pool.length)];
 
     const timer = setTimeout(() => {
@@ -338,7 +356,7 @@ export const GameTable: React.FC<GameTableProps> = ({
     match.phase,
     match.roundIndex,
     match.players,
-    match.lastTrickWinnerId,
+    resolvedTrickWinnerId,
     currentTrickKey,
     onSendBotReaction,
   ]);
@@ -901,7 +919,7 @@ export const GameTable: React.FC<GameTableProps> = ({
                 )}
                 {match.phase === 'TRICK_COMPLETE' && (
                   <div className="animate-winner-pulse text-sm sm:text-base font-display font-bold text-[#f5d078]">
-                    {match.lastTrickMessage}
+                    {resolvedTrickMessage}
                   </div>
                 )}
               </div>
@@ -917,7 +935,7 @@ export const GameTable: React.FC<GameTableProps> = ({
                     const p = match.players.find((pl) => pl.id === play.playerId);
                     const isWinner =
                       match.phase === 'TRICK_COMPLETE' &&
-                      match.lastTrickWinnerId === play.playerId;
+                      resolvedTrickWinnerId === play.playerId;
                     const badge = play.aceChoice
                       ? play.aceChoice === 'max'
                         ? 'MAX'
