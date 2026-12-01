@@ -35,6 +35,7 @@ import { HistoryDrawer } from './HistoryDrawer';
 import { soundFx } from '../utils/sound';
 import {
   firestoreTimestampToMillis,
+  getTimeoutDispatchDelayMs,
   resolveOnlinePlayerStatus,
   type RoomBotReaction,
   type RoomReaction,
@@ -127,6 +128,8 @@ export const GameTable: React.FC<GameTableProps> = ({
   const cardsCount = getCardsForRound(match.roundIndex, match.roundSequence);
   const isBlindRound = cardsCount === 1;
   const activePlayer = match.players[match.turnIndex];
+  const activePlayerId = activePlayer?.id;
+  const activePlayerIsBot = activePlayer?.isBot ?? false;
   const humanIndex = match.players.findIndex((p) => p.id === humanId);
   const humanPlayer = match.players[humanIndex] ?? match.players[0];
 
@@ -193,6 +196,8 @@ export const GameTable: React.FC<GameTableProps> = ({
       if (!initializedFreshMatchRef.current) {
         initializedFreshMatchRef.current = true;
         botsSpokenThisMatchRef.current = new Set();
+        autoPlayedTurnKeysRef.current = new Set();
+        setTimedOutPlayerIds(new Set());
         lastBotEmoteTrickKeyRef.current = '';
         let nextSerial = 0;
         try {
@@ -415,35 +420,36 @@ export const GameTable: React.FC<GameTableProps> = ({
       return;
     }
     const interval = setInterval(() => {
-      setTimerState((prev) =>
-        prev.key === turnKey
-          ? { key: prev.key, remaining: prev.remaining > 0 ? prev.remaining - 1 : 0 }
-          : prev
-      );
+      setTimerState((prev) => {
+        if (prev.key !== turnKey || prev.remaining <= 0) return prev;
+        return { key: prev.key, remaining: prev.remaining - 1 };
+      });
     }, 1000);
     return () => clearInterval(interval);
   }, [turnKey, match.phase, match.rules.turnTimerSeconds]);
 
+  const isTimerExpired =
+    match.rules.turnTimerSeconds > 0 &&
+    timerState.key === turnKey &&
+    timerState.remaining === 0;
+
   // Enforce automatic fallback when human decision timer hits 0
   useEffect(() => {
-    if (
-      match.rules.turnTimerSeconds <= 0 ||
-      timerState.key !== turnKey ||
-      timerState.remaining > 0
-    ) {
+    if (!isTimerExpired) {
       return;
     }
-    if (!activePlayer || activePlayer.isBot) return;
+    if (!activePlayerId || activePlayerIsBot) return;
 
-    const isMyTurn = activePlayer.id === humanPlayer.id;
-    const isHostBackup = isOnline && isHost && activePlayer.id !== humanPlayer.id;
-    if (!isMyTurn && !isHostBackup) return;
+    const isMyTurn = activePlayerId === humanPlayer.id;
+    const delayMs = getTimeoutDispatchDelayMs({ isOnline, isHost, isMyTurn });
+    if (delayMs === null) return;
 
+    const isHostBackup = isOnline && isHost && !isMyTurn;
     const expectedRound = match.roundIndex;
     const expectedTurn = match.turnIndex;
     const expectedTrickLen = match.tableTrick.length;
     const expectedPhase = match.phase;
-    const targetId = activePlayer.id;
+    const targetId = activePlayerId;
 
     const dispatchTimeoutMove = () => {
       if (expectedPhase === 'BIDDING') {
@@ -496,31 +502,32 @@ export const GameTable: React.FC<GameTableProps> = ({
       }
     };
 
-    if (isHostBackup) {
-      // Give remote player 4 seconds of network grace before Host acts as safety fallback
-      const graceTimer = setTimeout(() => {
-        autoPlayedTurnKeysRef.current.add(turnKey);
-        setTimedOutPlayerIds((prev) => {
-          if (prev.has(targetId)) return prev;
-          const next = new Set(prev);
-          next.add(targetId);
-          return next;
-        });
+    if (delayMs > 0) {
+      const delayedTimer = setTimeout(() => {
+        if (isHostBackup) {
+          autoPlayedTurnKeysRef.current.add(turnKey);
+          setTimedOutPlayerIds((prev) => {
+            if (prev.has(targetId)) return prev;
+            const next = new Set(prev);
+            next.add(targetId);
+            return next;
+          });
+        }
         dispatchTimeoutMove();
-      }, 4000);
-      return () => clearTimeout(graceTimer);
+      }, delayMs);
+      return () => clearTimeout(delayedTimer);
     }
 
     dispatchTimeoutMove();
   }, [
     turnKey,
-    timerState,
+    isTimerExpired,
     match.roundIndex,
     match.turnIndex,
     match.tableTrick.length,
     match.phase,
-    match.rules.turnTimerSeconds,
-    activePlayer,
+    activePlayerId,
+    activePlayerIsBot,
     humanPlayer.id,
     isOnline,
     isHost,
@@ -561,12 +568,12 @@ export const GameTable: React.FC<GameTableProps> = ({
       return () => clearTimeout(timer);
     }
 
-    if ((match.phase === 'BIDDING' || match.phase === 'PLAYING') && activePlayer?.isBot) {
+    if ((match.phase === 'BIDDING' || match.phase === 'PLAYING') && activePlayerIsBot && activePlayerId) {
       const expectedRound = match.roundIndex;
       const expectedTurn = match.turnIndex;
       const expectedTrickLen = match.tableTrick.length;
       const expectedPhase = match.phase;
-      const botId = activePlayer.id;
+      const botId = activePlayerId;
 
       const timer = setTimeout(() => {
         soundFx.playCardSnap();
@@ -601,7 +608,8 @@ export const GameTable: React.FC<GameTableProps> = ({
     match.roundIndex,
     match.turnIndex,
     match.tableTrick.length,
-    activePlayer,
+    activePlayerId,
+    activePlayerIsBot,
     humanPlayer.id,
     onMatchTransition,
   ]);

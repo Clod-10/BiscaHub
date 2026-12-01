@@ -2,7 +2,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { createMatch, playCard, submitDeclaration } from './src/game/biscaEngine';
-import { ONLINE_PRESENCE_TIMEOUT_MS, resolveOnlinePlayerStatus } from './src/services/presence';
+import {
+  getTimeoutDispatchDelayMs,
+  GUEST_SELF_TIMEOUT_DELAY_MS,
+  HOST_BACKUP_TIMEOUT_GRACE_MS,
+  ONLINE_PRESENCE_TIMEOUT_MS,
+  resolveOnlinePlayerStatus,
+} from './src/services/presence';
 
 function sanitizeRoomCode(raw: string): string {
   return raw.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 12);
@@ -144,4 +150,25 @@ test('resolveOnlinePlayerStatus keeps active non-host players green across round
     }),
     false
   );
+});
+
+test('getTimeoutDispatchDelayMs ensures Host marks idle/offline guests before guest self-dispatch', () => {
+  // Offline game: immediate dispatch on human turn only
+  assert.equal(getTimeoutDispatchDelayMs({ isOnline: false, isHost: true, isMyTurn: true }), 0);
+  assert.equal(getTimeoutDispatchDelayMs({ isOnline: false, isHost: true, isMyTurn: false }), null);
+
+  // Online Host: immediate on own turn, 1.5s grace backup on remote player turn
+  assert.equal(getTimeoutDispatchDelayMs({ isOnline: true, isHost: true, isMyTurn: true }), 0);
+  assert.equal(
+    getTimeoutDispatchDelayMs({ isOnline: true, isHost: true, isMyTurn: false }),
+    HOST_BACKUP_TIMEOUT_GRACE_MS
+  );
+
+  // Online Guest: yields 3.5s on own turn so Host's 1.5s backup detects timeout & marks Guest offline first
+  const guestDelay = getTimeoutDispatchDelayMs({ isOnline: true, isHost: false, isMyTurn: true });
+  assert.equal(guestDelay, GUEST_SELF_TIMEOUT_DELAY_MS);
+  assert.ok(guestDelay !== null && guestDelay > HOST_BACKUP_TIMEOUT_GRACE_MS);
+
+  // Online Guest never acts as backup for other players
+  assert.equal(getTimeoutDispatchDelayMs({ isOnline: true, isHost: false, isMyTurn: false }), null);
 });

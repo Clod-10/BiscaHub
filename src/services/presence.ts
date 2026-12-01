@@ -84,3 +84,21 @@ export function resolveOnlinePlayerStatus(params: {
 
   return isPlayerPingRecent(playerPing, serverNowMs);
 }
+
+export const HOST_BACKUP_TIMEOUT_GRACE_MS = 1500;
+export const GUEST_SELF_TIMEOUT_DELAY_MS = 3500;
+
+export function getTimeoutDispatchDelayMs(params: {
+  isOnline: boolean;
+  isHost: boolean;
+  isMyTurn: boolean;
+}): number | null {
+  const { isOnline, isHost, isMyTurn } = params;
+  if (!isOnline) {
+    return isMyTurn ? 0 : null;
+  }
+  if (isMyTurn) {
+    return isHost ? 0 : GUEST_SELF_TIMEOUT_DELAY_MS;
+  }
+  return isHost ? HOST_BACKUP_TIMEOUT_GRACE_MS : null;
+}

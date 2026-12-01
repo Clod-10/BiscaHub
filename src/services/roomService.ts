@@ -43,6 +43,9 @@ export interface OnlineRoomDoc {
 import {
   estimateServerClockOffsetMs,
   firestoreTimestampToMillis,
+  getTimeoutDispatchDelayMs,
+  GUEST_SELF_TIMEOUT_DELAY_MS,
+  HOST_BACKUP_TIMEOUT_GRACE_MS,
   HOST_FAILOVER_TIMEOUT_MS,
   isPlayerPingRecent,
   ONLINE_PRESENCE_TIMEOUT_MS,
@@ -52,6 +55,9 @@ import {
 export {
   estimateServerClockOffsetMs,
   firestoreTimestampToMillis,
+  getTimeoutDispatchDelayMs,
+  GUEST_SELF_TIMEOUT_DELAY_MS,
+  HOST_BACKUP_TIMEOUT_GRACE_MS,
   HOST_FAILOVER_TIMEOUT_MS,
   isPlayerPingRecent,
   ONLINE_PRESENCE_TIMEOUT_MS,
