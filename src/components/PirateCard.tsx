@@ -108,34 +108,34 @@ const PIP_LAYOUTS: Record<number, { x: number; y: number; flip?: boolean }[]> = 
     { x: 50, y: 76, flip: true },
   ],
   4: [
-    { x: 34, y: 28 },
-    { x: 66, y: 28 },
-    { x: 34, y: 72, flip: true },
-    { x: 66, y: 72, flip: true },
+    { x: 36, y: 28 },
+    { x: 64, y: 28 },
+    { x: 36, y: 72, flip: true },
+    { x: 64, y: 72, flip: true },
   ],
   5: [
-    { x: 34, y: 26 },
-    { x: 66, y: 26 },
+    { x: 36, y: 27 },
+    { x: 64, y: 27 },
     { x: 50, y: 50 },
-    { x: 34, y: 74, flip: true },
-    { x: 66, y: 74, flip: true },
+    { x: 36, y: 73, flip: true },
+    { x: 64, y: 73, flip: true },
   ],
   6: [
-    { x: 34, y: 24 },
-    { x: 66, y: 24 },
-    { x: 34, y: 50 },
-    { x: 66, y: 50 },
-    { x: 34, y: 76, flip: true },
-    { x: 66, y: 76, flip: true },
+    { x: 36, y: 23 },
+    { x: 64, y: 23 },
+    { x: 36, y: 50 },
+    { x: 64, y: 50 },
+    { x: 36, y: 77, flip: true },
+    { x: 64, y: 77, flip: true },
   ],
   7: [
-    { x: 34, y: 23 },
-    { x: 66, y: 23 },
-    { x: 50, y: 37 },
-    { x: 34, y: 53 },
-    { x: 66, y: 53 },
-    { x: 34, y: 77, flip: true },
-    { x: 66, y: 77, flip: true },
+    { x: 36, y: 22 },
+    { x: 64, y: 22 },
+    { x: 50, y: 36 },
+    { x: 36, y: 50 },
+    { x: 64, y: 50 },
+    { x: 36, y: 78, flip: true },
+    { x: 64, y: 78, flip: true },
   ],
 };
 
@@ -257,6 +257,23 @@ export const PirateCard: React.FC<PirateCardProps> = ({
   const pipSizeClass = getPipDimensions(suit, rank, size);
   const spriteSrc = SUIT_SPRITE_PATHS[suit];
 
+  const cornerSuitSizeClass =
+    suit === 'denari'
+      ? size === 'xl'
+        ? 'w-3 h-3 mt-0.5'
+        : size === 'lg'
+          ? 'w-[9px] h-[9px] mt-0.5'
+          : size === 'md'
+            ? 'w-[6.75px] h-[6.75px] mt-[1px]'
+            : size === 'sm'
+              ? 'w-[4.5px] h-[4.5px] mt-[1px]'
+              : 'w-[3.5px] h-[3.5px] mt-[1px]'
+      : isSmall
+        ? 'w-2.5 h-2.5 mt-0.5'
+        : size === 'xl'
+          ? 'w-4 h-4 mt-0.5'
+          : 'w-3 h-3 mt-0.5';
+
   const renderCornerSuit = (cls: string) =>
     !spriteError ? (
       <img
@@ -282,15 +299,13 @@ export const PirateCard: React.FC<PirateCardProps> = ({
 
       {/* Top-left index — clean directly on parchment (never inside a contrasting box) */}
       <div
-        className={`absolute top-1.5 left-1.5 z-30 flex flex-col items-center leading-none ${indexColor}`}
+        className={`absolute ${isSmall ? 'top-1 left-1' : 'top-1.5 left-1.5'} z-30 flex flex-col items-center leading-none ${indexColor}`}
         style={{ textShadow: '0 1px 0 rgba(246,235,209,0.95), 0 0 4px rgba(246,235,209,0.9)' }}
       >
         <span className={`font-display font-bold ${isSmall ? 'text-[10px]' : size === 'xl' ? 'text-lg' : 'text-xs'}`}>
           {def.shortIndex}
         </span>
-        {renderCornerSuit(
-          isSmall ? 'w-2.5 h-2.5 mt-0.5' : size === 'xl' ? 'w-4 h-4 mt-0.5' : 'w-3 h-3 mt-0.5'
-        )}
+        {renderCornerSuit(cornerSuitSizeClass)}
       </div>
 
       {/* Bottom-right inverted index (1-7 cards only so figure nameplate stays clean) */}
@@ -301,7 +316,7 @@ export const PirateCard: React.FC<PirateCardProps> = ({
           <span className={`font-display font-bold ${size === 'xl' ? 'text-lg' : 'text-xs'}`}>
             {def.shortIndex}
           </span>
-          {renderCornerSuit(size === 'xl' ? 'w-4 h-4 mt-0.5' : 'w-3 h-3 mt-0.5')}
+          {renderCornerSuit(cornerSuitSizeClass)}
         </div>
       )}
 
