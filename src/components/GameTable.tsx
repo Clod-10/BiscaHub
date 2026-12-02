@@ -11,6 +11,7 @@ import {
   MessageCircle,
   Palette,
   RotateCcw,
+  Vibrate,
   Volume2,
   VolumeX,
   Waves,
@@ -37,10 +38,14 @@ import {
 } from '../game/biscaEngine';
 import { PirateCard } from './PirateCard';
 import { HistoryDrawer } from './HistoryDrawer';
+import { PokemonWatermark } from './PokemonWatermark';
 import { soundFx } from '../utils/sound';
 import {
   getMobileFanMetrics,
+  getSavedVibrationEnabled,
   getTrickCompleteTimings,
+  isMobileVibrationSupported,
+  saveVibrationEnabled,
   sortHandCards,
   type HandSortMode,
 } from '../utils/handHelpers';
@@ -120,6 +125,7 @@ export const GameTable: React.FC<GameTableProps> = ({
 }) => {
   const [muted, setMuted] = useState(soundFx.muted);
   const [ambientEnabled, setAmbientEnabled] = useState(soundFx.ambientEnabled);
+  const [vibrationEnabled, setVibrationEnabled] = useState(() => getSavedVibrationEnabled());
   const [tableThemeId, setTableThemeId] = useState<TableThemeId>(() => getSavedTableTheme());
   const [themeMenuOpen, setThemeMenuOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
@@ -328,12 +334,12 @@ export const GameTable: React.FC<GameTableProps> = ({
       if (latest?.leggeIvanTriggered && playedIvanSoundRoundRef.current !== latest.roundNumber) {
         playedIvanSoundRoundRef.current = latest.roundNumber;
         soundFx.playLeggeIvan();
-        if (!muted && typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+        if (vibrationEnabled && isMobileVibrationSupported()) {
           navigator.vibrate([50, 40, 80]);
         }
       }
     }
-  }, [match.phase, match.history, muted]);
+  }, [match.phase, match.history, vibrationEnabled]);
 
   // Stop ambient ocean audio when leaving the game table
   useEffect(() => {
@@ -342,22 +348,19 @@ export const GameTable: React.FC<GameTableProps> = ({
     };
   }, []);
 
-  // Haptic pulse when turn transitions to the human player (1.2)
+  // Haptic pulse & discrete audio chime when turn transitions to the human player (1.2)
   useEffect(() => {
     const isMyTurn =
       (match.phase === 'BIDDING' || match.phase === 'PLAYING') &&
       activePlayer?.id === humanPlayer.id;
-    if (
-      isMyTurn &&
-      !prevIsMyTurnRef.current &&
-      !muted &&
-      typeof navigator !== 'undefined' &&
-      typeof navigator.vibrate === 'function'
-    ) {
-      navigator.vibrate([38, 30, 38]);
+    if (isMyTurn && !prevIsMyTurnRef.current) {
+      soundFx.playTurnAlert();
+      if (vibrationEnabled && isMobileVibrationSupported()) {
+        navigator.vibrate([38, 30, 38]);
+      }
     }
     prevIsMyTurnRef.current = isMyTurn;
-  }, [match.phase, activePlayer?.id, humanPlayer.id, muted]);
+  }, [match.phase, activePlayer?.id, humanPlayer.id, vibrationEnabled]);
 
   // Clear selected card when turn/phase changes or on Escape
   useEffect(() => {
@@ -828,7 +831,7 @@ export const GameTable: React.FC<GameTableProps> = ({
     }
     setSelectedCardId(cardId);
     soundFx.playCardSelect();
-    if (!muted && typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+    if (vibrationEnabled && isMobileVibrationSupported()) {
       navigator.vibrate(12);
     }
   };
@@ -836,6 +839,15 @@ export const GameTable: React.FC<GameTableProps> = ({
   const toggleMute = () => {
     soundFx.setMuted(!soundFx.muted);
     setMuted(soundFx.muted);
+  };
+
+  const handleToggleVibration = () => {
+    const next = !vibrationEnabled;
+    setVibrationEnabled(next);
+    saveVibrationEnabled(next);
+    if (next && isMobileVibrationSupported()) {
+      navigator.vibrate(18);
+    }
   };
 
   const handleToggleAmbient = () => {
@@ -1013,6 +1025,20 @@ export const GameTable: React.FC<GameTableProps> = ({
           </button>
           <button
             type="button"
+            onClick={handleToggleVibration}
+            aria-label={vibrationEnabled ? 'Disattiva vibrazione' : 'Attiva vibrazione'}
+            aria-pressed={vibrationEnabled}
+            title={vibrationEnabled ? 'Vibrazione attiva' : 'Vibrazione disattivata'}
+            className={`sm:hidden p-1.5 rounded-lg border cursor-pointer transition-colors ${
+              vibrationEnabled
+                ? 'border-[#d4a74a]/60 bg-[#231910] text-[#f5d078]'
+                : 'border-white/12 text-[#7e725f] hover:text-white hover:bg-white/5'
+            }`}
+          >
+            <Vibrate className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
             onClick={toggleMute}
             aria-label={muted ? 'Attiva suoni' : 'Disattiva suoni'}
             className="p-1.5 sm:p-2 rounded-lg border border-white/12 text-[#d6cbb8] hover:text-white hover:bg-white/5 cursor-pointer"
@@ -1050,8 +1076,16 @@ export const GameTable: React.FC<GameTableProps> = ({
             className="flex-1 rounded-[16px] sm:rounded-[26px] border border-[#d4a74a]/20 p-2 sm:p-6 pt-3 sm:pt-6 flex flex-col justify-between relative overflow-visible transition-[background] duration-300"
             style={{ background: activeTableTheme.feltBackground }}
           >
+            {/* Large Pokémon Shadow Watermark on Felt Table */}
+            <div className="pointer-events-none select-none absolute inset-0 rounded-[16px] sm:rounded-[26px] overflow-hidden flex items-center justify-center z-0">
+              <PokemonWatermark
+                themeId={tableThemeId}
+                className="w-[300px] h-[300px] sm:w-[440px] sm:h-[440px] translate-y-6 sm:translate-y-8"
+              />
+            </div>
+
             {/* Opponents Row (compact 2/3-col grid on smartphone, classic centered flex row on desktop) */}
-            <div className={`grid ${mobileOppColsClass} sm:flex sm:flex-wrap items-start justify-center gap-1.5 sm:gap-8`}>
+            <div className={`relative z-10 grid ${mobileOppColsClass} sm:flex sm:flex-wrap items-start justify-center gap-1.5 sm:gap-8`}>
               {opponents.map((opp) => {
                 const isTurn =
                   (match.phase === 'BIDDING' || match.phase === 'PLAYING') &&
@@ -1229,14 +1263,14 @@ export const GameTable: React.FC<GameTableProps> = ({
             </div>
 
             {/* Center Trick Zone */}
-            <div className="my-auto py-1 sm:py-4 flex flex-col items-center justify-center gap-1.5 sm:gap-3 relative">
+            <div className="my-auto py-1 sm:py-4 flex flex-col items-center justify-center gap-1.5 sm:gap-3 relative z-10">
               {isBlindRound && (match.phase === 'BIDDING' || match.phase === 'PLAYING') && (
                 <div className="rounded-lg bg-[#19120d]/85 border border-[#f59e0b]/45 px-3 py-1 text-[11px] sm:text-xs text-[#fcd34d] text-center max-w-md">
                   Giro alla cieca: non vedi la tua carta, ma vedi quelle degli altri pirati
                 </div>
               )}
 
-              <div className="text-center">
+              <div className="text-center drop-shadow-[0_1px_3px_rgba(0,0,0,0.8)]">
                 {match.phase === 'BIDDING' && (
                   <>
                     <div className="text-xs sm:text-base font-semibold text-[#fdf8ec]">
@@ -1244,7 +1278,7 @@ export const GameTable: React.FC<GameTableProps> = ({
                         ? 'Tocca a te dichiarare quante prese farai'
                         : `Dichiarazione di ${activePlayer?.name}...`}
                     </div>
-                    <div className="text-[11px] sm:text-xs text-[#b8d8c5] font-mono-num mt-0.5">
+                    <div className="text-[11px] sm:text-xs text-[#eef7f1]/90 font-mono-num mt-0.5">
                       Somma dichiarata: {totalDeclared} · Carte sul tavolo: {cardsCount}
                     </div>
                   </>
@@ -1299,7 +1333,7 @@ export const GameTable: React.FC<GameTableProps> = ({
                 }`}
               >
                 {match.tableTrick.length === 0 ? (
-                  <div className="w-20 h-20 sm:w-24 sm:h-36 rounded-xl border border-dashed border-white/20 flex items-center justify-center text-center text-[10px] sm:text-[11px] text-[#a5cbb4] px-2">
+                  <div className="w-20 h-20 sm:w-24 sm:h-36 rounded-xl border border-dashed border-white/25 bg-black/15 flex items-center justify-center text-center text-[10px] sm:text-[11px] text-[#fdf8ec]/80 px-2">
                     {match.phase === 'BIDDING' ? 'Fase dichiarazioni' : 'Banco pronto'}
                   </div>
                 ) : (

@@ -70,7 +70,7 @@ export const SUIT_SPRITE_PATHS: Record<Suit, string> = {
 };
 
 export const ACE_ARTWORKS: Record<Suit, string> = {
-  denari: '/src/assets/images/ace_denari_cortez_1795882921804.jpg',
+  denari: '/src/assets/images/ace_denari_pappagallo_cotton.jpg',
   coppe: '/src/assets/images/ace_coppe_chalice_1795882922745.jpg',
   spade: '/src/assets/images/ace_spade_cutlass_1795882923361.jpg',
   bastoni: '/src/assets/images/ace_bastoni_single_club_1795959766740.jpg',

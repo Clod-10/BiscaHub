@@ -1109,3 +1109,41 @@ test('advanceAfterTrick resolves trick winner from tableTrick even when lastTric
   assert.equal(cleared.lastTrickMessage, null);
 });
 
+test('createMatch randomizes seating order and initial dealer while preserving counterclockwise turn rotation', () => {
+  const specs = [
+    { id: 'p0', name: 'Zero', isBot: false },
+    { id: 'p1', name: 'Uno', isBot: true },
+    { id: 'p2', name: 'Due', isBot: true },
+    { id: 'p3', name: 'Tre', isBot: true },
+  ];
+
+  // Deterministic sequence that produces both a non-identity shuffle and a non-zero dealer
+  const vals = [0.1, 0.7, 0.2, 0.65, 0.4, 0.9, 0.15];
+  let idx = 0;
+  const fakeRng = () => {
+    const v = vals[idx % vals.length];
+    idx += 1;
+    return v;
+  };
+
+  const match = createMatch(specs, DEFAULT_BISCA_RULES, fakeRng, {
+    randomizeSeating: true,
+    randomizeDealer: true,
+  });
+
+  assert.equal(match.players.length, 4);
+  assert.deepEqual(
+    new Set(match.players.map((p) => p.id)),
+    new Set(['p0', 'p1', 'p2', 'p3'])
+  );
+  assert.notDeepEqual(
+    match.players.map((p) => p.id),
+    ['p0', 'p1', 'p2', 'p3']
+  );
+  assert.ok(match.dealerIndex > 0 && match.dealerIndex < 4);
+  const expectedFirstSpeaker = (match.dealerIndex - 1 + 4) % 4;
+  assert.equal(match.turnIndex, expectedFirstSpeaker);
+  assert.equal(match.leadPlayerIndex, expectedFirstSpeaker);
+});
+
+

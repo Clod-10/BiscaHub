@@ -115,6 +115,17 @@ const STANDARD_RANK_POWER: Record<EngineRank, number> = {
   10: 10,
 };
 
+export function shuffleArray<T>(items: readonly T[], rng: () => number = Math.random): T[] {
+  const copy = [...items];
+  for (let i = copy.length - 1; i > 0; i--) {
+    const j = Math.floor(rng() * (i + 1));
+    const tmp = copy[i];
+    copy[i] = copy[j];
+    copy[j] = tmp;
+  }
+  return copy;
+}
+
 export function createShuffledDeck(rng: () => number = Math.random): CardInstance[] {
   const suits: EngineSuit[] = ['denari', 'coppe', 'spade', 'bastoni'];
   const ranks: EngineRank[] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
@@ -124,13 +135,7 @@ export function createShuffledDeck(rng: () => number = Math.random): CardInstanc
       deck.push({ id: `${suit}-${rank}`, suit, rank });
     }
   }
-  for (let i = deck.length - 1; i > 0; i--) {
-    const j = Math.floor(rng() * (i + 1));
-    const tmp = deck[i];
-    deck[i] = deck[j];
-    deck[j] = tmp;
-  }
-  return deck;
+  return shuffleArray(deck, rng);
 }
 
 export function getEffectiveInitialCards(initialCards: number, playerCount: number): number {
@@ -253,12 +258,22 @@ export function getForbiddenDeclaration(
   return null;
 }
 
+export interface CreateMatchOptions {
+  randomizeSeating?: boolean;
+  randomizeDealer?: boolean;
+}
+
 export function createMatch(
   playerSpecs: { id: string; name: string; isBot: boolean }[],
   rules: BiscaRules = DEFAULT_BISCA_RULES,
-  rng: () => number = Math.random
+  rng: () => number = Math.random,
+  options: CreateMatchOptions = {}
 ): BiscaMatchState {
-  const players: PlayerState[] = playerSpecs.map((spec) => ({
+  const orderedSpecs = options.randomizeSeating
+    ? shuffleArray(playerSpecs, rng)
+    : playerSpecs;
+
+  const players: PlayerState[] = orderedSpecs.map((spec) => ({
     id: spec.id,
     name: spec.name,
     isBot: spec.isBot,
@@ -269,15 +284,21 @@ export function createMatch(
     tricksWon: 0,
   }));
 
+  const dealerIndex =
+    options.randomizeDealer && players.length > 0
+      ? Math.floor(rng() * players.length)
+      : 0;
+
   const roundSequence = buildRoundSequence(rules.initialCards, players.length);
+  const firstSpeaker = getNextAliveIndex(players, dealerIndex);
   const initial: BiscaMatchState = {
     rules,
     players,
     roundIndex: 0,
     roundSequence,
-    dealerIndex: 0,
-    turnIndex: getNextAliveIndex(players, 0),
-    leadPlayerIndex: getNextAliveIndex(players, 0),
+    dealerIndex,
+    turnIndex: firstSpeaker,
+    leadPlayerIndex: firstSpeaker,
     phase: 'BIDDING',
     tableTrick: [],
     playedInRound: [],
@@ -754,7 +775,7 @@ export const PIRATE_AWARD_DEFINITIONS: PirateAward[] = [
     id: 'pazzo',
     label: 'Pazzo',
     description:
-      'Più prese dichiarate in una mano (min. ≈ 60% delle carte iniziali, +1 in 1vs1: 2/3 con 3–4 carte, 3/4 con 5, 5/6 con 8).',
+      'Più prese dichiarate in una mano (min. ≈ 60% delle carte iniziali, +1 in 1vs1).',
   },
   {
     id: 'ivano',

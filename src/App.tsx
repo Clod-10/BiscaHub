@@ -298,7 +298,12 @@ export default function App() {
       setOnlineRoomCode(null);
       setOnlineRoom(null);
       setLobbyPlayers(crew);
-      setMatch(createMatch(crew, rules));
+      setMatch(
+        createMatch(crew, rules, Math.random, {
+          randomizeSeating: true,
+          randomizeDealer: true,
+        })
+      );
       setScreen('PLAYING');
     },
     [playerName, rules]
@@ -502,7 +507,10 @@ export default function App() {
       setRoomError(null);
       setRoomBusy(true);
       try {
-        const freshMatch = createMatch(activeLobbyPlayers, activeRules);
+        const freshMatch = createMatch(activeLobbyPlayers, activeRules, Math.random, {
+          randomizeSeating: true,
+          randomizeDealer: true,
+        });
         await hostUpdateOnlineRoom(onlineRoomCode, {
           status: 'PLAYING',
           match: freshMatch,
@@ -514,7 +522,12 @@ export default function App() {
       }
       return;
     }
-    setMatch(createMatch(lobbyPlayers, rules));
+    setMatch(
+      createMatch(lobbyPlayers, rules, Math.random, {
+        randomizeSeating: true,
+        randomizeDealer: true,
+      })
+    );
     setScreen('PLAYING');
   };
 
@@ -565,14 +578,22 @@ export default function App() {
   const handleRestartMatch = () => {
     if (isOnline) {
       if (!isHost || !onlineRoomCode) return;
-      const freshMatch = createMatch(activeLobbyPlayers, activeRules);
+      const freshMatch = createMatch(activeLobbyPlayers, activeRules, Math.random, {
+        randomizeSeating: true,
+        randomizeDealer: true,
+      });
       void hostUpdateOnlineRoom(onlineRoomCode, {
         status: 'PLAYING',
         match: freshMatch,
       });
       return;
     }
-    setMatch(createMatch(lobbyPlayers, rules));
+    setMatch(
+      createMatch(lobbyPlayers, rules, Math.random, {
+        randomizeSeating: true,
+        randomizeDealer: true,
+      })
+    );
   };
 
   const handleLeaveLobby = () => {

@@ -107,3 +107,36 @@ export function getTrickCompleteTimings(hasLiveStamps: boolean): {
   };
 }
 
+const VIBRATION_STORAGE_KEY = 'biscahub_vibrate_v1';
+
+export function getSavedVibrationEnabled(): boolean {
+  try {
+    if (typeof window === 'undefined') return true;
+    const raw = window.localStorage.getItem(VIBRATION_STORAGE_KEY);
+    return raw !== '0';
+  } catch {
+    return true;
+  }
+}
+
+export function saveVibrationEnabled(enabled: boolean): void {
+  try {
+    if (typeof window !== 'undefined') {
+      window.localStorage.setItem(VIBRATION_STORAGE_KEY, enabled ? '1' : '0');
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function isMobileVibrationSupported(): boolean {
+  if (typeof window === 'undefined' || typeof navigator === 'undefined') return false;
+  if (typeof navigator.vibrate !== 'function') return false;
+  const isCoarsePointer =
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(pointer: coarse)').matches;
+  return isCoarsePointer || window.innerWidth < 640;
+}
+
+
+

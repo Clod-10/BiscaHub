@@ -234,6 +234,25 @@ class SoundEngine {
     osc.stop(now + 0.045);
   }
 
+  playTurnAlert() {
+    const ctx = this.ensureCtx();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    // Soft nautical two-tone bell ping (distinct from card snap and trick win)
+    [659.25, 987.77].forEach((freq, idx) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, now + idx * 0.045);
+      gain.gain.setValueAtTime(0.001, now + idx * 0.045);
+      gain.gain.linearRampToValueAtTime(idx === 0 ? 0.065 : 0.045, now + idx * 0.045 + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.045 + 0.22);
+      osc.connect(gain).connect(ctx.destination);
+      osc.start(now + idx * 0.045);
+      osc.stop(now + idx * 0.045 + 0.24);
+    });
+  }
+
   playCardSnap() {
     const ctx = this.ensureCtx();
     if (!ctx) return;
