@@ -9,11 +9,20 @@ const SUIT_ORDER: Record<EngineSuit, number> = {
   bastoni: 1,
 };
 
+function isAssoDiDenari(card: CardInstance): boolean {
+  return card.suit === 'denari' && card.rank === 1;
+}
+
 export function sortHandCards(hand: CardInstance[], mode: HandSortMode): CardInstance[] {
   if (mode === 'deal' || hand.length <= 1) {
     return hand;
   }
   return [...hand].sort((a, b) => {
+    const aAceDenari = isAssoDiDenari(a);
+    const bAceDenari = isAssoDiDenari(b);
+    if (aAceDenari !== bAceDenari) {
+      return aAceDenari ? -1 : 1;
+    }
     const suitDiff = SUIT_ORDER[b.suit] - SUIT_ORDER[a.suit];
     if (suitDiff !== 0) return suitDiff;
     return b.rank - a.rank;

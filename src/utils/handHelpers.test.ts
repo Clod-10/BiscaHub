@@ -8,23 +8,24 @@ import {
 } from './handHelpers';
 import type { CardInstance } from '../game/biscaEngine';
 
-test('sortHandCards preserves order in deal mode and groups by Denari>Coppe>Spade>Bastoni descending in strength mode', () => {
+test('sortHandCards preserves order in deal mode and puts Asso di Denari first then Denari>Coppe>Spade>Bastoni descending in strength mode', () => {
   const hand: CardInstance[] = [
     { id: 'bastoni-3', suit: 'bastoni', rank: 3 },
     { id: 'denari-7', suit: 'denari', rank: 7 },
     { id: 'coppe-10', suit: 'coppe', rank: 10 },
+    { id: 'denari-1', suit: 'denari', rank: 1 },
     { id: 'denari-10', suit: 'denari', rank: 10 },
     { id: 'spade-1', suit: 'spade', rank: 1 },
   ];
 
   assert.deepEqual(
     sortHandCards(hand, 'deal').map((c) => c.id),
-    ['bastoni-3', 'denari-7', 'coppe-10', 'denari-10', 'spade-1']
+    ['bastoni-3', 'denari-7', 'coppe-10', 'denari-1', 'denari-10', 'spade-1']
   );
 
   assert.deepEqual(
     sortHandCards(hand, 'strength').map((c) => c.id),
-    ['denari-10', 'denari-7', 'coppe-10', 'spade-1', 'bastoni-3']
+    ['denari-1', 'denari-10', 'denari-7', 'coppe-10', 'spade-1', 'bastoni-3']
   );
 });
 
