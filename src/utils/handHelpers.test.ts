@@ -1,0 +1,71 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  getMobileFanMetrics,
+  getSwipeTowardCenterOffset,
+  getTrickCompleteTimings,
+  sortHandCards,
+} from './handHelpers';
+import type { CardInstance } from '../game/biscaEngine';
+
+test('sortHandCards preserves order in deal mode and groups by Denari>Coppe>Spade>Bastoni descending in strength mode', () => {
+  const hand: CardInstance[] = [
+    { id: 'bastoni-3', suit: 'bastoni', rank: 3 },
+    { id: 'denari-7', suit: 'denari', rank: 7 },
+    { id: 'coppe-10', suit: 'coppe', rank: 10 },
+    { id: 'denari-10', suit: 'denari', rank: 10 },
+    { id: 'spade-1', suit: 'spade', rank: 1 },
+  ];
+
+  assert.deepEqual(
+    sortHandCards(hand, 'deal').map((c) => c.id),
+    ['bastoni-3', 'denari-7', 'coppe-10', 'denari-10', 'spade-1']
+  );
+
+  assert.deepEqual(
+    sortHandCards(hand, 'strength').map((c) => c.id),
+    ['denari-10', 'denari-7', 'coppe-10', 'spade-1', 'bastoni-3']
+  );
+});
+
+test('getMobileFanMetrics fits 8 cards cleanly within 354px mobile dock width', () => {
+  const m8 = getMobileFanMetrics(8);
+  assert.equal(m8.items.length, 8);
+  const totalWidth = 96 + 7 * (96 - m8.overlapPx);
+  assert.ok(totalWidth <= 354, `expected <= 354px, got ${totalWidth}`);
+
+  const m3 = getMobileFanMetrics(3);
+  assert.equal(m3.overlapPx, 0);
+  assert.equal(m3.items[0].rotateDeg, 0);
+});
+
+test('getSwipeTowardCenterOffset steers left cards right-up and right cards left-up toward table center', () => {
+  const leftCardDrag = getSwipeTowardCenterOffset({
+    dx: 0,
+    dy: -48,
+    cardCenterX: 200,
+    viewportCenterX: 640,
+  });
+  assert.equal(leftCardDrag.active, true);
+  assert.equal(leftCardDrag.shouldPlay, true);
+  assert.ok(leftCardDrag.x > 0, `expected positive x pull toward center, got ${leftCardDrag.x}`);
+  assert.ok(leftCardDrag.rot > 0);
+
+  const rightCardDrag = getSwipeTowardCenterOffset({
+    dx: 0,
+    dy: -48,
+    cardCenterX: 1080,
+    viewportCenterX: 640,
+  });
+  assert.equal(rightCardDrag.active, true);
+  assert.equal(rightCardDrag.shouldPlay, true);
+  assert.ok(rightCardDrag.x < 0, `expected negative x pull toward center, got ${rightCardDrag.x}`);
+  assert.ok(rightCardDrag.rot < 0);
+});
+
+test('getTrickCompleteTimings adds 2000ms pause when live stamps appear on the trick', () => {
+  const normal = getTrickCompleteTimings(false);
+  const withStamps = getTrickCompleteTimings(true);
+  assert.equal(withStamps.collectDelayMs - normal.collectDelayMs, 2000);
+  assert.equal(withStamps.advanceDelayMs - normal.advanceDelayMs, 2000);
+});

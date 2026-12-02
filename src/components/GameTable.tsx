@@ -1,15 +1,19 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowUpDown,
   Award,
   BookOpen,
   Bot,
+  Eye,
   Heart,
   History,
   LogOut,
   MessageCircle,
+  Palette,
   RotateCcw,
   Volume2,
   VolumeX,
+  Waves,
 } from 'lucide-react';
 import {
   advanceAfterTrick,
@@ -29,10 +33,24 @@ import {
   submitDeclaration,
   type AceDenariChoice,
   type BiscaMatchState,
+  type PlayedCard,
 } from '../game/biscaEngine';
 import { PirateCard } from './PirateCard';
 import { HistoryDrawer } from './HistoryDrawer';
 import { soundFx } from '../utils/sound';
+import {
+  getMobileFanMetrics,
+  getTrickCompleteTimings,
+  sortHandCards,
+  type HandSortMode,
+} from '../utils/handHelpers';
+import {
+  getSavedTableTheme,
+  getTableThemeConfig,
+  saveTableTheme,
+  TABLE_THEMES,
+  type TableThemeId,
+} from '../utils/tableThemes';
 import {
   firestoreTimestampToMillis,
   getTimeoutDispatchDelayMs,
@@ -101,14 +119,31 @@ export const GameTable: React.FC<GameTableProps> = ({
   onLeave,
 }) => {
   const [muted, setMuted] = useState(soundFx.muted);
+  const [ambientEnabled, setAmbientEnabled] = useState(soundFx.ambientEnabled);
+  const [tableThemeId, setTableThemeId] = useState<TableThemeId>(() => getSavedTableTheme());
+  const [themeMenuOpen, setThemeMenuOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [pendingAceCardId, setPendingAceCardId] = useState<string | null>(null);
+  const [selectedCardId, setSelectedCardId] = useState<string | null>(null);
+  const [sortMode, setSortMode] = useState<HandSortMode>('deal');
   const [reactionsOpen, setReactionsOpen] = useState(false);
   const [visibleReactions, setVisibleReactions] = useState<Record<string, VisibleReactionBubble>>({});
   const [lastSentTrickKey, setLastSentTrickKey] = useState<string | null>(null);
   const [confirmBotId, setConfirmBotId] = useState<string | null>(null);
+  const [confirmLeaveOpen, setConfirmLeaveOpen] = useState(false);
   const [timedOutPlayerIds, setTimedOutPlayerIds] = useState<Set<string>>(() => new Set());
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const [lastCompletedTrick, setLastCompletedTrick] = useState<{
+    cards: PlayedCard[];
+    winnerId: string | null;
+    winnerName: string;
+    roundIndex: number;
+  } | null>(null);
+  const [showLastTrick, setShowLastTrick] = useState(false);
+  const [trickCollecting, setTrickCollecting] = useState(false);
+  const [trickEvents, setTrickEvents] = useState<
+    { kind: 'attonnato' | 'piccionato' | 'serpente'; playerName: string }[]
+  >([]);
   const playedIvanSoundRoundRef = useRef<number | null>(null);
   const seenReactionSigsRef = useRef<Set<string>>(new Set());
   const mountedAtRef = useRef<number>(Date.now());
@@ -118,6 +153,9 @@ export const GameTable: React.FC<GameTableProps> = ({
   const lastBotEmoteTrickKeyRef = useRef<string>('');
   const autoPlayedTurnKeysRef = useRef<Set<string>>(new Set());
   const prevMatchRef = useRef<BiscaMatchState>(match);
+  const prevIsMyTurnRef = useRef(false);
+  const prevAwardCountRef = useRef(match.awardEvents?.length ?? 0);
+  const prevTrickCompleteSigRef = useRef<string>('');
 
   const turnKey = `${match.roundIndex}-${match.phase}-${match.turnIndex}-${match.tableTrick.length}`;
   const [timerState, setTimerState] = useState({
@@ -283,16 +321,128 @@ export const GameTable: React.FC<GameTableProps> = ({
     return () => clearInterval(interval);
   }, [isOnline, hasVisibleBubbles]);
 
-  // Play Legge Ivan audio chime when Legge Ivan triggers on round summary
+  // Play Legge Ivan audio chime + subtle haptic when Legge Ivan triggers on round summary
   useEffect(() => {
     if (match.phase === 'ROUND_SUMMARY') {
       const latest = match.history[match.history.length - 1];
       if (latest?.leggeIvanTriggered && playedIvanSoundRoundRef.current !== latest.roundNumber) {
         playedIvanSoundRoundRef.current = latest.roundNumber;
         soundFx.playLeggeIvan();
+        if (!muted && typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+          navigator.vibrate([50, 40, 80]);
+        }
       }
     }
-  }, [match.phase, match.history]);
+  }, [match.phase, match.history, muted]);
+
+  // Stop ambient ocean audio when leaving the game table
+  useEffect(() => {
+    return () => {
+      soundFx.stopAmbient();
+    };
+  }, []);
+
+  // Haptic pulse when turn transitions to the human player (1.2)
+  useEffect(() => {
+    const isMyTurn =
+      (match.phase === 'BIDDING' || match.phase === 'PLAYING') &&
+      activePlayer?.id === humanPlayer.id;
+    if (
+      isMyTurn &&
+      !prevIsMyTurnRef.current &&
+      !muted &&
+      typeof navigator !== 'undefined' &&
+      typeof navigator.vibrate === 'function'
+    ) {
+      navigator.vibrate([38, 30, 38]);
+    }
+    prevIsMyTurnRef.current = isMyTurn;
+  }, [match.phase, activePlayer?.id, humanPlayer.id, muted]);
+
+  // Clear selected card when turn/phase changes or on Escape
+  useEffect(() => {
+    if (match.phase !== 'PLAYING' || activePlayer?.id !== humanPlayer.id) {
+      setSelectedCardId(null);
+    }
+  }, [match.phase, match.roundIndex, match.turnIndex, activePlayer?.id, humanPlayer.id]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setSelectedCardId(null);
+        setThemeMenuOpen(false);
+        setShowLastTrick(false);
+        setConfirmLeaveOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  // Track last completed trick, trick collection flight (3.1), and live Attonnato/Piccionato/Serpiente stamps (3.2)
+  useEffect(() => {
+    if (lastCompletedTrick && lastCompletedTrick.roundIndex !== match.roundIndex) {
+      setLastCompletedTrick(null);
+      setShowLastTrick(false);
+    }
+  }, [match.roundIndex, lastCompletedTrick]);
+
+  const trickAddedAwards = useMemo(() => {
+    if (match.phase !== 'TRICK_COMPLETE') return [];
+    const all = match.awardEvents ?? [];
+    return all.slice(prevAwardCountRef.current);
+  }, [match.phase, match.awardEvents]);
+
+  const hasLiveTrickStamps = trickAddedAwards.length > 0;
+
+  useEffect(() => {
+    if (match.phase !== 'TRICK_COMPLETE') {
+      setTrickCollecting(false);
+      setTrickEvents([]);
+      prevAwardCountRef.current = match.awardEvents?.length ?? 0;
+      return;
+    }
+
+    const sig = `${match.roundIndex}-${completedTricksInRound}-${match.tableTrick.map((t) => t.card.id).join(',')}`;
+    if (prevTrickCompleteSigRef.current !== sig && match.tableTrick.length > 0) {
+      prevTrickCompleteSigRef.current = sig;
+      const winner = match.players.find((p) => p.id === resolvedTrickWinnerId);
+      setLastCompletedTrick({
+        cards: match.tableTrick,
+        winnerId: resolvedTrickWinnerId,
+        winnerName: winner?.name ?? 'Pirata',
+        roundIndex: match.roundIndex,
+      });
+      setShowLastTrick(false);
+
+      if (trickAddedAwards.length > 0) {
+        setTrickEvents(
+          trickAddedAwards.map((ev) => ({
+            kind: ev.kind,
+            playerName: match.players.find((p) => p.id === ev.playerId)?.name ?? 'Pirata',
+          }))
+        );
+      } else {
+        setTrickEvents([]);
+      }
+    }
+
+    const { collectDelayMs } = getTrickCompleteTimings(hasLiveTrickStamps);
+    const collectTimer = setTimeout(() => {
+      setTrickCollecting(true);
+    }, collectDelayMs);
+    return () => clearTimeout(collectTimer);
+  }, [
+    match.phase,
+    match.roundIndex,
+    match.tableTrick,
+    match.players,
+    match.awardEvents,
+    completedTricksInRound,
+    resolvedTrickWinnerId,
+    trickAddedAwards,
+    hasLiveTrickStamps,
+  ]);
 
   // Universal online reaction listener (shows phrases from ANY online user & host-driven bots regardless of clock skew)
   useEffect(() => {
@@ -542,6 +692,7 @@ export const GameTable: React.FC<GameTableProps> = ({
     if (match.phase === 'TRICK_COMPLETE') {
       const expectedRound = match.roundIndex;
       const expectedTrickLen = match.tableTrick.length;
+      const { advanceDelayMs } = getTrickCompleteTimings(hasLiveTrickStamps);
       const timer = setTimeout(() => {
         onMatchTransition((current) => {
           if (
@@ -564,7 +715,7 @@ export const GameTable: React.FC<GameTableProps> = ({
           }
           return next;
         });
-      }, 1150);
+      }, advanceDelayMs);
       return () => clearTimeout(timer);
     }
 
@@ -610,6 +761,7 @@ export const GameTable: React.FC<GameTableProps> = ({
     match.tableTrick.length,
     activePlayerId,
     activePlayerIsBot,
+    hasLiveTrickStamps,
     humanPlayer.id,
     onMatchTransition,
   ]);
@@ -666,9 +818,35 @@ export const GameTable: React.FC<GameTableProps> = ({
     });
   };
 
+  const handleCardTap = (cardId: string) => {
+    if (match.phase !== 'PLAYING' || activePlayer?.id !== humanPlayer.id) return;
+    if (!legalHumanCards.has(cardId)) return;
+    if (selectedCardId === cardId) {
+      setSelectedCardId(null);
+      handleHumanPlayCard(cardId);
+      return;
+    }
+    setSelectedCardId(cardId);
+    soundFx.playCardSelect();
+    if (!muted && typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+      navigator.vibrate(12);
+    }
+  };
+
   const toggleMute = () => {
-    soundFx.muted = !soundFx.muted;
+    soundFx.setMuted(!soundFx.muted);
     setMuted(soundFx.muted);
+  };
+
+  const handleToggleAmbient = () => {
+    const next = soundFx.toggleAmbient();
+    setAmbientEnabled(next);
+  };
+
+  const handleSelectTheme = (id: TableThemeId) => {
+    setTableThemeId(id);
+    saveTableTheme(id);
+    setThemeMenuOpen(false);
   };
 
   const handlePickReaction = (emoji: string, text: string) => {
@@ -707,18 +885,36 @@ export const GameTable: React.FC<GameTableProps> = ({
   const isHumanTurnToBid = match.phase === 'BIDDING' && activePlayer?.id === humanPlayer.id;
   const isHumanTurnToPlay = match.phase === 'PLAYING' && activePlayer?.id === humanPlayer.id;
   const mobileOppColsClass = opponents.length <= 2 ? 'grid-cols-2' : 'grid-cols-3';
+  const activeTableTheme = getTableThemeConfig(tableThemeId);
+  const displayedHand = useMemo(
+    () => sortHandCards(humanPlayer.hand, sortMode),
+    [humanPlayer.hand, sortMode]
+  );
+  const mobileFanMetrics = useMemo(
+    () => getMobileFanMetrics(displayedHand.length),
+    [displayedHand.length]
+  );
+  const isRoundSummaryIvan =
+    match.phase === 'ROUND_SUMMARY' &&
+    Boolean(match.history[match.history.length - 1]?.leggeIvanTriggered);
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#0d0907] text-[#f5ecd8]">
+    <div
+      className="min-h-screen flex flex-col bg-[#0d0907] text-[#f5ecd8]"
+      onClick={() => {
+        if (selectedCardId) setSelectedCardId(null);
+        if (themeMenuOpen) setThemeMenuOpen(false);
+      }}
+    >
       {/* Compact Game HUD Header */}
-      <header className="flex items-center justify-between gap-2 px-3 sm:px-5 py-2.5 border-b border-white/10 bg-[#140e0a]">
-        <div className="flex items-center gap-2 min-w-0">
+      <header className="flex items-center justify-between gap-1.5 sm:gap-2 px-2.5 sm:px-5 py-2 sm:py-2.5 border-b border-white/10 bg-[#140e0a]">
+        <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
           <img
             src="/favicon.png"
-            alt=""
+            alt="BiscaHub"
             className="w-5 h-5 rounded-full shrink-0"
           />
-          <span className="font-display text-sm sm:text-base font-bold text-[#fdf8ec] whitespace-nowrap">
+          <span className="hidden sm:inline font-display text-sm sm:text-base font-bold text-[#fdf8ec] whitespace-nowrap">
             BiscaHub
           </span>
         </div>
@@ -743,12 +939,12 @@ export const GameTable: React.FC<GameTableProps> = ({
           )}
         </div>
 
-        <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
+        <div className="flex items-center gap-1 sm:gap-1.5 shrink-0 relative">
           <button
             type="button"
             onClick={() => setHistoryOpen(true)}
             aria-label="Apri diario"
-            className="inline-flex items-center gap-1.5 p-2 sm:px-2.5 sm:py-1.5 rounded-lg border border-white/12 text-xs text-[#d6cbb8] hover:text-white hover:bg-white/5 cursor-pointer whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 p-1.5 sm:px-2.5 sm:py-1.5 rounded-lg border border-white/12 text-xs text-[#d6cbb8] hover:text-white hover:bg-white/5 cursor-pointer whitespace-nowrap"
           >
             <History className="w-3.5 h-3.5" />
             <span className="hidden sm:inline">Diario</span>
@@ -757,24 +953,84 @@ export const GameTable: React.FC<GameTableProps> = ({
             type="button"
             onClick={onOpenRules}
             aria-label="Apri regole"
-            className="inline-flex items-center gap-1.5 p-2 sm:px-2.5 sm:py-1.5 rounded-lg border border-white/12 text-xs text-[#d6cbb8] hover:text-white hover:bg-white/5 cursor-pointer whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 p-1.5 sm:px-2.5 sm:py-1.5 rounded-lg border border-white/12 text-xs text-[#d6cbb8] hover:text-white hover:bg-white/5 cursor-pointer whitespace-nowrap"
           >
             <BookOpen className="w-3.5 h-3.5" />
             <span className="hidden sm:inline">Regole</span>
+          </button>
+          <div className="relative" onClick={(e) => e.stopPropagation()}>
+            <button
+              type="button"
+              onClick={() => setThemeMenuOpen((v) => !v)}
+              aria-label="Tema tavolo"
+              title="Cambia colore del tavolo"
+              className={`p-1.5 sm:p-2 rounded-lg border text-xs cursor-pointer transition-colors ${
+                themeMenuOpen
+                  ? 'border-[#d4a74a] bg-[#241912] text-[#f5d078]'
+                  : 'border-white/12 text-[#d6cbb8] hover:text-white hover:bg-white/5'
+              }`}
+            >
+              <Palette className="w-3.5 h-3.5" />
+            </button>
+            {themeMenuOpen && (
+              <div className="absolute right-0 top-full mt-1.5 z-50 rounded-xl bg-[#19120d] border border-[#d4a74a]/45 p-2 shadow-2xl min-w-[146px] space-y-1">
+                <div className="px-2 py-0.5 text-[10px] uppercase tracking-wider text-[#9e8d73] font-semibold">
+                  Panno Tavolo
+                </div>
+                {TABLE_THEMES.map((theme) => (
+                  <button
+                    key={theme.id}
+                    type="button"
+                    onClick={() => handleSelectTheme(theme.id)}
+                    className={`w-full flex items-center gap-2 px-2 py-1.5 rounded-lg text-xs text-left cursor-pointer transition-colors ${
+                      tableThemeId === theme.id
+                        ? 'bg-[#2a1f16] text-[#f5d078] font-semibold'
+                        : 'text-[#e6dac3] hover:bg-white/5'
+                    }`}
+                  >
+                    <span
+                      className="w-3 h-3 rounded-full border border-white/25 shrink-0"
+                      style={{ backgroundColor: theme.swatchColor }}
+                    />
+                    <span>{theme.label}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={handleToggleAmbient}
+            aria-label={ambientEnabled ? 'Disattiva audio ambientale' : 'Attiva audio ambientale'}
+            title={ambientEnabled ? 'Onde del mare attive' : 'Attiva onde del mare'}
+            className={`p-1.5 sm:p-2 rounded-lg border cursor-pointer transition-colors ${
+              ambientEnabled && !muted
+                ? 'border-[#d4a74a]/60 bg-[#231910] text-[#f5d078]'
+                : 'border-white/12 text-[#d6cbb8] hover:text-white hover:bg-white/5'
+            }`}
+          >
+            <Waves className="w-3.5 h-3.5" />
           </button>
           <button
             type="button"
             onClick={toggleMute}
             aria-label={muted ? 'Attiva suoni' : 'Disattiva suoni'}
-            className="p-2 rounded-lg border border-white/12 text-[#d6cbb8] hover:text-white hover:bg-white/5 cursor-pointer"
+            className="p-1.5 sm:p-2 rounded-lg border border-white/12 text-[#d6cbb8] hover:text-white hover:bg-white/5 cursor-pointer"
           >
             {muted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
           </button>
           <button
             type="button"
-            onClick={onLeave}
+            onClick={(e) => {
+              e.stopPropagation();
+              if (match.phase === 'GAME_OVER') {
+                onLeave();
+              } else {
+                setConfirmLeaveOpen(true);
+              }
+            }}
             aria-label="Esci dalla partita"
-            className="inline-flex items-center gap-1.5 p-2 sm:px-2.5 sm:py-1.5 rounded-lg border border-white/12 text-xs text-[#d6cbb8] hover:text-white hover:bg-white/5 cursor-pointer whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 p-1.5 sm:px-2.5 sm:py-1.5 rounded-lg border border-white/12 text-xs text-[#d6cbb8] hover:text-white hover:bg-white/5 cursor-pointer whitespace-nowrap"
           >
             <LogOut className="w-3.5 h-3.5" />
             <span className="hidden sm:inline">Esci</span>
@@ -784,9 +1040,16 @@ export const GameTable: React.FC<GameTableProps> = ({
 
       {/* Main Felt Table */}
       <main className="flex-1 flex flex-col justify-between p-2 sm:p-6 gap-2 sm:gap-4 max-w-7xl w-full mx-auto">
-        {/* Mahogany + Emerald Felt Arena */}
-        <div className="relative flex-1 min-h-[215px] sm:min-h-[420px] rounded-[22px] sm:rounded-[36px] p-2 sm:p-3 mahogany-rim flex flex-col">
-          <div className="flex-1 rounded-[16px] sm:rounded-[26px] felt-surface border border-[#d4a74a]/20 p-2 sm:p-6 pt-3 sm:pt-6 flex flex-col justify-between relative overflow-visible">
+        {/* Mahogany + Dynamic Felt Arena */}
+        <div
+          className={`relative flex-1 min-h-[215px] sm:min-h-[420px] rounded-[22px] sm:rounded-[36px] p-2 sm:p-3 mahogany-rim flex flex-col ${
+            isRoundSummaryIvan ? 'animate-ivan-flash' : ''
+          }`}
+        >
+          <div
+            className="flex-1 rounded-[16px] sm:rounded-[26px] border border-[#d4a74a]/20 p-2 sm:p-6 pt-3 sm:pt-6 flex flex-col justify-between relative overflow-visible transition-[background] duration-300"
+            style={{ background: activeTableTheme.feltBackground }}
+          >
             {/* Opponents Row (compact 2/3-col grid on smartphone, classic centered flex row on desktop) */}
             <div className={`grid ${mobileOppColsClass} sm:flex sm:flex-wrap items-start justify-center gap-1.5 sm:gap-8`}>
               {opponents.map((opp) => {
@@ -926,7 +1189,17 @@ export const GameTable: React.FC<GameTableProps> = ({
                     {/* Opponent cards: hidden in normal rounds, FACE-UP in blind 1-card round! */}
                     {!opp.eliminated && opp.hand.length > 0 && (
                       <>
-                        <div className="flex sm:hidden items-center justify-center -space-x-8">
+                        <div
+                          className={`flex sm:hidden items-center justify-center max-w-full overflow-hidden ${
+                            opp.hand.length >= 8
+                              ? '-space-x-[41px]'
+                              : opp.hand.length >= 6
+                                ? '-space-x-10'
+                                : opp.hand.length === 5
+                                  ? '-space-x-9'
+                                  : '-space-x-8'
+                          }`}
+                        >
                           {opp.hand.map((card) => (
                             <PirateCard
                               key={card.id}
@@ -956,7 +1229,7 @@ export const GameTable: React.FC<GameTableProps> = ({
             </div>
 
             {/* Center Trick Zone */}
-            <div className="my-auto py-1 sm:py-4 flex flex-col items-center justify-center gap-1.5 sm:gap-3">
+            <div className="my-auto py-1 sm:py-4 flex flex-col items-center justify-center gap-1.5 sm:gap-3 relative">
               {isBlindRound && (match.phase === 'BIDDING' || match.phase === 'PLAYING') && (
                 <div className="rounded-lg bg-[#19120d]/85 border border-[#f59e0b]/45 px-3 py-1 text-[11px] sm:text-xs text-[#fcd34d] text-center max-w-md">
                   Giro alla cieca: non vedi la tua carta, ma vedi quelle degli altri pirati
@@ -980,22 +1253,53 @@ export const GameTable: React.FC<GameTableProps> = ({
                   <div className="text-xs sm:text-base font-semibold text-[#fdf8ec]">
                     {isHumanTurnToPlay
                       ? isBlindRound
-                        ? 'Tocca a te: clicca la tua carta coperta per buttarla in tavola'
+                        ? 'Tocca a te: doppio clic o trascina su per buttare la carta'
                         : 'Tocca a te giocare una carta'
                       : `Turno di ${activePlayer?.name}...`}
                   </div>
                 )}
                 {match.phase === 'TRICK_COMPLETE' && (
-                  <div className="animate-winner-pulse text-sm sm:text-base font-display font-bold text-[#f5d078]">
-                    {resolvedTrickMessage}
+                  <div className="space-y-1">
+                    <div className="animate-winner-pulse text-sm sm:text-base font-display font-bold text-[#f5d078]">
+                      {resolvedTrickMessage}
+                    </div>
+                    {trickEvents.length > 0 && (
+                      <div className="flex flex-wrap items-center justify-center gap-1.5">
+                        {trickEvents.map((ev, idx) => (
+                          <span
+                            key={`${ev.kind}-${ev.playerName}-${idx}`}
+                            className={`animate-event-stamp inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10px] sm:text-xs font-bold border shadow-md ${
+                              ev.kind === 'serpente'
+                                ? 'bg-[#0f291c] border-[#34d399]/70 text-[#6ee7b7]'
+                                : 'bg-[#2c1210] border-[#f87171]/70 text-[#fca5a5]'
+                            }`}
+                          >
+                            {ev.kind === 'attonnato'
+                              ? '🐟 Attonnato!'
+                              : ev.kind === 'piccionato'
+                                ? '🐦 Piccionato!'
+                                : '🐍 Serpiente!'}{' '}
+                            {ev.playerName}
+                          </span>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 )}
               </div>
 
               {/* Played Cards on Felt */}
-              <div className="min-h-[84px] sm:min-h-[150px] flex flex-wrap items-center justify-center gap-2 sm:gap-4 px-2 sm:px-4">
+              <div
+                className={`min-h-[84px] sm:min-h-[150px] flex flex-wrap items-center justify-center gap-2 sm:gap-4 px-2 sm:px-4 ${
+                  match.phase === 'TRICK_COMPLETE' && trickCollecting
+                    ? resolvedTrickWinnerId === humanPlayer.id
+                      ? 'animate-trick-collect-down'
+                      : 'animate-trick-collect-up'
+                    : ''
+                }`}
+              >
                 {match.tableTrick.length === 0 ? (
-                  <div className="w-16 h-20 sm:w-24 sm:h-36 rounded-xl border border-dashed border-white/20 flex items-center justify-center text-center text-[10px] sm:text-[11px] text-[#a5cbb4] px-1.5">
+                  <div className="w-20 h-20 sm:w-24 sm:h-36 rounded-xl border border-dashed border-white/20 flex items-center justify-center text-center text-[10px] sm:text-[11px] text-[#a5cbb4] px-2">
                     {match.phase === 'BIDDING' ? 'Fase dichiarazioni' : 'Banco pronto'}
                   </div>
                 ) : (
@@ -1048,6 +1352,52 @@ export const GameTable: React.FC<GameTableProps> = ({
                   })
                 )}
               </div>
+
+              {/* Last Trick Quick Reminder (1.6) */}
+              {match.phase === 'PLAYING' &&
+                lastCompletedTrick &&
+                lastCompletedTrick.roundIndex === match.roundIndex && (
+                  <div className="flex flex-col items-center gap-1.5 pt-0.5">
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setShowLastTrick((v) => !v);
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-[#120d0a]/80 border border-[#d4a74a]/35 px-2.5 py-1 text-[10px] sm:text-[11px] text-[#e7c97f] hover:border-[#d4a74a]/70 hover:text-[#fdf8ec] cursor-pointer transition-colors"
+                    >
+                      <Eye className="w-3 h-3 shrink-0" />
+                      <span>
+                        Ultima presa: <strong>{lastCompletedTrick.winnerName}</strong>
+                      </span>
+                    </button>
+                    {showLastTrick && (
+                      <div className="animate-card-enter rounded-xl bg-[#140e0a]/95 border border-[#d4a74a]/45 p-2 flex flex-wrap items-center justify-center gap-2 shadow-2xl">
+                        {lastCompletedTrick.cards.map((play) => {
+                          const p = match.players.find((pl) => pl.id === play.playerId);
+                          const isW = play.playerId === lastCompletedTrick.winnerId;
+                          return (
+                            <div key={play.card.id} className="flex flex-col items-center gap-0.5">
+                              <PirateCard
+                                suit={play.card.suit}
+                                rank={play.card.rank}
+                                size="xs"
+                                highlight={isW ? 'winner' : 'none'}
+                              />
+                              <span
+                                className={`text-[9px] max-w-[56px] truncate ${
+                                  isW ? 'text-[#f5d078] font-bold' : 'text-[#cbbba0]'
+                                }`}
+                              >
+                                {p?.name}
+                              </span>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                )}
             </div>
           </div>
         </div>
@@ -1192,6 +1542,25 @@ export const GameTable: React.FC<GameTableProps> = ({
                 </div>
               </div>
 
+              {humanPlayer.hand.length > 1 && !isBlindRound && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setSortMode((m) => (m === 'deal' ? 'strength' : 'deal'))
+                  }
+                  aria-label={sortMode === 'strength' ? 'Ordine pescata' : 'Ordina per seme e forza'}
+                  title={sortMode === 'strength' ? 'Ordine pescata' : 'Ordina per seme e forza'}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-2 sm:px-3 sm:py-3 rounded-xl border text-xs font-medium transition-colors shrink-0 cursor-pointer ${
+                    sortMode === 'strength'
+                      ? 'bg-[#2a1d14] border-[#d4a74a] text-[#f5d078]'
+                      : 'bg-[#110c09] border-white/12 text-[#cbbba0] hover:border-[#d4a74a]/50 hover:text-[#fdf8ec]'
+                  }`}
+                >
+                  <ArrowUpDown className="w-4 h-4" />
+                  <span className="hidden sm:inline">Ordina</span>
+                </button>
+              )}
+
               <button
                 type="button"
                 disabled={reactionLockedThisTrick}
@@ -1218,38 +1587,112 @@ export const GameTable: React.FC<GameTableProps> = ({
               </button>
             </div>
 
-            {/* Player Hand (md on narrow smartphone, lg on desktop) */}
-            <div className="flex flex-wrap items-center justify-center gap-1.5 sm:gap-2.5">
-              {humanPlayer.hand.map((card) => {
-                const isLegal = isHumanTurnToPlay && legalHumanCards.has(card.id);
-                const isDimmed = isHumanTurnToPlay && !isLegal;
-                return (
-                  <React.Fragment key={card.id}>
-                    <div className="sm:hidden">
+            {/* Player Hand (compact fan on mobile, full row on desktop) */}
+            <div className="flex flex-col items-center gap-2.5 sm:gap-3 w-full md:w-auto">
+              {isHumanTurnToPlay && humanPlayer.hand.length > 0 && (
+                <div className="relative z-50 text-[10px] sm:text-[11px] text-[#e7c97f]/95 font-medium text-center px-2">
+                  {selectedCardId
+                    ? 'Carta selezionata: clicca di nuovo o trascina su per giocare'
+                    : 'Doppio clic o trascina su una carta per giocarla'}
+                </div>
+              )}
+
+              {/* Mobile fan layout */}
+              <div data-testid="mobile-hand" className="flex sm:hidden items-end justify-center w-full pt-4 pb-1">
+                {displayedHand.map((card, idx) => {
+                  const isLegal = isHumanTurnToPlay && legalHumanCards.has(card.id);
+                  const isSelected = isLegal && selectedCardId === card.id;
+                  const isDimmed = isHumanTurnToPlay && !isLegal;
+                  const fan = mobileFanMetrics.items[idx] ?? {
+                    overlapPx: 0,
+                    rotateDeg: 0,
+                    archPx: 0,
+                  };
+                  return (
+                    <div
+                      key={`${match.roundIndex}-${card.id}`}
+                      className="animate-card-deal transition-transform duration-150"
+                      style={{
+                        marginLeft: idx === 0 ? 0 : `-${fan.overlapPx}px`,
+                        transform: isSelected
+                          ? 'translateY(-4px) rotate(0deg)'
+                          : `rotate(${fan.rotateDeg}deg) translateY(${fan.archPx}px)`,
+                        zIndex: isSelected ? 40 : idx + 1,
+                        animationDelay: `${idx * 40}ms`,
+                      }}
+                    >
                       <PirateCard
                         suit={card.suit}
                         rank={card.rank}
                         size="md"
                         faceDown={isBlindRound}
-                        highlight={isLegal ? 'playable' : isDimmed ? 'dimmed' : 'none'}
+                        highlight={
+                          isSelected
+                            ? 'selected'
+                            : isLegal
+                              ? 'playable'
+                              : isDimmed
+                                ? 'dimmed'
+                                : 'none'
+                        }
                         disabled={!isLegal}
-                        onClick={isLegal ? () => handleHumanPlayCard(card.id) : undefined}
+                        onClick={isLegal ? () => handleCardTap(card.id) : undefined}
+                        onSwipePlay={
+                          isLegal
+                            ? () => {
+                                setSelectedCardId(null);
+                                handleHumanPlayCard(card.id);
+                              }
+                            : undefined
+                        }
                       />
                     </div>
-                    <div className="hidden sm:block">
+                  );
+                })}
+              </div>
+
+              {/* Desktop row layout */}
+              <div data-testid="desktop-hand" className="hidden sm:flex flex-wrap items-center justify-center gap-2.5 pt-3">
+                {displayedHand.map((card, idx) => {
+                  const isLegal = isHumanTurnToPlay && legalHumanCards.has(card.id);
+                  const isSelected = isLegal && selectedCardId === card.id;
+                  const isDimmed = isHumanTurnToPlay && !isLegal;
+                  return (
+                    <div
+                      key={`${match.roundIndex}-${card.id}`}
+                      className="animate-card-deal"
+                      style={{ animationDelay: `${idx * 40}ms` }}
+                    >
                       <PirateCard
                         suit={card.suit}
                         rank={card.rank}
                         size="lg"
                         faceDown={isBlindRound}
-                        highlight={isLegal ? 'playable' : isDimmed ? 'dimmed' : 'none'}
+                        highlight={
+                          isSelected
+                            ? 'selected'
+                            : isLegal
+                              ? 'playable'
+                              : isDimmed
+                                ? 'dimmed'
+                                : 'none'
+                        }
                         disabled={!isLegal}
-                        onClick={isLegal ? () => handleHumanPlayCard(card.id) : undefined}
+                        onClick={isLegal ? () => handleCardTap(card.id) : undefined}
+                        onSwipePlay={
+                          isLegal
+                            ? () => {
+                                setSelectedCardId(null);
+                                handleHumanPlayCard(card.id);
+                              }
+                            : undefined
+                        }
                       />
                     </div>
-                  </React.Fragment>
-                );
-              })}
+                  );
+                })}
+              </div>
+
               {humanPlayer.hand.length === 0 && !humanPlayer.eliminated && (
                 <div className="text-xs text-[#9e8d73] py-3 sm:py-6">Mano completata</div>
               )}
@@ -1300,7 +1743,13 @@ export const GameTable: React.FC<GameTableProps> = ({
           role="dialog"
           aria-modal="true"
         >
-          <div className="w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-xl bg-[#19120d] border border-[#d4a74a]/40 p-4 sm:p-6 space-y-4">
+          <div
+            className={`w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-xl bg-[#19120d] border p-4 sm:p-6 space-y-4 ${
+              isRoundSummaryIvan
+                ? 'border-[#34d399]/65 animate-ivan-flash'
+                : 'border-[#d4a74a]/40'
+            }`}
+          >
             <div>
               <h2 className="font-display text-2xl font-bold text-[#fdf8ec]">
                 Riepilogo vite
@@ -1415,7 +1864,7 @@ export const GameTable: React.FC<GameTableProps> = ({
           role="dialog"
           aria-modal="true"
         >
-          <div className="w-full max-w-xl max-h-[90vh] overflow-y-auto rounded-xl bg-[#19120d] border border-[#d4a74a]/50 p-5 sm:p-6 text-center space-y-4">
+          <div className="relative z-50 w-full max-w-xl max-h-[90vh] overflow-y-auto rounded-xl bg-[#19120d] border border-[#d4a74a]/50 p-5 sm:p-6 text-center space-y-4">
             <div>
               <div className="text-xs uppercase tracking-widest text-[#d4a74a] font-semibold">
                 Partita Conclusa
@@ -1545,23 +1994,68 @@ export const GameTable: React.FC<GameTableProps> = ({
                     onClick={onLeave}
                     className="px-4 py-3 rounded-lg border border-white/15 text-sm text-[#e6dac3] hover:bg-white/10 cursor-pointer"
                   >
-                    Lobby
+                    Torna in Lobby
                   </button>
                 </>
               ) : (
                 <>
                   <div className="flex-1 rounded-lg border border-[#d4a74a]/30 bg-[#110c09] py-3 px-3 text-xs text-[#e7c97f] flex items-center justify-center">
-                    In attesa dell’host...
+                    In attesa dell’host per rigiocare o tornare in lobby...
                   </div>
                   <button
                     type="button"
                     onClick={onLeave}
                     className="px-4 py-3 rounded-lg border border-white/15 text-sm text-[#e6dac3] hover:bg-white/10 cursor-pointer"
                   >
-                    Esci
+                    Lascia stanza
                   </button>
                 </>
               )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {confirmLeaveOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="leave-confirm-title"
+          onClick={() => setConfirmLeaveOpen(false)}
+        >
+          <div
+            className="w-full max-w-sm rounded-xl bg-[#19120d] border border-[#d4a74a]/45 p-5 text-center space-y-4 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h3 id="leave-confirm-title" className="font-display text-xl font-bold text-[#fdf8ec]">
+              Abbandonare la partita?
+            </h3>
+            <p className="text-xs sm:text-sm text-[#cbbba0] leading-relaxed">
+              {isOnline
+                ? isHost
+                  ? 'Sei l’host della stanza: uscendo riporterai tutta la ciurma in lobby e la mano in corso verrà chiusa.'
+                  : 'La partita online è ancora in corso: se esci ora lascerai il tavolo.'
+                : 'La partita contro i bot è ancora in corso: uscendo perderai i progressi di questa mano.'}
+            </p>
+            <div className="grid grid-cols-2 gap-2.5 pt-1">
+              <button
+                type="button"
+                onClick={() => setConfirmLeaveOpen(false)}
+                className="py-2.5 px-3 rounded-lg border border-white/15 text-xs sm:text-sm font-medium text-[#e6dac3] hover:bg-white/10 cursor-pointer"
+              >
+                Resta al tavolo
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setConfirmLeaveOpen(false);
+                  onLeave();
+                }}
+                className="py-2.5 px-3 rounded-lg bg-[#b91c1c] text-white text-xs sm:text-sm font-semibold hover:bg-[#dc2626] cursor-pointer"
+              >
+                Esci davvero
+              </button>
             </div>
           </div>
         </div>

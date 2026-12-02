@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ACE_ARTWORKS,
   buildCardDef,
@@ -8,6 +8,7 @@ import {
   type Suit,
 } from '../data/deck';
 import { ShipWatermark, SuitEmblem } from './SuitArtwork';
+import { getSwipeTowardCenterOffset } from '../utils/handHelpers';
 
 export type CardSize = 'xs' | 'sm' | 'md' | 'lg' | 'xl';
 
@@ -86,8 +87,9 @@ export const PirateCardBack: React.FC<PirateCardBackProps> = ({
           <img
             src={CARD_BACK_EMBLEM_PATH}
             alt="Emblema Corsaro BiscaHub"
+            draggable={false}
             onError={() => setEmblemErr(true)}
-            className="w-full h-full object-cover scale-[1.06]"
+            className="w-full h-full object-cover scale-[1.06] pointer-events-none"
           />
         </div>
       )}
@@ -199,6 +201,7 @@ interface PirateCardProps {
   highlight?: 'playable' | 'winner' | 'selected' | 'dimmed' | 'none';
   badgeText?: string;
   onClick?: () => void;
+  onSwipePlay?: () => void;
   disabled?: boolean;
   className?: string;
 }
@@ -211,33 +214,145 @@ export const PirateCard: React.FC<PirateCardProps> = ({
   highlight = 'none',
   badgeText,
   onClick,
+  onSwipePlay,
   disabled = false,
   className = '',
 }) => {
   const [imgError, setImgError] = useState(false);
   const [aceImgError, setAceImgError] = useState(false);
   const [spriteError, setSpriteError] = useState(false);
+  const [dragOffset, setDragOffset] = useState<{ x: number; y: number; rot: number }>({
+    x: 0,
+    y: 0,
+    rot: 0,
+  });
+  const pointerStartRef = useRef<{
+    x: number;
+    y: number;
+    pointerId: number;
+    cardCenterX: number;
+    viewportCenterX: number;
+  } | null>(null);
+  const swipedRef = useRef(false);
+  const cleanupWindowListenersRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => {
+    return () => {
+      cleanupWindowListenersRef.current?.();
+    };
+  }, []);
+
+  const handlePointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (disabled || (!onClick && !onSwipePlay)) return;
+    cleanupWindowListenersRef.current?.();
+    swipedRef.current = false;
+    const rect = e.currentTarget.getBoundingClientRect();
+    const start = {
+      x: e.clientX,
+      y: e.clientY,
+      pointerId: e.pointerId,
+      cardCenterX: rect.left + rect.width / 2,
+      viewportCenterX: typeof window !== 'undefined' ? window.innerWidth / 2 : rect.left + rect.width / 2,
+    };
+    pointerStartRef.current = start;
+
+    const onMove = (ev: PointerEvent) => {
+      if (ev.pointerId !== start.pointerId) return;
+      const dy = ev.clientY - start.y;
+      const dx = ev.clientX - start.x;
+      const next = getSwipeTowardCenterOffset({
+        dx,
+        dy,
+        cardCenterX: start.cardCenterX,
+        viewportCenterX: start.viewportCenterX,
+      });
+      if (next.active) {
+        setDragOffset({ x: next.x, y: next.y, rot: next.rot });
+      } else {
+        setDragOffset({ x: 0, y: 0, rot: 0 });
+      }
+    };
+
+    const cleanup = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onCancel);
+      cleanupWindowListenersRef.current = null;
+    };
+
+    const onUp = (ev: PointerEvent) => {
+      if (ev.pointerId !== start.pointerId) return;
+      cleanup();
+      pointerStartRef.current = null;
+      setDragOffset({ x: 0, y: 0, rot: 0 });
+      const dy = ev.clientY - start.y;
+      const dx = ev.clientX - start.x;
+      const res = getSwipeTowardCenterOffset({
+        dx,
+        dy,
+        cardCenterX: start.cardCenterX,
+        viewportCenterX: start.viewportCenterX,
+      });
+      if (res.shouldPlay) {
+        swipedRef.current = true;
+        (onSwipePlay ?? onClick)?.();
+      }
+    };
+
+    const onCancel = (ev: PointerEvent) => {
+      if (ev.pointerId !== start.pointerId) return;
+      cleanup();
+      pointerStartRef.current = null;
+      setDragOffset({ x: 0, y: 0, rot: 0 });
+    };
+
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onCancel);
+    cleanupWindowListenersRef.current = cleanup;
+  };
+
+  const handleButtonClick = (e: React.MouseEvent<HTMLButtonElement>) => {
+    e.stopPropagation();
+    if (swipedRef.current) {
+      swipedRef.current = false;
+      return;
+    }
+    onClick?.();
+  };
 
   const ringClass =
     highlight === 'winner'
       ? 'ring-2 ring-[#eab308] shadow-[0_0_24px_rgba(234,179,8,0.45)]'
       : highlight === 'playable'
-        ? 'ring-2 ring-[#d4a74a]/80 hover:-translate-y-2.5 hover:ring-[#f5d078] cursor-pointer'
+        ? 'ring-2 ring-[#d4a74a]/80 hover:-translate-y-2 hover:ring-[#f5d078] cursor-pointer'
         : highlight === 'selected'
-          ? 'ring-2 ring-[#f5d078] -translate-y-2'
+          ? 'ring-2 ring-[#f5d078] -translate-y-3.5 shadow-[0_12px_28px_rgba(245,208,120,0.35)] cursor-pointer'
           : highlight === 'dimmed'
             ? 'opacity-45 grayscale-[30%] cursor-not-allowed'
             : '';
 
   if (faceDown) {
-    if (onClick) {
+    if (onClick || onSwipePlay) {
       return (
         <button
           type="button"
-          onClick={onClick}
+          draggable={false}
+          onDragStart={(e) => e.preventDefault()}
+          onClick={handleButtonClick}
+          onPointerDown={handlePointerDown}
           disabled={disabled}
           aria-label="Gioca carta coperta"
-          className={`rounded-xl focus:outline-none focus-visible:ring-2 focus-visible:ring-[#f5d078] disabled:cursor-not-allowed ${className}`}
+          style={{
+            touchAction: !disabled ? 'pan-x' : undefined,
+            transform:
+              dragOffset.y !== 0
+                ? `translate(${dragOffset.x}px, ${dragOffset.y}px) rotate(${dragOffset.rot}deg)`
+                : undefined,
+          }}
+          className={`select-none rounded-xl focus:outline-none focus-visible:ring-2 focus-visible:ring-[#f5d078] disabled:cursor-not-allowed ${
+            dragOffset.y !== 0 ? 'relative z-50 transition-none' : 'transition-transform duration-150'
+          } ${className}`}
         >
           <PirateCardBack
             size={size}
@@ -279,6 +394,7 @@ export const PirateCard: React.FC<PirateCardProps> = ({
       <img
         src={spriteSrc}
         alt=""
+        draggable={false}
         onError={() => setSpriteError(true)}
         className={`${cls} object-contain pointer-events-none select-none`}
       />
@@ -328,8 +444,9 @@ export const PirateCard: React.FC<PirateCardProps> = ({
               src={def.character.imagePath}
               alt={`${def.character.name} - ${def.label}`}
               referrerPolicy="no-referrer"
+              draggable={false}
               onError={() => setImgError(true)}
-              className="w-full h-full object-cover object-top mix-blend-multiply"
+              className="w-full h-full object-cover object-top mix-blend-multiply pointer-events-none select-none"
             />
           ) : (
             <div className="w-full h-full flex flex-col items-center justify-center p-2 text-center">
@@ -362,8 +479,9 @@ export const PirateCard: React.FC<PirateCardProps> = ({
               src={ACE_ARTWORKS[suit]}
               alt={def.label}
               referrerPolicy="no-referrer"
+              draggable={false}
               onError={() => setAceImgError(true)}
-              className="w-full h-full object-cover object-center scale-[1.06] mix-blend-multiply"
+              className="w-full h-full object-cover object-center scale-[1.06] mix-blend-multiply pointer-events-none select-none"
             />
           ) : (
             <div className="w-full h-full flex items-center justify-center">
@@ -384,8 +502,9 @@ export const PirateCard: React.FC<PirateCardProps> = ({
                 <img
                   src={spriteSrc}
                   alt=""
+                  draggable={false}
                   onError={() => setSpriteError(true)}
-                  className={`${pipSizeClass} object-contain drop-shadow-[0_1px_1px_rgba(43,29,14,0.22)]`}
+                  className={`${pipSizeClass} object-contain pointer-events-none select-none drop-shadow-[0_1px_1px_rgba(43,29,14,0.22)]`}
                 />
               ) : (
                 <SuitEmblem suit={suit} className={pipSizeClass} />
@@ -403,14 +522,26 @@ export const PirateCard: React.FC<PirateCardProps> = ({
     </div>
   );
 
-  if (onClick) {
+  if (onClick || onSwipePlay) {
     return (
       <button
         type="button"
-        onClick={onClick}
+        draggable={false}
+        onDragStart={(e) => e.preventDefault()}
+        onClick={handleButtonClick}
+        onPointerDown={handlePointerDown}
         disabled={disabled}
         aria-label={def.label}
-        className="focus:outline-none focus-visible:ring-2 focus-visible:ring-[#f5d078] rounded-xl text-left"
+        style={{
+          touchAction: !disabled ? 'pan-x' : undefined,
+          transform:
+            dragOffset.y !== 0
+              ? `translate(${dragOffset.x}px, ${dragOffset.y}px) rotate(${dragOffset.rot}deg)`
+              : undefined,
+        }}
+        className={`select-none focus:outline-none focus-visible:ring-2 focus-visible:ring-[#f5d078] rounded-xl text-left ${
+          dragOffset.y !== 0 ? 'relative z-50 transition-none' : 'transition-transform duration-150'
+        }`}
       >
         {content}
       </button>

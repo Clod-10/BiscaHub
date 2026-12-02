@@ -1,0 +1,109 @@
+import type { CardInstance, EngineSuit } from '../game/biscaEngine';
+
+export type HandSortMode = 'deal' | 'strength';
+
+const SUIT_ORDER: Record<EngineSuit, number> = {
+  denari: 4,
+  coppe: 3,
+  spade: 2,
+  bastoni: 1,
+};
+
+export function sortHandCards(hand: CardInstance[], mode: HandSortMode): CardInstance[] {
+  if (mode === 'deal' || hand.length <= 1) {
+    return hand;
+  }
+  return [...hand].sort((a, b) => {
+    const suitDiff = SUIT_ORDER[b.suit] - SUIT_ORDER[a.suit];
+    if (suitDiff !== 0) return suitDiff;
+    return b.rank - a.rank;
+  });
+}
+
+export interface MobileFanStyle {
+  overlapPx: number;
+  rotateDeg: number;
+  archPx: number;
+}
+
+export function getMobileFanMetrics(count: number): {
+  overlapPx: number;
+  items: MobileFanStyle[];
+} {
+  if (count <= 3) {
+    return {
+      overlapPx: 0,
+      items: Array.from({ length: count }, () => ({
+        overlapPx: 0,
+        rotateDeg: 0,
+        archPx: 0,
+      })),
+    };
+  }
+
+  // Dock width on 390px phone is ~354px; card width (md) is 96px.
+  const overlapMap: Record<number, number> = {
+    4: 14,
+    5: 34,
+    6: 46,
+    7: 54,
+    8: 60,
+  };
+  const overlapPx = overlapMap[count] ?? Math.min(64, Math.max(0, Math.round((count * 96 - 344) / Math.max(1, count - 1))));
+  const maxAngle = count >= 7 ? 3.5 : 3;
+  const center = (count - 1) / 2;
+
+  const items = Array.from({ length: count }, (_, idx) => {
+    const norm = center === 0 ? 0 : (idx - center) / center; // -1..1
+    return {
+      overlapPx: idx === 0 ? 0 : overlapPx,
+      rotateDeg: Number((norm * maxAngle).toFixed(2)),
+      archPx: Math.round(norm * norm * 6),
+    };
+  });
+
+  return { overlapPx, items };
+}
+
+export interface SwipeDragResult {
+  x: number;
+  y: number;
+  rot: number;
+  active: boolean;
+  shouldPlay: boolean;
+}
+
+export function getSwipeTowardCenterOffset(params: {
+  dx: number;
+  dy: number;
+  cardCenterX: number;
+  viewportCenterX: number;
+}): SwipeDragResult {
+  const { dx, dy, cardCenterX, viewportCenterX } = params;
+  const isUpwardMotion = dy < -8 && dy < -Math.abs(dx) * 0.45;
+  if (!isUpwardMotion) {
+    return { x: 0, y: 0, rot: 0, active: false, shouldPlay: false };
+  }
+
+  const y = Math.max(-84, dy);
+  const progress = Math.min(1, Math.abs(y) / 68);
+  const toCenterX = viewportCenterX - cardCenterX;
+  const rawX = dx * 0.35 + toCenterX * 0.55 * progress;
+  const x = Math.round(Math.max(-110, Math.min(110, rawX)));
+  const rot = Number(Math.max(-10, Math.min(10, (x / 110) * 8)).toFixed(2));
+  const shouldPlay = dy <= -32 && dy < -Math.abs(dx) * 0.45;
+
+  return { x, y, rot, active: true, shouldPlay };
+}
+
+export function getTrickCompleteTimings(hasLiveStamps: boolean): {
+  collectDelayMs: number;
+  advanceDelayMs: number;
+} {
+  const extraPauseMs = hasLiveStamps ? 2000 : 0;
+  return {
+    collectDelayMs: 800 + extraPauseMs,
+    advanceDelayMs: 1150 + extraPauseMs,
+  };
+}
+

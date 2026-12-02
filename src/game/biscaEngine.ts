@@ -753,7 +753,8 @@ export const PIRATE_AWARD_DEFINITIONS: PirateAward[] = [
   {
     id: 'pazzo',
     label: 'Pazzo',
-    description: 'Più prese dichiarate in una singola mano (min. 3, o min. 4 in 1vs1).',
+    description:
+      'Più prese dichiarate in una mano (min. ≈ 60% delle carte iniziali, +1 in 1vs1: 2/3 con 3–4 carte, 3/4 con 5, 5/6 con 8).',
   },
   {
     id: 'ivano',
@@ -815,6 +816,11 @@ export interface PlayerStanding {
   awards: PirateAward[];
 }
 
+export function getPazzoMinDeclaration(startingCards: number, isOneVsOne: boolean): number {
+  const base = Math.max(2, Math.round(startingCards * 0.6));
+  return base + (isOneVsOne ? 1 : 0);
+}
+
 export function computeMatchStandings(state: BiscaMatchState): PlayerStanding[] {
   const stats = new Map<
     string,
@@ -868,9 +874,11 @@ export function computeMatchStandings(state: BiscaMatchState): PlayerStanding[] 
     }
   }
 
+  const startingCards = state.roundSequence?.[0] ?? state.rules?.initialCards ?? 5;
+
   for (const entry of state.history) {
     const isOneVsOne = entry.results.length <= 2;
-    const minPazzoDeclared = isOneVsOne ? 4 : 3;
+    const minPazzoDeclared = getPazzoMinDeclaration(startingCards, isOneVsOne);
     for (const r of entry.results) {
       const s = stats.get(r.playerId);
       if (!s) continue;

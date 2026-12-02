@@ -12,6 +12,7 @@ import {
   DEFAULT_BISCA_RULES,
   getForbiddenDeclaration,
   getLeggeIvanPlayerIds,
+  getPazzoMinDeclaration,
   PIRATE_AWARD_DEFINITIONS,
   playCard,
   resolveTrickWinner,
@@ -648,6 +649,55 @@ test('convertPlayerToBot transfers human seat cleanly and computeMatchStandings 
 });
 
 test('Pazzo badge requires >= 3 in 3+ player hands and >= 4 in 1vs1 hands', () => {
+  // Verify dynamic Pazzo thresholds across initialCards 3, 4, 5, 8 (3+ players vs 1vs1)
+  assert.equal(getPazzoMinDeclaration(3, false), 2);
+  assert.equal(getPazzoMinDeclaration(3, true), 3);
+  assert.equal(getPazzoMinDeclaration(4, false), 2);
+  assert.equal(getPazzoMinDeclaration(4, true), 3);
+  assert.equal(getPazzoMinDeclaration(5, false), 3);
+  assert.equal(getPazzoMinDeclaration(5, true), 4);
+  assert.equal(getPazzoMinDeclaration(8, false), 5);
+  assert.equal(getPazzoMinDeclaration(8, true), 6);
+
+  // Verify 8-card match enforces min 5 (multiplayer) and min 6 (1vs1)
+  const eightState = createMatch(
+    [
+      { id: 'p1', name: 'Uno', isBot: false },
+      { id: 'p2', name: 'Due', isBot: false },
+      { id: 'p3', name: 'Tre', isBot: true },
+    ],
+    { ...DEFAULT_BISCA_RULES, initialCards: 8 }
+  );
+  const eightBelow = {
+    ...eightState,
+    phase: 'GAME_OVER' as const,
+    winnerIds: ['p1'],
+    history: [
+      {
+        roundNumber: 1,
+        cardsCount: 8,
+        isBlind: false,
+        leggeIvanTriggered: false,
+        results: [
+          { playerId: 'p1', name: 'Uno', declared: 4, won: 4, livesDelta: 0, livesAfter: 3, eliminatedNow: false, revivedByLeggeIvan: false },
+          { playerId: 'p2', name: 'Due', declared: 3, won: 3, livesDelta: 0, livesAfter: 3, eliminatedNow: false, revivedByLeggeIvan: false },
+          { playerId: 'p3', name: 'Tre', declared: 0, won: 1, livesDelta: -1, livesAfter: 2, eliminatedNow: false, revivedByLeggeIvan: false },
+        ],
+      },
+      {
+        roundNumber: 2,
+        cardsCount: 7,
+        isBlind: false,
+        leggeIvanTriggered: false,
+        results: [
+          { playerId: 'p1', name: 'Uno', declared: 5, won: 5, livesDelta: 0, livesAfter: 3, eliminatedNow: false, revivedByLeggeIvan: false },
+          { playerId: 'p2', name: 'Due', declared: 1, won: 2, livesDelta: -1, livesAfter: 0, eliminatedNow: true, revivedByLeggeIvan: false },
+        ],
+      },
+    ],
+  };
+  assert.ok(computeMatchStandings(eightBelow).every((s) => !s.awards.some((a) => a.id === 'pazzo')));
+
   const state = createMatch(
     [
       { id: 'p1', name: 'Uno', isBot: false },
