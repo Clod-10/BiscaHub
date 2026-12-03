@@ -59,6 +59,7 @@ import {
   HOST_BACKUP_TIMEOUT_GRACE_MS,
   HOST_FAILOVER_TIMEOUT_MS,
   isPlayerPingRecent,
+  isSavedRoomSessionFresh,
   isUserStillRoomMember,
   LOBBY_HEARTBEAT_INTERVAL_MS,
   LOBBY_HOST_FAILOVER_TIMEOUT_MS,
@@ -67,6 +68,7 @@ import {
   ONLINE_PRESENCE_TIMEOUT_MS,
   pickNextHostCandidateUid,
   resolveOnlinePlayerStatus,
+  SAVED_ROOM_TTL_MS,
   type QuickRejoinEligibility,
 } from './presence';
 
@@ -85,6 +87,7 @@ export {
   HOST_BACKUP_TIMEOUT_GRACE_MS,
   HOST_FAILOVER_TIMEOUT_MS,
   isPlayerPingRecent,
+  isSavedRoomSessionFresh,
   isUserStillRoomMember,
   LOBBY_HEARTBEAT_INTERVAL_MS,
   LOBBY_HOST_FAILOVER_TIMEOUT_MS,
@@ -93,6 +96,7 @@ export {
   ONLINE_PRESENCE_TIMEOUT_MS,
   pickNextHostCandidateUid,
   resolveOnlinePlayerStatus,
+  SAVED_ROOM_TTL_MS,
   type QuickRejoinEligibility,
 };
 
@@ -272,7 +276,7 @@ export async function joinOnlineRoom(
   const roomRef = doc(db, 'rooms', roomCode);
 
   try {
-    return await runTransaction(db, async (tx) => {
+    const txResult = await runTransaction(db, async (tx) => {
       const snap = await tx.get(roomRef);
       if (!snap.exists()) {
         throw new RoomActionError(
@@ -317,20 +321,7 @@ export async function joinOnlineRoom(
           );
         }
 
-        const patch: Record<string, unknown> = {
-          [`playerPings.${userUid}`]: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        };
-        if (Array.isArray(data.offlineUids) && data.offlineUids.includes(userUid)) {
-          patch.offlineUids = data.offlineUids.filter((uid) => uid !== userUid);
-        }
-        tx.update(roomRef, patch);
-        return {
-          ...data,
-          ...(patch.offlineUids !== undefined
-            ? { offlineUids: patch.offlineUids as string[] }
-            : {}),
-        };
+        return { room: data, alreadyMember: true as const };
       }
 
       if (data.status !== 'LOBBY') {
@@ -360,11 +351,35 @@ export async function joinOnlineRoom(
       });
 
       return {
-        ...data,
-        memberUids: nextMemberUids,
-        lobbyPlayers: nextLobbyPlayers,
+        room: {
+          ...data,
+          memberUids: nextMemberUids,
+          lobbyPlayers: nextLobbyPlayers,
+        },
+        alreadyMember: false as const,
       };
     });
+
+    if (txResult.alreadyMember) {
+      const isHostMember = txResult.room.hostUid === userUid;
+      const needsOfflineClear =
+        Array.isArray(txResult.room.offlineUids) &&
+        txResult.room.offlineUids.includes(userUid);
+      const pingResult = await pingRoomPresence(
+        roomCode,
+        userUid,
+        isHostMember,
+        needsOfflineClear
+      );
+      if (pingResult === 'ok' && needsOfflineClear && txResult.room.offlineUids) {
+        return {
+          ...txResult.room,
+          offlineUids: txResult.room.offlineUids.filter((uid) => uid !== userUid),
+        };
+      }
+    }
+
+    return txResult.room;
   } catch (error) {
     if (error instanceof RoomActionError) {
       throw error;

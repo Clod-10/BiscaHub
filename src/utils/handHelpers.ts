@@ -186,4 +186,20 @@ export function shouldToggleMusicOnKeydown(params: {
   return true;
 }
 
+export interface PirateQuickReaction {
+  emoji: string;
+  text: string;
+}
 
+export const PIRATE_QUICK_REACTIONS: readonly PirateQuickReaction[] = [
+  { emoji: '🦜', text: 'Attonnato!' },
+  { emoji: '😏', text: 'Lo zì...' },
+  { emoji: '😭', text: 'Stai a fa il bambino' },
+  { emoji: '🤬', text: 'JAMOOOO' },
+  { emoji: '🍺', text: 'Beers?' },
+  { emoji: '🐍', text: 'Serpiente!' },
+  { emoji: '🥯', text: 'Tarallo' },
+  { emoji: '🫡', text: 'Soldato Desmond' },
+  { emoji: '🫡🫡🫡', text: 'Famiglia Desmond' },
+  { emoji: '😢', text: 'Gni gni gni' },
+];

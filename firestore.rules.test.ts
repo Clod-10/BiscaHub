@@ -12,6 +12,7 @@ import {
   GUEST_SELF_TIMEOUT_DELAY_MS,
   hasDuplicatePlayerName,
   HOST_BACKUP_TIMEOUT_GRACE_MS,
+  isSavedRoomSessionFresh,
   isUserStillRoomMember,
   LOBBY_HOST_FAILOVER_TIMEOUT_MS,
   LOBBY_PRESENCE_TIMEOUT_MS,
@@ -19,6 +20,7 @@ import {
   ONLINE_PRESENCE_TIMEOUT_MS,
   pickNextHostCandidateUid,
   resolveOnlinePlayerStatus,
+  SAVED_ROOM_TTL_MS,
 } from './src/services/presence';
 
 function sanitizeRoomCode(raw: string): string {
@@ -602,6 +604,16 @@ test('evaluateQuickRejoinEligibility keeps Rientra active only for live seats an
     reason: 'replaced-by-bot',
   });
   assert.equal(isUserStillRoomMember(botReplacedRoom, 'uid-2'), false);
+});
+
+test('quick rejoin saved session expires strictly after 1 minute (60_000 ms)', () => {
+  assert.equal(SAVED_ROOM_TTL_MS, 60_000);
+  const t0 = 1_700_000_000_000;
+  assert.equal(isSavedRoomSessionFresh(t0, t0), true);
+  assert.equal(isSavedRoomSessionFresh(t0, t0 + 59_999), true);
+  assert.equal(isSavedRoomSessionFresh(t0, t0 + 60_000), true);
+  assert.equal(isSavedRoomSessionFresh(t0, t0 + 60_001), false);
+  assert.equal(isSavedRoomSessionFresh(Number.NaN, t0), false);
 });
 
 

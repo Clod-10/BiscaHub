@@ -36,6 +36,7 @@ import {
   getHostTakeoverCandidateRank,
   hostKickOnlinePlayer,
   hostUpdateOnlineRoom,
+  isSavedRoomSessionFresh,
   isUserStillRoomMember,
   isValidRoomCode,
   joinOnlineRoom,
@@ -47,6 +48,7 @@ import {
   RoomActionError,
   sanitizePlayerName,
   sanitizeRoomCode,
+  SAVED_ROOM_TTL_MS,
   sendRoomBotReaction,
   sendRoomReaction,
   submitOnlineMatchTransition,
@@ -58,7 +60,6 @@ import {
 type ScreenMode = 'TITLE' | 'LOBBY' | 'PLAYING';
 
 const ACTIVE_ROOM_STORAGE_KEY = 'biscahub_active_room_v1';
-const SAVED_ROOM_TTL_MS = 24 * 60 * 60 * 1000;
 
 interface SavedRoomSession {
   roomCode: string;
@@ -81,7 +82,7 @@ function loadSavedRoomSession(): SavedRoomSession | null {
     const cleanCode = sanitizeRoomCode(parsed.roomCode);
     const cleanName = parsed.playerName.trim().slice(0, 24);
     if (!isValidRoomCode(cleanCode) || !cleanName) return null;
-    if (Date.now() - parsed.savedAt > SAVED_ROOM_TTL_MS) {
+    if (!isSavedRoomSessionFresh(parsed.savedAt)) {
       window.localStorage.removeItem(ACTIVE_ROOM_STORAGE_KEY);
       return null;
     }
@@ -221,20 +222,42 @@ export default function App() {
     }
 
     let cancelled = false;
+    const expireNow = () => {
+      clearRoomSession();
+      setSavedSession(null);
+      setVerifiedRejoin(null);
+    };
+
     const verifySession = () => {
+      if (!isSavedRoomSessionFresh(savedSession.savedAt)) {
+        expireNow();
+        return;
+      }
       void checkQuickRejoinStatus(savedSession.roomCode, authUser.uid).then((res) => {
         if (cancelled) return;
+        if (!isSavedRoomSessionFresh(savedSession.savedAt)) {
+          expireNow();
+          return;
+        }
         if (res.status === 'eligible') {
           setVerifiedRejoin(res.info);
         } else if (res.status === 'ineligible') {
-          clearRoomSession();
-          setSavedSession(null);
-          setVerifiedRejoin(null);
+          expireNow();
         }
       });
     };
 
     verifySession();
+    const remainingTtlMs = Math.max(
+      0,
+      savedSession.savedAt + SAVED_ROOM_TTL_MS - Date.now()
+    );
+    const expireTimer = setTimeout(() => {
+      if (!cancelled) {
+        expireNow();
+      }
+    }, remainingTtlMs + 25);
+
     const onFocusOrOnline = () => verifySession();
     const onVisible = () => {
       if (document.visibilityState === 'visible') {
@@ -247,6 +270,7 @@ export default function App() {
 
     return () => {
       cancelled = true;
+      clearTimeout(expireTimer);
       window.removeEventListener('focus', onFocusOrOnline);
       window.removeEventListener('online', onFocusOrOnline);
       document.removeEventListener('visibilitychange', onVisible);
@@ -392,6 +416,35 @@ export default function App() {
       window.removeEventListener('online', sendPing);
     };
   }, [authReady, authUser, onlineRoomCode, isHost, onlineStatus, ejectFromOnlineRoom]);
+
+  // Keep savedAt timestamp fresh while actively connected (so 1-min rejoin window starts at disconnect/tab close)
+  useEffect(() => {
+    if (!isOnline || !onlineRoom || !authUser) return;
+    const touchSavedSession = () => {
+      const currentRoom = onlineRoomRef.current;
+      if (!currentRoom) return;
+      const mySeatName =
+        currentRoom.lobbyPlayers.find((p) => p.id === authUser.uid)?.name ??
+        playerNameRef.current.trim() ??
+        'Pirata';
+      saveRoomSession(currentRoom.roomCode, mySeatName);
+    };
+    const refreshInterval = setInterval(touchSavedSession, 15_000);
+    const onHide = () => {
+      if (document.visibilityState === 'hidden') {
+        touchSavedSession();
+      }
+    };
+    window.addEventListener('pagehide', touchSavedSession);
+    window.addEventListener('beforeunload', touchSavedSession);
+    document.addEventListener('visibilitychange', onHide);
+    return () => {
+      clearInterval(refreshInterval);
+      window.removeEventListener('pagehide', touchSavedSession);
+      window.removeEventListener('beforeunload', touchSavedSession);
+      document.removeEventListener('visibilitychange', onHide);
+    };
+  }, [isOnline, onlineRoom?.roomCode, authUser]);
 
   // Automatic Host failover (<10s in Lobby, 60s in Game) prioritized by active human join order
   const onlineHostUid = onlineRoom?.hostUid;

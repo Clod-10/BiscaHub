@@ -13,6 +13,17 @@ export function getHostFailoverTimeoutMs(status?: 'LOBBY' | 'PLAYING'): number {
   return status === 'LOBBY' ? LOBBY_HOST_FAILOVER_TIMEOUT_MS : HOST_FAILOVER_TIMEOUT_MS;
 }
 
+export const SAVED_ROOM_TTL_MS = 60_000;
+
+export function isSavedRoomSessionFresh(
+  savedAt: number,
+  nowMs: number = Date.now(),
+  ttlMs: number = SAVED_ROOM_TTL_MS
+): boolean {
+  if (!Number.isFinite(savedAt)) return false;
+  return nowMs - savedAt <= ttlMs;
+}
+
 export function isUserStillRoomMember(
   room:
     | {

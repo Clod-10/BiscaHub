@@ -49,6 +49,7 @@ import {
   getSavedVibrationEnabled,
   getTrickCompleteTimings,
   isMobileVibrationSupported,
+  PIRATE_QUICK_REACTIONS,
   saveVibrationEnabled,
   sortHandCards,
   type HandSortMode,
@@ -70,15 +71,6 @@ import {
   type RoomBotReaction,
   type RoomReaction,
 } from '../services/roomService';
-
-const PIRATE_QUICK_REACTIONS: { emoji: string; text: string }[] = [
-  { emoji: '🦜', text: 'Attonnato!' },
-  { emoji: '😏', text: 'Lo zì...' },
-  { emoji: '😭', text: 'Stai a fa il bambino' },
-  { emoji: '🤬', text: 'JAMOOOO' },
-  { emoji: '🍺', text: 'Beers?' },
-  { emoji: '🐍', text: 'Serpiente!' }
-];
 
 const BOT_EMOTE_MATCH_COUNTER_KEY = 'biscahub_bot_emote_match_v1';
 
@@ -1156,13 +1148,13 @@ export const GameTable: React.FC<GameTableProps> = ({
                     src={getResolvedThemeAssetUrl(activeTableTheme.backgroundImage)}
                     alt=""
                     referrerPolicy="no-referrer"
-                    className="w-full h-full object-cover object-center brightness-[0.78] contrast-[1.06]"
+                    className="w-full h-full object-cover object-center brightness-[0.94] contrast-[1.03]"
                   />
                   <div
                     className="absolute inset-0"
                     style={{
                       background:
-                        'radial-gradient(circle at 50% 50%, rgba(12, 8, 5, 0.34) 0%, rgba(12, 8, 5, 0.18) 48%, rgba(10, 7, 4, 0.56) 100%)',
+                        'radial-gradient(circle at 50% 50%, rgba(12, 8, 5, 0.22) 0%, rgba(12, 8, 5, 0.08) 48%, rgba(10, 7, 4, 0.36) 100%)',
                     }}
                   />
                 </>
@@ -1404,12 +1396,6 @@ export const GameTable: React.FC<GameTableProps> = ({
                             : bidBalanceBanner.delta}
                         </span>
                         <span className="text-[#fdf8ec] font-medium">
-                          Si va a{' '}
-                          <strong className="text-[#f5d078] font-mono-num">
-                            {bidBalanceBanner.delta >= 0
-                              ? `+${bidBalanceBanner.delta}`
-                              : bidBalanceBanner.delta}
-                          </strong>{' '}
                           ({bidBalanceBanner.totalDeclared} dichiarate su {bidBalanceBanner.cardsCount}{' '}
                           {bidBalanceBanner.cardsCount === 1 ? 'presa' : 'prese'})
                         </span>
@@ -1579,7 +1565,10 @@ export const GameTable: React.FC<GameTableProps> = ({
           })()}
 
           {reactionsOpen && (
-            <div className="rounded-xl bg-[#1d140e] border border-[#d4a74a]/40 p-2 flex flex-wrap sm:grid sm:grid-cols-5 gap-1.5 justify-center">
+            <div
+              data-testid="reactions-drawer"
+              className="rounded-xl bg-[#1d140e] border border-[#d4a74a]/40 p-2 flex flex-wrap lg:grid lg:grid-cols-5 gap-1.5 justify-center"
+            >
               {PIRATE_QUICK_REACTIONS.map((item) => (
                 <button
                   key={item.text}

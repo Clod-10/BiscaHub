@@ -5,6 +5,7 @@ import {
   getMobileFanMetrics,
   getSwipeTowardCenterOffset,
   getTrickCompleteTimings,
+  PIRATE_QUICK_REACTIONS,
   shouldToggleMusicOnKeydown,
   sortHandCards,
 } from './handHelpers';
@@ -109,3 +110,19 @@ test('BID_BALANCE_BANNER_DURATION_MS is 5 seconds and Spacebar toggles music onl
     false
   );
 });
+
+test('PIRATE_QUICK_REACTIONS contains all phrases within Firestore reaction and roomService length limits', () => {
+  const texts = PIRATE_QUICK_REACTIONS.map((r) => r.text);
+  assert.equal(new Set(texts).size, PIRATE_QUICK_REACTIONS.length);
+  for (const required of ['Tarallo', 'Soldato Desmond', 'Famiglia Desmond', 'Gni gni gni']) {
+    assert.ok(texts.includes(required), `missing reaction ${required}`);
+  }
+  const famiglia = PIRATE_QUICK_REACTIONS.find((r) => r.text === 'Famiglia Desmond');
+  assert.ok(famiglia && [...famiglia.emoji].length > 1, 'Famiglia Desmond must use multiple soldier emojis');
+  for (const r of PIRATE_QUICK_REACTIONS) {
+    assert.ok([...r.emoji].length >= 1 && [...r.emoji].length <= 8, `emoji codepoints out of bounds for ${r.text}`);
+    assert.equal(r.emoji.slice(0, 8), r.emoji, `UTF-16 slice(0, 8) would truncate ${r.text}`);
+    assert.ok(r.text.length >= 1 && r.text.length <= 40, `text length out of bounds for ${r.text}`);
+  }
+});
+
