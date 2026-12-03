@@ -1,10 +1,73 @@
-export type TableThemeId = 'emerald' | 'abyss' | 'mahogany' | 'togepi' | 'jigglypuff';
+export type TableThemeId =
+  | 'emerald'
+  | 'abyss'
+  | 'mahogany'
+  | 'togepi'
+  | 'jigglypuff'
+  | 'upisdown';
 
 export interface TableThemeOption {
   id: TableThemeId;
   label: string;
   swatchColor: string;
   feltBackground: string;
+  backgroundImage?: string;
+}
+
+export const UP_IS_DOWN_MAP_IMAGE = '/src/assets/images/up_is_down_map_real.jpg';
+
+export const POKEMON_WATERMARK_IMAGES: Partial<Record<TableThemeId, string>> = {
+  emerald: '/assets/pokemon/rayquaza.png',
+  abyss: '/assets/pokemon/kyogre.png',
+  mahogany: '/assets/pokemon/groudon.png',
+  togepi: '/assets/pokemon/togepi.png',
+  jigglypuff: '/assets/pokemon/jigglypuff.png',
+};
+
+const preloadedImages: HTMLImageElement[] = [];
+const resolvedAssetUrls = new Map<string, string>();
+let assetsPreloaded = false;
+
+export function getResolvedThemeAssetUrl(url: string): string {
+  return resolvedAssetUrls.get(url) ?? url;
+}
+
+export function preloadTableThemeAssets(): void {
+  if (assetsPreloaded || typeof window === 'undefined' || typeof Image === 'undefined') {
+    return;
+  }
+  assetsPreloaded = true;
+  const urls = [
+    ...Object.values(POKEMON_WATERMARK_IMAGES).filter((u): u is string => Boolean(u)),
+    UP_IS_DOWN_MAP_IMAGE,
+  ];
+  for (const url of urls) {
+    if (typeof fetch === 'function' && typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
+      fetch(url)
+        .then((res) => (res.ok ? res.blob() : null))
+        .then((blob) => {
+          if (!blob) return;
+          const objectUrl = URL.createObjectURL(blob);
+          resolvedAssetUrls.set(url, objectUrl);
+          const img = new Image();
+          img.decoding = 'sync';
+          img.src = objectUrl;
+          if (typeof img.decode === 'function') {
+            img.decode().catch(() => {});
+          }
+          preloadedImages.push(img);
+        })
+        .catch(() => {});
+    } else {
+      const img = new Image();
+      img.decoding = 'async';
+      img.src = url;
+      if (typeof img.decode === 'function') {
+        img.decode().catch(() => {});
+      }
+      preloadedImages.push(img);
+    }
+  }
 }
 
 export const TABLE_THEMES: TableThemeOption[] = [
@@ -43,6 +106,13 @@ export const TABLE_THEMES: TableThemeOption[] = [
     feltBackground:
       'radial-gradient(circle at 50% 28%, rgba(255, 228, 242, 0.38) 0%, transparent 56%), radial-gradient(ellipse at 50% 44%, #d674a2 0%, #a54874 54%, #5c203e 100%)',
   },
+  {
+    id: 'upisdown',
+    label: 'Up is Down',
+    swatchColor: '#ea4c15',
+    feltBackground: '#1b140d',
+    backgroundImage: UP_IS_DOWN_MAP_IMAGE,
+  },
 ];
 
 const TABLE_THEME_STORAGE_KEY = 'biscahub_table_theme_v1';
@@ -55,7 +125,8 @@ export function getSavedTableTheme(): TableThemeId {
       raw === 'abyss' ||
       raw === 'mahogany' ||
       raw === 'togepi' ||
-      raw === 'jigglypuff'
+      raw === 'jigglypuff' ||
+      raw === 'upisdown'
     ) {
       return raw;
     }

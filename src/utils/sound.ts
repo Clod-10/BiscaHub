@@ -1,3 +1,21 @@
+import type { TableThemeId } from './tableThemes';
+
+const HOMEPAGE_THEME_URL = '/assets/audio/hes_a_pirate.mp3';
+
+const POKEMON_CRY_URLS: Partial<Record<TableThemeId, string>> = {
+  emerald: '/assets/pokemon/cries/rayquaza.mp3',
+  abyss: '/assets/pokemon/cries/kyogre.mp3',
+  mahogany: '/assets/pokemon/cries/groudon.mp3',
+  togepi: '/assets/pokemon/cries/togepi.mp3',
+  jigglypuff: '/assets/pokemon/cries/jigglypuff.mp3',
+  upisdown: '/assets/audio/up_is_down_sparrow.mp3',
+};
+
+const THEME_SOUND_VOLUMES: Partial<Record<TableThemeId, number>> = {
+  upisdown: 0.72,
+};
+const DEFAULT_THEME_SOUND_VOLUME = 0.42;
+
 class SoundEngine {
   private ctx: AudioContext | null = null;
   private unlocked = false;
@@ -5,15 +23,25 @@ class SoundEngine {
 
   private ambientNodes: AudioNode[] = [];
   private ambientStops: (() => void)[] = [];
+  // Waves always start disabled; sound effects start enabled.
   public ambientEnabled = false;
+
+  // Real "He's a Pirate" homepage theme state
+  public homepageActive = false;
+  public homepageMusicEnabled = true;
+  private themeAudio: HTMLAudioElement | null = null;
+
+  // Real official Pokémon cry state
+  private activeCryAudio: HTMLAudioElement | null = null;
+  private activeCrySource: AudioBufferSourceNode | null = null;
+  private cryCache: Map<string, HTMLAudioElement> = new Map();
+  private cryRawCache: Map<string, ArrayBuffer> = new Map();
+  private cryBufferCache: Map<string, AudioBuffer> = new Map();
+  private cryPreloadStarted = false;
+  private cryRequestToken = 0;
 
   constructor() {
     if (typeof window !== 'undefined') {
-      try {
-        this.ambientEnabled = window.localStorage.getItem('biscahub_ambient_v1') === '1';
-      } catch {
-        this.ambientEnabled = false;
-      }
       const unlock = () => {
         this.unlocked = true;
         if (this.ctx && this.ctx.state === 'suspended') {
@@ -21,6 +49,9 @@ class SoundEngine {
         }
         if (this.ambientEnabled && !this.muted) {
           this.startAmbient();
+        }
+        if (this.homepageActive && this.homepageMusicEnabled && !this.muted) {
+          this.startHomepageTheme();
         }
         window.removeEventListener('pointerdown', unlock, true);
         window.removeEventListener('keydown', unlock, true);
@@ -48,7 +79,9 @@ class SoundEngine {
     if (this.muted || typeof window === 'undefined') return null;
     if (!this.hasGestureActivation()) return null;
     if (!this.ctx) {
-      const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       if (AudioCtx) {
         this.ctx = new AudioCtx();
       }
@@ -57,6 +90,65 @@ class SoundEngine {
       this.ctx.resume().catch(() => {});
     }
     return this.ctx;
+  }
+
+  setHomepageActive(active: boolean) {
+    this.homepageActive = active;
+    if (active && this.homepageMusicEnabled && !this.muted) {
+      this.startHomepageTheme();
+    } else if (!active) {
+      this.stopHomepageTheme();
+    }
+  }
+
+  toggleHomepageMusic(): boolean {
+    this.homepageMusicEnabled = !this.homepageMusicEnabled;
+    if (this.homepageMusicEnabled && this.homepageActive && !this.muted) {
+      this.unlocked = true;
+      this.startHomepageTheme();
+    } else {
+      this.stopHomepageTheme();
+    }
+    return this.homepageMusicEnabled;
+  }
+
+  startHomepageTheme() {
+    if (
+      typeof window === 'undefined' ||
+      typeof Audio === 'undefined' ||
+      !this.homepageActive ||
+      !this.homepageMusicEnabled ||
+      this.muted ||
+      !this.hasGestureActivation()
+    ) {
+      return;
+    }
+
+    if (!this.themeAudio) {
+      const audio = new Audio(HOMEPAGE_THEME_URL);
+      audio.loop = true;
+      audio.preload = 'auto';
+      audio.volume = 0.035;
+      this.themeAudio = audio;
+    }
+
+    if (this.themeAudio.paused) {
+      const playPromise = this.themeAudio.play();
+      if (playPromise && typeof playPromise.catch === 'function') {
+        playPromise.catch(() => {});
+      }
+    }
+  }
+
+  stopHomepageTheme() {
+    if (this.themeAudio) {
+      try {
+        this.themeAudio.pause();
+        this.themeAudio.currentTime = 0;
+      } catch {
+        // Ignore cleanup errors
+      }
+    }
   }
 
   startAmbient() {
@@ -108,7 +200,7 @@ class SoundEngine {
 
     const swellLfo = ctx.createOscillator();
     swellLfo.type = 'sine';
-    swellLfo.frequency.value = 0.095; // ~10.5s ocean swell period
+    swellLfo.frequency.value = 0.095;
 
     const swellFilterMod = ctx.createGain();
     swellFilterMod.gain.value = 140;
@@ -135,7 +227,7 @@ class SoundEngine {
 
     const surfLfo = ctx.createOscillator();
     surfLfo.type = 'sine';
-    surfLfo.frequency.value = 0.135; // ~7.4s surf wash period
+    surfLfo.frequency.value = 0.135;
 
     const surfFilterMod = ctx.createGain();
     surfFilterMod.gain.value = 340;
@@ -193,22 +285,45 @@ class SoundEngine {
     this.ambientNodes = [];
   }
 
+  stopPokemonCry() {
+    if (this.activeCrySource) {
+      try {
+        this.activeCrySource.stop();
+        this.activeCrySource.disconnect();
+      } catch {
+        // Ignore cleanup errors
+      }
+      this.activeCrySource = null;
+    }
+    if (this.activeCryAudio) {
+      try {
+        this.activeCryAudio.pause();
+        this.activeCryAudio.currentTime = 0;
+      } catch {
+        // Ignore cleanup errors
+      }
+      this.activeCryAudio = null;
+    }
+  }
+
   setMuted(nextMuted: boolean) {
     this.muted = nextMuted;
     if (nextMuted) {
       this.stopAmbient();
-    } else if (this.ambientEnabled) {
-      this.startAmbient();
+      this.stopHomepageTheme();
+      this.stopPokemonCry();
+    } else {
+      if (this.ambientEnabled) {
+        this.startAmbient();
+      }
+      if (this.homepageActive && this.homepageMusicEnabled) {
+        this.startHomepageTheme();
+      }
     }
   }
 
   toggleAmbient(): boolean {
     this.ambientEnabled = !this.ambientEnabled;
-    try {
-      window.localStorage.setItem('biscahub_ambient_v1', this.ambientEnabled ? '1' : '0');
-    } catch {
-      // Ignore storage errors
-    }
     if (this.ambientEnabled && !this.muted) {
       this.unlocked = true;
       this.startAmbient();
@@ -216,6 +331,122 @@ class SoundEngine {
       this.stopAmbient();
     }
     return this.ambientEnabled;
+  }
+
+  preloadPokemonCries() {
+    if (this.cryPreloadStarted || typeof window === 'undefined' || typeof fetch === 'undefined') {
+      return;
+    }
+    this.cryPreloadStarted = true;
+    const urls = Object.values(POKEMON_CRY_URLS).filter((u): u is string => Boolean(u));
+    const ctx = this.ensureCtx();
+
+    for (const url of urls) {
+      if (typeof Audio !== 'undefined' && !this.cryCache.has(url)) {
+        const el = new Audio(url);
+        el.preload = 'auto';
+        el.volume = 0.42;
+        this.cryCache.set(url, el);
+      }
+      fetch(url)
+        .then((res) => (res.ok ? res.arrayBuffer() : null))
+        .then((buf) => {
+          if (!buf) return;
+          this.cryRawCache.set(url, buf);
+          if (ctx && !this.cryBufferCache.has(url)) {
+            return ctx
+              .decodeAudioData(buf.slice(0))
+              .then((decoded) => {
+                this.cryBufferCache.set(url, decoded);
+              })
+              .catch(() => {});
+          }
+        })
+        .catch(() => {});
+    }
+  }
+
+  private playDecodedCryBuffer(ctx: AudioContext, buffer: AudioBuffer, volume: number) {
+    if (this.muted) return;
+    this.stopPokemonCry();
+    const source = ctx.createBufferSource();
+    source.buffer = buffer;
+    const gain = ctx.createGain();
+    gain.gain.value = volume;
+    source.connect(gain).connect(ctx.destination);
+    source.onended = () => {
+      if (this.activeCrySource === source) {
+        this.activeCrySource = null;
+      }
+      try {
+        source.disconnect();
+        gain.disconnect();
+      } catch {
+        // Ignore cleanup errors
+      }
+    };
+    this.activeCrySource = source;
+    source.start(0);
+  }
+
+  playPokemonCry(themeId: TableThemeId) {
+    const cryUrl = POKEMON_CRY_URLS[themeId];
+    if (!cryUrl || this.muted || typeof window === 'undefined') {
+      return;
+    }
+    const targetVolume = THEME_SOUND_VOLUMES[themeId] ?? DEFAULT_THEME_SOUND_VOLUME;
+    this.unlocked = true;
+    const myToken = ++this.cryRequestToken;
+    this.stopPokemonCry();
+
+    const ctx = this.ensureCtx();
+    const cachedBuffer = this.cryBufferCache.get(cryUrl);
+    if (ctx && cachedBuffer) {
+      this.playDecodedCryBuffer(ctx, cachedBuffer, targetVolume);
+      return;
+    }
+
+    const rawBuf = this.cryRawCache.get(cryUrl);
+    if (ctx && rawBuf) {
+      ctx
+        .decodeAudioData(rawBuf.slice(0))
+        .then((decoded) => {
+          this.cryBufferCache.set(cryUrl, decoded);
+          if (myToken === this.cryRequestToken && !this.muted) {
+            this.playDecodedCryBuffer(ctx, decoded, targetVolume);
+          }
+        })
+        .catch(() => {
+          if (myToken === this.cryRequestToken && !this.muted) {
+            this.playCryAudioElement(cryUrl, targetVolume);
+          }
+        });
+      return;
+    }
+
+    this.playCryAudioElement(cryUrl, targetVolume);
+  }
+
+  private playCryAudioElement(cryUrl: string, volume: number) {
+    if (typeof Audio === 'undefined' || this.muted) return;
+    let cry = this.cryCache.get(cryUrl);
+    if (!cry) {
+      cry = new Audio(cryUrl);
+      cry.preload = 'auto';
+      this.cryCache.set(cryUrl, cry);
+    }
+    cry.volume = volume;
+
+    try {
+      cry.currentTime = 0;
+    } catch {
+      // Ignore seek before metadata ready
+    }
+    this.activeCryAudio = cry;
+    const playPromise = cry.play();
+    if (playPromise && typeof playPromise.catch === 'function') {
+      playPromise.catch(() => {});
+    }
   }
 
   playCardSelect() {
@@ -238,7 +469,6 @@ class SoundEngine {
     const ctx = this.ensureCtx();
     if (!ctx) return;
     const now = ctx.currentTime;
-    // Soft nautical two-tone bell ping (distinct from card snap and trick win)
     [659.25, 987.77].forEach((freq, idx) => {
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();

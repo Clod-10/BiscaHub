@@ -102,3 +102,88 @@ export function getTimeoutDispatchDelayMs(params: {
   }
   return isHost ? HOST_BACKUP_TIMEOUT_GRACE_MS : null;
 }
+
+export function normalizePlayerNameKey(name: string): string {
+  return name.trim().replace(/\s+/g, ' ').toLowerCase();
+}
+
+export function hasDuplicatePlayerName(
+  players: readonly { id: string; name: string }[],
+  candidateName: string,
+  selfId?: string
+): boolean {
+  const target = normalizePlayerNameKey(candidateName);
+  if (!target) return false;
+  return players.some(
+    (p) => p.id !== selfId && normalizePlayerNameKey(p.name) === target
+  );
+}
+
+export interface IncomingReactionEntry {
+  playerId: string;
+  sig: string;
+  emoji: string;
+  text: string;
+}
+
+export function collectIncomingReactions(params: {
+  reactions?: Record<string, { emoji: string; text: string; sentAt?: unknown }>;
+  botReaction?: { botId: string; emoji: string; text: string; sentAt?: unknown };
+  humanPlayerId: string;
+  seenSigs: Set<string>;
+  isInitialSync: boolean;
+  estimatedServerNowMs?: number | null;
+}): IncomingReactionEntry[] {
+  const {
+    reactions,
+    botReaction,
+    humanPlayerId,
+    seenSigs,
+    isInitialSync,
+    estimatedServerNowMs = null,
+  } = params;
+  const incomingList: IncomingReactionEntry[] = [];
+
+  const shouldSuppressOnMount = (sentMs: number): boolean => {
+    if (!isInitialSync) return false;
+    // On initial mount, only display reactions sent very recently (within 10s of server time);
+    // stale phrases from previous matches are marked seen without replaying.
+    if (estimatedServerNowMs !== null && Number.isFinite(estimatedServerNowMs)) {
+      return sentMs < estimatedServerNowMs - 10_000;
+    }
+    return true;
+  };
+
+  if (reactions) {
+    for (const [uid, r] of Object.entries(reactions)) {
+      const ms = firestoreTimestampToMillis(r.sentAt);
+      if (ms === null) continue;
+      const sig = `u|${uid}|${ms}|${r.text}`;
+      if (seenSigs.has(sig)) continue;
+      seenSigs.add(sig);
+      if (uid === humanPlayerId) continue;
+      if (shouldSuppressOnMount(ms)) continue;
+      incomingList.push({ playerId: uid, sig, emoji: r.emoji, text: r.text });
+    }
+  }
+
+  if (botReaction) {
+    const ms = firestoreTimestampToMillis(botReaction.sentAt);
+    if (ms !== null) {
+      const sig = `b|${botReaction.botId}|${ms}|${botReaction.text}`;
+      if (!seenSigs.has(sig)) {
+        seenSigs.add(sig);
+        if (!shouldSuppressOnMount(ms)) {
+          incomingList.push({
+            playerId: botReaction.botId,
+            sig,
+            emoji: botReaction.emoji,
+            text: botReaction.text,
+          });
+        }
+      }
+    }
+  }
+
+  return incomingList;
+}

@@ -41,35 +41,45 @@ export interface OnlineRoomDoc {
 }
 
 import {
+  collectIncomingReactions,
   estimateServerClockOffsetMs,
   firestoreTimestampToMillis,
   getTimeoutDispatchDelayMs,
   GUEST_SELF_TIMEOUT_DELAY_MS,
+  hasDuplicatePlayerName,
   HOST_BACKUP_TIMEOUT_GRACE_MS,
   HOST_FAILOVER_TIMEOUT_MS,
   isPlayerPingRecent,
+  normalizePlayerNameKey,
   ONLINE_PRESENCE_TIMEOUT_MS,
   resolveOnlinePlayerStatus,
 } from './presence';
 
 export {
+  collectIncomingReactions,
   estimateServerClockOffsetMs,
   firestoreTimestampToMillis,
   getTimeoutDispatchDelayMs,
   GUEST_SELF_TIMEOUT_DELAY_MS,
+  hasDuplicatePlayerName,
   HOST_BACKUP_TIMEOUT_GRACE_MS,
   HOST_FAILOVER_TIMEOUT_MS,
   isPlayerPingRecent,
+  normalizePlayerNameKey,
   ONLINE_PRESENCE_TIMEOUT_MS,
   resolveOnlinePlayerStatus,
 };
 
+export type RoomActionErrorCode =
+  | 'INVALID_CODE'
+  | 'NOT_FOUND'
+  | 'ALREADY_STARTED'
+  | 'ROOM_FULL'
+  | 'DUPLICATE_NAME';
+
 export class RoomActionError extends Error {
-  code: 'INVALID_CODE' | 'NOT_FOUND' | 'ALREADY_STARTED' | 'ROOM_FULL';
-  constructor(
-    code: 'INVALID_CODE' | 'NOT_FOUND' | 'ALREADY_STARTED' | 'ROOM_FULL',
-    message: string
-  ) {
+  code: RoomActionErrorCode;
+  constructor(code: RoomActionErrorCode, message: string) {
     super(message);
     this.code = code;
   }
@@ -244,6 +254,13 @@ export async function joinOnlineRoom(
       }
 
       const data = snap.data() as OnlineRoomDoc;
+      if (hasDuplicatePlayerName(data.lobbyPlayers, cleanName, userUid)) {
+        throw new RoomActionError(
+          'DUPLICATE_NAME',
+          `Nella stanza ${roomCode} c’è già un giocatore o bot con il nome "${cleanName}". Scegli un altro nome!`
+        );
+      }
+
       if (data.memberUids.includes(userUid)) {
         tx.update(roomRef, {
           [`playerPings.${userUid}`]: serverTimestamp(),
@@ -502,23 +519,31 @@ export async function sendRoomReaction(
   userUid: string,
   emoji: string,
   text: string
-): Promise<void> {
+): Promise<boolean> {
   const cleanCode = sanitizeRoomCode(roomCode);
-  if (!isValidRoomCode(cleanCode)) return;
+  if (!isValidRoomCode(cleanCode)) return false;
   const roomRef = doc(db, 'rooms', cleanCode);
 
-  try {
-    await updateDoc(roomRef, {
-      [`reactions.${userUid}`]: {
-        emoji: emoji.slice(0, 8),
-        text: text.slice(0, 40),
-        sentAt: serverTimestamp(),
-      },
-      updatedAt: serverTimestamp(),
-    });
-  } catch {
-    // Ignore transient reaction collision
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      await updateDoc(roomRef, {
+        [`reactions.${userUid}`]: {
+          emoji: emoji.slice(0, 8),
+          text: text.slice(0, 40),
+          sentAt: serverTimestamp(),
+        },
+        updatedAt: serverTimestamp(),
+      });
+      return true;
+    } catch (error) {
+      if (attempt < 2 && isTransientFirestoreError(error)) {
+        await new Promise((resolve) => setTimeout(resolve, 120 * (attempt + 1)));
+        continue;
+      }
+      return false;
+    }
   }
+  return false;
 }
 
 export async function sendRoomBotReaction(
@@ -526,24 +551,32 @@ export async function sendRoomBotReaction(
   botId: string,
   emoji: string,
   text: string
-): Promise<void> {
+): Promise<boolean> {
   const cleanCode = sanitizeRoomCode(roomCode);
-  if (!isValidRoomCode(cleanCode)) return;
+  if (!isValidRoomCode(cleanCode)) return false;
   const roomRef = doc(db, 'rooms', cleanCode);
 
-  try {
-    await updateDoc(roomRef, {
-      botReaction: {
-        botId: botId.slice(0, 64),
-        emoji: emoji.slice(0, 8),
-        text: text.slice(0, 40),
-        sentAt: serverTimestamp(),
-      },
-      updatedAt: serverTimestamp(),
-    });
-  } catch {
-    // Ignore transient bot reaction error
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      await updateDoc(roomRef, {
+        botReaction: {
+          botId: botId.slice(0, 64),
+          emoji: emoji.slice(0, 8),
+          text: text.slice(0, 40),
+          sentAt: serverTimestamp(),
+        },
+        updatedAt: serverTimestamp(),
+      });
+      return true;
+    } catch (error) {
+      if (attempt < 1 && isTransientFirestoreError(error)) {
+        await new Promise((resolve) => setTimeout(resolve, 120));
+        continue;
+      }
+      return false;
+    }
   }
+  return false;
 }
 
 export async function claimHostTakeover(

@@ -21,7 +21,7 @@ export interface BiscaRules {
 export const DEFAULT_BISCA_RULES: BiscaRules = {
   initialLives: 3,
   initialCards: 5,
-  turnTimerSeconds: 30,
+  turnTimerSeconds: 0,
   botDifficulty: 'intermedio',
 };
 

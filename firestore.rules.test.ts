@@ -3,9 +3,12 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { createMatch, playCard, submitDeclaration } from './src/game/biscaEngine';
 import {
+  collectIncomingReactions,
   getTimeoutDispatchDelayMs,
   GUEST_SELF_TIMEOUT_DELAY_MS,
+  hasDuplicatePlayerName,
   HOST_BACKUP_TIMEOUT_GRACE_MS,
+  normalizePlayerNameKey,
   ONLINE_PRESENCE_TIMEOUT_MS,
   resolveOnlinePlayerStatus,
 } from './src/services/presence';
@@ -172,3 +175,75 @@ test('getTimeoutDispatchDelayMs ensures Host marks idle/offline guests before gu
   // Online Guest never acts as backup for other players
   assert.equal(getTimeoutDispatchDelayMs({ isOnline: true, isHost: false, isMyTurn: false }), null);
 });
+
+test('hasDuplicatePlayerName enforces case-insensitive, whitespace-trimmed uniqueness across humans and bots', () => {
+  const lobby = [
+    { id: 'uid-host', name: 'Capitano  Nero' },
+    { id: 'bot-1', name: 'Jack Sparrow' },
+  ];
+
+  assert.equal(normalizePlayerNameKey('  CAPITANO   nero  '), 'capitano nero');
+  assert.equal(hasDuplicatePlayerName(lobby, 'capitano nero'), true);
+  assert.equal(hasDuplicatePlayerName(lobby, '  jack   SPARROW '), true);
+  assert.equal(hasDuplicatePlayerName(lobby, 'Barbanera'), false);
+  // Same UID quick rejoin is allowed
+  assert.equal(hasDuplicatePlayerName(lobby, 'Capitano Nero', 'uid-host'), false);
+  assert.equal(hasDuplicatePlayerName(lobby, 'Jack Sparrow', 'uid-host'), true);
+});
+
+test('collectIncomingReactions delivers other players phrases regardless of clock skew and avoids stale replay on mount', () => {
+  const serverNow = 1_700_000_500_000;
+  const seenSigs = new Set<string>();
+
+  // Initial mount: stale phrase (>10s older than server time) is suppressed, fresh one (<10s) is emitted
+  const onMount = collectIncomingReactions({
+    reactions: {
+      'uid-other': { emoji: '🏴‍☠️', text: 'Salute alla ciurma!', sentAt: serverNow - 40_000 },
+      'uid-fresh': { emoji: '🥃', text: 'Rum per tutti!', sentAt: serverNow - 2_000 },
+      'uid-me': { emoji: '⚔️', text: 'Mia frase', sentAt: serverNow - 1_000 },
+    },
+    botReaction: {
+      botId: 'bot-1',
+      emoji: '🦜',
+      text: 'Attonna il serpiente!',
+      sentAt: serverNow - 25_000,
+    },
+    humanPlayerId: 'uid-me',
+    seenSigs,
+    isInitialSync: true,
+    estimatedServerNowMs: serverNow,
+  });
+
+  assert.equal(onMount.length, 1);
+  assert.equal(onMount[0].playerId, 'uid-fresh');
+  assert.equal(onMount[0].text, 'Rum per tutti!');
+
+  // Subsequent live snapshot: new phrases from other humans & bots are always delivered even if server clock differs from local Date.now()
+  const liveUpdate = collectIncomingReactions({
+    reactions: {
+      'uid-other': { emoji: '🔥', text: 'Bisca perfetta!', sentAt: serverNow + 5_000 },
+      'uid-fresh': { emoji: '🥃', text: 'Rum per tutti!', sentAt: serverNow - 2_000 }, // already seen
+      'uid-me': { emoji: '⚔️', text: 'Altra mia frase', sentAt: serverNow + 6_000 },
+    },
+    botReaction: {
+      botId: 'bot-1',
+      emoji: '🦜',
+      text: 'Buon vento!',
+      sentAt: serverNow + 7_000,
+    },
+    humanPlayerId: 'uid-me',
+    seenSigs,
+    isInitialSync: false,
+    estimatedServerNowMs: serverNow + 8_000,
+  });
+
+  assert.equal(liveUpdate.length, 2);
+  assert.deepEqual(
+    liveUpdate.map((entry) => [entry.playerId, entry.text]),
+    [
+      ['uid-other', 'Bisca perfetta!'],
+      ['bot-1', 'Buon vento!'],
+    ]
+  );
+});
+

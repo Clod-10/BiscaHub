@@ -16,6 +16,7 @@ import { RulesModal } from './components/RulesModal';
 import { PrivacyModal } from './components/PrivacyModal';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
 import { auth } from './firebase';
+import { soundFx } from './utils/sound';
 import {
   claimHostTakeover,
   createOnlineRoom,
@@ -26,6 +27,7 @@ import {
   isValidRoomCode,
   joinOnlineRoom,
   leaveOnlineRoom,
+  normalizePlayerNameKey,
   pingRoomPresence,
   RoomActionError,
   sanitizePlayerName,
@@ -120,6 +122,9 @@ export default function App() {
   const [match, setMatch] = useState<BiscaMatchState | null>(null);
   const [rulesOpen, setRulesOpen] = useState(false);
   const [privacyOpen, setPrivacyOpen] = useState(false);
+  const [homepageMusicOn, setHomepageMusicOn] = useState(
+    () => soundFx.homepageMusicEnabled && !soundFx.muted
+  );
 
   // Firebase Auth & Online Room state
   const [authUser, setAuthUser] = useState<User | null>(null);
@@ -286,6 +291,30 @@ export default function App() {
     }
   }, [screen, activeMatch?.phase]);
 
+  // Loop Pirates theme across homepage and lobby, stopping only when the match starts
+  useEffect(() => {
+    soundFx.setHomepageActive(screen === 'TITLE' || screen === 'LOBBY');
+    setHomepageMusicOn(soundFx.homepageMusicEnabled && !soundFx.muted);
+  }, [screen]);
+
+  useEffect(() => {
+    return () => {
+      soundFx.setHomepageActive(false);
+    };
+  }, []);
+
+  const handleToggleHomepageMusic = () => {
+    if (soundFx.muted) {
+      soundFx.setMuted(false);
+      if (!soundFx.homepageMusicEnabled) {
+        soundFx.toggleHomepageMusic();
+      }
+    } else {
+      soundFx.toggleHomepageMusic();
+    }
+    setHomepageMusicOn(soundFx.homepageMusicEnabled && !soundFx.muted);
+  };
+
   const startQuickMatch = useCallback(
     (nameOverride?: string) => {
       const cleanName = sanitizePlayerName(nameOverride ?? playerName, 'Pirata');
@@ -430,10 +459,28 @@ export default function App() {
     setOnlineRoomCode(null);
     setOnlineRoom(null);
     setRoomCode(generateRoomCode());
-    setLobbyPlayers((prev) => [
-      { id: 'human-1', name: trimmedName, isBot: false },
-      ...prev.slice(1),
-    ]);
+    setLobbyPlayers((prev) => {
+      const usedKeys = new Set<string>([normalizePlayerNameKey(trimmedName)]);
+      const nextBots = prev.slice(1).map((bot) => {
+        const botKey = normalizePlayerNameKey(bot.name);
+        if (!usedKeys.has(botKey)) {
+          usedKeys.add(botKey);
+          return bot;
+        }
+        const replacement = BOT_CREW_ROSTER.find(
+          (candidate) => !usedKeys.has(normalizePlayerNameKey(candidate.name))
+        );
+        let fallbackName = replacement?.name;
+        if (!fallbackName) {
+          let n = usedKeys.size;
+          while (usedKeys.has(normalizePlayerNameKey(`Corsaro ${n}`))) n += 1;
+          fallbackName = `Corsaro ${n}`;
+        }
+        usedKeys.add(normalizePlayerNameKey(fallbackName));
+        return { ...bot, name: fallbackName };
+      });
+      return [{ id: 'human-1', name: trimmedName, isBot: false }, ...nextBots];
+    });
     setScreen('LOBBY');
   };
 
@@ -454,10 +501,16 @@ export default function App() {
   const handleAddBot = async () => {
     if (activeLobbyPlayers.length >= 8) return;
     if (isOnline && !isHost) return;
-    const usedNames = new Set(activeLobbyPlayers.map((p) => p.name));
+    const usedNames = new Set(activeLobbyPlayers.map((p) => normalizePlayerNameKey(p.name)));
+    let fallbackBotName = `Corsaro ${activeLobbyPlayers.length}`;
+    let counter = activeLobbyPlayers.length;
+    while (usedNames.has(normalizePlayerNameKey(fallbackBotName))) {
+      counter += 1;
+      fallbackBotName = `Corsaro ${counter}`;
+    }
     const nextBot =
-      BOT_CREW_ROSTER.find((b) => !usedNames.has(b.name)) ??
-      { name: `Corsaro ${activeLobbyPlayers.length}`, avatarTitle: 'Pirata' };
+      BOT_CREW_ROSTER.find((b) => !usedNames.has(normalizePlayerNameKey(b.name))) ??
+      { name: fallbackBotName, avatarTitle: 'Pirata' };
     const nextPlayers: LobbyPlayer[] = [
       ...activeLobbyPlayers,
       { id: `bot-${Date.now()}-${Math.floor(Math.random() * 1000)}`, name: nextBot.name, isBot: true },
@@ -669,6 +722,72 @@ export default function App() {
 
               <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
                 <PWAInstallButton />
+                <button
+                  type="button"
+                  onClick={handleToggleHomepageMusic}
+                  aria-pressed={homepageMusicOn}
+                  aria-label={homepageMusicOn ? 'Disattiva musica homepage' : 'Attiva musica homepage'}
+                  title={homepageMusicOn ? 'Tema pirata attivo (clicca per spegnere)' : 'Attiva tema pirata'}
+                  data-testid="homepage-music-toggle"
+                  className={`inline-flex items-center justify-center p-2 rounded-lg border transition-colors cursor-pointer shrink-0 ${
+                    homepageMusicOn
+                      ? 'border-[#d4a74a]/60 bg-[#231910] text-[#f5d078] hover:bg-[#2d2115]'
+                      : 'border-white/15 bg-[#18110c]/85 text-[#d6cbb8] hover:text-white hover:bg-white/10'
+                  }`}
+                >
+                  <svg
+                    viewBox="0 0 24 24"
+                    className={`w-[18px] h-[18px] transition-opacity ${homepageMusicOn ? 'opacity-100' : 'opacity-65'}`}
+                    fill="none"
+                    aria-hidden="true"
+                  >
+                    {/* Cork stopper */}
+                    <rect
+                      x="9.5"
+                      y="2"
+                      width="5"
+                      height="3"
+                      rx="0.8"
+                      fill={homepageMusicOn ? '#c07a38' : '#78716c'}
+                      stroke="currentColor"
+                      strokeWidth="1.2"
+                    />
+                    {/* Rum bottle neck & rounded pirate flask body */}
+                    <path
+                      d="M10 5h4v2.7c0 .6.3 1.1.8 1.5l1.6 1.2c1 .8 1.6 2 1.6 3.3V19a2.5 2.5 0 0 1-2.5 2.5h-7A2.5 2.5 0 0 1 6 19v-5.3c0-1.3.6-2.5 1.6-3.3l1.6-1.2c.5-.4.8-.9.8-1.5V5z"
+                      fill={homepageMusicOn ? '#4a2511' : '#1f1814'}
+                      stroke="currentColor"
+                      strokeWidth="1.5"
+                      strokeLinejoin="round"
+                    />
+                    {/* Bottle rim */}
+                    <line x1="9" y1="5.2" x2="15" y2="5.2" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+                    {/* Parchment label */}
+                    <rect
+                      x="8.2"
+                      y="13"
+                      width="7.6"
+                      height="5.2"
+                      rx="0.8"
+                      fill={homepageMusicOn ? '#f5d078' : '#a8a29e'}
+                      fillOpacity={homepageMusicOn ? '0.92' : '0.45'}
+                    />
+                    {/* Pirate 'X' rum mark on label */}
+                    <path
+                      d="M10.6 14.3l2.8 2.6m0-2.6l-2.8 2.6"
+                      stroke={homepageMusicOn ? '#3b1d0a' : '#1c1917'}
+                      strokeWidth="1.3"
+                      strokeLinecap="round"
+                    />
+                    {/* Mute diagonal slash when turned off */}
+                    {!homepageMusicOn && (
+                      <>
+                        <line x1="4" y1="20" x2="20" y2="4" stroke="#18110c" strokeWidth="3.2" strokeLinecap="round" />
+                        <line x1="4" y1="20" x2="20" y2="4" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+                      </>
+                    )}
+                  </svg>
+                </button>
                 <button
                   type="button"
                   onClick={() => setRulesOpen(true)}

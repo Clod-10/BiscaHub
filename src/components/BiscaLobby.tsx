@@ -219,45 +219,47 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
 
         {/* Right: Room Invite & Match Settings */}
         <aside className="lg:col-span-6 min-w-0 space-y-5">
-          {/* Invite card */}
-          <div
-            data-testid="lobby-invite-card"
-            className="rounded-xl p-4 sm:p-5 border border-[#d4a74a]/30 felt-surface space-y-3 overflow-hidden"
-          >
-            <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center sm:justify-between gap-3 sm:gap-4">
-              <div className="min-w-0">
-                <div className="text-xs text-[#b8d8c5]">Codice stanza</div>
-                <div className="font-mono-num text-xl sm:text-2xl font-bold tracking-[0.22em] text-[#fdf8ec] mt-0.5 break-all">
-                  {roomCode}
+          {/* Invite card (only for online multiplayer rooms) */}
+          {isOnline && (
+            <div
+              data-testid="lobby-invite-card"
+              className="rounded-xl p-4 sm:p-5 border border-[#d4a74a]/30 felt-surface space-y-3 overflow-hidden"
+            >
+              <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center sm:justify-between gap-3 sm:gap-4">
+                <div className="min-w-0">
+                  <div className="text-xs text-[#b8d8c5]">Codice stanza</div>
+                  <div className="font-mono-num text-xl sm:text-2xl font-bold tracking-[0.22em] text-[#fdf8ec] mt-0.5 break-all">
+                    {roomCode}
+                  </div>
+                </div>
+                <div className="grid grid-cols-1 sm:flex sm:flex-wrap gap-2 w-full sm:w-auto">
+                  <button
+                    type="button"
+                    onClick={() => copyText(roomCode, 'code')}
+                    className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-black/35 border border-white/15 text-xs font-medium text-[#fdf8ec] hover:bg-black/50 cursor-pointer whitespace-nowrap"
+                  >
+                    {copied === 'code' ? <Check className="w-3.5 h-3.5 text-[#34d399]" /> : <Copy className="w-3.5 h-3.5" />}
+                    {copied === 'code' ? 'Copiato' : 'Codice'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => copyText(`${window.location.origin}/?room=${roomCode}`, 'link')}
+                    className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-[#d4a74a] text-[#140e09] text-xs font-semibold hover:bg-[#e5b95f] cursor-pointer whitespace-nowrap"
+                  >
+                    {copied === 'link' ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                    {copied === 'link' ? 'Link copiato' : 'Link invito'}
+                  </button>
                 </div>
               </div>
-              <div className="grid grid-cols-1 sm:flex sm:flex-wrap gap-2 w-full sm:w-auto">
-                <button
-                  type="button"
-                  onClick={() => copyText(roomCode, 'code')}
-                  className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-black/35 border border-white/15 text-xs font-medium text-[#fdf8ec] hover:bg-black/50 cursor-pointer whitespace-nowrap"
-                >
-                  {copied === 'code' ? <Check className="w-3.5 h-3.5 text-[#34d399]" /> : <Copy className="w-3.5 h-3.5" />}
-                  {copied === 'code' ? 'Copiato' : 'Codice'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => copyText(`${window.location.origin}/?room=${roomCode}`, 'link')}
-                  className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-[#d4a74a] text-[#140e09] text-xs font-semibold hover:bg-[#e5b95f] cursor-pointer whitespace-nowrap"
-                >
-                  {copied === 'link' ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-                  {copied === 'link' ? 'Link copiato' : 'Link invito'}
-                </button>
-              </div>
             </div>
-          </div>
+          )}
 
           {/* Match Options */}
           <div className="rounded-xl bg-[#18110c] border border-[#d4a74a]/25 p-4 sm:p-6 space-y-5">
             <div>
               <h2 className="font-display text-xl font-bold text-[#fdf8ec]">Opzioni Partita</h2>
               <p className="text-xs text-[#9e8d73] mt-0.5">
-                Imposta tempo di scelta, vite iniziali e carte di partenza.
+                Imposta tempo di scelta, vite iniziali, carte di partenza e livello dei bot.
               </p>
             </div>
 

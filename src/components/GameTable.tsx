@@ -50,13 +50,16 @@ import {
   type HandSortMode,
 } from '../utils/handHelpers';
 import {
+  getResolvedThemeAssetUrl,
   getSavedTableTheme,
   getTableThemeConfig,
+  preloadTableThemeAssets,
   saveTableTheme,
   TABLE_THEMES,
   type TableThemeId,
 } from '../utils/tableThemes';
 import {
+  collectIncomingReactions,
   firestoreTimestampToMillis,
   getTimeoutDispatchDelayMs,
   resolveOnlinePlayerStatus,
@@ -128,6 +131,11 @@ export const GameTable: React.FC<GameTableProps> = ({
   const [vibrationEnabled, setVibrationEnabled] = useState(() => getSavedVibrationEnabled());
   const [tableThemeId, setTableThemeId] = useState<TableThemeId>(() => getSavedTableTheme());
   const [themeMenuOpen, setThemeMenuOpen] = useState(false);
+
+  useEffect(() => {
+    preloadTableThemeAssets();
+    soundFx.preloadPokemonCries();
+  }, []);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [pendingAceCardId, setPendingAceCardId] = useState<string | null>(null);
   const [selectedCardId, setSelectedCardId] = useState<string | null>(null);
@@ -152,7 +160,7 @@ export const GameTable: React.FC<GameTableProps> = ({
   >([]);
   const playedIvanSoundRoundRef = useRef<number | null>(null);
   const seenReactionSigsRef = useRef<Set<string>>(new Set());
-  const mountedAtRef = useRef<number>(Date.now());
+  const reactionsInitializedRef = useRef<boolean>(false);
   const botMatchSerialRef = useRef<number>(0);
   const initializedFreshMatchRef = useRef<boolean>(false);
   const botsSpokenThisMatchRef = useRef<Set<string>>(new Set());
@@ -447,40 +455,21 @@ export const GameTable: React.FC<GameTableProps> = ({
     hasLiveTrickStamps,
   ]);
 
-  // Universal online reaction listener (shows phrases from ANY online user & host-driven bots regardless of clock skew)
+  // Universal online reaction listener (immune to device clock skew)
   useEffect(() => {
-    const incomingList: { playerId: string; sig: string; emoji: string; text: string }[] = [];
+    const isInitialSync = !reactionsInitializedRef.current;
+    reactionsInitializedRef.current = true;
+    const estimatedServerNowMs =
+      serverClockOffsetMs !== 0 ? Date.now() + serverClockOffsetMs : null;
 
-    if (reactions) {
-      for (const [uid, r] of Object.entries(reactions)) {
-        const ms = firestoreTimestampToMillis(r.sentAt);
-        if (ms === null) continue;
-        const sig = `u|${uid}|${ms}|${r.text}`;
-        if (seenReactionSigsRef.current.has(sig)) continue;
-        seenReactionSigsRef.current.add(sig);
-        if (ms < mountedAtRef.current - 15_000) continue;
-        if (uid === humanPlayer.id) continue;
-        incomingList.push({ playerId: uid, sig, emoji: r.emoji, text: r.text });
-      }
-    }
-
-    if (botReaction) {
-      const ms = firestoreTimestampToMillis(botReaction.sentAt);
-      if (ms !== null) {
-        const sig = `b|${botReaction.botId}|${ms}|${botReaction.text}`;
-        if (!seenReactionSigsRef.current.has(sig)) {
-          seenReactionSigsRef.current.add(sig);
-          if (ms >= mountedAtRef.current - 15_000) {
-            incomingList.push({
-              playerId: botReaction.botId,
-              sig,
-              emoji: botReaction.emoji,
-              text: botReaction.text,
-            });
-          }
-        }
-      }
-    }
+    const incomingList = collectIncomingReactions({
+      reactions,
+      botReaction,
+      humanPlayerId: humanPlayer.id,
+      seenSigs: seenReactionSigsRef.current,
+      isInitialSync,
+      estimatedServerNowMs,
+    });
 
     if (incomingList.length > 0) {
       const now = Date.now();
@@ -498,7 +487,7 @@ export const GameTable: React.FC<GameTableProps> = ({
       });
       soundFx.playEmote();
     }
-  }, [reactions, botReaction, humanPlayer.id]);
+  }, [reactions, botReaction, humanPlayer.id, serverClockOffsetMs]);
 
   // Alternating bot reactions: each bot sends at most 1 phrase every 2 matches
   useEffect(() => {
@@ -856,6 +845,9 @@ export const GameTable: React.FC<GameTableProps> = ({
   };
 
   const handleSelectTheme = (id: TableThemeId) => {
+    if (id !== tableThemeId) {
+      soundFx.playPokemonCry(id);
+    }
     setTableThemeId(id);
     saveTableTheme(id);
     setThemeMenuOpen(false);
@@ -987,7 +979,7 @@ export const GameTable: React.FC<GameTableProps> = ({
             {themeMenuOpen && (
               <div className="absolute right-0 top-full mt-1.5 z-50 rounded-xl bg-[#19120d] border border-[#d4a74a]/45 p-2 shadow-2xl min-w-[146px] space-y-1">
                 <div className="px-2 py-0.5 text-[10px] uppercase tracking-wider text-[#9e8d73] font-semibold">
-                  Panno Tavolo
+                  Sfondo Tavolo
                 </div>
                 {TABLE_THEMES.map((theme) => (
                   <button
@@ -1013,6 +1005,7 @@ export const GameTable: React.FC<GameTableProps> = ({
           <button
             type="button"
             onClick={handleToggleAmbient}
+            aria-pressed={ambientEnabled && !muted}
             aria-label={ambientEnabled ? 'Disattiva audio ambientale' : 'Attiva audio ambientale'}
             title={ambientEnabled ? 'Onde del mare attive' : 'Attiva onde del mare'}
             className={`p-1.5 sm:p-2 rounded-lg border cursor-pointer transition-colors ${
@@ -1040,8 +1033,14 @@ export const GameTable: React.FC<GameTableProps> = ({
           <button
             type="button"
             onClick={toggleMute}
+            aria-pressed={!muted}
             aria-label={muted ? 'Attiva suoni' : 'Disattiva suoni'}
-            className="p-1.5 sm:p-2 rounded-lg border border-white/12 text-[#d6cbb8] hover:text-white hover:bg-white/5 cursor-pointer"
+            title={muted ? 'Suoni disattivati' : 'Suoni attivi'}
+            className={`p-1.5 sm:p-2 rounded-lg border cursor-pointer transition-colors ${
+              !muted
+                ? 'border-[#d4a74a]/60 bg-[#231910] text-[#f5d078]'
+                : 'border-white/12 text-[#d6cbb8] hover:text-white hover:bg-white/5'
+            }`}
           >
             {muted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
           </button>
@@ -1076,12 +1075,30 @@ export const GameTable: React.FC<GameTableProps> = ({
             className="flex-1 rounded-[16px] sm:rounded-[26px] border border-[#d4a74a]/20 p-2 sm:p-6 pt-3 sm:pt-6 flex flex-col justify-between relative overflow-visible transition-[background] duration-300"
             style={{ background: activeTableTheme.feltBackground }}
           >
-            {/* Large Pokémon Shadow Watermark on Felt Table */}
+            {/* Background Layer: Full Up is Down Map or Pokémon Shadow Watermark */}
             <div className="pointer-events-none select-none absolute inset-0 rounded-[16px] sm:rounded-[26px] overflow-hidden flex items-center justify-center z-0">
-              <PokemonWatermark
-                themeId={tableThemeId}
-                className="w-[300px] h-[300px] sm:w-[440px] sm:h-[440px] translate-y-6 sm:translate-y-8"
-              />
+              {activeTableTheme.backgroundImage ? (
+                <>
+                  <img
+                    src={getResolvedThemeAssetUrl(activeTableTheme.backgroundImage)}
+                    alt=""
+                    referrerPolicy="no-referrer"
+                    className="w-full h-full object-cover object-center brightness-[0.78] contrast-[1.06]"
+                  />
+                  <div
+                    className="absolute inset-0"
+                    style={{
+                      background:
+                        'radial-gradient(circle at 50% 50%, rgba(12, 8, 5, 0.34) 0%, rgba(12, 8, 5, 0.18) 48%, rgba(10, 7, 4, 0.56) 100%)',
+                    }}
+                  />
+                </>
+              ) : (
+                <PokemonWatermark
+                  themeId={tableThemeId}
+                  className="w-[300px] h-[300px] sm:w-[440px] sm:h-[440px] translate-y-6 sm:translate-y-8"
+                />
+              )}
             </div>
 
             {/* Opponents Row (compact 2/3-col grid on smartphone, classic centered flex row on desktop) */}
@@ -1346,9 +1363,7 @@ export const GameTable: React.FC<GameTableProps> = ({
                       ? play.aceChoice === 'max'
                         ? 'MAX'
                         : 'MIN'
-                      : idx === 0
-                        ? 'APRE'
-                        : undefined;
+                      : undefined;
                     return (
                       <div
                         key={play.card.id}
@@ -2068,7 +2083,7 @@ export const GameTable: React.FC<GameTableProps> = ({
             <p className="text-xs sm:text-sm text-[#cbbba0] leading-relaxed">
               {isOnline
                 ? isHost
-                  ? 'Sei l’host della stanza: uscendo riporterai tutta la ciurma in lobby e la mano in corso verrà chiusa.'
+                  ? 'Sei l’host della stanza: uscendo riporterai tutta la ciurma in lobby e la partita in corso verrà chiusa.'
                   : 'La partita online è ancora in corso: se esci ora lascerai il tavolo.'
                 : 'La partita contro i bot è ancora in corso: uscendo perderai i progressi di questa mano.'}
             </p>
