@@ -25,6 +25,7 @@ interface BiscaLobbyProps {
   hostPingAt?: unknown;
   playerPings?: Record<string, unknown>;
   offlineUids?: readonly string[];
+  playingPingBlocked?: boolean;
   serverClockOffsetMs?: number;
   players: LobbyPlayer[];
   rules: BiscaRules;
@@ -59,6 +60,7 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
   hostPingAt,
   playerPings,
   offlineUids,
+  playingPingBlocked = false,
   serverClockOffsetMs = 0,
   players,
   rules,
@@ -172,6 +174,7 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
                 playerPings,
                 offlineUids,
                 serverNowMs: nowMs + serverClockOffsetMs,
+                playingPingBlocked,
                 presenceTimeoutMs: LOBBY_PRESENCE_TIMEOUT_MS,
               });
               return (

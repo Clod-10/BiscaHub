@@ -49,6 +49,7 @@ import {
   sanitizePlayerName,
   sanitizeRoomCode,
   SAVED_ROOM_TTL_MS,
+  sendMatchPingFallback,
   sendRoomBotReaction,
   sendRoomReaction,
   submitOnlineMatchTransition,
@@ -306,7 +307,7 @@ export default function App() {
           return;
         }
         setOnlineRoom(room);
-        if (!meta.hasPendingWrites) {
+        if (!meta.hasPendingWrites && !meta.fromCache) {
           const myPingMs = firestoreTimestampToMillis(room.playerPings?.[authUser.uid]);
           if (myPingMs !== null && myPingMs !== lastMyPingMsRef.current) {
             lastMyPingMsRef.current = myPingMs;
@@ -373,24 +374,34 @@ export default function App() {
       setPlayingPingBlocked(false);
       return;
     }
-    if (onlineStatus !== 'PLAYING') {
-      setPlayingPingBlocked(false);
-    }
+    let lastMatchFallbackPingAt = 0;
+    const triggerMatchPingFallback = (force: boolean = false) => {
+      if (onlineRoomRef.current?.status !== 'PLAYING') return;
+      if (onlineRoomRef.current?.match?.phase === 'GAME_OVER') return;
+      const now = Date.now();
+      if (!force && now - lastMatchFallbackPingAt < 22_000) return;
+      lastMatchFallbackPingAt = now;
+      void sendMatchPingFallback(onlineRoomCode, authUser.uid);
+    };
+
     const sendPing = () => {
       const shouldClearOffline = Boolean(
         onlineRoomRef.current?.offlineUids?.includes(authUser.uid)
       );
       void pingRoomPresence(onlineRoomCode, authUser.uid, isHost, shouldClearOffline).then(
         (result) => {
-          if (result === 'permission-denied') {
+          if (result === 'permission-denied' || result === 'host-only') {
             setPlayingPingBlocked(true);
-            void checkOnlineRoomMembership(onlineRoomCode, authUser.uid).then((status) => {
-              if (status === 'kicked') {
-                ejectFromOnlineRoom('Sei stato rimosso dalla stanza dall’host.');
-              } else if (status === 'missing') {
-                ejectFromOnlineRoom('La stanza è stata chiusa dall’host.');
-              }
-            });
+            if (result === 'permission-denied') {
+              triggerMatchPingFallback();
+              void checkOnlineRoomMembership(onlineRoomCode, authUser.uid).then((status) => {
+                if (status === 'kicked') {
+                  ejectFromOnlineRoom('Sei stato rimosso dalla stanza dall’host.');
+                } else if (status === 'missing') {
+                  ejectFromOnlineRoom('La stanza è stata chiusa dall’host.');
+                }
+              });
+            }
           } else if (result === 'ok') {
             setPlayingPingBlocked(false);
           }
@@ -406,14 +417,19 @@ export default function App() {
         sendPing();
       }
     };
+    const onResume = () => {
+      sendPing();
+    };
     document.addEventListener('visibilitychange', onVisible);
-    window.addEventListener('focus', sendPing);
-    window.addEventListener('online', sendPing);
+    window.addEventListener('focus', onResume);
+    window.addEventListener('pageshow', onResume);
+    window.addEventListener('online', onResume);
     return () => {
       clearInterval(interval);
       document.removeEventListener('visibilitychange', onVisible);
-      window.removeEventListener('focus', sendPing);
-      window.removeEventListener('online', sendPing);
+      window.removeEventListener('focus', onResume);
+      window.removeEventListener('pageshow', onResume);
+      window.removeEventListener('online', onResume);
     };
   }, [authReady, authUser, onlineRoomCode, isHost, onlineStatus, ejectFromOnlineRoom]);
 
@@ -1303,6 +1319,7 @@ export default function App() {
           hostPingAt={onlineRoom?.hostPingAt}
           playerPings={onlineRoom?.playerPings}
           offlineUids={onlineRoom?.offlineUids}
+          playingPingBlocked={playingPingBlocked}
           serverClockOffsetMs={serverClockOffsetMs}
           players={activeLobbyPlayers}
           rules={activeRules}

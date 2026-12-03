@@ -1,7 +1,7 @@
 export const ONLINE_PRESENCE_TIMEOUT_MS = 75_000;
 export const HOST_FAILOVER_TIMEOUT_MS = 60_000;
-export const LOBBY_PRESENCE_TIMEOUT_MS = 7_500;
-export const LOBBY_HOST_FAILOVER_TIMEOUT_MS = 9_000;
+export const LOBBY_PRESENCE_TIMEOUT_MS = 20_000;
+export const LOBBY_HOST_FAILOVER_TIMEOUT_MS = 24_000;
 export const LOBBY_HEARTBEAT_INTERVAL_MS = 3_000;
 export const GAME_HEARTBEAT_INTERVAL_MS = 10_000;
 
@@ -222,6 +222,8 @@ export function resolveOnlinePlayerStatus(params: {
   playerPings?: Record<string, unknown>;
   offlineUids?: readonly string[];
   serverNowMs: number;
+  observedActivityMs?: number | null;
+  localNowMs?: number;
   playingPingBlocked?: boolean;
   isTimedOut?: boolean;
   presenceTimeoutMs?: number;
@@ -235,6 +237,8 @@ export function resolveOnlinePlayerStatus(params: {
     playerPings,
     offlineUids,
     serverNowMs,
+    observedActivityMs = null,
+    localNowMs = Date.now(),
     playingPingBlocked = false,
     isTimedOut = false,
     presenceTimeoutMs = ONLINE_PRESENCE_TIMEOUT_MS,
@@ -242,6 +246,14 @@ export function resolveOnlinePlayerStatus(params: {
 
   if (!isOnline || isBot) return true;
   if (offlineUids?.includes(playerId)) return false;
+
+  if (
+    typeof observedActivityMs === 'number' &&
+    Number.isFinite(observedActivityMs) &&
+    localNowMs - observedActivityMs < presenceTimeoutMs
+  ) {
+    return true;
+  }
 
   const playerPing = playerPings?.[playerId];
   if (hostUid && playerId === hostUid) {
@@ -253,6 +265,9 @@ export function resolveOnlinePlayerStatus(params: {
   }
 
   if (playingPingBlocked) {
+    if (typeof observedActivityMs === 'number' && Number.isFinite(observedActivityMs)) {
+      return false;
+    }
     return !isTimedOut;
   }
 

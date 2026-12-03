@@ -262,14 +262,14 @@ test('collectIncomingReactions delivers other players phrases regardless of cloc
   );
 });
 
-test('Lobby uses <=10s presence & host takeover window while PLAYING keeps longer window, prioritizing first active human in join order', () => {
+test('Lobby uses 20s presence / 24s host takeover window while PLAYING keeps longer window, prioritizing first active human in join order', () => {
   const t0 = 1_700_000_000_000;
-  assert.equal(getPresenceTimeoutMs('LOBBY'), 7_500);
-  assert.equal(getHostFailoverTimeoutMs('LOBBY'), 9_000);
+  assert.equal(getPresenceTimeoutMs('LOBBY'), 20_000);
+  assert.equal(getHostFailoverTimeoutMs('LOBBY'), 24_000);
   assert.ok(getPresenceTimeoutMs('PLAYING') > LOBBY_PRESENCE_TIMEOUT_MS);
   assert.ok(getHostFailoverTimeoutMs('PLAYING') > LOBBY_HOST_FAILOVER_TIMEOUT_MS);
 
-  // At 8s after host's last ping, Lobby flags host offline while PLAYING still treats host as online
+  // At 21s after host's last ping, Lobby flags host offline while PLAYING still treats host as online
   assert.equal(
     resolveOnlinePlayerStatus({
       isOnline: true,
@@ -278,7 +278,7 @@ test('Lobby uses <=10s presence & host takeover window while PLAYING keeps longe
       hostUid: 'host-1',
       hostPingAt: t0,
       playerPings: { 'host-1': t0 },
-      serverNowMs: t0 + 8_000,
+      serverNowMs: t0 + 21_000,
       presenceTimeoutMs: getPresenceTimeoutMs('LOBBY'),
     }),
     false
@@ -301,8 +301,8 @@ test('Lobby uses <=10s presence & host takeover window while PLAYING keeps longe
   // First active human in join order gets rank 0 and is picked for host handover/takeover
   const memberUids = ['host-1', 'guest-stale', 'guest-first-online', 'guest-second-online'];
   const pings = {
-    'host-1': t0 - 9_500,
-    'guest-stale': t0 - 15_000,
+    'host-1': t0 - 25_000,
+    'guest-stale': t0 - 25_000,
     'guest-first-online': t0 - 2_000,
     'guest-second-online': t0 - 1_000,
   };
@@ -668,7 +668,7 @@ test('collectIncomingReactions delivers matchEmotes across players, skips sender
   assert.equal(liveRepeat[0].text, 'Famiglia Desmond');
 });
 
-test('advanceAfterTrick prunes emote entries at round end and computeMatchStandings ignores emote events', () => {
+test('advanceAfterTrick prunes emote and ping entries at round end and computeMatchStandings ignores them', () => {
   const base = createMatch(
     [
       { id: 'p1', name: 'Jack', isBot: false },
@@ -677,7 +677,7 @@ test('advanceAfterTrick prunes emote entries at round end and computeMatchStandi
     { initialLives: 1, initialCards: 1, turnTimerSeconds: 0, botDifficulty: 'intermedio' }
   );
 
-  // Force clean 1-trick round loss for p2 while keeping an emote in awardEvents
+  // Force clean 1-trick round loss for p2 while keeping emote and ping entries in awardEvents
   const trickCompleteState = {
     ...base,
     phase: 'TRICK_COMPLETE' as const,
@@ -687,25 +687,99 @@ test('advanceAfterTrick prunes emote entries at round end and computeMatchStandi
     ],
     awardEvents: [
       { kind: 'emote' as const, playerId: 'p1', roundNumber: 1_700_000_001_000, emoji: '🥯', text: 'Tarallo' },
+      { kind: 'ping' as const, playerId: 'p1', roundNumber: 1_700_000_002_000 },
       { kind: 'attonnato' as const, playerId: 'p2', roundNumber: 1 },
       { kind: 'serpente' as const, playerId: 'p1', roundNumber: 1 },
     ],
   };
 
-  // computeMatchStandings safely ignores 'emote' entries even if present
-  const standingsWithEmote = computeMatchStandings({
+  // computeMatchStandings safely ignores 'emote' and 'ping' entries even if present
+  const standingsWithTransientEvents = computeMatchStandings({
     ...trickCompleteState,
     winnerIds: ['p1'],
   });
   assert.equal(
-    standingsWithEmote.find((s) => s.playerId === 'p1')?.awards.some((a) => a.id === 'serpiente'),
+    standingsWithTransientEvents.find((s) => s.playerId === 'p1')?.awards.some((a) => a.id === 'serpiente'),
     true
   );
 
   const afterRound = advanceAfterTrick(trickCompleteState);
   assert.equal(afterRound.awardEvents?.some((ev) => ev.kind === 'emote'), false);
+  assert.equal(afterRound.awardEvents?.some((ev) => ev.kind === 'ping'), false);
   assert.equal(afterRound.awardEvents?.some((ev) => ev.kind === 'attonnato'), true);
   assert.equal(afterRound.awardEvents?.some((ev) => ev.kind === 'serpente'), true);
+});
+
+test('resolveOnlinePlayerStatus uses observedActivityMs to keep active players online and flag truly idle ones offline when playerPings is blocked', () => {
+  const serverNow = 1_700_000_200_000;
+  const localNow = 1_700_000_200_000;
+  const staleLobbyPing = serverNow - 150_000;
+
+  // Fresh observed activity (e.g. manual play or match.awardEvents ping 15s ago) keeps guest green even though playerPings froze
+  assert.equal(
+    resolveOnlinePlayerStatus({
+      isOnline: true,
+      isBot: false,
+      playerId: 'guest-1',
+      hostUid: 'host-1',
+      playerPings: { 'guest-1': staleLobbyPing },
+      serverNowMs: serverNow,
+      observedActivityMs: localNow - 15_000,
+      localNowMs: localNow,
+      playingPingBlocked: true,
+      isTimedOut: false,
+    }),
+    true
+  );
+
+  // Fresh observed activity overrides stale playerPings even when playingPingBlocked is false
+  assert.equal(
+    resolveOnlinePlayerStatus({
+      isOnline: true,
+      isBot: false,
+      playerId: 'guest-1',
+      hostUid: 'host-1',
+      playerPings: { 'guest-1': staleLobbyPing },
+      serverNowMs: serverNow,
+      observedActivityMs: localNow - 10_000,
+      localNowMs: localNow,
+      playingPingBlocked: false,
+    }),
+    true
+  );
+
+  // Expired observed activity (>75s without move, emote, or match ping) marks guest offline when playerPings is blocked
+  assert.equal(
+    resolveOnlinePlayerStatus({
+      isOnline: true,
+      isBot: false,
+      playerId: 'guest-1',
+      hostUid: 'host-1',
+      playerPings: { 'guest-1': staleLobbyPing },
+      serverNowMs: serverNow,
+      observedActivityMs: localNow - (ONLINE_PRESENCE_TIMEOUT_MS + 5_000),
+      localNowMs: localNow,
+      playingPingBlocked: true,
+      isTimedOut: false,
+    }),
+    false
+  );
+
+  // Explicit offlineUids still forces false even if observedActivityMs was just stamped
+  assert.equal(
+    resolveOnlinePlayerStatus({
+      isOnline: true,
+      isBot: false,
+      playerId: 'guest-1',
+      hostUid: 'host-1',
+      offlineUids: ['guest-1'],
+      serverNowMs: serverNow,
+      observedActivityMs: localNow,
+      localNowMs: localNow,
+      playingPingBlocked: true,
+    }),
+    false
+  );
 });
 
 

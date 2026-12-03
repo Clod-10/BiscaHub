@@ -638,6 +638,35 @@ function isTransientFirestoreError(error: unknown): boolean {
   );
 }
 
+function mergeAwardEventsWithPing(
+  existingAwards: NonNullable<BiscaMatchState['awardEvents']>,
+  actorId: string
+): NonNullable<BiscaMatchState['awardEvents']> {
+  const realAwards = existingAwards.filter(
+    (ev) => ev.kind !== 'emote' && ev.kind !== 'ping'
+  );
+  const emotes = existingAwards
+    .filter((ev) => ev.kind === 'emote')
+    .slice(-8);
+  const otherPings = existingAwards
+    .filter((ev) => ev.kind === 'ping' && ev.playerId !== actorId)
+    .slice(-7);
+  const maxSeq = existingAwards.reduce(
+    (max, ev) => (ev.kind === 'ping' && ev.roundNumber > max ? ev.roundNumber : max),
+    0
+  );
+  return [
+    ...realAwards,
+    ...emotes,
+    ...otherPings,
+    {
+      kind: 'ping' as const,
+      playerId: actorId.slice(0, 128),
+      roundNumber: Math.max(Date.now(), maxSeq + 1),
+    },
+  ].slice(-100);
+}
+
 export async function submitOnlineMatchTransition(
   roomCode: string,
   updater: (currentMatch: BiscaMatchState) => BiscaMatchState | null,
@@ -662,15 +691,29 @@ export async function submitOnlineMatchTransition(
         const nextMatch = updater(data.match);
         if (!nextMatch) return;
 
+        const stampedMatch =
+          actorUid && nextMatch.phase !== 'GAME_OVER'
+            ? {
+                ...nextMatch,
+                awardEvents: mergeAwardEventsWithPing(
+                  nextMatch.awardEvents ?? [],
+                  actorUid
+                ),
+              }
+            : nextMatch;
+
         const payload: Record<string, unknown> = {
-          match: sanitizeMatchForFirestore(nextMatch),
+          match: sanitizeMatchForFirestore(stampedMatch),
           updatedAt: serverTimestamp(),
         };
         committedAsHost = Boolean(actorUid && actorUid === data.hostUid);
+        if (committedAsHost) {
+          payload.hostPingAt = serverTimestamp();
+        }
 
         tx.update(roomRef, payload);
       });
-      if (committedAsHost !== null && actorUid) {
+      if (committedAsHost !== null && actorUid && !blockedPingRooms.has(cleanCode)) {
         void pingRoomPresence(cleanCode, actorUid, committedAsHost);
       }
       return;
@@ -689,7 +732,9 @@ export async function submitOnlineMatchTransition(
   }
 }
 
-export type PingPresenceResult = 'ok' | 'permission-denied' | 'error';
+export type PingPresenceResult = 'ok' | 'host-only' | 'permission-denied' | 'error';
+
+const blockedPingRooms = new Set<string>();
 
 export async function pingRoomPresence(
   roomCode: string,
@@ -701,6 +746,21 @@ export async function pingRoomPresence(
   if (!isValidRoomCode(cleanCode)) return 'error';
   const roomRef = doc(db, 'rooms', cleanCode);
 
+  if (!clearOfflineUid && blockedPingRooms.has(cleanCode)) {
+    if (isHost) {
+      try {
+        await updateDoc(roomRef, {
+          hostPingAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        return 'host-only';
+      } catch {
+        return 'error';
+      }
+    }
+    return 'permission-denied';
+  }
+
   const memberPayload: Record<string, unknown> = {
     [`playerPings.${userUid}`]: serverTimestamp(),
     updatedAt: serverTimestamp(),
@@ -711,20 +771,17 @@ export async function pingRoomPresence(
 
   try {
     await updateDoc(roomRef, memberPayload);
+    blockedPingRooms.delete(cleanCode);
   } catch (error) {
-    const code =
-      error && typeof error === 'object' ? (error as { code?: unknown }).code : undefined;
-    const isPermDenied =
-      code === 'permission-denied' ||
-      (error instanceof Error && error.message.toLowerCase().includes('permission'));
-    if (isPermDenied) {
+    if (isPermissionDeniedError(error)) {
+      blockedPingRooms.add(cleanCode);
       if (isHost) {
         try {
           await updateDoc(roomRef, {
             hostPingAt: serverTimestamp(),
             updatedAt: serverTimestamp(),
           });
-          return 'ok';
+          return 'host-only';
         } catch {
           // Host ping fallback also denied; treat as permission-denied
         }
@@ -746,6 +803,53 @@ export async function pingRoomPresence(
   }
 
   return 'ok';
+}
+
+export async function sendMatchPingFallback(
+  roomCode: string,
+  actorId: string
+): Promise<boolean> {
+  const cleanCode = sanitizeRoomCode(roomCode);
+  if (!isValidRoomCode(cleanCode)) return false;
+  const roomRef = doc(db, 'rooms', cleanCode);
+
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      let wrote = false;
+      await runTransaction(db, async (tx) => {
+        const snap = await tx.get(roomRef);
+        if (!snap.exists()) return;
+        const data = snap.data() as OnlineRoomDoc;
+        if (data.status !== 'PLAYING' || !data.match || data.match.phase === 'GAME_OVER') {
+          return;
+        }
+        const nextAwards = mergeAwardEventsWithPing(
+          data.match.awardEvents ?? [],
+          actorId
+        );
+        const payload: Record<string, unknown> = {
+          match: sanitizeMatchForFirestore({
+            ...data.match,
+            awardEvents: nextAwards,
+          }),
+          updatedAt: serverTimestamp(),
+        };
+        if (data.hostUid === actorId) {
+          payload.hostPingAt = serverTimestamp();
+        }
+        tx.update(roomRef, payload);
+        wrote = true;
+      });
+      return wrote;
+    } catch (error) {
+      if (attempt < 1 && isTransientFirestoreError(error)) {
+        await new Promise((resolve) => setTimeout(resolve, 120));
+        continue;
+      }
+      return false;
+    }
+  }
+  return false;
 }
 
 export async function checkOnlineRoomMembership(
@@ -826,7 +930,12 @@ async function sendMatchEmoteFallback(
           return;
         }
         const existingAwards = data.match.awardEvents ?? [];
-        const realAwards = existingAwards.filter((ev) => ev.kind !== 'emote');
+        const realAwards = existingAwards.filter(
+          (ev) => ev.kind !== 'emote' && ev.kind !== 'ping'
+        );
+        const pings = existingAwards
+          .filter((ev) => ev.kind === 'ping')
+          .slice(-8);
         const otherEmotes = existingAwards
           .filter((ev) => ev.kind === 'emote' && ev.playerId !== actorId)
           .slice(-7);
@@ -836,6 +945,7 @@ async function sendMatchEmoteFallback(
         );
         const nextAwards = [
           ...realAwards,
+          ...pings,
           ...otherEmotes,
           {
             kind: 'emote' as const,

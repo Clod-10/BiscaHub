@@ -71,8 +71,11 @@ import {
   type RoomBotReaction,
   type RoomReaction,
 } from '../services/roomService';
-
-const BOT_EMOTE_MATCH_COUNTER_KEY = 'biscahub_bot_emote_match_v1';
+import {
+  chooseImpatientBotReaction,
+  evaluateBotTrickReaction,
+  evaluateConfidentBidPhrase,
+} from '../game/botReactions';
 
 interface VisibleReactionBubble {
   emoji: string;
@@ -162,10 +165,22 @@ export const GameTable: React.FC<GameTableProps> = ({
   const playedIvanSoundRoundRef = useRef<number | null>(null);
   const seenReactionSigsRef = useRef<Set<string>>(new Set());
   const reactionsInitializedRef = useRef<boolean>(false);
-  const botMatchSerialRef = useRef<number>(0);
   const initializedFreshMatchRef = useRef<boolean>(false);
-  const botsSpokenThisMatchRef = useRef<Set<string>>(new Set());
-  const lastBotEmoteTrickKeyRef = useRef<string>('');
+  const observedActivityRef = useRef<Record<string, number>>({});
+  const observedPingSeqRef = useRef<Record<string, number>>({});
+  const pingActivityInitRef = useRef<boolean>(false);
+  const recentLocalBotReactionsRef = useRef<Map<string, { text: string; at: number }>>(new Map());
+  const prevBotDeclsRef = useRef<Record<string, number | null>>({});
+  const spokenBidKeysRef = useRef<Set<string>>(new Set());
+  const lastBotImpatientTurnKeyRef = useRef<string>('');
+  const lastBotTrickReactionKeyRef = useRef<string>('');
+  const lastCasualBeersAtRef = useRef<number>(0);
+  const pendingBotTimersRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
+  const unmountedRef = useRef<boolean>(false);
+  const latestPlayersRef = useRef(match.players);
+  latestPlayersRef.current = match.players;
+  const onSendBotReactionRef = useRef(onSendBotReaction);
+  onSendBotReactionRef.current = onSendBotReaction;
   const autoPlayedTurnKeysRef = useRef<Set<string>>(new Set());
   const prevMatchRef = useRef<BiscaMatchState>(match);
   const prevPhaseForBidBannerRef = useRef<{
@@ -174,9 +189,21 @@ export const GameTable: React.FC<GameTableProps> = ({
   }>({ phase: match.phase, roundIndex: match.roundIndex });
   const prevIsMyTurnRef = useRef(false);
   const prevAwardCountRef = useRef(
-    (match.awardEvents ?? []).filter((ev) => ev.kind !== 'emote').length
+    (match.awardEvents ?? []).filter(
+      (ev) => ev.kind === 'attonnato' || ev.kind === 'piccionato' || ev.kind === 'serpente'
+    ).length
   );
   const prevTrickCompleteSigRef = useRef<string>('');
+
+  useEffect(() => {
+    unmountedRef.current = false;
+    const timers = pendingBotTimersRef.current;
+    return () => {
+      unmountedRef.current = true;
+      timers.forEach(clearTimeout);
+      timers.clear();
+    };
+  }, []);
 
   const turnKey = `${match.roundIndex}-${match.phase}-${match.turnIndex}-${match.tableTrick.length}`;
   const [timerState, setTimerState] = useState({
@@ -257,7 +284,7 @@ export const GameTable: React.FC<GameTableProps> = ({
     return null;
   }, [match.lastTrickMessage, match.phase, resolvedTrickWinnerId, match.players]);
 
-  // Track fresh match starts to alternate which bots drop 1 phrase every 2 matches
+  // Reset match-scoped reaction and timeout trackers when a fresh match begins
   const isAtFreshMatchStart =
     match.history.length === 0 &&
     match.roundIndex === 0 &&
@@ -269,19 +296,13 @@ export const GameTable: React.FC<GameTableProps> = ({
     if (isAtFreshMatchStart) {
       if (!initializedFreshMatchRef.current) {
         initializedFreshMatchRef.current = true;
-        botsSpokenThisMatchRef.current = new Set();
         autoPlayedTurnKeysRef.current = new Set();
         setTimedOutPlayerIds(new Set());
-        lastBotEmoteTrickKeyRef.current = '';
-        let nextSerial = 0;
-        try {
-          const prev = Number(window.localStorage.getItem(BOT_EMOTE_MATCH_COUNTER_KEY) ?? '-1');
-          nextSerial = Number.isFinite(prev) ? prev + 1 : 0;
-          window.localStorage.setItem(BOT_EMOTE_MATCH_COUNTER_KEY, String(nextSerial));
-        } catch {
-          nextSerial = botMatchSerialRef.current + 1;
-        }
-        botMatchSerialRef.current = nextSerial;
+        spokenBidKeysRef.current = new Set();
+        lastBotImpatientTurnKeyRef.current = '';
+        lastBotTrickReactionKeyRef.current = '';
+        lastCasualBeersAtRef.current = 0;
+        prevBotDeclsRef.current = {};
       }
     } else {
       initializedFreshMatchRef.current = false;
@@ -295,12 +316,47 @@ export const GameTable: React.FC<GameTableProps> = ({
     }
   }, [reactionLockedThisTrick, reactionsOpen]);
 
-  // Clear timed-out status when a remote player actively makes a manual move
+  // Track remote heartbeat pings embedded in match.awardEvents (used when PLAYING playerPings is blocked)
+  useEffect(() => {
+    const matchPings = (match.awardEvents ?? []).filter((ev) => ev.kind === 'ping');
+    if (!pingActivityInitRef.current) {
+      pingActivityInitRef.current = true;
+      for (const ev of matchPings) {
+        observedPingSeqRef.current[ev.playerId] = Math.max(
+          observedPingSeqRef.current[ev.playerId] ?? 0,
+          ev.roundNumber
+        );
+      }
+      return;
+    }
+
+    const activeIds: string[] = [];
+    const now = Date.now();
+    for (const ev of matchPings) {
+      const prevSeq = observedPingSeqRef.current[ev.playerId] ?? 0;
+      if (ev.roundNumber > prevSeq) {
+        observedPingSeqRef.current[ev.playerId] = ev.roundNumber;
+        observedActivityRef.current[ev.playerId] = now;
+        activeIds.push(ev.playerId);
+      }
+    }
+    if (activeIds.length > 0) {
+      setTimedOutPlayerIds((current) => {
+        let changed = false;
+        const next = new Set(current);
+        for (const id of activeIds) {
+          if (next.delete(id)) changed = true;
+        }
+        return changed ? next : current;
+      });
+    }
+  }, [match.awardEvents]);
+
+  // Clear timed-out status & record live activity when a remote player actively makes a manual move
   useEffect(() => {
     const prev = prevMatchRef.current;
     prevMatchRef.current = match;
     if (prev === match) return;
-    if (prev.roundIndex !== match.roundIndex) return;
 
     const prevTurnKey = `${prev.roundIndex}-${prev.phase}-${prev.turnIndex}-${prev.tableTrick.length}`;
     if (autoPlayedTurnKeysRef.current.has(prevTurnKey)) {
@@ -319,6 +375,10 @@ export const GameTable: React.FC<GameTableProps> = ({
       }
     }
     if (actedIds.length > 0) {
+      const now = Date.now();
+      for (const id of actedIds) {
+        observedActivityRef.current[id] = now;
+      }
       setTimedOutPlayerIds((current) => {
         let changed = false;
         const next = new Set(current);
@@ -459,7 +519,7 @@ export const GameTable: React.FC<GameTableProps> = ({
     if (match.phase !== 'TRICK_COMPLETE') return [];
     const all = (match.awardEvents ?? []).filter(
       (ev): ev is { kind: 'attonnato' | 'piccionato' | 'serpente'; playerId: string; roundNumber: number } =>
-        ev.kind !== 'emote'
+        ev.kind === 'attonnato' || ev.kind === 'piccionato' || ev.kind === 'serpente'
     );
     return all.slice(prevAwardCountRef.current);
   }, [match.phase, match.awardEvents]);
@@ -471,7 +531,7 @@ export const GameTable: React.FC<GameTableProps> = ({
       setTrickCollecting(false);
       setTrickEvents([]);
       prevAwardCountRef.current = (match.awardEvents ?? []).filter(
-        (ev) => ev.kind !== 'emote'
+        (ev) => ev.kind === 'attonnato' || ev.kind === 'piccionato' || ev.kind === 'serpente'
       ).length;
       return;
     }
@@ -537,6 +597,26 @@ export const GameTable: React.FC<GameTableProps> = ({
 
     if (incomingList.length > 0) {
       const now = Date.now();
+      let shouldPlayAudio = false;
+      for (const item of incomingList) {
+        observedActivityRef.current[item.playerId] = now;
+        const recentLocal = recentLocalBotReactionsRef.current.get(item.playerId);
+        const isHostEcho =
+          Boolean(recentLocal) &&
+          recentLocal!.text === item.text &&
+          now - recentLocal!.at < 3_000;
+        if (!isHostEcho) {
+          shouldPlayAudio = true;
+        }
+      }
+      setTimedOutPlayerIds((current) => {
+        let changed = false;
+        const next = new Set(current);
+        for (const item of incomingList) {
+          if (next.delete(item.playerId)) changed = true;
+        }
+        return changed ? next : current;
+      });
       setVisibleReactions((prev) => {
         const next = { ...prev };
         for (const item of incomingList) {
@@ -549,72 +629,156 @@ export const GameTable: React.FC<GameTableProps> = ({
         }
         return next;
       });
-      soundFx.playEmote();
+      if (shouldPlayAudio) {
+        soundFx.playEmote();
+      }
     }
   }, [reactions, botReaction, match.awardEvents, humanPlayer.id, serverClockOffsetMs]);
 
-  // Alternating bot reactions: each bot sends at most 1 phrase every 2 matches
-  useEffect(() => {
-    if (isOnline && !isHost) return;
-    if (match.phase !== 'TRICK_COMPLETE') return;
-    if (lastBotEmoteTrickKeyRef.current === currentTrickKey) return;
-
-    const allBots = match.players.filter((p) => p.isBot);
-    const matchParity = botMatchSerialRef.current % 2;
-    const eligibleBots = allBots.filter(
-      (bot, idx) => !bot.eliminated && idx % 2 === matchParity && !botsSpokenThisMatchRef.current.has(bot.id)
-    );
-    if (eligibleBots.length === 0) return;
-
-    const winningEligibleBot = eligibleBots.find((b) => b.id === resolvedTrickWinnerId);
-    const speaker = winningEligibleBot ?? eligibleBots[Math.floor(Math.random() * eligibleBots.length)];
-    const triggerChance = match.roundIndex >= 1 ? 0.72 : 0.42;
-    if (Math.random() > triggerChance) return;
-
-    lastBotEmoteTrickKeyRef.current = currentTrickKey;
-    botsSpokenThisMatchRef.current.add(speaker.id);
-
-    const winPool = [
-      PIRATE_QUICK_REACTIONS[0], // Attonnato!
-      PIRATE_QUICK_REACTIONS[3], // JAMOOOO
-      PIRATE_QUICK_REACTIONS[4], // Beers?
-    ];
-    const banterPool = [
-      PIRATE_QUICK_REACTIONS[1], // Lo zì...
-      PIRATE_QUICK_REACTIONS[2], // Stai a fa il bambino
-      PIRATE_QUICK_REACTIONS[4], // Beers?
-    ];
-    const pool = speaker.id === resolvedTrickWinnerId ? winPool : banterPool;
-    const picked = pool[Math.floor(Math.random() * pool.length)];
-
+  const scheduleBotReaction = (
+    botId: string,
+    emoji: string,
+    text: string,
+    delayMs: number
+  ) => {
     const timer = setTimeout(() => {
+      pendingBotTimersRef.current.delete(timer);
+      if (unmountedRef.current) return;
       const now = Date.now();
+      recentLocalBotReactionsRef.current.set(botId, { text, at: now });
       setVisibleReactions((prev) => ({
         ...prev,
-        [speaker.id]: {
-          emoji: picked.emoji,
-          text: picked.text,
-          key: `bot-${speaker.id}-${now}`,
+        [botId]: {
+          emoji,
+          text,
+          key: `bot-${botId}-${now}`,
           expiresAt: now + 4000,
         },
       }));
       soundFx.playEmote();
-      if (isOnline && isHost && onSendBotReaction) {
-        onSendBotReaction(speaker.id, picked.emoji, picked.text);
+      if (isOnline && isHost && onSendBotReactionRef.current) {
+        onSendBotReactionRef.current(botId, emoji, text);
       }
-    }, 320);
+    }, delayMs);
+    pendingBotTimersRef.current.add(timer);
+  };
+
+  // Bot confident-bid reactions: Tarallo (optimal 0), Soldato Desmond (optimal 2), Famiglia Desmond (optimal 3)
+  useEffect(() => {
+    if (isOnline && !isHost) return;
+    if (match.phase !== 'BIDDING' && match.phase !== 'PLAYING') {
+      const snapshot: Record<string, number | null> = {};
+      for (const p of match.players) {
+        snapshot[p.id] = p.declaration;
+      }
+      prevBotDeclsRef.current = snapshot;
+      return;
+    }
+
+    const prevMap = prevBotDeclsRef.current;
+    const nextMap: Record<string, number | null> = {};
+    const newlyBidBots: {
+      botId: string;
+      bid: number;
+      hand: BiscaMatchState['players'][number]['hand'];
+    }[] = [];
+
+    for (const p of match.players) {
+      nextMap[p.id] = p.declaration;
+      const hadPrev = p.id in prevMap;
+      if (
+        p.isBot &&
+        !p.eliminated &&
+        hadPrev &&
+        prevMap[p.id] === null &&
+        p.declaration !== null
+      ) {
+        newlyBidBots.push({ botId: p.id, bid: p.declaration, hand: p.hand });
+      }
+    }
+    prevBotDeclsRef.current = nextMap;
+
+    newlyBidBots.forEach((entry, idx) => {
+      const bidKey = `${match.roundIndex}-${entry.botId}`;
+      if (spokenBidKeysRef.current.has(bidKey)) return;
+      const opponentsVisibleCards =
+        cardsCount === 1
+          ? match.players
+              .filter((other) => other.id !== entry.botId && !other.eliminated)
+              .flatMap((other) => other.hand)
+          : [];
+      const phrase = evaluateConfidentBidPhrase({
+        hand: entry.hand,
+        declaredBid: entry.bid,
+        cardsCount,
+        opponentsVisibleCards,
+      });
+      if (!phrase) return;
+      spokenBidKeysRef.current.add(bidKey);
+      scheduleBotReaction(entry.botId, phrase.emoji, phrase.text, 280 + idx * 450);
+    });
+  }, [isOnline, isHost, match.phase, match.roundIndex, match.players, cardsCount]);
+
+  // Bot impatient reactions ("JAMOOOO", "Lo zì...") when a human player takes a long time on their turn
+  useEffect(() => {
+    if (isOnline && !isHost) return;
+    if (
+      !activePlayerId ||
+      activePlayerIsBot ||
+      (match.phase !== 'BIDDING' && (match.phase !== 'PLAYING' || isBidPauseActive))
+    ) {
+      return;
+    }
+    if (lastBotImpatientTurnKeyRef.current === turnKey) return;
+
+    const delayMs =
+      match.rules.turnTimerSeconds > 0
+        ? Math.min(11_000, Math.max(7_000, Math.round(match.rules.turnTimerSeconds * 550)))
+        : 11_000;
+    const expectedTurnKey = turnKey;
+    const targetPlayerId = activePlayerId;
+
+    const timer = setTimeout(() => {
+      if (unmountedRef.current || lastBotImpatientTurnKeyRef.current === expectedTurnKey) return;
+      const picked = chooseImpatientBotReaction({
+        players: latestPlayersRef.current,
+        activePlayerId: targetPlayerId,
+      });
+      if (!picked) return;
+      lastBotImpatientTurnKeyRef.current = expectedTurnKey;
+      scheduleBotReaction(picked.botId, picked.reaction.emoji, picked.reaction.text, 0);
+    }, delayMs);
 
     return () => clearTimeout(timer);
   }, [
     isOnline,
     isHost,
+    turnKey,
     match.phase,
-    match.roundIndex,
-    match.players,
-    resolvedTrickWinnerId,
-    currentTrickKey,
-    onSendBotReaction,
+    match.rules.turnTimerSeconds,
+    isBidPauseActive,
+    activePlayerId,
+    activePlayerIsBot,
   ]);
+
+  // Bot trick reactions: Attonnato/Piccionato/Serpiente context phrases + occasional casual Beers?
+  useEffect(() => {
+    if (isOnline && !isHost) return;
+    if (match.phase !== 'TRICK_COMPLETE') return;
+    if (lastBotTrickReactionKeyRef.current === currentTrickKey) return;
+    lastBotTrickReactionKeyRef.current = currentTrickKey;
+
+    const decision = evaluateBotTrickReaction({
+      trickAwards: trickAddedAwards,
+      players: match.players,
+      allowRandomBeers: Date.now() - lastCasualBeersAtRef.current > 20_000,
+    });
+    if (!decision) return;
+    if (decision.reason === 'random_beers') {
+      lastCasualBeersAtRef.current = Date.now();
+    }
+    scheduleBotReaction(decision.botId, decision.reaction.emoji, decision.reaction.text, 320);
+  }, [isOnline, isHost, match.phase, match.players, trickAddedAwards, currentTrickKey]);
 
   // Turn timer countdown (starts AFTER the 5s post-dealer bid balance banner finishes)
   useEffect(() => {
@@ -1191,6 +1355,8 @@ export const GameTable: React.FC<GameTableProps> = ({
                   playerPings,
                   offlineUids,
                   serverNowMs: nowMs + serverClockOffsetMs,
+                  observedActivityMs: observedActivityRef.current[opp.id] ?? null,
+                  localNowMs: nowMs,
                   playingPingBlocked,
                   isTimedOut: timedOutPlayerIds.has(opp.id),
                 });
