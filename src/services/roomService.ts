@@ -1,7 +1,9 @@
 import {
+  arrayRemove,
   deleteField,
   doc,
   getDoc,
+  getDocFromServer,
   onSnapshot,
   runTransaction,
   serverTimestamp,
@@ -34,6 +36,8 @@ export interface OnlineRoomDoc {
   match: BiscaMatchState | null;
   hostPingAt?: unknown;
   playerPings?: Record<string, unknown>;
+  offlineUids?: string[];
+  kickedUids?: string[];
   reactions?: Record<string, RoomReaction>;
   botReaction?: RoomBotReaction;
   createdAt?: unknown;
@@ -44,14 +48,23 @@ import {
   collectIncomingReactions,
   estimateServerClockOffsetMs,
   firestoreTimestampToMillis,
+  GAME_HEARTBEAT_INTERVAL_MS,
+  getHostFailoverTimeoutMs,
+  getHostTakeoverCandidateRank,
+  getPresenceTimeoutMs,
   getTimeoutDispatchDelayMs,
   GUEST_SELF_TIMEOUT_DELAY_MS,
   hasDuplicatePlayerName,
   HOST_BACKUP_TIMEOUT_GRACE_MS,
   HOST_FAILOVER_TIMEOUT_MS,
   isPlayerPingRecent,
+  isUserStillRoomMember,
+  LOBBY_HEARTBEAT_INTERVAL_MS,
+  LOBBY_HOST_FAILOVER_TIMEOUT_MS,
+  LOBBY_PRESENCE_TIMEOUT_MS,
   normalizePlayerNameKey,
   ONLINE_PRESENCE_TIMEOUT_MS,
+  pickNextHostCandidateUid,
   resolveOnlinePlayerStatus,
 } from './presence';
 
@@ -59,14 +72,23 @@ export {
   collectIncomingReactions,
   estimateServerClockOffsetMs,
   firestoreTimestampToMillis,
+  GAME_HEARTBEAT_INTERVAL_MS,
+  getHostFailoverTimeoutMs,
+  getHostTakeoverCandidateRank,
+  getPresenceTimeoutMs,
   getTimeoutDispatchDelayMs,
   GUEST_SELF_TIMEOUT_DELAY_MS,
   hasDuplicatePlayerName,
   HOST_BACKUP_TIMEOUT_GRACE_MS,
   HOST_FAILOVER_TIMEOUT_MS,
   isPlayerPingRecent,
+  isUserStillRoomMember,
+  LOBBY_HEARTBEAT_INTERVAL_MS,
+  LOBBY_HOST_FAILOVER_TIMEOUT_MS,
+  LOBBY_PRESENCE_TIMEOUT_MS,
   normalizePlayerNameKey,
   ONLINE_PRESENCE_TIMEOUT_MS,
+  pickNextHostCandidateUid,
   resolveOnlinePlayerStatus,
 };
 
@@ -75,7 +97,8 @@ export type RoomActionErrorCode =
   | 'NOT_FOUND'
   | 'ALREADY_STARTED'
   | 'ROOM_FULL'
-  | 'DUPLICATE_NAME';
+  | 'DUPLICATE_NAME'
+  | 'KICKED';
 
 export class RoomActionError extends Error {
   code: RoomActionErrorCode;
@@ -213,6 +236,7 @@ export async function createOnlineRoom(
         match: null,
         hostPingAt: serverTimestamp(),
         playerPings: { [hostUid]: serverTimestamp() },
+        kickedUids: [],
         reactions: {},
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
@@ -254,6 +278,12 @@ export async function joinOnlineRoom(
       }
 
       const data = snap.data() as OnlineRoomDoc;
+      if (Array.isArray(data.kickedUids) && data.kickedUids.includes(userUid)) {
+        throw new RoomActionError(
+          'KICKED',
+          `Sei stato rimosso dalla stanza ${roomCode} dall’host e non puoi rientrare.`
+        );
+      }
       if (hasDuplicatePlayerName(data.lobbyPlayers, cleanName, userUid)) {
         throw new RoomActionError(
           'DUPLICATE_NAME',
@@ -262,11 +292,20 @@ export async function joinOnlineRoom(
       }
 
       if (data.memberUids.includes(userUid)) {
-        tx.update(roomRef, {
+        const patch: Record<string, unknown> = {
           [`playerPings.${userUid}`]: serverTimestamp(),
           updatedAt: serverTimestamp(),
-        });
-        return data;
+        };
+        if (Array.isArray(data.offlineUids) && data.offlineUids.includes(userUid)) {
+          patch.offlineUids = data.offlineUids.filter((uid) => uid !== userUid);
+        }
+        tx.update(roomRef, patch);
+        return {
+          ...data,
+          ...(patch.offlineUids !== undefined
+            ? { offlineUids: patch.offlineUids as string[] }
+            : {}),
+        };
       }
 
       if (data.status !== 'LOBBY') {
@@ -320,12 +359,49 @@ export async function leaveOnlineRoom(roomCode: string, userUid: string): Promis
       const snap = await tx.get(roomRef);
       if (!snap.exists()) return;
       const data = snap.data() as OnlineRoomDoc;
-      if (data.hostUid === userUid || data.status !== 'LOBBY') return;
-      if (!data.memberUids.includes(userUid)) return;
+      if (data.status !== 'LOBBY' || !data.memberUids.includes(userUid)) return;
+
+      const remainingMemberUids = data.memberUids.filter((uid) => uid !== userUid);
+      const remainingLobbyPlayers = data.lobbyPlayers.filter((p) => p.id !== userUid);
+
+      if (data.hostUid === userUid) {
+        if (remainingMemberUids.length === 0) {
+          tx.delete(roomRef);
+          return;
+        }
+        const nextHostUid =
+          pickNextHostCandidateUid({
+            memberUids: data.memberUids,
+            hostUid: userUid,
+            playerPings: data.playerPings,
+            serverNowMs: Date.now(),
+            status: 'LOBBY',
+          }) ?? remainingMemberUids[0];
+        const nextHostName = sanitizePlayerName(
+          remainingLobbyPlayers.find((p) => p.id === nextHostUid)?.name ?? 'Capitano',
+          'Capitano'
+        );
+        const hostLeavePatch: Record<string, unknown> = {
+          hostUid: nextHostUid,
+          hostName: nextHostName,
+          hostPingAt: serverTimestamp(),
+          memberUids: remainingMemberUids,
+          lobbyPlayers: remainingLobbyPlayers,
+          updatedAt: serverTimestamp(),
+        };
+        if (data.playerPings && userUid in data.playerPings) {
+          hostLeavePatch[`playerPings.${userUid}`] = deleteField();
+        }
+        if (data.reactions && userUid in data.reactions) {
+          hostLeavePatch[`reactions.${userUid}`] = deleteField();
+        }
+        tx.update(roomRef, hostLeavePatch);
+        return;
+      }
 
       const patch: Record<string, unknown> = {
-        memberUids: data.memberUids.filter((uid) => uid !== userUid),
-        lobbyPlayers: data.lobbyPlayers.filter((p) => p.id !== userUid),
+        memberUids: remainingMemberUids,
+        lobbyPlayers: remainingLobbyPlayers,
         updatedAt: serverTimestamp(),
       };
       if (data.playerPings && userUid in data.playerPings) {
@@ -341,6 +417,93 @@ export async function leaveOnlineRoom(roomCode: string, userUid: string): Promis
   }
 }
 
+export async function leaveOnlineGame(roomCode: string, userUid: string): Promise<void> {
+  const cleanCode = sanitizeRoomCode(roomCode);
+  if (!isValidRoomCode(cleanCode)) return;
+  const roomRef = doc(db, 'rooms', cleanCode);
+
+  try {
+    await runTransaction(db, async (tx) => {
+      const snap = await tx.get(roomRef);
+      if (!snap.exists()) return;
+      const data = snap.data() as OnlineRoomDoc;
+      if (data.status !== 'PLAYING' || data.hostUid === userUid || !data.memberUids.includes(userUid)) {
+        return;
+      }
+
+      const nextOfflineUids = Array.from(new Set([...(data.offlineUids ?? []), userUid]));
+      const patch: Record<string, unknown> = {
+        offlineUids: nextOfflineUids,
+        updatedAt: serverTimestamp(),
+      };
+      if (data.playerPings && userUid in data.playerPings) {
+        patch[`playerPings.${userUid}`] = deleteField();
+      }
+      tx.update(roomRef, patch);
+    });
+  } catch {
+    // Ignore transient network failures when departing a match
+  }
+}
+
+export async function hostKickOnlinePlayer(roomCode: string, targetId: string): Promise<void> {
+  const cleanCode = sanitizeRoomCode(roomCode);
+  if (!isValidRoomCode(cleanCode)) return;
+  const path = `rooms/${cleanCode}`;
+  const roomRef = doc(db, 'rooms', cleanCode);
+
+  try {
+    await runTransaction(db, async (tx) => {
+      const snap = await tx.get(roomRef);
+      if (!snap.exists()) return;
+      const data = snap.data() as OnlineRoomDoc;
+      if (data.status !== 'LOBBY' || targetId === data.hostUid) return;
+
+      const nextPlayers = data.lobbyPlayers
+        .filter((p) => p.id !== targetId)
+        .map((p) => ({
+          id: p.id,
+          name: sanitizePlayerName(p.name, 'Pirata'),
+          isBot: Boolean(p.isBot),
+        }));
+      const nextMemberUids = data.memberUids.filter((uid) => uid !== targetId);
+
+      const payload: Record<string, unknown> = {
+        lobbyPlayers: nextPlayers,
+        memberUids: nextMemberUids,
+        updatedAt: serverTimestamp(),
+      };
+      const isHumanTarget =
+        data.memberUids.includes(targetId) ||
+        data.lobbyPlayers.some((p) => p.id === targetId && !p.isBot);
+      const existingKicked = Array.isArray(data.kickedUids) ? data.kickedUids : [];
+      if (isHumanTarget && !existingKicked.includes(targetId) && existingKicked.length < 32) {
+        payload.kickedUids = [...existingKicked, targetId];
+      }
+      if (data.playerPings && targetId in data.playerPings) {
+        payload[`playerPings.${targetId}`] = deleteField();
+      }
+      if (data.reactions && targetId in data.reactions) {
+        payload[`reactions.${targetId}`] = deleteField();
+      }
+      if (Array.isArray(data.offlineUids) && data.offlineUids.includes(targetId)) {
+        payload.offlineUids = data.offlineUids.filter((uid) => uid !== targetId);
+      }
+      if (nextPlayers.length <= 5 && data.rules.initialCards === 6) {
+        payload.rules = {
+          initialLives: data.rules.initialLives,
+          initialCards: 8,
+          turnTimerSeconds: data.rules.turnTimerSeconds,
+          botDifficulty: data.rules.botDifficulty ?? 'intermedio',
+        };
+      }
+      tx.update(roomRef, payload);
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
 export async function hostUpdateOnlineRoom(
   roomCode: string,
   patch: {
@@ -349,6 +512,7 @@ export async function hostUpdateOnlineRoom(
     memberUids?: string[];
     removedPingUids?: string[];
     removedReactionUids?: string[];
+    offlineUids?: string[];
     status?: 'LOBBY' | 'PLAYING';
     match?: BiscaMatchState | null;
   }
@@ -358,7 +522,6 @@ export async function hostUpdateOnlineRoom(
   const roomRef = doc(db, 'rooms', cleanCode);
 
   const payload: Record<string, unknown> = {
-    hostPingAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   };
   if (patch.rules !== undefined) {
@@ -389,6 +552,11 @@ export async function hostUpdateOnlineRoom(
       payload[`reactions.${uid}`] = deleteField();
     }
   }
+  if (patch.offlineUids !== undefined) {
+    payload.offlineUids = patch.offlineUids;
+  } else if (patch.status === 'LOBBY' || patch.status === 'PLAYING') {
+    payload.offlineUids = [];
+  }
   if (patch.status !== undefined) {
     payload.status = patch.status;
   }
@@ -398,6 +566,12 @@ export async function hostUpdateOnlineRoom(
 
   try {
     await updateDoc(roomRef, payload);
+    if (patch.status !== undefined) {
+      void updateDoc(roomRef, {
+        hostPingAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      }).catch(() => {});
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
@@ -442,11 +616,7 @@ export async function submitOnlineMatchTransition(
           match: sanitizeMatchForFirestore(nextMatch),
           updatedAt: serverTimestamp(),
         };
-        const isActorHost = Boolean(actorUid && actorUid === data.hostUid);
-        if (isActorHost) {
-          payload.hostPingAt = serverTimestamp();
-        }
-        committedAsHost = isActorHost;
+        committedAsHost = Boolean(actorUid && actorUid === data.hostUid);
 
         tx.update(roomRef, payload);
       });
@@ -474,23 +644,23 @@ export type PingPresenceResult = 'ok' | 'permission-denied' | 'error';
 export async function pingRoomPresence(
   roomCode: string,
   userUid: string,
-  isHost: boolean
+  isHost: boolean,
+  clearOfflineUid: boolean = false
 ): Promise<PingPresenceResult> {
   const cleanCode = sanitizeRoomCode(roomCode);
   if (!isValidRoomCode(cleanCode)) return 'error';
   const roomRef = doc(db, 'rooms', cleanCode);
 
-  const payload: Record<string, unknown> = {
+  const memberPayload: Record<string, unknown> = {
     [`playerPings.${userUid}`]: serverTimestamp(),
     updatedAt: serverTimestamp(),
   };
-  if (isHost) {
-    payload.hostPingAt = serverTimestamp();
+  if (clearOfflineUid) {
+    memberPayload.offlineUids = arrayRemove(userUid);
   }
 
   try {
-    await updateDoc(roomRef, payload);
-    return 'ok';
+    await updateDoc(roomRef, memberPayload);
   } catch (error) {
     const code =
       error && typeof error === 'object' ? (error as { code?: unknown }).code : undefined;
@@ -504,12 +674,42 @@ export async function pingRoomPresence(
             hostPingAt: serverTimestamp(),
             updatedAt: serverTimestamp(),
           });
+          return 'ok';
         } catch {
-          // Ignore fallback errors
+          // Host ping fallback also denied; treat as permission-denied
         }
       }
       return 'permission-denied';
     }
+    return 'error';
+  }
+
+  if (isHost) {
+    try {
+      await updateDoc(roomRef, {
+        hostPingAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } catch {
+      // Host may have just stepped down or left; member ping already succeeded
+    }
+  }
+
+  return 'ok';
+}
+
+export async function checkOnlineRoomMembership(
+  roomCode: string,
+  userUid: string
+): Promise<'member' | 'kicked' | 'missing' | 'error'> {
+  const cleanCode = sanitizeRoomCode(roomCode);
+  if (!isValidRoomCode(cleanCode)) return 'missing';
+  try {
+    const snap = await getDocFromServer(doc(db, 'rooms', cleanCode));
+    if (!snap.exists()) return 'missing';
+    const room = snap.data() as OnlineRoomDoc;
+    return isUserStillRoomMember(room, userUid) ? 'member' : 'kicked';
+  } catch {
     return 'error';
   }
 }
@@ -600,7 +800,9 @@ export async function claimHostTakeover(
 
       const lastPingMs = firestoreTimestampToMillis(data.hostPingAt);
       const serverNowMs = Date.now() + serverClockOffsetMs;
-      if (lastPingMs !== null && serverNowMs - lastPingMs < HOST_FAILOVER_TIMEOUT_MS - 5_000) {
+      const baseFailoverMs = getHostFailoverTimeoutMs(data.status);
+      const minElapsedMs = data.status === 'LOBBY' ? baseFailoverMs - 800 : baseFailoverMs - 5_000;
+      if (lastPingMs !== null && serverNowMs - lastPingMs < minElapsedMs) {
         return false;
       }
 
@@ -622,26 +824,61 @@ export async function claimHostTakeover(
   }
 }
 
+export interface OnlineRoomSnapshotMeta {
+  hasPendingWrites: boolean;
+  fromCache: boolean;
+}
+
 export function subscribeToOnlineRoom(
   roomCode: string,
-  onRoom: (room: OnlineRoomDoc) => void,
+  onRoom: (room: OnlineRoomDoc, meta: OnlineRoomSnapshotMeta) => void,
   onMissing: () => void,
   onError?: (error: unknown) => void
 ): Unsubscribe {
   const cleanCode = sanitizeRoomCode(roomCode);
   const path = `rooms/${cleanCode}`;
   const roomRef = doc(db, 'rooms', cleanCode);
+  let disposed = false;
 
-  return onSnapshot(
+  const unsub = onSnapshot(
     roomRef,
     (snap) => {
+      if (disposed) return;
       if (!snap.exists()) {
+        if (snap.metadata.fromCache) {
+          void getDocFromServer(roomRef)
+            .then((serverSnap) => {
+              if (disposed) return;
+              if (!serverSnap.exists()) {
+                onMissing();
+              } else {
+                onRoom(
+                  serverSnap.data({ serverTimestamps: 'estimate' }) as OnlineRoomDoc,
+                  { hasPendingWrites: false, fromCache: false }
+                );
+              }
+            })
+            .catch((err) => {
+              if (disposed) return;
+              if (onError) {
+                onError(err);
+              }
+            });
+          return;
+        }
         onMissing();
         return;
       }
-      onRoom(snap.data() as OnlineRoomDoc);
+      onRoom(
+        snap.data({ serverTimestamps: 'estimate' }) as OnlineRoomDoc,
+        {
+          hasPendingWrites: snap.metadata.hasPendingWrites,
+          fromCache: snap.metadata.fromCache,
+        }
+      );
     },
     (error) => {
+      if (disposed) return;
       if (onError) {
         onError(error);
         return;
@@ -649,4 +886,9 @@ export function subscribeToOnlineRoom(
       handleFirestoreError(error, OperationType.GET, path);
     }
   );
+
+  return () => {
+    disposed = true;
+    unsub();
+  };
 }

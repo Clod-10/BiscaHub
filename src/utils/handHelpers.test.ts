@@ -1,9 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  BID_BALANCE_BANNER_DURATION_MS,
   getMobileFanMetrics,
   getSwipeTowardCenterOffset,
   getTrickCompleteTimings,
+  shouldToggleMusicOnKeydown,
   sortHandCards,
 } from './handHelpers';
 import type { CardInstance } from '../game/biscaEngine';
@@ -69,4 +71,41 @@ test('getTrickCompleteTimings adds 2000ms pause when live stamps appear on the t
   const withStamps = getTrickCompleteTimings(true);
   assert.equal(withStamps.collectDelayMs - normal.collectDelayMs, 2000);
   assert.equal(withStamps.advanceDelayMs - normal.advanceDelayMs, 2000);
+});
+
+test('BID_BALANCE_BANNER_DURATION_MS is 5 seconds and Spacebar toggles music only on TITLE/LOBBY outside inputs', () => {
+  assert.equal(BID_BALANCE_BANNER_DURATION_MS, 5000);
+
+  assert.equal(
+    shouldToggleMusicOnKeydown({ screen: 'TITLE', key: ' ', code: 'Space', targetTagName: 'BODY' }),
+    true
+  );
+  assert.equal(
+    shouldToggleMusicOnKeydown({ screen: 'LOBBY', key: ' ', code: 'Space', targetTagName: 'BUTTON' }),
+    true
+  );
+  assert.equal(
+    shouldToggleMusicOnKeydown({ screen: 'PLAYING', key: ' ', code: 'Space', targetTagName: 'BODY' }),
+    false
+  );
+  assert.equal(
+    shouldToggleMusicOnKeydown({ screen: 'TITLE', key: ' ', code: 'Space', targetTagName: 'INPUT' }),
+    false
+  );
+  assert.equal(
+    shouldToggleMusicOnKeydown({ screen: 'LOBBY', key: ' ', code: 'Space', targetTagName: 'TEXTAREA' }),
+    false
+  );
+  assert.equal(
+    shouldToggleMusicOnKeydown({ screen: 'TITLE', key: ' ', code: 'Space', isContentEditable: true }),
+    false
+  );
+  assert.equal(
+    shouldToggleMusicOnKeydown({ screen: 'TITLE', key: ' ', code: 'Space', repeat: true }),
+    false
+  );
+  assert.equal(
+    shouldToggleMusicOnKeydown({ screen: 'TITLE', key: 'Enter', code: 'Enter', targetTagName: 'BODY' }),
+    false
+  );
 });

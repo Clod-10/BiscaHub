@@ -5,13 +5,17 @@ import {
   buildRoundSequence,
   chooseBotDeclaration,
   chooseBotPlay,
+  computeBidBalanceInfo,
   computeMatchStandings,
   computeRoundSummaryRows,
   convertPlayerToBot,
   createMatch,
   DEFAULT_BISCA_RULES,
+  getEffectiveInitialCards,
   getForbiddenDeclaration,
   getLeggeIvanPlayerIds,
+  getLobbyCardOptions,
+  getMaxCardsForCrew,
   getPazzoMinDeclaration,
   PIRATE_AWARD_DEFINITIONS,
   playCard,
@@ -1145,5 +1149,162 @@ test('createMatch randomizes seating order and initial dealer while preserving c
   assert.equal(match.turnIndex, expectedFirstSpeaker);
   assert.equal(match.leadPlayerIndex, expectedFirstSpeaker);
 });
+
+test('1-life match disables Legge Ivan and eliminates losing players immediately', () => {
+  let state = createMatch(
+    [
+      { id: 'p0', name: 'Capitano', isBot: false },
+      { id: 'p1', name: 'Jack', isBot: true },
+      { id: 'p2', name: 'Davy', isBot: true },
+    ],
+    { ...DEFAULT_BISCA_RULES, initialLives: 1, initialCards: 3 }
+  );
+
+  state = {
+    ...state,
+    phase: 'TRICK_COMPLETE',
+    players: state.players.map((p, idx) =>
+      idx === 1
+        ? { ...p, lives: 1, hand: [], declaration: 2, tricksWon: 0 }
+        : { ...p, lives: 1, hand: [], declaration: 0, tricksWon: 0 }
+    ),
+  };
+
+  const after = advanceAfterTrick(state);
+  const p1 = after.players.find((p) => p.id === 'p1');
+  const p1Res = after.history[0].results.find((r) => r.playerId === 'p1');
+  assert.equal(after.leggeIvanUsed, false);
+  assert.equal(after.history[0].leggeIvanTriggered, false);
+  assert.equal(p1?.lives, 0);
+  assert.equal(p1?.eliminated, true);
+  assert.equal(p1Res?.revivedByLeggeIvan, false);
+  assert.equal(p1Res?.eliminatedNow, true);
+});
+
+test('bidding, play, and next dealer always advance counterclockwise regardless of initial dealerIndex', () => {
+  const specs = [
+    { id: 'p0', name: 'Seat0', isBot: false },
+    { id: 'p1', name: 'Seat1', isBot: true },
+    { id: 'p2', name: 'Seat2', isBot: true },
+    { id: 'p3', name: 'Seat3', isBot: true },
+  ];
+
+  // Test every possible initial dealer seat 0..3
+  for (let startDealer = 0; startDealer < 4; startDealer++) {
+    let state = createMatch(specs, { ...DEFAULT_BISCA_RULES, initialCards: 3 });
+    const firstTurn = (startDealer - 1 + 4) % 4;
+    state = {
+      ...state,
+      dealerIndex: startDealer,
+      turnIndex: firstTurn,
+      leadPlayerIndex: firstTurn,
+    };
+
+    const bidOrder: string[] = [];
+    for (let step = 0; step < 4; step++) {
+      const actor = state.players[state.turnIndex];
+      bidOrder.push(actor.id);
+      const forbidden = getForbiddenDeclaration(state, state.turnIndex);
+      const bid = forbidden === 0 ? 1 : 0;
+      state = submitDeclaration(state, actor.id, bid);
+    }
+
+    const expectedOrder = [1, 2, 3, 4].map((offset) => `p${(startDealer - offset + 4) % 4}`);
+    assert.deepEqual(bidOrder, expectedOrder);
+    assert.equal(state.phase, 'PLAYING');
+    assert.equal(state.turnIndex, firstTurn);
+    assert.equal(state.leadPlayerIndex, firstTurn);
+
+    const trickPlayOrder: string[] = [];
+    for (let step = 0; step < 4; step++) {
+      const actor = state.players[state.turnIndex];
+      trickPlayOrder.push(actor.id);
+      state = playCard(state, actor.id, actor.hand[0].id, 'max');
+    }
+    assert.deepEqual(trickPlayOrder, expectedOrder);
+    assert.equal(state.phase, 'TRICK_COMPLETE');
+  }
+});
+
+test('lobby card options and max cards clamp cleanly across 3..8 players', () => {
+  assert.equal(getMaxCardsForCrew(4), 10);
+  assert.equal(getMaxCardsForCrew(5), 8);
+  assert.equal(getMaxCardsForCrew(6), 6);
+  assert.equal(getMaxCardsForCrew(7), 5);
+  assert.equal(getMaxCardsForCrew(8), 5);
+
+  assert.deepEqual(getLobbyCardOptions(5), [3, 4, 5, 8]);
+  assert.deepEqual(getLobbyCardOptions(6), [3, 4, 5, 6]);
+  assert.deepEqual(getLobbyCardOptions(7), [3, 4, 5, 8]);
+  assert.deepEqual(getLobbyCardOptions(8), [3, 4, 5, 8]);
+
+  assert.equal(getEffectiveInitialCards(8, 5), 8);
+  assert.equal(getEffectiveInitialCards(8, 6), 6);
+  assert.equal(getEffectiveInitialCards(6, 7), 5);
+  assert.equal(getEffectiveInitialCards(8, 8), 5);
+});
+
+test('computeBidBalanceInfo computes exact +X/-X delta and total cards in play after dealer declares', () => {
+  let state = createMatch(
+    [
+      { id: 'p0', name: 'Capitano', isBot: false },
+      { id: 'p1', name: 'Jack', isBot: true },
+      { id: 'p2', name: 'Davy', isBot: true },
+      { id: 'p3', name: 'Barbossa', isBot: true },
+    ],
+    { ...DEFAULT_BISCA_RULES, initialCards: 5 }
+  );
+
+  // Force declarations 1, 2, 2, 1 (sum = 6 on 5-card round -> delta = +1, totalCardsInPlay = 20)
+  state = submitDeclaration(state, state.players[state.turnIndex].id, 1);
+  state = submitDeclaration(state, state.players[state.turnIndex].id, 2);
+  state = submitDeclaration(state, state.players[state.turnIndex].id, 2);
+  state = submitDeclaration(state, state.players[state.turnIndex].id, 1);
+  assert.equal(state.phase, 'PLAYING');
+
+  const overInfo = computeBidBalanceInfo(state);
+  assert.deepEqual(overInfo, {
+    cardsCount: 5,
+    totalDeclared: 6,
+    delta: 1,
+    aliveCount: 4,
+    totalCardsInPlay: 20,
+  });
+
+  // Underbid check: 0, 1, 1, 1 (sum = 3 on 5-card round -> delta = -2)
+  const underState = {
+    ...state,
+    players: state.players.map((p, idx) => ({ ...p, declaration: idx === 0 ? 0 : 1 })),
+  };
+  const underInfo = computeBidBalanceInfo(underState);
+  assert.equal(underInfo.delta, -2);
+  assert.equal(underInfo.totalCardsInPlay, 20);
+});
+
+test('buildRandomizedBotRoster replaces Tia Dalma/Elizabeth/Barbanera and keeps Pintel & Ragetti adjacent', async () => {
+  const { BOT_CREW_ROSTER, buildRandomizedBotRoster } = await import('../data/deck');
+  const names = BOT_CREW_ROSTER.map((b) => b.name);
+
+  assert.equal(BOT_CREW_ROSTER.length, 7);
+  assert.ok(names.includes('Cotton'));
+  assert.ok(names.includes('Pintel'));
+  assert.ok(names.includes('Ragetti'));
+  assert.equal(BOT_CREW_ROSTER.find((b) => b.name === 'Pintel')?.avatarTitle, 'Mozzo Panzone');
+  assert.equal(BOT_CREW_ROSTER.find((b) => b.name === 'Ragetti')?.avatarTitle, 'Occhio di Falco');
+  assert.equal(BOT_CREW_ROSTER.find((b) => b.name === 'Cotton')?.avatarTitle, 'Pappagallo');
+  assert.ok(!names.includes('Tia Dalma'));
+  assert.ok(!names.includes('Elizabeth Swann'));
+  assert.ok(!names.includes('Barbanera'));
+
+  for (let trial = 0; trial < 40; trial++) {
+    const roster = buildRandomizedBotRoster();
+    assert.equal(roster.length, 7);
+    const pintelIdx = roster.findIndex((b) => b.name === 'Pintel');
+    const ragettiIdx = roster.findIndex((b) => b.name === 'Ragetti');
+    assert.ok(pintelIdx >= 0 && ragettiIdx >= 0);
+    assert.equal(Math.abs(pintelIdx - ragettiIdx), 1);
+  }
+});
+
 
 

@@ -55,6 +55,14 @@
           "type": "object",
           "description": "Map of memberUid to server timestamp tracking online presence in the room."
         },
+        "offlineUids": {
+          "type": "array",
+          "description": "Bounded list (0 to 8) of memberUids who explicitly exited the active match and should immediately display as offline."
+        },
+        "kickedUids": {
+          "type": "array",
+          "description": "Bounded list (0 to 32) of Firebase Auth UIDs kicked from the lobby by the host and blocked from rejoining this room."
+        },
         "reactions": {
           "type": "object",
           "description": "Map of memberUid to latest pirate quick reaction ({ emoji, text, sentAt })."

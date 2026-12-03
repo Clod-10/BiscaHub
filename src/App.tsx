@@ -1,7 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { BookOpen, Bot, Globe, LogOut, RotateCcw, X } from 'lucide-react';
 import { onAuthStateChanged, signInAnonymously, signOut, type User } from 'firebase/auth';
-import { BOT_CREW_ROSTER, pickHomepageShowcaseCards } from './data/deck';
+import {
+  BOT_CREW_ROSTER,
+  buildRandomizedBotRoster,
+  pickHomepageShowcaseCards,
+  type BotCrewMember,
+} from './data/deck';
 import {
   convertPlayerToBot,
   createMatch,
@@ -17,16 +22,24 @@ import { PrivacyModal } from './components/PrivacyModal';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
 import { auth } from './firebase';
 import { soundFx } from './utils/sound';
+import { shouldToggleMusicOnKeydown } from './utils/handHelpers';
 import {
+  checkOnlineRoomMembership,
   claimHostTakeover,
   createOnlineRoom,
   estimateServerClockOffsetMs,
   firestoreTimestampToMillis,
-  HOST_FAILOVER_TIMEOUT_MS,
+  GAME_HEARTBEAT_INTERVAL_MS,
+  getHostFailoverTimeoutMs,
+  getHostTakeoverCandidateRank,
+  hostKickOnlinePlayer,
   hostUpdateOnlineRoom,
+  isUserStillRoomMember,
   isValidRoomCode,
   joinOnlineRoom,
+  leaveOnlineGame,
   leaveOnlineRoom,
+  LOBBY_HEARTBEAT_INTERVAL_MS,
   normalizePlayerNameKey,
   pingRoomPresence,
   RoomActionError,
@@ -106,6 +119,32 @@ function generateRoomCode(): string {
   return code;
 }
 
+function pickNextCrewBot(
+  existingPlayers: readonly LobbyPlayer[],
+  preferredOrder: readonly BotCrewMember[]
+): { name: string; avatarTitle: string } {
+  const usedNames = new Set(existingPlayers.map((p) => normalizePlayerNameKey(p.name)));
+  const hasPintel = usedNames.has(normalizePlayerNameKey('Pintel'));
+  const hasRagetti = usedNames.has(normalizePlayerNameKey('Ragetti'));
+  if (hasPintel && !hasRagetti) {
+    return BOT_CREW_ROSTER.find((b) => b.name === 'Ragetti') ?? { name: 'Ragetti', avatarTitle: 'Occhio di Falco' };
+  }
+  if (hasRagetti && !hasPintel) {
+    return BOT_CREW_ROSTER.find((b) => b.name === 'Pintel') ?? { name: 'Pintel', avatarTitle: 'Mozzo Panzone' };
+  }
+
+  const candidate = preferredOrder.find((b) => !usedNames.has(normalizePlayerNameKey(b.name)));
+  if (candidate) return candidate;
+
+  let counter = existingPlayers.length;
+  let fallbackBotName = `Corsaro ${counter}`;
+  while (usedNames.has(normalizePlayerNameKey(fallbackBotName))) {
+    counter += 1;
+    fallbackBotName = `Corsaro ${counter}`;
+  }
+  return { name: fallbackBotName, avatarTitle: 'Pirata' };
+}
+
 export default function App() {
   const [screen, setScreen] = useState<ScreenMode>('TITLE');
   const [playerName, setPlayerName] = useState('');
@@ -113,11 +152,14 @@ export default function App() {
   const [joinCode, setJoinCode] = useState('');
   const [roomCode, setRoomCode] = useState(() => generateRoomCode());
   const [rules, setRules] = useState<BiscaRules>(DEFAULT_BISCA_RULES);
-  const [lobbyPlayers, setLobbyPlayers] = useState<LobbyPlayer[]>([
+  const botLobbyQueueRef = useRef<BotCrewMember[]>(buildRandomizedBotRoster());
+  const [lobbyPlayers, setLobbyPlayers] = useState<LobbyPlayer[]>(() => [
     { id: 'human-1', name: 'Pirata', isBot: false },
-    { id: 'bot-1', name: 'Jack Sparrow', isBot: true },
-    { id: 'bot-2', name: 'Davy Jones', isBot: true },
-    { id: 'bot-3', name: 'Barbossa', isBot: true },
+    ...botLobbyQueueRef.current.slice(0, 3).map((bot, idx) => ({
+      id: `bot-${idx + 1}`,
+      name: bot.name,
+      isBot: true,
+    })),
   ]);
   const [match, setMatch] = useState<BiscaMatchState | null>(null);
   const [rulesOpen, setRulesOpen] = useState(false);
@@ -141,6 +183,8 @@ export default function App() {
   const [showcaseCards] = useState(() => pickHomepageShowcaseCards());
   const playerNameRef = useRef(playerName);
   playerNameRef.current = playerName;
+  const onlineRoomRef = useRef<OnlineRoomDoc | null>(onlineRoom);
+  onlineRoomRef.current = onlineRoom;
   const lastMyPingMsRef = useRef<number | null>(null);
 
   // Listen to Firebase Auth state (never pre-fill suggested names)
@@ -150,6 +194,15 @@ export default function App() {
       setAuthReady(true);
     });
     return () => unsub();
+  }, []);
+
+  const ejectFromOnlineRoom = useCallback((message: string) => {
+    clearRoomSession();
+    setSavedSession(null);
+    setOnlineRoom(null);
+    setOnlineRoomCode(null);
+    setScreen('TITLE');
+    setRoomError(message);
   }, []);
 
   // Subscribe to active online Firestore room only when authenticated and room code is set
@@ -162,16 +215,25 @@ export default function App() {
     lastMyPingMsRef.current = null;
     const unsub = subscribeToOnlineRoom(
       onlineRoomCode,
-      (room) => {
+      (room, meta) => {
+        if (
+          !isUserStillRoomMember(room, authUser.uid) &&
+          (!meta.fromCache || Boolean(room.kickedUids?.includes(authUser.uid)))
+        ) {
+          ejectFromOnlineRoom('Sei stato rimosso dalla stanza dall’host.');
+          return;
+        }
         setOnlineRoom(room);
-        const myPingMs = firestoreTimestampToMillis(room.playerPings?.[authUser.uid]);
-        if (myPingMs !== null && myPingMs !== lastMyPingMsRef.current) {
-          lastMyPingMsRef.current = myPingMs;
-          setServerClockOffsetMs(myPingMs - Date.now());
-        } else if (lastMyPingMsRef.current === null) {
-          const fallbackOffset = estimateServerClockOffsetMs(room, authUser.uid);
-          if (fallbackOffset !== null) {
-            setServerClockOffsetMs(fallbackOffset);
+        if (!meta.hasPendingWrites) {
+          const myPingMs = firestoreTimestampToMillis(room.playerPings?.[authUser.uid]);
+          if (myPingMs !== null && myPingMs !== lastMyPingMsRef.current) {
+            lastMyPingMsRef.current = myPingMs;
+            setServerClockOffsetMs(myPingMs - Date.now());
+          } else if (lastMyPingMsRef.current === null) {
+            const fallbackOffset = estimateServerClockOffsetMs(room, authUser.uid);
+            if (fallbackOffset !== null) {
+              setServerClockOffsetMs(fallbackOffset);
+            }
           }
         }
         const mySeatName =
@@ -182,6 +244,9 @@ export default function App() {
           setSavedSession(saveRoomSession(room.roomCode, mySeatName));
         }
         if (room.status === 'LOBBY') {
+          setRoomError((prev) =>
+            prev?.startsWith('Connessione instabile') ? null : prev
+          );
           setScreen('LOBBY');
         } else if (room.status === 'PLAYING' && room.match) {
           setRoomError(null);
@@ -189,12 +254,7 @@ export default function App() {
         }
       },
       () => {
-        clearRoomSession();
-        setSavedSession(null);
-        setOnlineRoom(null);
-        setOnlineRoomCode(null);
-        setScreen('TITLE');
-        setRoomError('La stanza è stata chiusa dall’host.');
+        ejectFromOnlineRoom('La stanza è stata chiusa dall’host.');
       },
       () => {
         setRoomError('Connessione instabile con la stanza. Riconnessione in corso...');
@@ -202,9 +262,19 @@ export default function App() {
     );
 
     return () => unsub();
-  }, [authReady, authUser, onlineRoomCode]);
+  }, [authReady, authUser, onlineRoomCode, ejectFromOnlineRoom]);
+
+  // Defensive ejection if onlineRoom state ever loses current user membership
+  useEffect(() => {
+    if (!onlineRoomCode || !onlineRoom || !authUser) return;
+    if (!isUserStillRoomMember(onlineRoom, authUser.uid)) {
+      ejectFromOnlineRoom('Sei stato rimosso dalla stanza dall’host.');
+    }
+  }, [onlineRoomCode, onlineRoom, authUser, ejectFromOnlineRoom]);
 
   const isOnline = Boolean(onlineRoomCode && onlineRoom && authUser);
+  const canStayInOnlineRoom =
+    !isOnline || isUserStillRoomMember(onlineRoom, authUser?.uid);
   const isHost = isOnline ? onlineRoom!.hostUid === authUser!.uid : true;
   const activeRules = isOnline ? onlineRoom!.rules : rules;
   const activeLobbyPlayers = isOnline ? onlineRoom!.lobbyPlayers : lobbyPlayers;
@@ -225,16 +295,30 @@ export default function App() {
       setPlayingPingBlocked(false);
     }
     const sendPing = () => {
-      void pingRoomPresence(onlineRoomCode, authUser.uid, isHost).then((result) => {
-        if (result === 'permission-denied') {
-          setPlayingPingBlocked(true);
-        } else if (result === 'ok') {
-          setPlayingPingBlocked(false);
+      const shouldClearOffline = Boolean(
+        onlineRoomRef.current?.offlineUids?.includes(authUser.uid)
+      );
+      void pingRoomPresence(onlineRoomCode, authUser.uid, isHost, shouldClearOffline).then(
+        (result) => {
+          if (result === 'permission-denied') {
+            setPlayingPingBlocked(true);
+            void checkOnlineRoomMembership(onlineRoomCode, authUser.uid).then((status) => {
+              if (status === 'kicked') {
+                ejectFromOnlineRoom('Sei stato rimosso dalla stanza dall’host.');
+              } else if (status === 'missing') {
+                ejectFromOnlineRoom('La stanza è stata chiusa dall’host.');
+              }
+            });
+          } else if (result === 'ok') {
+            setPlayingPingBlocked(false);
+          }
         }
-      });
+      );
     };
     sendPing();
-    const interval = setInterval(sendPing, 10_000);
+    const heartbeatMs =
+      onlineStatus === 'LOBBY' ? LOBBY_HEARTBEAT_INTERVAL_MS : GAME_HEARTBEAT_INTERVAL_MS;
+    const interval = setInterval(sendPing, heartbeatMs);
     const onVisible = () => {
       if (document.visibilityState === 'visible') {
         sendPing();
@@ -249,34 +333,88 @@ export default function App() {
       window.removeEventListener('focus', sendPing);
       window.removeEventListener('online', sendPing);
     };
-  }, [authReady, authUser, onlineRoomCode, isHost, onlineStatus]);
+  }, [authReady, authUser, onlineRoomCode, isHost, onlineStatus, ejectFromOnlineRoom]);
 
-  // Automatic Host failover if host heartbeat goes silent > 60s (+ staggered backoff)
+  // Automatic Host failover (<10s in Lobby, 60s in Game) prioritized by active human join order
+  const onlineHostUid = onlineRoom?.hostUid;
+  const onlineHostPingMs = firestoreTimestampToMillis(onlineRoom?.hostPingAt);
   useEffect(() => {
-    if (!isOnline || isHost || !onlineRoomCode || !onlineRoom || !authUser) return;
-    const room = onlineRoom;
+    if (!isOnline || isHost || !onlineRoomCode || !onlineHostUid || !onlineStatus || !authUser) {
+      return;
+    }
+    if (onlineHostPingMs === null) return;
+
     const uid = authUser.uid;
-    const checkHostTimeout = () => {
-      if (!room.memberUids.includes(uid)) return;
-      const lastHostMs = firestoreTimestampToMillis(room.hostPingAt);
-      if (lastHostMs === null) return;
-      const seatIndex = Math.max(0, room.memberUids.indexOf(uid) - 1);
-      const thresholdMs = HOST_FAILOVER_TIMEOUT_MS + seatIndex * 2000;
+    let disposed = false;
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
+    let takeoverInFlight = false;
+
+    const getThresholdMs = () => {
+      const room = onlineRoomRef.current;
+      if (!room) return Infinity;
       const serverNowMs = Date.now() + serverClockOffsetMs;
-      if (serverNowMs - lastHostMs > thresholdMs) {
+      const baseFailoverMs = getHostFailoverTimeoutMs(room.status);
+      const rank = getHostTakeoverCandidateRank({
+        memberUids: room.memberUids,
+        hostUid: room.hostUid,
+        candidateUid: uid,
+        playerPings: room.playerPings,
+        serverNowMs,
+        status: room.status,
+      });
+      const staggerMs = room.status === 'LOBBY' ? 1_200 : 2_000;
+      return baseFailoverMs + rank * staggerMs;
+    };
+
+    const checkHostTimeout = () => {
+      if (disposed || takeoverInFlight) return;
+      const room = onlineRoomRef.current;
+      if (!room || room.hostUid === uid || !room.memberUids.includes(uid)) return;
+      const currentHostPingMs = firestoreTimestampToMillis(room.hostPingAt);
+      if (currentHostPingMs === null) return;
+
+      const serverNowMs = Date.now() + serverClockOffsetMs;
+      if (serverNowMs - currentHostPingMs >= getThresholdMs()) {
+        takeoverInFlight = true;
         void claimHostTakeover(
           onlineRoomCode,
           uid,
           playerNameRef.current || 'Capitano',
           serverClockOffsetMs
-        );
+        ).then((succeeded) => {
+          takeoverInFlight = false;
+          if (!succeeded && !disposed) {
+            if (retryTimer) clearTimeout(retryTimer);
+            retryTimer = setTimeout(checkHostTimeout, 700);
+          }
+        });
       }
     };
 
     checkHostTimeout();
-    const interval = setInterval(checkHostTimeout, 5_000);
-    return () => clearInterval(interval);
-  }, [isOnline, isHost, onlineRoomCode, onlineRoom, authUser, serverClockOffsetMs]);
+    const initialRemaining = Math.max(
+      100,
+      getThresholdMs() - (Date.now() + serverClockOffsetMs - onlineHostPingMs) + 40
+    );
+    const exactTimer = setTimeout(checkHostTimeout, initialRemaining);
+    const checkPeriodMs = onlineStatus === 'LOBBY' ? 1_000 : 5_000;
+    const interval = setInterval(checkHostTimeout, checkPeriodMs);
+    return () => {
+      disposed = true;
+      clearTimeout(exactTimer);
+      clearInterval(interval);
+      if (retryTimer) clearTimeout(retryTimer);
+    };
+  }, [
+    isOnline,
+    isHost,
+    onlineRoomCode,
+    onlineHostUid,
+    onlineStatus,
+    onlineHostPingMs,
+    authUser,
+    serverClockOffsetMs,
+  ]);
 
   // Sync body dataset state for testability and game shell conventions
   useEffect(() => {
@@ -303,7 +441,7 @@ export default function App() {
     };
   }, []);
 
-  const handleToggleHomepageMusic = () => {
+  const handleToggleHomepageMusic = useCallback(() => {
     if (soundFx.muted) {
       soundFx.setMuted(false);
       if (!soundFx.homepageMusicEnabled) {
@@ -313,16 +451,46 @@ export default function App() {
       soundFx.toggleHomepageMusic();
     }
     setHomepageMusicOn(soundFx.homepageMusicEnabled && !soundFx.muted);
-  };
+  }, []);
+
+  // Spacebar toggles homepage/lobby music (ignored while typing or during a match)
+  useEffect(() => {
+    if (screen !== 'TITLE' && screen !== 'LOBBY') return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        !shouldToggleMusicOnKeydown({
+          screen,
+          key: e.key,
+          code: e.code,
+          repeat: e.repeat,
+          metaKey: e.metaKey,
+          ctrlKey: e.ctrlKey,
+          altKey: e.altKey,
+          targetTagName: target?.tagName,
+          isContentEditable: Boolean(target?.isContentEditable),
+        })
+      ) {
+        return;
+      }
+      e.preventDefault();
+      handleToggleHomepageMusic();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [screen, handleToggleHomepageMusic]);
 
   const startQuickMatch = useCallback(
     (nameOverride?: string) => {
       const cleanName = sanitizePlayerName(nameOverride ?? playerName, 'Pirata');
+      const randomCrew = buildRandomizedBotRoster();
       const crew: LobbyPlayer[] = [
         { id: 'human-1', name: cleanName, isBot: false },
-        { id: 'bot-1', name: 'Jack Sparrow', isBot: true },
-        { id: 'bot-2', name: 'Davy Jones', isBot: true },
-        { id: 'bot-3', name: 'Barbossa', isBot: true },
+        ...randomCrew.slice(0, 3).map((b, i) => ({
+          id: `bot-${i + 1}`,
+          name: b.name,
+          isBot: true,
+        })),
       ];
       setOnlineRoomCode(null);
       setOnlineRoom(null);
@@ -405,6 +573,10 @@ export default function App() {
       }
     } catch (err) {
       if (err instanceof RoomActionError) {
+        if (err.code === 'NOT_FOUND' || err.code === 'KICKED') {
+          clearRoomSession();
+          setSavedSession(null);
+        }
         setRoomError(err.message);
       } else {
         setRoomError('Errore di connessione alla stanza online. Riprova.');
@@ -434,7 +606,7 @@ export default function App() {
       setOnlineRoomCode(joinedRoom.roomCode);
       setScreen(joinedRoom.status === 'PLAYING' && joinedRoom.match ? 'PLAYING' : 'LOBBY');
     } catch (err) {
-      if (err instanceof RoomActionError && err.code === 'NOT_FOUND') {
+      if (err instanceof RoomActionError && (err.code === 'NOT_FOUND' || err.code === 'KICKED')) {
         clearRoomSession();
         setSavedSession(null);
       }
@@ -455,32 +627,28 @@ export default function App() {
       setRoomError('Inserisci il tuo nome, pirata, prima di iniziare coi bot!');
       return;
     }
+    const nameKey = normalizePlayerNameKey(trimmedName);
+    if (BOT_CREW_ROSTER.some((b) => normalizePlayerNameKey(b.name) === nameKey)) {
+      setRoomError(
+        `Il nome "${trimmedName}" è già usato da un bot della ciurma! Scegli un altro nome da pirata.`
+      );
+      return;
+    }
+
     setPlayerName(trimmedName);
     setOnlineRoomCode(null);
     setOnlineRoom(null);
     setRoomCode(generateRoomCode());
-    setLobbyPlayers((prev) => {
-      const usedKeys = new Set<string>([normalizePlayerNameKey(trimmedName)]);
-      const nextBots = prev.slice(1).map((bot) => {
-        const botKey = normalizePlayerNameKey(bot.name);
-        if (!usedKeys.has(botKey)) {
-          usedKeys.add(botKey);
-          return bot;
-        }
-        const replacement = BOT_CREW_ROSTER.find(
-          (candidate) => !usedKeys.has(normalizePlayerNameKey(candidate.name))
-        );
-        let fallbackName = replacement?.name;
-        if (!fallbackName) {
-          let n = usedKeys.size;
-          while (usedKeys.has(normalizePlayerNameKey(`Corsaro ${n}`))) n += 1;
-          fallbackName = `Corsaro ${n}`;
-        }
-        usedKeys.add(normalizePlayerNameKey(fallbackName));
-        return { ...bot, name: fallbackName };
-      });
-      return [{ id: 'human-1', name: trimmedName, isBot: false }, ...nextBots];
-    });
+    const randomizedRoster = buildRandomizedBotRoster();
+    botLobbyQueueRef.current = randomizedRoster;
+    setLobbyPlayers([
+      { id: 'human-1', name: trimmedName, isBot: false },
+      ...randomizedRoster.slice(0, 3).map((bot, idx) => ({
+        id: `bot-${idx + 1}`,
+        name: bot.name,
+        isBot: true,
+      })),
+    ]);
     setScreen('LOBBY');
   };
 
@@ -501,16 +669,8 @@ export default function App() {
   const handleAddBot = async () => {
     if (activeLobbyPlayers.length >= 8) return;
     if (isOnline && !isHost) return;
-    const usedNames = new Set(activeLobbyPlayers.map((p) => normalizePlayerNameKey(p.name)));
-    let fallbackBotName = `Corsaro ${activeLobbyPlayers.length}`;
-    let counter = activeLobbyPlayers.length;
-    while (usedNames.has(normalizePlayerNameKey(fallbackBotName))) {
-      counter += 1;
-      fallbackBotName = `Corsaro ${counter}`;
-    }
-    const nextBot =
-      BOT_CREW_ROSTER.find((b) => !usedNames.has(normalizePlayerNameKey(b.name))) ??
-      { name: fallbackBotName, avatarTitle: 'Pirata' };
+    const preferredOrder = isOnline ? buildRandomizedBotRoster() : botLobbyQueueRef.current;
+    const nextBot = pickNextCrewBot(activeLobbyPlayers, preferredOrder);
     const nextPlayers: LobbyPlayer[] = [
       ...activeLobbyPlayers,
       { id: `bot-${Date.now()}-${Math.floor(Math.random() * 1000)}`, name: nextBot.name, isBot: true },
@@ -530,27 +690,23 @@ export default function App() {
 
   const handleRemovePlayer = async (id: string) => {
     if (isOnline) {
-      if (!isHost || !onlineRoomCode || !onlineRoom) return;
+      if (!isHost || !onlineRoomCode || !onlineRoom || onlineRoom.status !== 'LOBBY') return;
+      if (id === onlineRoom.hostUid) return;
       setRoomError(null);
-      const nextPlayers = onlineRoom.lobbyPlayers.filter((p) => p.id !== id);
-      const nextMemberUids = onlineRoom.memberUids.filter((uid) => uid !== id);
-      const removedPingUids =
-        onlineRoom.playerPings && id in onlineRoom.playerPings ? [id] : undefined;
-      const removedReactionUids =
-        onlineRoom.reactions && id in onlineRoom.reactions ? [id] : undefined;
       try {
-        await hostUpdateOnlineRoom(onlineRoomCode, {
-          lobbyPlayers: nextPlayers,
-          memberUids: nextMemberUids,
-          removedPingUids,
-          removedReactionUids,
-        });
+        await hostKickOnlinePlayer(onlineRoomCode, id);
       } catch {
         setRoomError('Impossibile rimuovere il giocatore dalla stanza. Riprova.');
       }
       return;
     }
-    setLobbyPlayers((prev) => prev.filter((p) => p.id !== id));
+    setLobbyPlayers((prev) => {
+      const next = prev.filter((p) => p.id !== id);
+      if (next.length <= 5 && rules.initialCards === 6) {
+        setRules((r) => (r.initialCards === 6 ? { ...r, initialCards: 8 } : r));
+      }
+      return next;
+    });
   };
 
   const handleStartFromLobby = async () => {
@@ -651,9 +807,7 @@ export default function App() {
 
   const handleLeaveLobby = () => {
     if (isOnline && onlineRoomCode && authUser) {
-      if (!isHost) {
-        void leaveOnlineRoom(onlineRoomCode, authUser.uid);
-      }
+      void leaveOnlineRoom(onlineRoomCode, authUser.uid);
       clearRoomSession();
       setSavedSession(null);
       setOnlineRoomCode(null);
@@ -665,13 +819,22 @@ export default function App() {
   const handleLeaveGame = () => {
     if (isOnline && onlineRoomCode) {
       if (isHost) {
-        void hostUpdateOnlineRoom(onlineRoomCode, { status: 'LOBBY', match: null });
+        void hostUpdateOnlineRoom(onlineRoomCode, {
+          status: 'LOBBY',
+          match: null,
+          offlineUids: [],
+        });
       } else {
+        const codeToLeave = onlineRoomCode;
+        const uidToLeave = authUser?.uid;
         clearRoomSession();
         setSavedSession(null);
         setOnlineRoomCode(null);
         setOnlineRoom(null);
         setScreen('TITLE');
+        if (uidToLeave) {
+          void leaveOnlineGame(codeToLeave, uidToLeave);
+        }
       }
       return;
     }
@@ -1026,7 +1189,7 @@ export default function App() {
         </div>
       )}
 
-      {screen === 'LOBBY' && (
+      {screen === 'LOBBY' && canStayInOnlineRoom && (
         <BiscaLobby
           roomCode={activeRoomCode}
           isOnline={isOnline}
@@ -1034,6 +1197,7 @@ export default function App() {
           hostUid={onlineRoom?.hostUid}
           hostPingAt={onlineRoom?.hostPingAt}
           playerPings={onlineRoom?.playerPings}
+          offlineUids={onlineRoom?.offlineUids}
           serverClockOffsetMs={serverClockOffsetMs}
           players={activeLobbyPlayers}
           rules={activeRules}
@@ -1048,7 +1212,7 @@ export default function App() {
         />
       )}
 
-      {screen === 'PLAYING' && activeMatch && (
+      {screen === 'PLAYING' && activeMatch && canStayInOnlineRoom && (
         <GameTable
           match={activeMatch}
           humanId={activeHumanId}
@@ -1057,6 +1221,7 @@ export default function App() {
           hostUid={onlineRoom?.hostUid}
           hostPingAt={onlineRoom?.hostPingAt}
           playerPings={onlineRoom?.playerPings}
+          offlineUids={onlineRoom?.offlineUids}
           playingPingBlocked={playingPingBlocked}
           serverClockOffsetMs={serverClockOffsetMs}
           reactions={onlineRoom?.reactions}

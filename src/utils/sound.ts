@@ -12,9 +12,11 @@ const POKEMON_CRY_URLS: Partial<Record<TableThemeId, string>> = {
 };
 
 const THEME_SOUND_VOLUMES: Partial<Record<TableThemeId, number>> = {
-  upisdown: 0.72,
+  upisdown: 1.15,
 };
 const DEFAULT_THEME_SOUND_VOLUME = 0.42;
+
+const HOMEPAGE_THEME_VOLUME = 0.032;
 
 class SoundEngine {
   private ctx: AudioContext | null = null;
@@ -26,14 +28,22 @@ class SoundEngine {
   // Waves always start disabled; sound effects start enabled.
   public ambientEnabled = false;
 
-  // Real "He's a Pirate" homepage theme state
+  // Real "He's a Pirate" homepage theme state (Web Audio GainNode guarantees uniform low volume on iOS/Android/Desktop)
   public homepageActive = false;
   public homepageMusicEnabled = true;
   private themeAudio: HTMLAudioElement | null = null;
+  private themeSource: AudioBufferSourceNode | null = null;
+  private themeGain: GainNode | null = null;
+  private themeBuffer: AudioBuffer | null = null;
+  private themeRawPromise: Promise<ArrayBuffer | null> | null = null;
+  private themeOffsetSec = 0;
+  private themeStartedAtCtxTime: number | null = null;
+  private themeRequestToken = 0;
 
   // Real official Pokémon cry state
   private activeCryAudio: HTMLAudioElement | null = null;
   private activeCrySource: AudioBufferSourceNode | null = null;
+  private cryDelayTimer: ReturnType<typeof setTimeout> | null = null;
   private cryCache: Map<string, HTMLAudioElement> = new Map();
   private cryRawCache: Map<string, ArrayBuffer> = new Map();
   private cryBufferCache: Map<string, AudioBuffer> = new Map();
@@ -44,14 +54,16 @@ class SoundEngine {
     if (typeof window !== 'undefined') {
       const unlock = () => {
         this.unlocked = true;
-        if (this.ctx && this.ctx.state === 'suspended') {
+        if (this.ctx && this.ctx.state === 'suspended' && !this.isAppHidden()) {
           this.ctx.resume().catch(() => {});
         }
-        if (this.ambientEnabled && !this.muted) {
-          this.startAmbient();
-        }
-        if (this.homepageActive && this.homepageMusicEnabled && !this.muted) {
-          this.startHomepageTheme();
+        if (!this.isAppHidden()) {
+          if (this.ambientEnabled && !this.muted) {
+            this.startAmbient();
+          }
+          if (this.homepageActive && this.homepageMusicEnabled && !this.muted) {
+            this.startHomepageTheme();
+          }
         }
         window.removeEventListener('pointerdown', unlock, true);
         window.removeEventListener('keydown', unlock, true);
@@ -60,7 +72,65 @@ class SoundEngine {
       window.addEventListener('pointerdown', unlock, { capture: true, passive: true });
       window.addEventListener('keydown', unlock, { capture: true, passive: true });
       window.addEventListener('touchstart', unlock, { capture: true, passive: true });
+
+      const onVisibilityChange = () => {
+        if (this.isAppHidden()) {
+          this.pauseAllForBackground();
+        } else {
+          this.resumeAfterForeground();
+        }
+      };
+      if (typeof document !== 'undefined') {
+        document.addEventListener('visibilitychange', onVisibilityChange);
+      }
+      window.addEventListener('pagehide', () => this.pauseAllForBackground());
+      window.addEventListener('pageshow', () => {
+        if (!this.isAppHidden()) {
+          this.resumeAfterForeground();
+        }
+      });
+
+      this.preloadHomepageThemeRaw();
     }
+  }
+
+  private isAppHidden(): boolean {
+    if (typeof document === 'undefined') return false;
+    return document.hidden || document.visibilityState !== 'visible';
+  }
+
+  private pauseAllForBackground() {
+    this.pauseHomepageTheme();
+    this.stopAmbient();
+    this.stopPokemonCry();
+    if (this.ctx && this.ctx.state === 'running') {
+      this.ctx.suspend().catch(() => {});
+    }
+  }
+
+  private resumeAfterForeground() {
+    if (this.muted || this.isAppHidden()) return;
+    if (this.ctx && this.ctx.state === 'suspended') {
+      this.ctx.resume().catch(() => {});
+    }
+    if (this.ambientEnabled) {
+      this.startAmbient();
+    }
+    if (this.homepageActive && this.homepageMusicEnabled) {
+      this.startHomepageTheme();
+    }
+  }
+
+  private preloadHomepageThemeRaw(): Promise<ArrayBuffer | null> {
+    if (this.themeRawPromise) return this.themeRawPromise;
+    if (typeof fetch === 'undefined') {
+      this.themeRawPromise = Promise.resolve(null);
+      return this.themeRawPromise;
+    }
+    this.themeRawPromise = fetch(HOMEPAGE_THEME_URL)
+      .then((res) => (res.ok ? res.arrayBuffer() : null))
+      .catch(() => null);
+    return this.themeRawPromise;
   }
 
   private hasGestureActivation(): boolean {
@@ -76,7 +146,7 @@ class SoundEngine {
   }
 
   private ensureCtx(): AudioContext | null {
-    if (this.muted || typeof window === 'undefined') return null;
+    if (this.muted || typeof window === 'undefined' || this.isAppHidden()) return null;
     if (!this.hasGestureActivation()) return null;
     if (!this.ctx) {
       const AudioCtx =
@@ -94,7 +164,7 @@ class SoundEngine {
 
   setHomepageActive(active: boolean) {
     this.homepageActive = active;
-    if (active && this.homepageMusicEnabled && !this.muted) {
+    if (active && this.homepageMusicEnabled && !this.muted && !this.isAppHidden()) {
       this.startHomepageTheme();
     } else if (!active) {
       this.stopHomepageTheme();
@@ -103,7 +173,7 @@ class SoundEngine {
 
   toggleHomepageMusic(): boolean {
     this.homepageMusicEnabled = !this.homepageMusicEnabled;
-    if (this.homepageMusicEnabled && this.homepageActive && !this.muted) {
+    if (this.homepageMusicEnabled && this.homepageActive && !this.muted && !this.isAppHidden()) {
       this.unlocked = true;
       this.startHomepageTheme();
     } else {
@@ -112,26 +182,51 @@ class SoundEngine {
     return this.homepageMusicEnabled;
   }
 
-  startHomepageTheme() {
+  private startDecodedThemeBuffer(ctx: AudioContext, buffer: AudioBuffer) {
     if (
-      typeof window === 'undefined' ||
+      !this.homepageActive ||
+      !this.homepageMusicEnabled ||
+      this.muted ||
+      this.isAppHidden()
+    ) {
+      return;
+    }
+    if (this.themeSource) return;
+
+    const source = ctx.createBufferSource();
+    source.buffer = buffer;
+    source.loop = true;
+
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(HOMEPAGE_THEME_VOLUME, ctx.currentTime);
+    source.connect(gain).connect(ctx.destination);
+
+    const safeOffset =
+      buffer.duration > 0 ? ((this.themeOffsetSec % buffer.duration) + buffer.duration) % buffer.duration : 0;
+    this.themeSource = source;
+    this.themeGain = gain;
+    this.themeStartedAtCtxTime = ctx.currentTime - safeOffset;
+    source.start(0, safeOffset);
+  }
+
+  private startFallbackThemeAudioElement() {
+    if (
       typeof Audio === 'undefined' ||
       !this.homepageActive ||
       !this.homepageMusicEnabled ||
       this.muted ||
-      !this.hasGestureActivation()
+      this.isAppHidden()
     ) {
       return;
     }
-
     if (!this.themeAudio) {
       const audio = new Audio(HOMEPAGE_THEME_URL);
       audio.loop = true;
       audio.preload = 'auto';
-      audio.volume = 0.035;
+      audio.volume = HOMEPAGE_THEME_VOLUME;
       this.themeAudio = audio;
     }
-
+    this.themeAudio.volume = HOMEPAGE_THEME_VOLUME;
     if (this.themeAudio.paused) {
       const playPromise = this.themeAudio.play();
       if (playPromise && typeof playPromise.catch === 'function') {
@@ -140,10 +235,98 @@ class SoundEngine {
     }
   }
 
-  stopHomepageTheme() {
+  startHomepageTheme() {
+    if (
+      typeof window === 'undefined' ||
+      !this.homepageActive ||
+      !this.homepageMusicEnabled ||
+      this.muted ||
+      this.isAppHidden() ||
+      !this.hasGestureActivation()
+    ) {
+      return;
+    }
+
+    if (this.themeSource) return;
+
+    const ctx = this.ensureCtx();
+    if (ctx) {
+      if (this.themeBuffer) {
+        this.startDecodedThemeBuffer(ctx, this.themeBuffer);
+        return;
+      }
+      const reqToken = ++this.themeRequestToken;
+      void this.preloadHomepageThemeRaw().then((raw) => {
+        if (
+          reqToken !== this.themeRequestToken ||
+          !this.homepageActive ||
+          !this.homepageMusicEnabled ||
+          this.muted ||
+          this.isAppHidden()
+        ) {
+          return;
+        }
+        if (!raw) {
+          this.startFallbackThemeAudioElement();
+          return;
+        }
+        ctx
+          .decodeAudioData(raw.slice(0))
+          .then((decoded) => {
+            this.themeBuffer = decoded;
+            if (reqToken === this.themeRequestToken) {
+              this.startDecodedThemeBuffer(ctx, decoded);
+            }
+          })
+          .catch(() => {
+            if (reqToken === this.themeRequestToken) {
+              this.startFallbackThemeAudioElement();
+            }
+          });
+      });
+      return;
+    }
+
+    this.startFallbackThemeAudioElement();
+  }
+
+  private pauseHomepageTheme() {
+    this.themeRequestToken += 1;
+    if (this.themeSource) {
+      if (this.ctx && this.themeStartedAtCtxTime !== null && this.themeBuffer && this.themeBuffer.duration > 0) {
+        this.themeOffsetSec = (this.ctx.currentTime - this.themeStartedAtCtxTime) % this.themeBuffer.duration;
+      }
+      try {
+        this.themeSource.stop();
+        this.themeSource.disconnect();
+      } catch {
+        // Ignore cleanup errors
+      }
+      this.themeSource = null;
+    }
+    if (this.themeGain) {
+      try {
+        this.themeGain.disconnect();
+      } catch {
+        // Ignore cleanup errors
+      }
+      this.themeGain = null;
+    }
+    this.themeStartedAtCtxTime = null;
     if (this.themeAudio) {
       try {
         this.themeAudio.pause();
+      } catch {
+        // Ignore cleanup errors
+      }
+    }
+  }
+
+  stopHomepageTheme() {
+    this.pauseHomepageTheme();
+    this.themeOffsetSec = 0;
+    if (this.themeAudio) {
+      try {
         this.themeAudio.currentTime = 0;
       } catch {
         // Ignore cleanup errors
@@ -286,6 +469,10 @@ class SoundEngine {
   }
 
   stopPokemonCry() {
+    if (this.cryDelayTimer !== null) {
+      clearTimeout(this.cryDelayTimer);
+      this.cryDelayTimer = null;
+    }
     if (this.activeCrySource) {
       try {
         this.activeCrySource.stop();
@@ -312,7 +499,7 @@ class SoundEngine {
       this.stopAmbient();
       this.stopHomepageTheme();
       this.stopPokemonCry();
-    } else {
+    } else if (!this.isAppHidden()) {
       if (this.ambientEnabled) {
         this.startAmbient();
       }
@@ -324,7 +511,7 @@ class SoundEngine {
 
   toggleAmbient(): boolean {
     this.ambientEnabled = !this.ambientEnabled;
-    if (this.ambientEnabled && !this.muted) {
+    if (this.ambientEnabled && !this.muted && !this.isAppHidden()) {
       this.unlocked = true;
       this.startAmbient();
     } else {
@@ -367,7 +554,7 @@ class SoundEngine {
   }
 
   private playDecodedCryBuffer(ctx: AudioContext, buffer: AudioBuffer, volume: number) {
-    if (this.muted) return;
+    if (this.muted || this.isAppHidden()) return;
     this.stopPokemonCry();
     const source = ctx.createBufferSource();
     source.buffer = buffer;
@@ -391,7 +578,7 @@ class SoundEngine {
 
   playPokemonCry(themeId: TableThemeId) {
     const cryUrl = POKEMON_CRY_URLS[themeId];
-    if (!cryUrl || this.muted || typeof window === 'undefined') {
+    if (!cryUrl || this.muted || typeof window === 'undefined' || this.isAppHidden()) {
       return;
     }
     const targetVolume = THEME_SOUND_VOLUMES[themeId] ?? DEFAULT_THEME_SOUND_VOLUME;
@@ -400,31 +587,47 @@ class SoundEngine {
     this.stopPokemonCry();
 
     const ctx = this.ensureCtx();
-    const cachedBuffer = this.cryBufferCache.get(cryUrl);
-    if (ctx && cachedBuffer) {
-      this.playDecodedCryBuffer(ctx, cachedBuffer, targetVolume);
-      return;
-    }
+    const delayMs = themeId === 'upisdown' ? 500 : 0;
 
-    const rawBuf = this.cryRawCache.get(cryUrl);
-    if (ctx && rawBuf) {
-      ctx
-        .decodeAudioData(rawBuf.slice(0))
-        .then((decoded) => {
-          this.cryBufferCache.set(cryUrl, decoded);
-          if (myToken === this.cryRequestToken && !this.muted) {
-            this.playDecodedCryBuffer(ctx, decoded, targetVolume);
-          }
-        })
-        .catch(() => {
-          if (myToken === this.cryRequestToken && !this.muted) {
-            this.playCryAudioElement(cryUrl, targetVolume);
-          }
-        });
-      return;
-    }
+    const triggerPlayback = () => {
+      if (myToken !== this.cryRequestToken || this.muted || this.isAppHidden()) {
+        return;
+      }
+      const cachedBuffer = this.cryBufferCache.get(cryUrl);
+      if (ctx && cachedBuffer) {
+        this.playDecodedCryBuffer(ctx, cachedBuffer, targetVolume);
+        return;
+      }
 
-    this.playCryAudioElement(cryUrl, targetVolume);
+      const rawBuf = this.cryRawCache.get(cryUrl);
+      if (ctx && rawBuf) {
+        ctx
+          .decodeAudioData(rawBuf.slice(0))
+          .then((decoded) => {
+            this.cryBufferCache.set(cryUrl, decoded);
+            if (myToken === this.cryRequestToken && !this.muted && !this.isAppHidden()) {
+              this.playDecodedCryBuffer(ctx, decoded, targetVolume);
+            }
+          })
+          .catch(() => {
+            if (myToken === this.cryRequestToken && !this.muted && !this.isAppHidden()) {
+              this.playCryAudioElement(cryUrl, targetVolume);
+            }
+          });
+        return;
+      }
+
+      this.playCryAudioElement(cryUrl, targetVolume);
+    };
+
+    if (delayMs > 0) {
+      this.cryDelayTimer = setTimeout(() => {
+        this.cryDelayTimer = null;
+        triggerPlayback();
+      }, delayMs);
+    } else {
+      triggerPlayback();
+    }
   }
 
   private playCryAudioElement(cryUrl: string, volume: number) {
@@ -435,7 +638,7 @@ class SoundEngine {
       cry.preload = 'auto';
       this.cryCache.set(cryUrl, cry);
     }
-    cry.volume = volume;
+    cry.volume = Math.max(0, Math.min(1, volume));
 
     try {
       cry.currentTime = 0;

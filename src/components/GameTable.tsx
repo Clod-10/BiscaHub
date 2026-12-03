@@ -20,6 +20,7 @@ import {
   advanceAfterTrick,
   chooseBotDeclaration,
   chooseBotPlay,
+  computeBidBalanceInfo,
   computeMatchStandings,
   computeRoundSummaryRows,
   getCardsForRound,
@@ -33,6 +34,7 @@ import {
   startNextRound,
   submitDeclaration,
   type AceDenariChoice,
+  type BidBalanceInfo,
   type BiscaMatchState,
   type PlayedCard,
 } from '../game/biscaEngine';
@@ -41,6 +43,7 @@ import { HistoryDrawer } from './HistoryDrawer';
 import { PokemonWatermark } from './PokemonWatermark';
 import { soundFx } from '../utils/sound';
 import {
+  BID_BALANCE_BANNER_DURATION_MS,
   getMobileFanMetrics,
   getSavedVibrationEnabled,
   getTrickCompleteTimings,
@@ -93,6 +96,7 @@ interface GameTableProps {
   hostUid?: string;
   hostPingAt?: unknown;
   playerPings?: Record<string, unknown>;
+  offlineUids?: readonly string[];
   playingPingBlocked?: boolean;
   serverClockOffsetMs?: number;
   reactions?: Record<string, RoomReaction>;
@@ -114,6 +118,7 @@ export const GameTable: React.FC<GameTableProps> = ({
   hostUid,
   hostPingAt,
   playerPings,
+  offlineUids,
   playingPingBlocked = false,
   serverClockOffsetMs = 0,
   reactions,
@@ -158,6 +163,9 @@ export const GameTable: React.FC<GameTableProps> = ({
   const [trickEvents, setTrickEvents] = useState<
     { kind: 'attonnato' | 'piccionato' | 'serpente'; playerName: string }[]
   >([]);
+  const [bidBalanceBanner, setBidBalanceBanner] = useState<
+    (BidBalanceInfo & { roundIndex: number; expiresAt: number }) | null
+  >(null);
   const playedIvanSoundRoundRef = useRef<number | null>(null);
   const seenReactionSigsRef = useRef<Set<string>>(new Set());
   const reactionsInitializedRef = useRef<boolean>(false);
@@ -167,6 +175,10 @@ export const GameTable: React.FC<GameTableProps> = ({
   const lastBotEmoteTrickKeyRef = useRef<string>('');
   const autoPlayedTurnKeysRef = useRef<Set<string>>(new Set());
   const prevMatchRef = useRef<BiscaMatchState>(match);
+  const prevPhaseForBidBannerRef = useRef<{
+    phase: BiscaMatchState['phase'];
+    roundIndex: number;
+  }>({ phase: match.phase, roundIndex: match.roundIndex });
   const prevIsMyTurnRef = useRef(false);
   const prevAwardCountRef = useRef(match.awardEvents?.length ?? 0);
   const prevTrickCompleteSigRef = useRef<string>('');
@@ -183,15 +195,23 @@ export const GameTable: React.FC<GameTableProps> = ({
   const activePlayerId = activePlayer?.id;
   const activePlayerIsBot = activePlayer?.isBot ?? false;
   const humanIndex = match.players.findIndex((p) => p.id === humanId);
-  const humanPlayer = match.players[humanIndex] ?? match.players[0];
+  const isMissingOnlineSeat = isOnline && humanIndex === -1;
+  const resolvedHumanIndex = humanIndex >= 0 ? humanIndex : 0;
+  const humanPlayer = match.players[resolvedHumanIndex];
+
+  useEffect(() => {
+    if (isMissingOnlineSeat) {
+      onLeave();
+    }
+  }, [isMissingOnlineSeat, onLeave]);
 
   const opponents = useMemo(() => {
     const ordered = [];
     for (let i = 1; i < match.players.length; i++) {
-      ordered.push(match.players[(humanIndex + i) % match.players.length]);
+      ordered.push(match.players[(resolvedHumanIndex + i) % match.players.length]);
     }
     return ordered;
-  }, [match.players, humanIndex]);
+  }, [match.players, resolvedHumanIndex]);
 
   const ivanPlayerIds = useMemo(
     () => getLeggeIvanPlayerIds(match.history),
@@ -199,7 +219,7 @@ export const GameTable: React.FC<GameTableProps> = ({
   );
 
   const forbiddenBid =
-    match.phase === 'BIDDING' && activePlayer?.id === humanPlayer.id
+    !isMissingOnlineSeat && match.phase === 'BIDDING' && activePlayer?.id === humanPlayer.id
       ? getForbiddenDeclaration(match, match.turnIndex)
       : null;
 
@@ -207,12 +227,19 @@ export const GameTable: React.FC<GameTableProps> = ({
     .filter((p) => !p.eliminated)
     .reduce((acc, p) => acc + (p.declaration ?? 0), 0);
 
+  const isBidPauseActive = Boolean(bidBalanceBanner) && match.phase === 'PLAYING';
+  const canHumanPlayNow =
+    !isMissingOnlineSeat &&
+    match.phase === 'PLAYING' &&
+    activePlayer?.id === humanPlayer.id &&
+    !isBidPauseActive;
+
   const legalHumanCards = useMemo(() => {
-    if (match.phase !== 'PLAYING' || activePlayer?.id !== humanPlayer.id) {
+    if (!canHumanPlayNow) {
       return new Set<string>();
     }
     return new Set(getLegalCardsForPlay(humanPlayer.hand).map((c) => c.id));
-  }, [match.phase, activePlayer?.id, humanPlayer.id, humanPlayer.hand]);
+  }, [canHumanPlayNow, humanPlayer.hand]);
 
   const completedTricksInRound = match.players.reduce((acc, p) => acc + p.tricksWon, 0);
   const currentTrickKey = `${match.roundIndex}-${completedTricksInRound}`;
@@ -308,13 +335,13 @@ export const GameTable: React.FC<GameTableProps> = ({
     }
   }, [match]);
 
-  // Periodic clock for online presence dots & cleaning up expired reaction bubbles
+  // Periodic clock for online presence dots, 5s post-dealer pause countdown, & reaction bubbles
   const hasVisibleBubbles = Object.keys(visibleReactions).length > 0;
   useEffect(() => {
-    if (!isOnline && !hasVisibleBubbles) return;
+    if (!isOnline && !hasVisibleBubbles && !isBidPauseActive) return;
     const interval = setInterval(() => {
       const now = Date.now();
-      if (isOnline) {
+      if (isOnline || isBidPauseActive) {
         setNowMs(now);
       }
       if (hasVisibleBubbles) {
@@ -333,7 +360,7 @@ export const GameTable: React.FC<GameTableProps> = ({
       }
     }, 500);
     return () => clearInterval(interval);
-  }, [isOnline, hasVisibleBubbles]);
+  }, [isOnline, hasVisibleBubbles, isBidPauseActive]);
 
   // Play Legge Ivan audio chime + subtle haptic when Legge Ivan triggers on round summary
   useEffect(() => {
@@ -356,10 +383,10 @@ export const GameTable: React.FC<GameTableProps> = ({
     };
   }, []);
 
-  // Haptic pulse & discrete audio chime when turn transitions to the human player (1.2)
+  // Haptic pulse & discrete audio chime when turn transitions to the human player (after 5s bid pause)
   useEffect(() => {
     const isMyTurn =
-      (match.phase === 'BIDDING' || match.phase === 'PLAYING') &&
+      (match.phase === 'BIDDING' || (match.phase === 'PLAYING' && !isBidPauseActive)) &&
       activePlayer?.id === humanPlayer.id;
     if (isMyTurn && !prevIsMyTurnRef.current) {
       soundFx.playTurnAlert();
@@ -368,7 +395,7 @@ export const GameTable: React.FC<GameTableProps> = ({
       }
     }
     prevIsMyTurnRef.current = isMyTurn;
-  }, [match.phase, activePlayer?.id, humanPlayer.id, vibrationEnabled]);
+  }, [match.phase, activePlayer?.id, humanPlayer.id, vibrationEnabled, isBidPauseActive]);
 
   // Clear selected card when turn/phase changes or on Escape
   useEffect(() => {
@@ -389,6 +416,41 @@ export const GameTable: React.FC<GameTableProps> = ({
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
+
+  // Show +X/-X bid balance banner for 5s right after the dealer finishes bidding (pauses all plays & timers)
+  useEffect(() => {
+    const prev = prevPhaseForBidBannerRef.current;
+    prevPhaseForBidBannerRef.current = { phase: match.phase, roundIndex: match.roundIndex };
+
+    if (
+      prev.phase === 'BIDDING' &&
+      match.phase === 'PLAYING' &&
+      prev.roundIndex === match.roundIndex
+    ) {
+      const info = computeBidBalanceInfo(match);
+      const now = Date.now();
+      setNowMs(now);
+      setBidBalanceBanner({
+        ...info,
+        roundIndex: match.roundIndex,
+        expiresAt: now + BID_BALANCE_BANNER_DURATION_MS,
+      });
+      return;
+    }
+
+    if (match.phase === 'ROUND_SUMMARY' || match.phase === 'GAME_OVER' || match.phase === 'BIDDING') {
+      setBidBalanceBanner(null);
+    }
+  }, [match]);
+
+  useEffect(() => {
+    if (!bidBalanceBanner) return;
+    const remaining = Math.max(0, bidBalanceBanner.expiresAt - Date.now());
+    const timer = setTimeout(() => {
+      setBidBalanceBanner(null);
+    }, remaining);
+    return () => clearTimeout(timer);
+  }, [bidBalanceBanner]);
 
   // Track last completed trick, trick collection flight (3.1), and live Attonnato/Piccionato/Serpiente stamps (3.2)
   useEffect(() => {
@@ -552,11 +614,12 @@ export const GameTable: React.FC<GameTableProps> = ({
     onSendBotReaction,
   ]);
 
-  // Turn timer countdown (only when turnTimerSeconds > 0)
+  // Turn timer countdown (starts AFTER the 5s post-dealer bid balance banner finishes)
   useEffect(() => {
     setTimerState({ key: turnKey, remaining: match.rules.turnTimerSeconds });
     if (
       match.rules.turnTimerSeconds <= 0 ||
+      isBidPauseActive ||
       (match.phase !== 'BIDDING' && match.phase !== 'PLAYING')
     ) {
       return;
@@ -568,9 +631,10 @@ export const GameTable: React.FC<GameTableProps> = ({
       });
     }, 1000);
     return () => clearInterval(interval);
-  }, [turnKey, match.phase, match.rules.turnTimerSeconds]);
+  }, [turnKey, match.phase, match.rules.turnTimerSeconds, isBidPauseActive]);
 
   const isTimerExpired =
+    !isBidPauseActive &&
     match.rules.turnTimerSeconds > 0 &&
     timerState.key === turnKey &&
     timerState.remaining === 0;
@@ -711,7 +775,11 @@ export const GameTable: React.FC<GameTableProps> = ({
       return () => clearTimeout(timer);
     }
 
-    if ((match.phase === 'BIDDING' || match.phase === 'PLAYING') && activePlayerIsBot && activePlayerId) {
+    if (
+      (match.phase === 'BIDDING' || (match.phase === 'PLAYING' && !isBidPauseActive)) &&
+      activePlayerIsBot &&
+      activePlayerId
+    ) {
       const expectedRound = match.roundIndex;
       const expectedTurn = match.turnIndex;
       const expectedTrickLen = match.tableTrick.length;
@@ -747,6 +815,7 @@ export const GameTable: React.FC<GameTableProps> = ({
   }, [
     isOnline,
     isHost,
+    isBidPauseActive,
     match.phase,
     match.roundIndex,
     match.turnIndex,
@@ -759,7 +828,7 @@ export const GameTable: React.FC<GameTableProps> = ({
   ]);
 
   const handleHumanPlayCard = (cardId: string) => {
-    if (match.phase !== 'PLAYING' || activePlayer?.id !== humanPlayer.id) return;
+    if (isBidPauseActive || match.phase !== 'PLAYING' || activePlayer?.id !== humanPlayer.id) return;
     if (!legalHumanCards.has(cardId)) return;
     const card = humanPlayer.hand.find((c) => c.id === cardId);
     if (!card) return;
@@ -788,7 +857,7 @@ export const GameTable: React.FC<GameTableProps> = ({
   };
 
   const confirmAceChoice = (choice: AceDenariChoice) => {
-    if (!pendingAceCardId) return;
+    if (!pendingAceCardId || isBidPauseActive) return;
     const id = pendingAceCardId;
     const actorId = humanPlayer.id;
     const expectedRound = match.roundIndex;
@@ -811,7 +880,7 @@ export const GameTable: React.FC<GameTableProps> = ({
   };
 
   const handleCardTap = (cardId: string) => {
-    if (match.phase !== 'PLAYING' || activePlayer?.id !== humanPlayer.id) return;
+    if (isBidPauseActive || match.phase !== 'PLAYING' || activePlayer?.id !== humanPlayer.id) return;
     if (!legalHumanCards.has(cardId)) return;
     if (selectedCardId === cardId) {
       setSelectedCardId(null);
@@ -886,8 +955,11 @@ export const GameTable: React.FC<GameTableProps> = ({
     [match]
   );
 
-  const isHumanTurnToBid = match.phase === 'BIDDING' && activePlayer?.id === humanPlayer.id;
-  const isHumanTurnToPlay = match.phase === 'PLAYING' && activePlayer?.id === humanPlayer.id;
+  const isHumanTurnToBid =
+    !isMissingOnlineSeat && match.phase === 'BIDDING' && activePlayer?.id === humanPlayer.id;
+  const bidPauseSecondsLeft = bidBalanceBanner
+    ? Math.max(1, Math.min(5, Math.ceil((bidBalanceBanner.expiresAt - nowMs) / 1000)))
+    : 0;
   const mobileOppColsClass = opponents.length <= 2 ? 'grid-cols-2' : 'grid-cols-3';
   const activeTableTheme = getTableThemeConfig(tableThemeId);
   const displayedHand = useMemo(
@@ -1115,6 +1187,7 @@ export const GameTable: React.FC<GameTableProps> = ({
                   hostUid,
                   hostPingAt,
                   playerPings,
+                  offlineUids,
                   serverNowMs: nowMs + serverClockOffsetMs,
                   playingPingBlocked,
                   isTimedOut: timedOutPlayerIds.has(opp.id),
@@ -1280,16 +1353,16 @@ export const GameTable: React.FC<GameTableProps> = ({
             </div>
 
             {/* Center Trick Zone */}
-            <div className="my-auto py-1 sm:py-4 flex flex-col items-center justify-center gap-1.5 sm:gap-3 relative z-10">
+            <div className="my-auto py-1 sm:py-4 flex flex-col items-center justify-center gap-1.5 sm:gap-3 relative z-20">
               {isBlindRound && (match.phase === 'BIDDING' || match.phase === 'PLAYING') && (
                 <div className="rounded-lg bg-[#19120d]/85 border border-[#f59e0b]/45 px-3 py-1 text-[11px] sm:text-xs text-[#fcd34d] text-center max-w-md">
                   Giro alla cieca: non vedi la tua carta, ma vedi quelle degli altri pirati
                 </div>
               )}
 
-              <div className="text-center drop-shadow-[0_1px_3px_rgba(0,0,0,0.8)]">
+              <div className="text-center">
                 {match.phase === 'BIDDING' && (
-                  <>
+                  <div className="drop-shadow-[0_1px_3px_rgba(0,0,0,0.8)]">
                     <div className="text-xs sm:text-base font-semibold text-[#fdf8ec]">
                       {isHumanTurnToBid
                         ? 'Tocca a te dichiarare quante prese farai'
@@ -1298,15 +1371,50 @@ export const GameTable: React.FC<GameTableProps> = ({
                     <div className="text-[11px] sm:text-xs text-[#eef7f1]/90 font-mono-num mt-0.5">
                       Somma dichiarata: {totalDeclared} · Carte sul tavolo: {cardsCount}
                     </div>
-                  </>
+                  </div>
                 )}
                 {match.phase === 'PLAYING' && (
-                  <div className="text-xs sm:text-base font-semibold text-[#fdf8ec]">
-                    {isHumanTurnToPlay
-                      ? isBlindRound
-                        ? 'Tocca a te: doppio clic o trascina su per buttare la carta'
-                        : 'Tocca a te giocare una carta'
-                      : `Turno di ${activePlayer?.name}...`}
+                  <div className="flex flex-col items-center gap-1.5">
+                    <div className="text-xs sm:text-base font-semibold text-[#fdf8ec] drop-shadow-[0_1px_3px_rgba(0,0,0,0.8)]">
+                      {isBidPauseActive
+                        ? `Attendi ${bidPauseSecondsLeft}s · inizierà ${activePlayer?.name}`
+                        : canHumanPlayNow
+                          ? isBlindRound
+                            ? 'Tocca a te: doppio click o trascina in alto per buttare la carta'
+                            : 'Tocca a te giocare una carta'
+                          : `Turno di ${activePlayer?.name}...`}
+                    </div>
+                    {bidBalanceBanner && (
+                      <div
+                        data-testid="bid-balance-banner"
+                        className="pointer-events-none fixed top-[calc(env(safe-area-inset-top,0px)+3.5rem)] inset-x-3 mx-auto max-w-md z-40 sm:static sm:inset-auto sm:mx-0 sm:max-w-none animate-card-enter inline-flex flex-wrap items-center justify-center gap-1.5 sm:gap-2 rounded-xl bg-[#19120d] border border-[#d4a74a]/85 px-3.5 py-2 text-xs shadow-[0_12px_32px_rgba(0,0,0,0.92)]"
+                      >
+                        <span
+                          className={`font-mono-num font-bold px-2 py-0.5 rounded ${
+                            bidBalanceBanner.delta > 0
+                              ? 'bg-[#0f291c] text-[#6ee7b7] border border-[#34d399]/60'
+                              : 'bg-[#2c1512] text-[#fca5a5] border border-[#f87171]/60'
+                          }`}
+                        >
+                          {bidBalanceBanner.delta >= 0
+                            ? `+${bidBalanceBanner.delta}`
+                            : bidBalanceBanner.delta}
+                        </span>
+                        <span className="text-[#fdf8ec] font-medium">
+                          Si va a{' '}
+                          <strong className="text-[#f5d078] font-mono-num">
+                            {bidBalanceBanner.delta >= 0
+                              ? `+${bidBalanceBanner.delta}`
+                              : bidBalanceBanner.delta}
+                          </strong>{' '}
+                          ({bidBalanceBanner.totalDeclared} dichiarate su {bidBalanceBanner.cardsCount}{' '}
+                          {bidBalanceBanner.cardsCount === 1 ? 'presa' : 'prese'})
+                        </span>
+                        <span className="text-[#e7c97f] font-mono-num font-semibold">
+                          · {bidBalanceBanner.totalCardsInPlay} carte totali in ballo · {bidPauseSecondsLeft}s
+                        </span>
+                      </div>
+                    )}
                   </div>
                 )}
                 {match.phase === 'TRICK_COMPLETE' && (
@@ -1538,7 +1646,7 @@ export const GameTable: React.FC<GameTableProps> = ({
             <div className="flex items-center gap-2 w-full md:w-auto justify-between md:justify-start">
               <div
                 className={`flex-1 md:flex-initial rounded-xl px-3 py-2 sm:px-4 sm:py-3 border flex items-center justify-between md:justify-start gap-3 sm:gap-4 text-xs ${
-                  isHumanTurnToBid || isHumanTurnToPlay
+                  isHumanTurnToBid || canHumanPlayNow
                     ? 'bg-[#11241a] border-[#34d399]/60 shadow-[0_0_20px_rgba(16,185,129,0.2)]'
                     : 'bg-[#110c09] border-white/10'
                 }`}
@@ -1638,7 +1746,7 @@ export const GameTable: React.FC<GameTableProps> = ({
 
             {/* Player Hand (compact fan on mobile, full row on desktop) */}
             <div className="flex flex-col items-center gap-2.5 sm:gap-3 w-full md:w-auto">
-              {isHumanTurnToPlay && humanPlayer.hand.length > 0 && (
+              {canHumanPlayNow && humanPlayer.hand.length > 0 && (
                 <div className="relative z-50 text-[10px] sm:text-[11px] text-[#e7c97f]/95 font-medium text-center px-2">
                   {selectedCardId
                     ? 'Carta selezionata: clicca di nuovo o trascina su per giocare'
@@ -1649,9 +1757,9 @@ export const GameTable: React.FC<GameTableProps> = ({
               {/* Mobile fan layout */}
               <div data-testid="mobile-hand" className="flex sm:hidden items-end justify-center w-full pt-4 pb-1">
                 {displayedHand.map((card, idx) => {
-                  const isLegal = isHumanTurnToPlay && legalHumanCards.has(card.id);
+                  const isLegal = canHumanPlayNow && legalHumanCards.has(card.id);
                   const isSelected = isLegal && selectedCardId === card.id;
-                  const isDimmed = isHumanTurnToPlay && !isLegal;
+                  const isDimmed = canHumanPlayNow && !isLegal;
                   const fan = mobileFanMetrics.items[idx] ?? {
                     overlapPx: 0,
                     rotateDeg: 0,
@@ -1703,9 +1811,9 @@ export const GameTable: React.FC<GameTableProps> = ({
               {/* Desktop row layout */}
               <div data-testid="desktop-hand" className="hidden sm:flex flex-wrap items-center justify-center gap-2.5 pt-3">
                 {displayedHand.map((card, idx) => {
-                  const isLegal = isHumanTurnToPlay && legalHumanCards.has(card.id);
+                  const isLegal = canHumanPlayNow && legalHumanCards.has(card.id);
                   const isSelected = isLegal && selectedCardId === card.id;
-                  const isDimmed = isHumanTurnToPlay && !isLegal;
+                  const isDimmed = canHumanPlayNow && !isLegal;
                   return (
                     <div
                       key={`${match.roundIndex}-${card.id}`}

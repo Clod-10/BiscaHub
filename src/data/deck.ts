@@ -174,15 +174,52 @@ export const FULL_PIRATE_DECK: PirateCardDef[] = ALL_SUITS.flatMap((suit) =>
   ALL_RANKS.map((rank) => buildCardDef(suit, rank))
 );
 
-export const BOT_CREW_ROSTER = [
+export interface BotCrewMember {
+  name: string;
+  avatarTitle: string;
+}
+
+export const BOT_CREW_ROSTER: BotCrewMember[] = [
   { name: 'Jack Sparrow', avatarTitle: 'Capitano' },
   { name: 'Davy Jones', avatarTitle: 'Olandese Volante' },
   { name: 'Barbossa', avatarTitle: 'Timoniere' },
   { name: 'Will Turner', avatarTitle: 'Spadaccino' },
-  { name: 'Elizabeth Swann', avatarTitle: 'Re dei Pirati' },
-  { name: 'Barbanera', avatarTitle: 'Artigliere' },
-  { name: 'Tia Dalma', avatarTitle: 'Cartomante' },
+  { name: 'Pintel', avatarTitle: 'Mozzo Panzone' },
+  { name: 'Ragetti', avatarTitle: 'Occhio di Falco' },
+  { name: 'Cotton', avatarTitle: 'Pappagallo' },
 ];
+
+const PAIRED_BOT_NAMES = new Set(['pintel', 'ragetti']);
+
+function shuffleWithRng<T>(items: readonly T[], rng: () => number): T[] {
+  const copy = [...items];
+  for (let i = copy.length - 1; i > 0; i--) {
+    const j = Math.floor(rng() * (i + 1));
+    const tmp = copy[i];
+    copy[i] = copy[j];
+    copy[j] = tmp;
+  }
+  return copy;
+}
+
+/**
+ * Shuffles the bot crew randomly on every new lobby while keeping Pintel & Ragetti strictly adjacent.
+ */
+export function buildRandomizedBotRoster(rng: () => number = Math.random): BotCrewMember[] {
+  const solos = BOT_CREW_ROSTER.filter((b) => !PAIRED_BOT_NAMES.has(b.name.toLowerCase()));
+  const pintel = BOT_CREW_ROSTER.find((b) => b.name.toLowerCase() === 'pintel');
+  const ragetti = BOT_CREW_ROSTER.find((b) => b.name.toLowerCase() === 'ragetti');
+
+  const pairBlock: BotCrewMember[] =
+    pintel && ragetti
+      ? rng() < 0.5
+        ? [pintel, ragetti]
+        : [ragetti, pintel]
+      : [pintel, ragetti].filter((b): b is BotCrewMember => Boolean(b));
+
+  const units: BotCrewMember[][] = [...solos.map((s) => [s]), ...(pairBlock.length > 0 ? [pairBlock] : [])];
+  return shuffleWithRng(units, rng).flat();
+}
 
 export type HomepageShowcaseItem =
   | { kind: 'back'; key: string }

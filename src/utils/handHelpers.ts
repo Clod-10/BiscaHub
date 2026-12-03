@@ -147,5 +147,43 @@ export function isMobileVibrationSupported(): boolean {
   return isCoarsePointer || window.innerWidth < 640;
 }
 
+export const BID_BALANCE_BANNER_DURATION_MS = 5000;
+
+export function shouldToggleMusicOnKeydown(params: {
+  screen: 'TITLE' | 'LOBBY' | 'PLAYING';
+  key: string;
+  code?: string;
+  repeat?: boolean;
+  metaKey?: boolean;
+  ctrlKey?: boolean;
+  altKey?: boolean;
+  targetTagName?: string | null;
+  isContentEditable?: boolean;
+}): boolean {
+  const {
+    screen,
+    key,
+    code,
+    repeat = false,
+    metaKey = false,
+    ctrlKey = false,
+    altKey = false,
+    targetTagName,
+    isContentEditable = false,
+  } = params;
+
+  if (screen !== 'TITLE' && screen !== 'LOBBY') return false;
+  if (repeat || metaKey || ctrlKey || altKey) return false;
+  const isSpace = code === 'Space' || key === ' ';
+  if (!isSpace) return false;
+  if (isContentEditable) return false;
+
+  const upperTag = (targetTagName ?? '').toUpperCase();
+  if (upperTag === 'INPUT' || upperTag === 'TEXTAREA' || upperTag === 'SELECT') {
+    return false;
+  }
+
+  return true;
+}
 
 

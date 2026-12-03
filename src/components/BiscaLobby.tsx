@@ -1,9 +1,15 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { BookOpen, Check, Copy, LogOut, Play, Trash2, UserPlus } from 'lucide-react';
 import { BOT_CREW_ROSTER } from '../data/deck';
-import { getEffectiveInitialCards, type BiscaRules, type BotDifficulty } from '../game/biscaEngine';
+import {
+  getEffectiveInitialCards,
+  getLobbyCardOptions,
+  getMaxCardsForCrew,
+  type BiscaRules,
+  type BotDifficulty,
+} from '../game/biscaEngine';
 
-import { resolveOnlinePlayerStatus } from '../services/roomService';
+import { LOBBY_PRESENCE_TIMEOUT_MS, resolveOnlinePlayerStatus } from '../services/roomService';
 
 export interface LobbyPlayer {
   id: string;
@@ -18,6 +24,7 @@ interface BiscaLobbyProps {
   hostUid?: string;
   hostPingAt?: unknown;
   playerPings?: Record<string, unknown>;
+  offlineUids?: readonly string[];
   serverClockOffsetMs?: number;
   players: LobbyPlayer[];
   rules: BiscaRules;
@@ -51,6 +58,7 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
   hostUid,
   hostPingAt,
   playerPings,
+  offlineUids,
   serverClockOffsetMs = 0,
   players,
   rules,
@@ -64,12 +72,20 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
   onLeave,
 }) => {
   const [copied, setCopied] = useState<'code' | 'link' | null>(null);
+  const [nowMs, setNowMs] = useState(() => Date.now());
   const canEdit = !isOnline || isHost;
   const hasBots = players.some((p) => p.isBot);
   const canEditBotDifficulty = canEdit && hasBots;
 
+  useEffect(() => {
+    if (!isOnline) return;
+    const interval = setInterval(() => setNowMs(Date.now()), 500);
+    return () => clearInterval(interval);
+  }, [isOnline]);
+
   const canStart = players.length >= 3 && players.length <= 8;
-  const maxForCrew = Math.max(1, Math.floor(40 / Math.max(2, players.length)));
+  const maxForCrew = getMaxCardsForCrew(players.length);
+  const cardOptions = getLobbyCardOptions(players.length);
   const effectiveStart = getEffectiveInitialCards(rules.initialCards, players.length);
 
   const copyText = (text: string, type: 'code' | 'link') => {
@@ -154,7 +170,9 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
                 hostUid,
                 hostPingAt,
                 playerPings,
-                serverNowMs: Date.now() + serverClockOffsetMs,
+                offlineUids,
+                serverNowMs: nowMs + serverClockOffsetMs,
+                presenceTimeoutMs: LOBBY_PRESENCE_TIMEOUT_MS,
               });
               return (
                 <div
@@ -181,7 +199,9 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
                       {p.isBot
                         ? `Bot (${crewMeta?.avatarTitle ?? 'Pirata'})`
                         : isSeatHost
-                          ? 'Capitano della stanza'
+                          ? isOnline && !isSeatOnline
+                            ? 'Capitano della stanza · Offline'
+                            : 'Capitano della stanza'
                           : isOnline
                             ? isSeatOnline
                               ? 'Connesso online'
@@ -315,6 +335,14 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
                   </button>
                 ))}
               </div>
+              {rules.initialLives === 1 && (
+                <p
+                  data-testid="one-life-ivan-disclaimer"
+                  className="text-[11px] text-[#e7c97f] mt-1.5"
+                >
+                  Con una sola vita a testa la Legge Ivan non vale: chi sbaglia viene subito eliminato.
+                </p>
+              )}
             </div>
 
             {/* Numero di carte iniziali */}
@@ -326,8 +354,9 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
                 </span>
               </div>
               <div className="grid grid-cols-4 gap-2">
-                {[3, 4, 5, 8].map((c) => {
+                {cardOptions.map((c) => {
                   const disabledByDeck = c > maxForCrew;
+                  const isActiveOption = !disabledByDeck && effectiveStart === c;
                   return (
                     <button
                       key={c}
@@ -337,7 +366,7 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
                       className={`py-2 rounded-lg text-xs font-mono-num font-semibold transition-colors ${
                         disabledByDeck
                           ? 'bg-[#110c09]/50 border border-white/5 text-[#5e5240] cursor-not-allowed'
-                          : rules.initialCards === c
+                          : isActiveOption
                             ? 'bg-[#d4a74a] text-[#140e09]'
                             : 'bg-[#110c09] border border-white/10 text-[#d6cbb8] hover:border-white/25'
                       } ${!canEdit && !disabledByDeck ? 'opacity-75 cursor-default' : !disabledByDeck ? 'cursor-pointer' : ''}`}
@@ -347,8 +376,11 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
                   );
                 })}
               </div>
-              {rules.initialCards > maxForCrew && (
-                <p className="text-[11px] text-[#e7c97f] mt-1.5">
+              {(players.length >= 6 || rules.initialCards > maxForCrew) && (
+                <p
+                  data-testid="max-cards-notice"
+                  className="text-[11px] text-[#e7c97f] mt-1.5"
+                >
                   Con {players.length} giocatori sul ponte il massimo è {maxForCrew} carte a testa (mazzo da 40).
                 </p>
               )}

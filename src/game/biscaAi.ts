@@ -909,7 +909,7 @@ export function chooseSmartBotDeclaration(
         outcome.botWon,
         b,
         bot.lives,
-        state.leggeIvanUsed,
+        state.leggeIvanUsed || state.rules.initialLives <= 1,
         outcome.oppLossSum
       );
       rolloutTotals.set(b, (rolloutTotals.get(b) ?? 0) + val * worldW);
@@ -1156,7 +1156,7 @@ function evaluateInfoSetTrick2Branches(
       bWon[botIdx],
       decls[botIdx],
       state.players[botIdx].lives,
-      state.leggeIvanUsed,
+      state.leggeIvanUsed || state.rules.initialLives <= 1,
       oppLossSum
     );
     branches.push({
@@ -1267,7 +1267,7 @@ export function chooseSmartBotPlay(
             outcome.botWon,
             outcome.botDecl,
             bot.lives,
-            state.leggeIvanUsed,
+            state.leggeIvanUsed || state.rules.initialLives <= 1,
             outcome.oppLossSum
           );
         if (outcome.postFirstTrickBotFeatures) {

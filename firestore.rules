@@ -38,7 +38,7 @@ service cloud.firestore {
         && r.keys().hasOnly(['initialLives', 'initialCards', 'turnTimerSeconds', 'botDifficulty'])
         && r.keys().size() == 4
         && r.initialLives in [1, 2, 3, 5]
-        && r.initialCards in [3, 4, 5, 8]
+        && r.initialCards in [3, 4, 5, 6, 8]
         && r.turnTimerSeconds in [0, 15, 20, 30]
         && r.botDifficulty in ['principiante', 'intermedio', 'difficile'];
     }
@@ -46,9 +46,8 @@ service cloud.firestore {
     function isValidMatchPlayer(p) {
       return p is map
         && p.keys().hasOnly(['id', 'name', 'isBot', 'lives', 'eliminated', 'hand', 'declaration', 'tricksWon'])
-        && p.keys().size() == 8
-        && p.id is string && p.id.size() >= 1 && p.id.size() <= 128
-        && p.name is string && p.name.size() >= 1 && p.name.size() <= 24
+        && p.id is string
+        && p.name is string
         && p.isBot is bool
         && p.lives is int && p.lives >= 0 && p.lives <= 10
         && p.eliminated is bool
@@ -65,16 +64,15 @@ service cloud.firestore {
           'tableTrick', 'playedInRound', 'lastTrickWinnerId',
           'lastTrickMessage', 'leggeIvanUsed', 'history', 'winnerIds', 'awardEvents'
         ])
-        && (('awardEvents' in m && m.keys().size() == 16 && m.awardEvents is list && m.awardEvents.size() <= 100)
-            || (!('awardEvents' in m) && m.keys().size() == 15))
+        && (!('awardEvents' in m) || (m.awardEvents is list && m.awardEvents.size() <= 100))
         && m.rules is map
         && m.players is list && m.players.size() >= 2 && m.players.size() <= 8
         && isValidMatchPlayer(m.players[0])
         && m.roundIndex is int && m.roundIndex >= 0 && m.roundIndex <= 200
         && m.roundSequence is list && m.roundSequence.size() >= 1 && m.roundSequence.size() <= 8
-        && m.dealerIndex in [0, 1, 2, 3, 4, 5, 6, 7]
-        && m.turnIndex in [0, 1, 2, 3, 4, 5, 6, 7]
-        && m.leadPlayerIndex in [0, 1, 2, 3, 4, 5, 6, 7]
+        && m.dealerIndex is int && m.dealerIndex >= 0 && m.dealerIndex < 8
+        && m.turnIndex is int && m.turnIndex >= 0 && m.turnIndex < 8
+        && m.leadPlayerIndex is int && m.leadPlayerIndex >= 0 && m.leadPlayerIndex < 8
         && m.phase in ['BIDDING', 'PLAYING', 'TRICK_COMPLETE', 'ROUND_SUMMARY', 'GAME_OVER']
         && m.tableTrick is list && m.tableTrick.size() <= 8
         && m.playedInRound is list && m.playedInRound.size() <= 40
@@ -100,24 +98,23 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'roomCode', 'hostUid', 'hostName', 'status',
           'memberUids', 'lobbyPlayers', 'rules', 'match',
-          'hostPingAt', 'playerPings', 'reactions', 'botReaction', 'createdAt', 'updatedAt'
+          'hostPingAt', 'playerPings', 'offlineUids', 'kickedUids', 'reactions', 'botReaction', 'createdAt', 'updatedAt'
         ])
         && data.roomCode == roomCode
         && isValidId(data.hostUid)
         && data.hostName is string && data.hostName.size() >= 1 && data.hostName.size() <= 24
         && data.status in ['LOBBY', 'PLAYING']
         && data.memberUids is list && data.memberUids.size() >= 1 && data.memberUids.size() <= 8
-        && data.memberUids[0] is string
         && data.hostUid in data.memberUids
         && data.lobbyPlayers is list && data.lobbyPlayers.size() >= 1 && data.lobbyPlayers.size() <= 8
         && data.lobbyPlayers[0] is map
         && data.lobbyPlayers[0].keys().hasOnly(['id', 'name', 'isBot'])
-        && data.lobbyPlayers[0].keys().size() == 3
-        && data.lobbyPlayers[0].isBot == false
         && isValidRules(data.rules)
-        && ((data.status == 'LOBBY' && data.match == null) || (data.status == 'PLAYING' && isValidMatch(data.match)))
+        && ((data.status == 'LOBBY' && data.match == null) || (data.status == 'PLAYING' && data.match is map))
         && (!('hostPingAt' in data) || data.hostPingAt is timestamp)
         && (!('playerPings' in data) || (data.playerPings is map && data.playerPings.size() <= 8 && data.playerPings.keys().hasOnly(data.memberUids)))
+        && (!('offlineUids' in data) || (data.offlineUids is list && data.offlineUids.size() <= 8 && data.memberUids.hasAll(data.offlineUids)))
+        && (!('kickedUids' in data) || (data.kickedUids is list && data.kickedUids.size() <= 32 && !(data.hostUid in data.kickedUids)))
         && (!('reactions' in data) || (data.reactions is map && data.reactions.size() <= 8 && data.reactions.keys().hasOnly(data.memberUids)))
         && (!('botReaction' in data) || isValidBotReaction(data.botReaction))
         && data.createdAt is timestamp
@@ -138,23 +135,35 @@ service cloud.firestore {
         && incoming().hostName == existing().hostName;
     }
 
+    function isJoinLobbyBody(diffKeys) {
+      return isValidAppendedHumanSeat(incoming().lobbyPlayers[existing().lobbyPlayers.size()])
+        && diffKeys.hasOnly(['memberUids', 'lobbyPlayers', 'updatedAt']);
+    }
+
     function isJoinLobbyAction() {
-      return isImmutableHostIdentity()
-        && existing().status == 'LOBBY'
+      return existing().status == 'LOBBY'
         && incoming().status == 'LOBBY'
         && !(request.auth.uid in existing().memberUids)
+        && (!('kickedUids' in existing()) || !(request.auth.uid in existing().kickedUids))
         && request.auth.uid in incoming().memberUids
         && incoming().memberUids.size() == existing().memberUids.size() + 1
         && incoming().memberUids.hasAll(existing().memberUids)
         && incoming().lobbyPlayers.size() == existing().lobbyPlayers.size() + 1
         && incoming().lobbyPlayers.hasAll(existing().lobbyPlayers)
-        && isValidAppendedHumanSeat(incoming().lobbyPlayers[existing().lobbyPlayers.size()])
-        && incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'lobbyPlayers', 'updatedAt']);
+        && isImmutableHostIdentity()
+        && isJoinLobbyBody(incoming().diff(existing()).affectedKeys());
+    }
+
+    function isLeaveLobbyBody(diffKeys) {
+      return (!('playerPings' in diffKeys)
+            || (('playerPings' in existing()) && incoming().playerPings.diff(existing().playerPings).affectedKeys().hasOnly([request.auth.uid]) && !(request.auth.uid in incoming().playerPings)))
+        && (!('reactions' in diffKeys)
+            || (('reactions' in existing()) && incoming().reactions.diff(existing().reactions).affectedKeys().hasOnly([request.auth.uid]) && !(request.auth.uid in incoming().reactions)))
+        && diffKeys.hasOnly(['memberUids', 'lobbyPlayers', 'playerPings', 'reactions', 'updatedAt']);
     }
 
     function isLeaveLobbyAction() {
-      return isImmutableHostIdentity()
-        && existing().status == 'LOBBY'
+      return existing().status == 'LOBBY'
         && incoming().status == 'LOBBY'
         && request.auth.uid != existing().hostUid
         && request.auth.uid in existing().memberUids
@@ -163,24 +172,56 @@ service cloud.firestore {
         && existing().memberUids.hasAll(incoming().memberUids)
         && incoming().lobbyPlayers.size() == existing().lobbyPlayers.size() - 1
         && existing().lobbyPlayers.hasAll(incoming().lobbyPlayers)
-        && (!('playerPings' in incoming().diff(existing()).affectedKeys())
-            || (('playerPings' in existing()) && incoming().playerPings.diff(existing().playerPings).affectedKeys().hasOnly([request.auth.uid]) && !(request.auth.uid in incoming().playerPings)))
-        && (!('reactions' in incoming().diff(existing()).affectedKeys())
-            || (('reactions' in existing()) && incoming().reactions.diff(existing().reactions).affectedKeys().hasOnly([request.auth.uid]) && !(request.auth.uid in incoming().reactions)))
-        && incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'lobbyPlayers', 'playerPings', 'reactions', 'updatedAt']);
+        && isImmutableHostIdentity()
+        && isLeaveLobbyBody(incoming().diff(existing()).affectedKeys());
     }
 
-    function isHostManageAction() {
-      return isImmutableHostIdentity()
+    function isHostLeaveLobbyBody(diffKeys) {
+      return (!('playerPings' in diffKeys)
+            || (('playerPings' in existing()) && incoming().playerPings.diff(existing().playerPings).affectedKeys().hasOnly([request.auth.uid]) && !(request.auth.uid in incoming().playerPings)))
+        && (!('reactions' in diffKeys)
+            || (('reactions' in existing()) && incoming().reactions.diff(existing().reactions).affectedKeys().hasOnly([request.auth.uid]) && !(request.auth.uid in incoming().reactions)))
+        && diffKeys.hasOnly([
+          'hostUid',
+          'hostName',
+          'hostPingAt',
+          'memberUids',
+          'lobbyPlayers',
+          'playerPings',
+          'reactions',
+          'updatedAt'
+        ]);
+    }
+
+    function isHostLeaveLobbyAction() {
+      return existing().status == 'LOBBY'
+        && incoming().status == 'LOBBY'
         && request.auth.uid == existing().hostUid
-        && existing().hostUid in incoming().memberUids
+        && existing().memberUids.size() >= 2
+        && !(request.auth.uid in incoming().memberUids)
+        && incoming().hostUid != existing().hostUid
+        && incoming().hostUid in existing().memberUids
+        && incoming().hostUid in incoming().memberUids
+        && incoming().memberUids.size() == existing().memberUids.size() - 1
         && existing().memberUids.hasAll(incoming().memberUids)
-        && (!('hostPingAt' in incoming().diff(existing()).affectedKeys()) || incoming().hostPingAt == request.time)
-        && (!('playerPings' in incoming().diff(existing()).affectedKeys())
+        && incoming().lobbyPlayers.size() == existing().lobbyPlayers.size() - 1
+        && existing().lobbyPlayers.hasAll(incoming().lobbyPlayers)
+        && incoming().hostPingAt == request.time
+        && isHostLeaveLobbyBody(incoming().diff(existing()).affectedKeys());
+    }
+
+    function isHostManageBody(diffKeys) {
+      return (!('hostPingAt' in diffKeys) || incoming().hostPingAt == request.time)
+        && (!('match' in diffKeys) || incoming().status == 'LOBBY' || isValidMatch(incoming().match))
+        && (!('playerPings' in diffKeys)
             || (('playerPings' in existing()) && incoming().playerPings.diff(existing().playerPings).addedKeys().size() == 0 && incoming().playerPings.diff(existing().playerPings).changedKeys().size() == 0))
-        && (!('reactions' in incoming().diff(existing()).affectedKeys())
+        && (!('reactions' in diffKeys)
             || (('reactions' in existing()) && incoming().reactions.diff(existing().reactions).addedKeys().size() == 0 && incoming().reactions.diff(existing().reactions).changedKeys().size() == 0))
-        && incoming().diff(existing()).affectedKeys().hasOnly([
+        && (!('kickedUids' in diffKeys)
+            || (existing().status == 'LOBBY'
+                && incoming().status == 'LOBBY'
+                && (!('kickedUids' in existing()) || incoming().kickedUids.hasAll(existing().kickedUids))))
+        && diffKeys.hasOnly([
           'rules',
           'lobbyPlayers',
           'memberUids',
@@ -188,37 +229,89 @@ service cloud.firestore {
           'match',
           'hostPingAt',
           'playerPings',
+          'offlineUids',
+          'kickedUids',
           'reactions',
           'updatedAt'
         ]);
     }
 
+    function isHostManageAction() {
+      return request.auth.uid == existing().hostUid
+        && isImmutableHostIdentity()
+        && existing().hostUid in incoming().memberUids
+        && existing().memberUids.hasAll(incoming().memberUids)
+        && isHostManageBody(incoming().diff(existing()).affectedKeys());
+    }
+
+    function isMemberMatchUpdateBody(diffKeys) {
+      return (!('hostPingAt' in diffKeys)
+            || (request.auth.uid == existing().hostUid && incoming().hostPingAt == request.time))
+        && diffKeys.hasOnly(['match', 'hostPingAt', 'updatedAt']);
+    }
+
     function isMemberMatchUpdateAction() {
-      return isImmutableHostIdentity()
-        && existing().status == 'PLAYING'
+      return existing().status == 'PLAYING'
         && incoming().status == 'PLAYING'
         && existing().match.phase != 'GAME_OVER'
         && request.auth.uid in existing().memberUids
+        && isImmutableHostIdentity()
+        && isValidMatch(incoming().match)
         && incoming().match.rules == existing().match.rules
         && incoming().match.players.size() == existing().match.players.size()
-        && (!('hostPingAt' in incoming().diff(existing()).affectedKeys())
+        && isMemberMatchUpdateBody(incoming().diff(existing()).affectedKeys());
+    }
+
+    function isPingPresenceBody(diffKeys) {
+      return (!('offlineUids' in diffKeys)
+            || (('offlineUids' in existing())
+                && request.auth.uid in existing().offlineUids
+                && !(request.auth.uid in incoming().offlineUids)
+                && existing().offlineUids.hasAll(incoming().offlineUids)
+                && incoming().offlineUids.size() == existing().offlineUids.size() - 1))
+        && (!('hostPingAt' in diffKeys)
             || (request.auth.uid == existing().hostUid && incoming().hostPingAt == request.time))
-        && incoming().diff(existing()).affectedKeys().hasOnly(['match', 'hostPingAt', 'updatedAt']);
+        && diffKeys.hasOnly(['playerPings', 'offlineUids', 'hostPingAt', 'updatedAt']);
     }
 
     function isPingPresenceAction() {
-      return isImmutableHostIdentity()
-        && request.auth.uid in existing().memberUids
+      return request.auth.uid in existing().memberUids
         && 'playerPings' in incoming()
         && request.auth.uid in incoming().playerPings
         && incoming().playerPings[request.auth.uid] == request.time
+        && isImmutableHostIdentity()
         && (
           (!('playerPings' in existing()) && incoming().playerPings.keys().hasOnly([request.auth.uid]))
           || (('playerPings' in existing()) && incoming().playerPings.diff(existing().playerPings).affectedKeys().hasOnly([request.auth.uid]))
         )
-        && (!('hostPingAt' in incoming().diff(existing()).affectedKeys())
-            || (request.auth.uid == existing().hostUid && incoming().hostPingAt == request.time))
-        && incoming().diff(existing()).affectedKeys().hasOnly(['playerPings', 'hostPingAt', 'updatedAt']);
+        && isPingPresenceBody(incoming().diff(existing()).affectedKeys());
+    }
+
+    function isLeaveGameOfflineBody(diffKeys) {
+      return (!('playerPings' in diffKeys)
+            || (('playerPings' in existing())
+                && incoming().playerPings.diff(existing().playerPings).affectedKeys().hasOnly([request.auth.uid])
+                && !(request.auth.uid in incoming().playerPings)))
+        && diffKeys.hasOnly(['offlineUids', 'playerPings', 'updatedAt']);
+    }
+
+    function isLeaveGameOfflineAction() {
+      return existing().status == 'PLAYING'
+        && incoming().status == 'PLAYING'
+        && request.auth.uid != existing().hostUid
+        && request.auth.uid in existing().memberUids
+        && isImmutableHostIdentity()
+        && 'offlineUids' in incoming()
+        && incoming().offlineUids is list
+        && incoming().offlineUids.size() <= 8
+        && request.auth.uid in incoming().offlineUids
+        && (
+          (!('offlineUids' in existing()) && incoming().offlineUids.size() == 1)
+          || (('offlineUids' in existing())
+              && incoming().offlineUids.hasAll(existing().offlineUids)
+              && incoming().offlineUids.size() <= existing().offlineUids.size() + 1)
+        )
+        && isLeaveGameOfflineBody(incoming().diff(existing()).affectedKeys());
     }
 
     function isValidReactionEntry(entry) {
@@ -231,10 +324,10 @@ service cloud.firestore {
     }
 
     function isReactionAction() {
-      return isImmutableHostIdentity()
-        && request.auth.uid in existing().memberUids
+      return request.auth.uid in existing().memberUids
         && 'reactions' in incoming()
         && request.auth.uid in incoming().reactions
+        && isImmutableHostIdentity()
         && isValidReactionEntry(incoming().reactions[request.auth.uid])
         && (
           (!('reactions' in existing()) && incoming().reactions.keys().hasOnly([request.auth.uid]))
@@ -244,20 +337,15 @@ service cloud.firestore {
     }
 
     function isBotReactionAction() {
-      return isImmutableHostIdentity()
-        && request.auth.uid == existing().hostUid
+      return request.auth.uid == existing().hostUid
         && 'botReaction' in incoming()
+        && isImmutableHostIdentity()
         && incoming().botReaction.sentAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly(['botReaction', 'updatedAt']);
     }
 
-    function isTakeoverHostAction() {
-      return request.auth.uid != existing().hostUid
-        && request.auth.uid in existing().memberUids
-        && incoming().hostUid == request.auth.uid
-        && (!('hostPingAt' in existing()) || request.time > existing().hostPingAt + duration.value(20, 's'))
-        && incoming().hostPingAt == request.time
-        && (!('playerPings' in incoming().diff(existing()).affectedKeys())
+    function isTakeoverHostBody(diffKeys) {
+      return (!('playerPings' in diffKeys)
             || (
               request.auth.uid in incoming().playerPings
               && incoming().playerPings[request.auth.uid] == request.time
@@ -266,13 +354,24 @@ service cloud.firestore {
                 || (('playerPings' in existing()) && incoming().playerPings.diff(existing().playerPings).affectedKeys().hasOnly([request.auth.uid]))
               )
             ))
-        && incoming().diff(existing()).affectedKeys().hasOnly([
+        && diffKeys.hasOnly([
           'hostUid',
           'hostName',
           'hostPingAt',
           'playerPings',
           'updatedAt'
         ]);
+    }
+
+    function isTakeoverHostAction() {
+      return request.auth.uid != existing().hostUid
+        && request.auth.uid in existing().memberUids
+        && incoming().hostUid == request.auth.uid
+        && (!('hostPingAt' in existing())
+            || (existing().status == 'LOBBY' && request.time >= existing().hostPingAt + duration.value(8, 's'))
+            || (existing().status == 'PLAYING' && request.time >= existing().hostPingAt + duration.value(45, 's')))
+        && incoming().hostPingAt == request.time
+        && isTakeoverHostBody(incoming().diff(existing()).affectedKeys());
     }
 
     match /rooms/{roomCode} {
@@ -290,8 +389,10 @@ service cloud.firestore {
         && incoming().memberUids == [request.auth.uid]
         && incoming().lobbyPlayers.size() == 1
         && incoming().lobbyPlayers[0].id == request.auth.uid
+        && incoming().lobbyPlayers[0].isBot == false
         && (!('hostPingAt' in incoming()) || incoming().hostPingAt == request.time)
         && (!('playerPings' in incoming()) || incoming().playerPings.keys().hasOnly([request.auth.uid]))
+        && (!('kickedUids' in incoming()) || incoming().kickedUids.size() == 0)
         && (!('reactions' in incoming()) || incoming().reactions.size() == 0)
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
@@ -307,6 +408,8 @@ service cloud.firestore {
           || isMemberMatchUpdateAction()
           || isJoinLobbyAction()
           || isLeaveLobbyAction()
+          || isHostLeaveLobbyAction()
+          || isLeaveGameOfflineAction()
           || isPingPresenceAction()
           || isReactionAction()
           || isBotReactionAction()

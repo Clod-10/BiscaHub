@@ -13,7 +13,7 @@ export type BotDifficulty = 'principiante' | 'intermedio' | 'difficile';
 
 export interface BiscaRules {
   initialLives: number; // 1 | 2 | 3 | 5
-  initialCards: number; // 3 | 4 | 5 | 8 (ciclo fisso N -> 1 -> N)
+  initialCards: number; // 3 | 4 | 5 | 6 | 8 (ciclo fisso N -> 1 -> N)
   turnTimerSeconds: number; // 15 | 20 | 30 | 0 (illimitato)
   botDifficulty: BotDifficulty;
 }
@@ -138,9 +138,38 @@ export function createShuffledDeck(rng: () => number = Math.random): CardInstanc
   return shuffleArray(deck, rng);
 }
 
+export function getMaxCardsForCrew(playerCount: number): number {
+  return Math.max(1, Math.floor(40 / Math.max(2, playerCount)));
+}
+
+export function getLobbyCardOptions(playerCount: number): number[] {
+  return playerCount === 6 ? [3, 4, 5, 6] : [3, 4, 5, 8];
+}
+
 export function getEffectiveInitialCards(initialCards: number, playerCount: number): number {
-  const maxAllowed = Math.max(1, Math.floor(40 / Math.max(2, playerCount)));
+  const maxAllowed = getMaxCardsForCrew(playerCount);
   return Math.max(1, Math.min(initialCards, maxAllowed));
+}
+
+export interface BidBalanceInfo {
+  cardsCount: number;
+  totalDeclared: number;
+  delta: number;
+  aliveCount: number;
+  totalCardsInPlay: number;
+}
+
+export function computeBidBalanceInfo(state: BiscaMatchState): BidBalanceInfo {
+  const cardsCount = getCardsForRound(state.roundIndex, state.roundSequence);
+  const alivePlayers = state.players.filter((p) => !p.eliminated);
+  const totalDeclared = alivePlayers.reduce((acc, p) => acc + (p.declaration ?? 0), 0);
+  return {
+    cardsCount,
+    totalDeclared,
+    delta: totalDeclared - cardsCount,
+    aliveCount: alivePlayers.length,
+    totalCardsInPlay: alivePlayers.length * cardsCount,
+  };
 }
 
 // Ciclo carte fisso: discesa da initialCards fino a 1 e ripartenza immediata da initialCards
@@ -558,7 +587,9 @@ export function advanceAfterTrick(state: BiscaMatchState): BiscaMatchState {
   });
 
   const anyWouldDie = provisional.some((item) => !item.player.eliminated && item.wouldDie);
-  const leggeIvanTriggered = !state.leggeIvanUsed && anyWouldDie;
+  // Legge Ivan non vale se la partita inizia con una sola vita a testa
+  const leggeIvanEligible = state.rules.initialLives > 1;
+  const leggeIvanTriggered = leggeIvanEligible && !state.leggeIvanUsed && anyWouldDie;
   const nextLeggeIvanUsed = state.leggeIvanUsed || leggeIvanTriggered;
 
   const roundResults: RoundHistoryEntry['results'] = [];

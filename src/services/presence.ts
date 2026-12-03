@@ -1,5 +1,85 @@
 export const ONLINE_PRESENCE_TIMEOUT_MS = 75_000;
 export const HOST_FAILOVER_TIMEOUT_MS = 60_000;
+export const LOBBY_PRESENCE_TIMEOUT_MS = 7_500;
+export const LOBBY_HOST_FAILOVER_TIMEOUT_MS = 9_000;
+export const LOBBY_HEARTBEAT_INTERVAL_MS = 3_000;
+export const GAME_HEARTBEAT_INTERVAL_MS = 10_000;
+
+export function getPresenceTimeoutMs(status?: 'LOBBY' | 'PLAYING'): number {
+  return status === 'LOBBY' ? LOBBY_PRESENCE_TIMEOUT_MS : ONLINE_PRESENCE_TIMEOUT_MS;
+}
+
+export function getHostFailoverTimeoutMs(status?: 'LOBBY' | 'PLAYING'): number {
+  return status === 'LOBBY' ? LOBBY_HOST_FAILOVER_TIMEOUT_MS : HOST_FAILOVER_TIMEOUT_MS;
+}
+
+export function isUserStillRoomMember(
+  room:
+    | {
+        status?: 'LOBBY' | 'PLAYING';
+        memberUids?: readonly string[];
+        kickedUids?: readonly string[];
+        lobbyPlayers?: readonly { id: string; name?: string }[];
+        match?: { players?: readonly { id: string; name?: string }[] } | null;
+      }
+    | null
+    | undefined,
+  uid: string | null | undefined
+): boolean {
+  if (!room || !uid || !Array.isArray(room.memberUids)) return false;
+  if (Array.isArray(room.kickedUids) && room.kickedUids.includes(uid)) return false;
+  if (!room.memberUids.includes(uid)) return false;
+  if (room.status !== 'PLAYING' && Array.isArray(room.lobbyPlayers)) {
+    return room.lobbyPlayers.some((p) => p.id === uid);
+  }
+  if (room.status === 'PLAYING' && room.match && Array.isArray(room.match.players)) {
+    return room.match.players.some((p) => p.id === uid);
+  }
+  return true;
+}
+
+export function getPrioritizedNonHostUids(params: {
+  memberUids: readonly string[];
+  hostUid: string;
+  playerPings?: Record<string, unknown>;
+  serverNowMs: number;
+  status?: 'LOBBY' | 'PLAYING';
+}): string[] {
+  const { memberUids, hostUid, playerPings, serverNowMs, status } = params;
+  const timeoutMs = getPresenceTimeoutMs(status);
+  const nonHostUids = memberUids.filter((uid) => uid !== hostUid);
+  const onlineNonHosts = nonHostUids.filter((uid) =>
+    isPlayerPingRecent(playerPings?.[uid], serverNowMs, timeoutMs)
+  );
+  return [
+    ...onlineNonHosts,
+    ...nonHostUids.filter((uid) => !onlineNonHosts.includes(uid)),
+  ];
+}
+
+export function pickNextHostCandidateUid(params: {
+  memberUids: readonly string[];
+  hostUid: string;
+  playerPings?: Record<string, unknown>;
+  serverNowMs: number;
+  status?: 'LOBBY' | 'PLAYING';
+}): string | null {
+  const prioritized = getPrioritizedNonHostUids(params);
+  return prioritized[0] ?? null;
+}
+
+export function getHostTakeoverCandidateRank(params: {
+  memberUids: readonly string[];
+  hostUid: string;
+  candidateUid: string;
+  playerPings?: Record<string, unknown>;
+  serverNowMs: number;
+  status?: 'LOBBY' | 'PLAYING';
+}): number {
+  const prioritized = getPrioritizedNonHostUids(params);
+  const idx = prioritized.indexOf(params.candidateUid);
+  return idx >= 0 ? idx : Math.max(0, prioritized.length - 1);
+}
 
 export function firestoreTimestampToMillis(value: unknown): number | null {
   if (!value) return null;
@@ -51,9 +131,11 @@ export function resolveOnlinePlayerStatus(params: {
   hostUid?: string;
   hostPingAt?: unknown;
   playerPings?: Record<string, unknown>;
+  offlineUids?: readonly string[];
   serverNowMs: number;
   playingPingBlocked?: boolean;
   isTimedOut?: boolean;
+  presenceTimeoutMs?: number;
 }): boolean {
   const {
     isOnline,
@@ -62,12 +144,15 @@ export function resolveOnlinePlayerStatus(params: {
     hostUid,
     hostPingAt,
     playerPings,
+    offlineUids,
     serverNowMs,
     playingPingBlocked = false,
     isTimedOut = false,
+    presenceTimeoutMs = ONLINE_PRESENCE_TIMEOUT_MS,
   } = params;
 
   if (!isOnline || isBot) return true;
+  if (offlineUids?.includes(playerId)) return false;
 
   const playerPing = playerPings?.[playerId];
   if (hostUid && playerId === hostUid) {
@@ -75,14 +160,14 @@ export function resolveOnlinePlayerStatus(params: {
     const playerMs = firestoreTimestampToMillis(playerPing);
     if (hostMs === null && playerMs === null) return true;
     const latestMs = Math.max(hostMs ?? -Infinity, playerMs ?? -Infinity);
-    return serverNowMs - latestMs < ONLINE_PRESENCE_TIMEOUT_MS;
+    return serverNowMs - latestMs < presenceTimeoutMs;
   }
 
   if (playingPingBlocked) {
     return !isTimedOut;
   }
 
-  return isPlayerPingRecent(playerPing, serverNowMs);
+  return isPlayerPingRecent(playerPing, serverNowMs, presenceTimeoutMs);
 }
 
 export const HOST_BACKUP_TIMEOUT_GRACE_MS = 1500;

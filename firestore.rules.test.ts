@@ -4,12 +4,19 @@ import fs from 'node:fs';
 import { createMatch, playCard, submitDeclaration } from './src/game/biscaEngine';
 import {
   collectIncomingReactions,
+  getHostFailoverTimeoutMs,
+  getHostTakeoverCandidateRank,
+  getPresenceTimeoutMs,
   getTimeoutDispatchDelayMs,
   GUEST_SELF_TIMEOUT_DELAY_MS,
   hasDuplicatePlayerName,
   HOST_BACKUP_TIMEOUT_GRACE_MS,
+  isUserStillRoomMember,
+  LOBBY_HOST_FAILOVER_TIMEOUT_MS,
+  LOBBY_PRESENCE_TIMEOUT_MS,
   normalizePlayerNameKey,
   ONLINE_PRESENCE_TIMEOUT_MS,
+  pickNextHostCandidateUid,
   resolveOnlinePlayerStatus,
 } from './src/services/presence';
 
@@ -42,11 +49,16 @@ test('firestore.rules enforces trusted auth (anonymous or verified email), bound
   assert.match(rulesText, /incoming\(\)\.updatedAt == request\.time/);
   assert.match(rulesText, /existing\(\)\.match\.phase != 'GAME_OVER'/);
   assert.match(rulesText, /existing\(\)\.memberUids\.hasAll\(incoming\(\)\.memberUids\)/);
+  assert.match(rulesText, /r\.initialCards in \[3, 4, 5, 6, 8\]/);
   assert.match(rulesText, /isTakeoverHostAction\(\)/);
+  assert.match(rulesText, /isHostLeaveLobbyAction\(\)/);
+  assert.match(rulesText, /isLeaveGameOfflineAction\(\)/);
+  assert.match(rulesText, /offlineUids/);
   assert.match(rulesText, /isPingPresenceAction\(\)/);
   assert.match(rulesText, /isReactionAction\(\)/);
   assert.match(rulesText, /isBotReactionAction\(\)/);
-  assert.match(rulesText, /duration\.value\(20, 's'\)/);
+  assert.match(rulesText, /duration\.value\(8, 's'\)/);
+  assert.match(rulesText, /duration\.value\(45, 's'\)/);
 });
 
 test('serialized match payload contains zero undefined properties for Firestore compatibility', () => {
@@ -246,4 +258,217 @@ test('collectIncomingReactions delivers other players phrases regardless of cloc
     ]
   );
 });
+
+test('Lobby uses <=10s presence & host takeover window while PLAYING keeps longer window, prioritizing first active human in join order', () => {
+  const t0 = 1_700_000_000_000;
+  assert.equal(getPresenceTimeoutMs('LOBBY'), 7_500);
+  assert.equal(getHostFailoverTimeoutMs('LOBBY'), 9_000);
+  assert.ok(getPresenceTimeoutMs('PLAYING') > LOBBY_PRESENCE_TIMEOUT_MS);
+  assert.ok(getHostFailoverTimeoutMs('PLAYING') > LOBBY_HOST_FAILOVER_TIMEOUT_MS);
+
+  // At 8s after host's last ping, Lobby flags host offline while PLAYING still treats host as online
+  assert.equal(
+    resolveOnlinePlayerStatus({
+      isOnline: true,
+      isBot: false,
+      playerId: 'host-1',
+      hostUid: 'host-1',
+      hostPingAt: t0,
+      playerPings: { 'host-1': t0 },
+      serverNowMs: t0 + 8_000,
+      presenceTimeoutMs: getPresenceTimeoutMs('LOBBY'),
+    }),
+    false
+  );
+  assert.equal(
+    resolveOnlinePlayerStatus({
+      isOnline: true,
+      isBot: false,
+      playerId: 'host-1',
+      hostUid: 'host-1',
+      hostPingAt: t0,
+      playerPings: { 'host-1': t0 },
+      serverNowMs: t0 + 8_000,
+      presenceTimeoutMs: getPresenceTimeoutMs('PLAYING'),
+    }),
+    true
+  );
+
+  // Join order: host-1, guest-stale (offline), guest-first-online, guest-second-online
+  // First active human in join order gets rank 0 and is picked for host handover/takeover
+  const memberUids = ['host-1', 'guest-stale', 'guest-first-online', 'guest-second-online'];
+  const pings = {
+    'host-1': t0 - 9_500,
+    'guest-stale': t0 - 15_000,
+    'guest-first-online': t0 - 2_000,
+    'guest-second-online': t0 - 1_000,
+  };
+  assert.equal(
+    pickNextHostCandidateUid({
+      memberUids,
+      hostUid: 'host-1',
+      playerPings: pings,
+      serverNowMs: t0,
+      status: 'LOBBY',
+    }),
+    'guest-first-online'
+  );
+  assert.equal(
+    getHostTakeoverCandidateRank({
+      memberUids,
+      hostUid: 'host-1',
+      candidateUid: 'guest-first-online',
+      playerPings: pings,
+      serverNowMs: t0,
+      status: 'LOBBY',
+    }),
+    0
+  );
+  assert.equal(
+    getHostTakeoverCandidateRank({
+      memberUids,
+      hostUid: 'host-1',
+      candidateUid: 'guest-second-online',
+      playerPings: pings,
+      serverNowMs: t0,
+      status: 'LOBBY',
+    }),
+    1
+  );
+
+  // Membership check immediately detects kicked players across memberUids, lobbyPlayers, and match.players
+  assert.equal(isUserStillRoomMember({ memberUids }, 'guest-first-online'), true);
+  assert.equal(
+    isUserStillRoomMember({ memberUids: ['host-1', 'guest-second-online'] }, 'guest-first-online'),
+    false
+  );
+  assert.equal(
+    isUserStillRoomMember(
+      {
+        status: 'LOBBY',
+        memberUids: ['host-1', 'kicked-uid'],
+        lobbyPlayers: [{ id: 'host-1', name: 'Host' }],
+      },
+      'kicked-uid'
+    ),
+    false
+  );
+  assert.equal(
+    isUserStillRoomMember(
+      {
+        status: 'PLAYING',
+        memberUids: ['host-1', 'kicked-uid'],
+        match: { players: [{ id: 'host-1' }] },
+      },
+      'kicked-uid'
+    ),
+    false
+  );
+});
+
+test('explicit mid-game exit marks player immediately offline even when pings are blocked or fresh, and rejoining old host remains non-host', () => {
+  const t0 = 1_700_000_000_000;
+
+  // Player explicitly left mid-game -> immediately offline regardless of recent ping or playingPingBlocked
+  assert.equal(
+    resolveOnlinePlayerStatus({
+      isOnline: true,
+      isBot: false,
+      playerId: 'guest-left',
+      hostUid: 'host-1',
+      playerPings: { 'guest-left': t0 - 1_000 },
+      offlineUids: ['guest-left'],
+      serverNowMs: t0,
+      playingPingBlocked: true,
+      isTimedOut: false,
+    }),
+    false
+  );
+
+  // If offlineUids clears upon rejoin, player becomes online again
+  assert.equal(
+    resolveOnlinePlayerStatus({
+      isOnline: true,
+      isBot: false,
+      playerId: 'guest-left',
+      hostUid: 'host-1',
+      playerPings: { 'guest-left': t0 - 1_000 },
+      offlineUids: [],
+      serverNowMs: t0,
+      playingPingBlocked: true,
+      isTimedOut: false,
+    }),
+    true
+  );
+
+  // After Host A leaves Lobby -> Guest B becomes Host -> Host A rejoins at end of memberUids:
+  // Guest B remains Host and Host A is a regular guest
+  const afterRejoinMemberUids = ['guest-b', 'old-host-a'];
+  assert.equal(
+    pickNextHostCandidateUid({
+      memberUids: afterRejoinMemberUids,
+      hostUid: 'guest-b',
+      playerPings: { 'guest-b': t0, 'old-host-a': t0 },
+      serverNowMs: t0,
+      status: 'LOBBY',
+    }),
+    'old-host-a'
+  );
+  assert.equal(
+    isUserStillRoomMember(
+      {
+        status: 'LOBBY',
+        memberUids: afterRejoinMemberUids,
+        lobbyPlayers: [
+          { id: 'guest-b', name: 'NuovoHost' },
+          { id: 'old-host-a', name: 'VecchioHost' },
+        ],
+      },
+      'old-host-a'
+    ),
+    true
+  );
+});
+
+test('kickedUids permanently blocks kicked players from membership & rejoins, and Host stays steadily online', () => {
+  const rulesText = fs.readFileSync('firestore.rules', 'utf8');
+  assert.match(rulesText, /'kickedUids'/);
+  assert.match(rulesText, /!\('kickedUids' in existing\(\)\) \|\| !\(request\.auth\.uid in existing\(\)\.kickedUids\)/);
+
+  // Even if memberUids or lobbyPlayers somehow contained UID, kickedUids marks user as non-member immediately
+  assert.equal(
+    isUserStillRoomMember(
+      {
+        status: 'LOBBY',
+        memberUids: ['host-1', 'kicked-uid'],
+        kickedUids: ['kicked-uid'],
+        lobbyPlayers: [
+          { id: 'host-1', name: 'Host' },
+          { id: 'kicked-uid', name: 'Intruso' },
+        ],
+      },
+      'kicked-uid'
+    ),
+    false
+  );
+
+  // Host with fresh playerPings + hostPingAt stays online continuously in LOBBY
+  const t0 = 1_700_000_000_000;
+  for (let delta = 0; delta <= 6_000; delta += 500) {
+    assert.equal(
+      resolveOnlinePlayerStatus({
+        isOnline: true,
+        isBot: false,
+        playerId: 'host-1',
+        hostUid: 'host-1',
+        hostPingAt: t0,
+        playerPings: { 'host-1': t0 },
+        serverNowMs: t0 + delta,
+        presenceTimeoutMs: getPresenceTimeoutMs('LOBBY'),
+      }),
+      true
+    );
+  }
+});
+
 
