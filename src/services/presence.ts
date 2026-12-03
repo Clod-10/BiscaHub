@@ -20,7 +20,7 @@ export function isUserStillRoomMember(
         memberUids?: readonly string[];
         kickedUids?: readonly string[];
         lobbyPlayers?: readonly { id: string; name?: string }[];
-        match?: { players?: readonly { id: string; name?: string }[] } | null;
+        match?: { players?: readonly { id: string; name?: string; isBot?: boolean }[] } | null;
       }
     | null
     | undefined,
@@ -33,9 +33,87 @@ export function isUserStillRoomMember(
     return room.lobbyPlayers.some((p) => p.id === uid);
   }
   if (room.status === 'PLAYING' && room.match && Array.isArray(room.match.players)) {
-    return room.match.players.some((p) => p.id === uid);
+    return room.match.players.some((p) => p.id === uid && !p.isBot);
   }
   return true;
+}
+
+export type QuickRejoinEligibility =
+  | {
+      eligible: true;
+      roomCode: string;
+      status: 'LOBBY' | 'PLAYING';
+      playerName: string;
+      playerCount: number;
+      roundNumber: number;
+    }
+  | {
+      eligible: false;
+      reason: 'missing' | 'kicked' | 'not-member' | 'game-over' | 'replaced-by-bot';
+    };
+
+export function evaluateQuickRejoinEligibility(
+  room:
+    | {
+        roomCode?: string;
+        status?: 'LOBBY' | 'PLAYING';
+        memberUids?: readonly string[];
+        kickedUids?: readonly string[];
+        lobbyPlayers?: readonly { id: string; name: string; isBot?: boolean }[];
+        match?: {
+          phase?: string;
+          roundIndex?: number;
+          players?: readonly { id: string; name: string; isBot?: boolean }[];
+        } | null;
+      }
+    | null
+    | undefined,
+  uid: string | null | undefined
+): QuickRejoinEligibility {
+  if (!room || !uid || !Array.isArray(room.memberUids)) {
+    return { eligible: false, reason: 'missing' };
+  }
+  if (Array.isArray(room.kickedUids) && room.kickedUids.includes(uid)) {
+    return { eligible: false, reason: 'kicked' };
+  }
+  if (!room.memberUids.includes(uid)) {
+    return { eligible: false, reason: 'not-member' };
+  }
+
+  const status = room.status === 'PLAYING' ? 'PLAYING' : 'LOBBY';
+  if (status === 'PLAYING') {
+    if (!room.match || room.match.phase === 'GAME_OVER') {
+      return { eligible: false, reason: 'game-over' };
+    }
+    const seat = room.match.players?.find((p) => p.id === uid);
+    if (!seat) {
+      return { eligible: false, reason: 'not-member' };
+    }
+    if (seat.isBot) {
+      return { eligible: false, reason: 'replaced-by-bot' };
+    }
+    return {
+      eligible: true,
+      roomCode: room.roomCode ?? '',
+      status: 'PLAYING',
+      playerName: seat.name,
+      playerCount: room.match.players?.length ?? room.lobbyPlayers?.length ?? 0,
+      roundNumber: (room.match.roundIndex ?? 0) + 1,
+    };
+  }
+
+  const lobbySeat = room.lobbyPlayers?.find((p) => p.id === uid && !p.isBot);
+  if (!lobbySeat) {
+    return { eligible: false, reason: 'not-member' };
+  }
+  return {
+    eligible: true,
+    roomCode: room.roomCode ?? '',
+    status: 'LOBBY',
+    playerName: lobbySeat.name,
+    playerCount: room.lobbyPlayers?.length ?? 0,
+    roundNumber: 0,
+  };
 }
 
 export function getPrioritizedNonHostUids(params: {

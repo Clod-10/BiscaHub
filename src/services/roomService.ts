@@ -47,6 +47,7 @@ export interface OnlineRoomDoc {
 import {
   collectIncomingReactions,
   estimateServerClockOffsetMs,
+  evaluateQuickRejoinEligibility,
   firestoreTimestampToMillis,
   GAME_HEARTBEAT_INTERVAL_MS,
   getHostFailoverTimeoutMs,
@@ -66,11 +67,13 @@ import {
   ONLINE_PRESENCE_TIMEOUT_MS,
   pickNextHostCandidateUid,
   resolveOnlinePlayerStatus,
+  type QuickRejoinEligibility,
 } from './presence';
 
 export {
   collectIncomingReactions,
   estimateServerClockOffsetMs,
+  evaluateQuickRejoinEligibility,
   firestoreTimestampToMillis,
   GAME_HEARTBEAT_INTERVAL_MS,
   getHostFailoverTimeoutMs,
@@ -90,6 +93,7 @@ export {
   ONLINE_PRESENCE_TIMEOUT_MS,
   pickNextHostCandidateUid,
   resolveOnlinePlayerStatus,
+  type QuickRejoinEligibility,
 };
 
 export type RoomActionErrorCode =
@@ -292,6 +296,27 @@ export async function joinOnlineRoom(
       }
 
       if (data.memberUids.includes(userUid)) {
+        if (data.status === 'PLAYING') {
+          if (!data.match || data.match.phase === 'GAME_OVER') {
+            throw new RoomActionError(
+              'ALREADY_STARTED',
+              `La partita nella stanza ${roomCode} è già terminata.`
+            );
+          }
+          const seat = data.match.players.find((p) => p.id === userUid);
+          if (!seat || seat.isBot) {
+            throw new RoomActionError(
+              'ALREADY_STARTED',
+              `La partita nella stanza ${roomCode} è già in corso e il tuo posto è stato affidato a un bot.`
+            );
+          }
+        } else if (!data.lobbyPlayers.some((p) => p.id === userUid && !p.isBot)) {
+          throw new RoomActionError(
+            'NOT_FOUND',
+            `Il tuo posto nella stanza ${roomCode} non è più disponibile.`
+          );
+        }
+
         const patch: Record<string, unknown> = {
           [`playerPings.${userUid}`]: serverTimestamp(),
           updatedAt: serverTimestamp(),
@@ -711,6 +736,35 @@ export async function checkOnlineRoomMembership(
     return isUserStillRoomMember(room, userUid) ? 'member' : 'kicked';
   } catch {
     return 'error';
+  }
+}
+
+export type QuickRejoinCheckResult =
+  | { status: 'eligible'; info: Extract<QuickRejoinEligibility, { eligible: true }> }
+  | { status: 'ineligible'; reason: Extract<QuickRejoinEligibility, { eligible: false }>['reason'] }
+  | { status: 'error' };
+
+export async function checkQuickRejoinStatus(
+  roomCode: string,
+  userUid: string
+): Promise<QuickRejoinCheckResult> {
+  const cleanCode = sanitizeRoomCode(roomCode);
+  if (!isValidRoomCode(cleanCode) || !userUid) {
+    return { status: 'ineligible', reason: 'missing' };
+  }
+  try {
+    const snap = await getDocFromServer(doc(db, 'rooms', cleanCode));
+    if (!snap.exists()) {
+      return { status: 'ineligible', reason: 'missing' };
+    }
+    const room = snap.data() as OnlineRoomDoc;
+    const verdict = evaluateQuickRejoinEligibility(room, userUid);
+    if (!verdict.eligible) {
+      return { status: 'ineligible', reason: verdict.reason };
+    }
+    return { status: 'eligible', info: verdict };
+  } catch {
+    return { status: 'error' };
   }
 }
 

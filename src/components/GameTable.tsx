@@ -39,6 +39,7 @@ import {
   type PlayedCard,
 } from '../game/biscaEngine';
 import { PirateCard } from './PirateCard';
+import { PirateCompassIcon } from './PirateCompassIcon';
 import { HistoryDrawer } from './HistoryDrawer';
 import { PokemonWatermark } from './PokemonWatermark';
 import { soundFx } from '../utils/sound';
@@ -1235,9 +1236,11 @@ export const GameTable: React.FC<GameTableProps> = ({
                         {isDealer && (
                           <span
                             title="Mazziere di questo round"
-                            className="font-mono-num text-[10px] font-bold text-[#d4a74a] shrink-0"
+                            aria-label="Mazziere di questo round"
+                            data-testid="dealer-compass-icon"
+                            className="inline-flex items-center justify-center shrink-0"
                           >
-                            M
+                            <PirateCompassIcon className="w-3.5 h-3.5" />
                           </span>
                         )}
                       </div>
@@ -1387,7 +1390,7 @@ export const GameTable: React.FC<GameTableProps> = ({
                     {bidBalanceBanner && (
                       <div
                         data-testid="bid-balance-banner"
-                        className="pointer-events-none fixed top-[calc(env(safe-area-inset-top,0px)+3.5rem)] inset-x-3 mx-auto max-w-md z-40 sm:static sm:inset-auto sm:mx-0 sm:max-w-none animate-card-enter inline-flex flex-wrap items-center justify-center gap-1.5 sm:gap-2 rounded-xl bg-[#19120d] border border-[#d4a74a]/85 px-3.5 py-2 text-xs shadow-[0_12px_32px_rgba(0,0,0,0.92)]"
+                        className="pointer-events-none max-w-[calc(100vw-2rem)] sm:max-w-none animate-card-enter inline-flex flex-wrap items-center justify-center gap-1.5 sm:gap-2 rounded-xl bg-[#19120d] border border-[#d4a74a]/85 px-2.5 py-1.5 sm:px-3.5 sm:py-2 text-[11px] sm:text-xs shadow-[0_12px_32px_rgba(0,0,0,0.92)]"
                       >
                         <span
                           className={`font-mono-num font-bold px-2 py-0.5 rounded ${
@@ -1656,7 +1659,15 @@ export const GameTable: React.FC<GameTableProps> = ({
                     {humanPlayer.name}{' '}
                     <span className="text-[#d4a74a] text-[11px] sm:text-xs font-normal">(Tu)</span>
                     {match.players[match.dealerIndex]?.id === humanPlayer.id && (
-                      <span className="ml-1.5 font-mono-num text-[10px] text-[#e7c97f]">Mazziere</span>
+                      <span
+                        title="Mazziere di questo round"
+                        aria-label="Mazziere di questo round"
+                        data-testid="dealer-compass-icon"
+                        className="ml-1.5 inline-flex items-center gap-1 font-mono-num text-[10px] text-[#e7c97f] align-middle"
+                      >
+                        <PirateCompassIcon className="w-3.5 h-3.5 shrink-0" />
+                        <span>Mazziere</span>
+                      </span>
                     )}
                   </div>
                   {humanPlayer.eliminated && (

@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import { createMatch, playCard, submitDeclaration } from './src/game/biscaEngine';
 import {
   collectIncomingReactions,
+  evaluateQuickRejoinEligibility,
   getHostFailoverTimeoutMs,
   getHostTakeoverCandidateRank,
   getPresenceTimeoutMs,
@@ -470,5 +471,138 @@ test('kickedUids permanently blocks kicked players from membership & rejoins, an
     );
   }
 });
+
+test('evaluateQuickRejoinEligibility keeps Rientra active only for live seats and rejects closed, kicked, ended, or bot-replaced seats', () => {
+  // Missing room or missing uid
+  assert.deepEqual(evaluateQuickRejoinEligibility(null, 'uid-1'), {
+    eligible: false,
+    reason: 'missing',
+  });
+
+  // Active LOBBY room with human seat
+  assert.deepEqual(
+    evaluateQuickRejoinEligibility(
+      {
+        roomCode: 'AB12CD',
+        status: 'LOBBY',
+        memberUids: ['uid-1', 'uid-2'],
+        lobbyPlayers: [
+          { id: 'uid-1', name: 'Jack', isBot: false },
+          { id: 'uid-2', name: 'Gibbs', isBot: false },
+          { id: 'bot-1', name: 'Barbossa', isBot: true },
+        ],
+      },
+      'uid-2'
+    ),
+    {
+      eligible: true,
+      roomCode: 'AB12CD',
+      status: 'LOBBY',
+      playerName: 'Gibbs',
+      playerCount: 3,
+      roundNumber: 0,
+    }
+  );
+
+  // Active PLAYING match with human seat
+  assert.deepEqual(
+    evaluateQuickRejoinEligibility(
+      {
+        roomCode: 'AB12CD',
+        status: 'PLAYING',
+        memberUids: ['uid-1', 'uid-2'],
+        match: {
+          phase: 'PLAYING',
+          roundIndex: 2,
+          players: [
+            { id: 'uid-1', name: 'Jack', isBot: false },
+            { id: 'uid-2', name: 'Gibbs', isBot: false },
+            { id: 'bot-1', name: 'Barbossa', isBot: true },
+          ],
+        },
+      },
+      'uid-2'
+    ),
+    {
+      eligible: true,
+      roomCode: 'AB12CD',
+      status: 'PLAYING',
+      playerName: 'Gibbs',
+      playerCount: 3,
+      roundNumber: 3,
+    }
+  );
+
+  // Kicked user
+  assert.deepEqual(
+    evaluateQuickRejoinEligibility(
+      {
+        roomCode: 'AB12CD',
+        status: 'LOBBY',
+        memberUids: ['uid-1'],
+        kickedUids: ['uid-2'],
+        lobbyPlayers: [{ id: 'uid-1', name: 'Jack', isBot: false }],
+      },
+      'uid-2'
+    ),
+    { eligible: false, reason: 'kicked' }
+  );
+
+  // Left room cleanly (not in memberUids)
+  assert.deepEqual(
+    evaluateQuickRejoinEligibility(
+      {
+        roomCode: 'AB12CD',
+        status: 'LOBBY',
+        memberUids: ['uid-1'],
+        lobbyPlayers: [{ id: 'uid-1', name: 'Jack', isBot: false }],
+      },
+      'uid-2'
+    ),
+    { eligible: false, reason: 'not-member' }
+  );
+
+  // Finished match (GAME_OVER)
+  assert.deepEqual(
+    evaluateQuickRejoinEligibility(
+      {
+        roomCode: 'AB12CD',
+        status: 'PLAYING',
+        memberUids: ['uid-1', 'uid-2'],
+        match: {
+          phase: 'GAME_OVER',
+          roundIndex: 5,
+          players: [
+            { id: 'uid-1', name: 'Jack', isBot: false },
+            { id: 'uid-2', name: 'Gibbs', isBot: false },
+          ],
+        },
+      },
+      'uid-2'
+    ),
+    { eligible: false, reason: 'game-over' }
+  );
+
+  // Seat converted to a Bot by Host (convertPlayerToBot keeps id and flips isBot: true)
+  const botReplacedRoom = {
+    roomCode: 'AB12CD',
+    status: 'PLAYING' as const,
+    memberUids: ['uid-1', 'uid-2'],
+    match: {
+      phase: 'PLAYING',
+      roundIndex: 1,
+      players: [
+        { id: 'uid-1', name: 'Jack', isBot: false },
+        { id: 'uid-2', name: 'Gibbs', isBot: true },
+      ],
+    },
+  };
+  assert.deepEqual(evaluateQuickRejoinEligibility(botReplacedRoom, 'uid-2'), {
+    eligible: false,
+    reason: 'replaced-by-bot',
+  });
+  assert.equal(isUserStillRoomMember(botReplacedRoom, 'uid-2'), false);
+});
+
 
 

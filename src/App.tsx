@@ -15,6 +15,7 @@ import {
   type BiscaRules,
 } from './game/biscaEngine';
 import { PirateCard, PirateCardBack } from './components/PirateCard';
+import { PirateCompassIcon } from './components/PirateCompassIcon';
 import { BiscaLobby, type LobbyPlayer } from './components/BiscaLobby';
 import { GameTable } from './components/GameTable';
 import { RulesModal } from './components/RulesModal';
@@ -25,6 +26,7 @@ import { soundFx } from './utils/sound';
 import { shouldToggleMusicOnKeydown } from './utils/handHelpers';
 import {
   checkOnlineRoomMembership,
+  checkQuickRejoinStatus,
   claimHostTakeover,
   createOnlineRoom,
   estimateServerClockOffsetMs,
@@ -50,6 +52,7 @@ import {
   submitOnlineMatchTransition,
   subscribeToOnlineRoom,
   type OnlineRoomDoc,
+  type QuickRejoinEligibility,
 } from './services/roomService';
 
 type ScreenMode = 'TITLE' | 'LOBBY' | 'PLAYING';
@@ -180,6 +183,9 @@ export default function App() {
   const [savedSession, setSavedSession] = useState<SavedRoomSession | null>(() =>
     loadSavedRoomSession()
   );
+  const [verifiedRejoin, setVerifiedRejoin] = useState<
+    Extract<QuickRejoinEligibility, { eligible: true }> | null
+  >(null);
   const [showcaseCards] = useState(() => pickHomepageShowcaseCards());
   const playerNameRef = useRef(playerName);
   playerNameRef.current = playerName;
@@ -196,9 +202,61 @@ export default function App() {
     return () => unsub();
   }, []);
 
+  // Verify saved room session live whenever user is on TITLE:
+  // "Rientra" only stays active if the room still exists, match isn't GAME_OVER,
+  // and user wasn't kicked or replaced by a bot.
+  useEffect(() => {
+    if (!authReady) return;
+    if (!authUser) {
+      if (savedSession) {
+        clearRoomSession();
+        setSavedSession(null);
+      }
+      setVerifiedRejoin(null);
+      return;
+    }
+    if (screen !== 'TITLE' || !savedSession) {
+      setVerifiedRejoin(null);
+      return;
+    }
+
+    let cancelled = false;
+    const verifySession = () => {
+      void checkQuickRejoinStatus(savedSession.roomCode, authUser.uid).then((res) => {
+        if (cancelled) return;
+        if (res.status === 'eligible') {
+          setVerifiedRejoin(res.info);
+        } else if (res.status === 'ineligible') {
+          clearRoomSession();
+          setSavedSession(null);
+          setVerifiedRejoin(null);
+        }
+      });
+    };
+
+    verifySession();
+    const onFocusOrOnline = () => verifySession();
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') {
+        verifySession();
+      }
+    };
+    window.addEventListener('focus', onFocusOrOnline);
+    window.addEventListener('online', onFocusOrOnline);
+    document.addEventListener('visibilitychange', onVisible);
+
+    return () => {
+      cancelled = true;
+      window.removeEventListener('focus', onFocusOrOnline);
+      window.removeEventListener('online', onFocusOrOnline);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [authReady, authUser, screen, savedSession]);
+
   const ejectFromOnlineRoom = useCallback((message: string) => {
     clearRoomSession();
     setSavedSession(null);
+    setVerifiedRejoin(null);
     setOnlineRoom(null);
     setOnlineRoomCode(null);
     setScreen('TITLE');
@@ -573,9 +631,10 @@ export default function App() {
       }
     } catch (err) {
       if (err instanceof RoomActionError) {
-        if (err.code === 'NOT_FOUND' || err.code === 'KICKED') {
+        if (err.code === 'NOT_FOUND' || err.code === 'KICKED' || err.code === 'ALREADY_STARTED') {
           clearRoomSession();
           setSavedSession(null);
+          setVerifiedRejoin(null);
         }
         setRoomError(err.message);
       } else {
@@ -587,7 +646,7 @@ export default function App() {
   };
 
   const handleQuickRejoin = async () => {
-    if (!savedSession) return;
+    if (!savedSession || !verifiedRejoin) return;
     setRoomError(null);
     setPlayerName(savedSession.playerName);
     setJoinMode('join');
@@ -606,9 +665,13 @@ export default function App() {
       setOnlineRoomCode(joinedRoom.roomCode);
       setScreen(joinedRoom.status === 'PLAYING' && joinedRoom.match ? 'PLAYING' : 'LOBBY');
     } catch (err) {
-      if (err instanceof RoomActionError && (err.code === 'NOT_FOUND' || err.code === 'KICKED')) {
+      if (
+        err instanceof RoomActionError &&
+        (err.code === 'NOT_FOUND' || err.code === 'KICKED' || err.code === 'ALREADY_STARTED')
+      ) {
         clearRoomSession();
         setSavedSession(null);
+        setVerifiedRejoin(null);
       }
       if (err instanceof RoomActionError) {
         setRoomError(err.message);
@@ -810,6 +873,7 @@ export default function App() {
       void leaveOnlineRoom(onlineRoomCode, authUser.uid);
       clearRoomSession();
       setSavedSession(null);
+      setVerifiedRejoin(null);
       setOnlineRoomCode(null);
       setOnlineRoom(null);
     }
@@ -829,6 +893,7 @@ export default function App() {
         const uidToLeave = authUser?.uid;
         clearRoomSession();
         setSavedSession(null);
+        setVerifiedRejoin(null);
         setOnlineRoomCode(null);
         setOnlineRoom(null);
         setScreen('TITLE');
@@ -858,26 +923,7 @@ export default function App() {
             {/* Top row: Sparrow Compass + Pirates of the Technopole aligned horizontally with App/Regole */}
             <div className="flex items-center justify-between gap-2 sm:gap-4">
               <div className="flex items-center gap-2 sm:gap-3 min-w-0">
-                {/* Jack Sparrow's Pirate Compass SVG */}
-                <svg viewBox="0 0 48 48" className="w-8 h-8 sm:w-11 sm:h-11 shrink-0" aria-hidden="true">
-                  <polygon
-                    points="24,2 37,7 45,18 45,30 37,41 24,46 11,41 3,30 3,18 11,7"
-                    fill="#2b1a10"
-                    stroke="#d4a74a"
-                    strokeWidth="2"
-                  />
-                  <circle cx="24" cy="24" r="17" fill="#17120e" stroke="#b68938" strokeWidth="1.4" />
-                  <circle cx="24" cy="24" r="14" fill="#f1e4c6" stroke="#7c5c2e" strokeWidth="1" />
-                  <polygon points="24,11 26.2,21.8 21.8,21.8" fill="#7c5c2e" opacity="0.45" />
-                  <polygon points="24,37 26.2,26.2 21.8,26.2" fill="#7c5c2e" opacity="0.45" />
-                  <polygon points="11,24 21.8,26.2 21.8,21.8" fill="#7c5c2e" opacity="0.45" />
-                  <polygon points="37,24 26.2,26.2 26.2,21.8" fill="#7c5c2e" opacity="0.45" />
-                  <g transform="rotate(32 24 24)">
-                    <polygon points="24,10 27,24 21,24" fill="#991b1b" stroke="#450a0a" strokeWidth="0.7" />
-                    <polygon points="24,38 27,24 21,24" fill="#d4a74a" stroke="#5c4014" strokeWidth="0.7" />
-                    <circle cx="24" cy="24" r="2.8" fill="#2b1a10" stroke="#d4a74a" strokeWidth="1.2" />
-                  </g>
-                </svg>
+                <PirateCompassIcon className="w-8 h-8 sm:w-11 sm:h-11 shrink-0" />
                 <span className="text-[10px] sm:text-xs font-mono-num uppercase tracking-[0.06em] sm:tracking-[0.2em] leading-tight text-[#d4a74a] sm:truncate">
                   Pirates of the Technopole
                 </span>
@@ -975,16 +1021,21 @@ export default function App() {
                   </p>
                 </div>
 
-                {/* Quick Rejoin Banner if an online room was open recently */}
-                {savedSession && (
-                  <div className="rounded-xl bg-[#152018] border border-[#34d399]/35 px-4 py-3 max-w-md flex items-center justify-between gap-3 shadow-lg">
+                {/* Quick Rejoin Banner: shown only when the saved room is verified active for this user */}
+                {savedSession && verifiedRejoin && (
+                  <div
+                    data-testid="quick-rejoin-banner"
+                    className="rounded-xl bg-[#152018] border border-[#34d399]/35 px-4 py-3 max-w-md flex items-center justify-between gap-3 shadow-lg"
+                  >
                     <div className="min-w-0">
                       <div className="text-[11px] font-mono-num uppercase tracking-wider text-[#6ee7b7]">
-                        Partita in corso
+                        {verifiedRejoin.status === 'LOBBY'
+                          ? `Sala d’attesa attiva · ${verifiedRejoin.playerCount}/8 pirati`
+                          : `Partita in corso · Round ${verifiedRejoin.roundNumber}`}
                       </div>
                       <div className="text-xs text-[#fdf8ec] truncate mt-0.5">
                         Stanza <strong className="font-mono-num">{savedSession.roomCode}</strong> come{' '}
-                        <span className="text-[#e7c97f]">{savedSession.playerName}</span>
+                        <span className="text-[#e7c97f]">{verifiedRejoin.playerName || savedSession.playerName}</span>
                       </div>
                     </div>
                     <div className="flex items-center gap-1.5 shrink-0">
@@ -1002,6 +1053,7 @@ export default function App() {
                         onClick={() => {
                           clearRoomSession();
                           setSavedSession(null);
+                          setVerifiedRejoin(null);
                         }}
                         aria-label="Chiudi promemoria stanza"
                         className="p-1.5 rounded-lg text-[#9e8d73] hover:text-white hover:bg-white/10 cursor-pointer"
