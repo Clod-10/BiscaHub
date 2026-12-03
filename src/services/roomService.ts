@@ -203,11 +203,21 @@ export function sanitizeMatchForFirestore(match: BiscaMatchState): BiscaMatchSta
       })),
     })),
     winnerIds: [...match.winnerIds],
-    awardEvents: (match.awardEvents ?? []).map((ev) => ({
-      kind: ev.kind,
-      playerId: ev.playerId,
-      roundNumber: ev.roundNumber,
-    })),
+    awardEvents: (match.awardEvents ?? []).map((ev) =>
+      ev.kind === 'emote'
+        ? {
+            kind: ev.kind,
+            playerId: ev.playerId,
+            roundNumber: ev.roundNumber,
+            emoji: (ev.emoji ?? '').slice(0, 8),
+            text: (ev.text ?? '').slice(0, 40),
+          }
+        : {
+            kind: ev.kind,
+            playerId: ev.playerId,
+            roundNumber: ev.roundNumber,
+          }
+    ),
   };
 }
 
@@ -783,6 +793,80 @@ export async function checkQuickRejoinStatus(
   }
 }
 
+const blockedReactionRooms = new Set<string>();
+const blockedBotReactionRooms = new Set<string>();
+
+function isPermissionDeniedError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  const code = (error as { code?: unknown }).code;
+  if (code === 'permission-denied') return true;
+  return error instanceof Error && error.message.toLowerCase().includes('permission');
+}
+
+async function sendMatchEmoteFallback(
+  roomCode: string,
+  actorId: string,
+  emoji: string,
+  text: string
+): Promise<boolean> {
+  const cleanCode = sanitizeRoomCode(roomCode);
+  if (!isValidRoomCode(cleanCode)) return false;
+  const roomRef = doc(db, 'rooms', cleanCode);
+  const cleanEmoji = emoji.slice(0, 8);
+  const cleanText = text.slice(0, 40);
+
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      let wrote = false;
+      await runTransaction(db, async (tx) => {
+        const snap = await tx.get(roomRef);
+        if (!snap.exists()) return;
+        const data = snap.data() as OnlineRoomDoc;
+        if (data.status !== 'PLAYING' || !data.match || data.match.phase === 'GAME_OVER') {
+          return;
+        }
+        const existingAwards = data.match.awardEvents ?? [];
+        const realAwards = existingAwards.filter((ev) => ev.kind !== 'emote');
+        const otherEmotes = existingAwards
+          .filter((ev) => ev.kind === 'emote' && ev.playerId !== actorId)
+          .slice(-7);
+        const maxEmoteSeq = existingAwards.reduce(
+          (max, ev) => (ev.kind === 'emote' && ev.roundNumber > max ? ev.roundNumber : max),
+          0
+        );
+        const nextAwards = [
+          ...realAwards,
+          ...otherEmotes,
+          {
+            kind: 'emote' as const,
+            playerId: actorId.slice(0, 128),
+            roundNumber: Math.max(Date.now(), maxEmoteSeq + 1),
+            emoji: cleanEmoji,
+            text: cleanText,
+          },
+        ].slice(-100);
+
+        tx.update(roomRef, {
+          match: sanitizeMatchForFirestore({
+            ...data.match,
+            awardEvents: nextAwards,
+          }),
+          updatedAt: serverTimestamp(),
+        });
+        wrote = true;
+      });
+      return wrote;
+    } catch (error) {
+      if (attempt < 2 && isTransientFirestoreError(error)) {
+        await new Promise((resolve) => setTimeout(resolve, 120 * (attempt + 1)));
+        continue;
+      }
+      return false;
+    }
+  }
+  return false;
+}
+
 export async function sendRoomReaction(
   roomCode: string,
   userUid: string,
@@ -791,6 +875,11 @@ export async function sendRoomReaction(
 ): Promise<boolean> {
   const cleanCode = sanitizeRoomCode(roomCode);
   if (!isValidRoomCode(cleanCode)) return false;
+
+  if (blockedReactionRooms.has(cleanCode)) {
+    return sendMatchEmoteFallback(cleanCode, userUid, emoji, text);
+  }
+
   const roomRef = doc(db, 'rooms', cleanCode);
 
   for (let attempt = 0; attempt < 3; attempt++) {
@@ -805,6 +894,10 @@ export async function sendRoomReaction(
       });
       return true;
     } catch (error) {
+      if (isPermissionDeniedError(error)) {
+        blockedReactionRooms.add(cleanCode);
+        return sendMatchEmoteFallback(cleanCode, userUid, emoji, text);
+      }
       if (attempt < 2 && isTransientFirestoreError(error)) {
         await new Promise((resolve) => setTimeout(resolve, 120 * (attempt + 1)));
         continue;
@@ -823,6 +916,11 @@ export async function sendRoomBotReaction(
 ): Promise<boolean> {
   const cleanCode = sanitizeRoomCode(roomCode);
   if (!isValidRoomCode(cleanCode)) return false;
+
+  if (blockedBotReactionRooms.has(cleanCode)) {
+    return sendMatchEmoteFallback(cleanCode, botId, emoji, text);
+  }
+
   const roomRef = doc(db, 'rooms', cleanCode);
 
   for (let attempt = 0; attempt < 2; attempt++) {
@@ -838,6 +936,10 @@ export async function sendRoomBotReaction(
       });
       return true;
     } catch (error) {
+      if (isPermissionDeniedError(error)) {
+        blockedBotReactionRooms.add(cleanCode);
+        return sendMatchEmoteFallback(cleanCode, botId, emoji, text);
+      }
       if (attempt < 1 && isTransientFirestoreError(error)) {
         await new Promise((resolve) => setTimeout(resolve, 120));
         continue;

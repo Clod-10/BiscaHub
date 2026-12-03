@@ -69,9 +69,11 @@ export type MatchPhase =
   | 'GAME_OVER';
 
 export interface MatchAwardEvent {
-  kind: 'attonnato' | 'piccionato' | 'serpente';
+  kind: 'attonnato' | 'piccionato' | 'serpente' | 'emote';
   playerId: string;
   roundNumber: number;
+  emoji?: string;
+  text?: string;
 }
 
 export interface BiscaMatchState {
@@ -636,6 +638,9 @@ export function advanceAfterTrick(state: BiscaMatchState): BiscaMatchState {
   const currentRoundNum = historyEntry.roundNumber;
   let removedAttonnato = false;
   let filteredAwards = (state.awardEvents ?? []).filter((ev) => {
+    if (ev.kind === 'emote') {
+      return false;
+    }
     if (ev.roundNumber === currentRoundNum && ev.kind === 'attonnato') {
       if (!losersThisRound.has(ev.playerId)) {
         removedAttonnato = true;

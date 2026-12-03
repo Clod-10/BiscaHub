@@ -173,7 +173,9 @@ export const GameTable: React.FC<GameTableProps> = ({
     roundIndex: number;
   }>({ phase: match.phase, roundIndex: match.roundIndex });
   const prevIsMyTurnRef = useRef(false);
-  const prevAwardCountRef = useRef(match.awardEvents?.length ?? 0);
+  const prevAwardCountRef = useRef(
+    (match.awardEvents ?? []).filter((ev) => ev.kind !== 'emote').length
+  );
   const prevTrickCompleteSigRef = useRef<string>('');
 
   const turnKey = `${match.roundIndex}-${match.phase}-${match.turnIndex}-${match.tableTrick.length}`;
@@ -455,7 +457,10 @@ export const GameTable: React.FC<GameTableProps> = ({
 
   const trickAddedAwards = useMemo(() => {
     if (match.phase !== 'TRICK_COMPLETE') return [];
-    const all = match.awardEvents ?? [];
+    const all = (match.awardEvents ?? []).filter(
+      (ev): ev is { kind: 'attonnato' | 'piccionato' | 'serpente'; playerId: string; roundNumber: number } =>
+        ev.kind !== 'emote'
+    );
     return all.slice(prevAwardCountRef.current);
   }, [match.phase, match.awardEvents]);
 
@@ -465,7 +470,9 @@ export const GameTable: React.FC<GameTableProps> = ({
     if (match.phase !== 'TRICK_COMPLETE') {
       setTrickCollecting(false);
       setTrickEvents([]);
-      prevAwardCountRef.current = match.awardEvents?.length ?? 0;
+      prevAwardCountRef.current = (match.awardEvents ?? []).filter(
+        (ev) => ev.kind !== 'emote'
+      ).length;
       return;
     }
 
@@ -516,10 +523,12 @@ export const GameTable: React.FC<GameTableProps> = ({
     reactionsInitializedRef.current = true;
     const estimatedServerNowMs =
       serverClockOffsetMs !== 0 ? Date.now() + serverClockOffsetMs : null;
+    const matchEmotes = (match.awardEvents ?? []).filter((ev) => ev.kind === 'emote');
 
     const incomingList = collectIncomingReactions({
       reactions,
       botReaction,
+      matchEmotes,
       humanPlayerId: humanPlayer.id,
       seenSigs: seenReactionSigsRef.current,
       isInitialSync,
@@ -542,7 +551,7 @@ export const GameTable: React.FC<GameTableProps> = ({
       });
       soundFx.playEmote();
     }
-  }, [reactions, botReaction, humanPlayer.id, serverClockOffsetMs]);
+  }, [reactions, botReaction, match.awardEvents, humanPlayer.id, serverClockOffsetMs]);
 
   // Alternating bot reactions: each bot sends at most 1 phrase every 2 matches
   useEffect(() => {
@@ -1194,7 +1203,7 @@ export const GameTable: React.FC<GameTableProps> = ({
                     {activeBubble && (
                       <div
                         key={activeBubble.key}
-                        className="animate-emote-pop absolute -top-3 z-30 pointer-events-none rounded-full bg-[#19120d]/95 border border-[#d4a74a] px-2.5 py-0.5 text-[11px] font-semibold text-[#fdf8ec] shadow-xl whitespace-nowrap"
+                        className="animate-emote-pop absolute -top-6 sm:-top-7 left-1/2 -translate-x-1/2 z-30 pointer-events-none rounded-full bg-[#19120d]/95 border border-[#d4a74a] px-2.5 py-0.5 text-[11px] font-semibold text-[#fdf8ec] shadow-xl whitespace-nowrap"
                       >
                         <span className="mr-1">{activeBubble.emoji}</span>
                         {activeBubble.text}

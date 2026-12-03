@@ -303,6 +303,12 @@ export interface IncomingReactionEntry {
 export function collectIncomingReactions(params: {
   reactions?: Record<string, { emoji: string; text: string; sentAt?: unknown }>;
   botReaction?: { botId: string; emoji: string; text: string; sentAt?: unknown };
+  matchEmotes?: readonly {
+    playerId: string;
+    roundNumber: number;
+    emoji?: string;
+    text?: string;
+  }[];
   humanPlayerId: string;
   seenSigs: Set<string>;
   isInitialSync: boolean;
@@ -311,6 +317,7 @@ export function collectIncomingReactions(params: {
   const {
     reactions,
     botReaction,
+    matchEmotes,
     humanPlayerId,
     seenSigs,
     isInitialSync,
@@ -356,6 +363,23 @@ export function collectIncomingReactions(params: {
           });
         }
       }
+    }
+  }
+
+  if (matchEmotes) {
+    for (const ev of matchEmotes) {
+      if (!ev.emoji || !ev.text) continue;
+      const sig = `m|${ev.playerId}|${ev.roundNumber}|${ev.text}`;
+      if (seenSigs.has(sig)) continue;
+      seenSigs.add(sig);
+      if (ev.playerId === humanPlayerId) continue;
+      if (isInitialSync) continue;
+      incomingList.push({
+        playerId: ev.playerId,
+        sig,
+        emoji: ev.emoji,
+        text: ev.text,
+      });
     }
   }
 

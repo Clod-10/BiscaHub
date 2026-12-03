@@ -59,13 +59,13 @@
 @keyframes emote-pop {
   0% {
     opacity: 0;
-    transform: translateY(6px) scale(0.84);
+    transform: translateY(4px) scale(0.9);
   }
-  15% {
+  6% {
     opacity: 1;
     transform: translateY(0) scale(1);
   }
-  85% {
+  88% {
     opacity: 1;
     transform: translateY(0) scale(1);
   }
@@ -164,7 +164,7 @@
 }
 
 .animate-emote-pop {
-  animation: emote-pop 3.2s ease-out both;
+  animation: emote-pop 3.8s ease-out both;
 }
 
 @media (prefers-reduced-motion: reduce) {

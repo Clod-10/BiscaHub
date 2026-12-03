@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { createMatch, playCard, submitDeclaration } from './src/game/biscaEngine';
+import { advanceAfterTrick, computeMatchStandings, createMatch, playCard, submitDeclaration } from './src/game/biscaEngine';
 import {
   collectIncomingReactions,
   evaluateQuickRejoinEligibility,
@@ -614,6 +614,98 @@ test('quick rejoin saved session expires strictly after 1 minute (60_000 ms)', (
   assert.equal(isSavedRoomSessionFresh(t0, t0 + 60_000), true);
   assert.equal(isSavedRoomSessionFresh(t0, t0 + 60_001), false);
   assert.equal(isSavedRoomSessionFresh(Number.NaN, t0), false);
+});
+
+test('collectIncomingReactions delivers matchEmotes across players, skips sender and initial sync, and distinguishes repeated phrases', () => {
+  const seenSigs = new Set<string>();
+
+  // Initial sync suppresses already-present emotes so joining/refreshing does not replay old bubbles
+  const onMount = collectIncomingReactions({
+    matchEmotes: [
+      { playerId: 'uid-host', roundNumber: 1_700_000_001_000, emoji: '🥯', text: 'Tarallo' },
+      { playerId: 'uid-guest', roundNumber: 1_700_000_001_001, emoji: '🔥', text: 'Mia emote' },
+    ],
+    humanPlayerId: 'uid-guest',
+    seenSigs,
+    isInitialSync: true,
+    estimatedServerNowMs: null,
+  });
+  assert.equal(onMount.length, 0);
+
+  // Subsequent live update: Guest receives Host's and Bot's new emotes, while own emote is ignored
+  const liveFirst = collectIncomingReactions({
+    matchEmotes: [
+      { playerId: 'uid-host', roundNumber: 1_700_000_001_000, emoji: '🥯', text: 'Tarallo' },
+      { playerId: 'uid-host', roundNumber: 1_700_000_005_000, emoji: '🫡🫡🫡', text: 'Famiglia Desmond' },
+      { playerId: 'bot-1', roundNumber: 1_700_000_006_000, emoji: '🏴‍☠️', text: 'JAMOOOO' },
+      { playerId: 'uid-guest', roundNumber: 1_700_000_007_000, emoji: '😢', text: 'Gni gni gni' },
+    ],
+    humanPlayerId: 'uid-guest',
+    seenSigs,
+    isInitialSync: false,
+    estimatedServerNowMs: null,
+  });
+  assert.deepEqual(
+    liveFirst.map((entry) => [entry.playerId, entry.emoji, entry.text]),
+    [
+      ['uid-host', '🫡🫡🫡', 'Famiglia Desmond'],
+      ['bot-1', '🏴‍☠️', 'JAMOOOO'],
+    ]
+  );
+
+  // Sending the same phrase again later with a higher monotonic roundNumber emits again
+  const liveRepeat = collectIncomingReactions({
+    matchEmotes: [
+      { playerId: 'uid-host', roundNumber: 1_700_000_012_000, emoji: '🫡🫡🫡', text: 'Famiglia Desmond' },
+    ],
+    humanPlayerId: 'uid-guest',
+    seenSigs,
+    isInitialSync: false,
+    estimatedServerNowMs: null,
+  });
+  assert.equal(liveRepeat.length, 1);
+  assert.equal(liveRepeat[0].playerId, 'uid-host');
+  assert.equal(liveRepeat[0].text, 'Famiglia Desmond');
+});
+
+test('advanceAfterTrick prunes emote entries at round end and computeMatchStandings ignores emote events', () => {
+  const base = createMatch(
+    [
+      { id: 'p1', name: 'Jack', isBot: false },
+      { id: 'p2', name: 'Barbossa', isBot: true },
+    ],
+    { initialLives: 1, initialCards: 1, turnTimerSeconds: 0, botDifficulty: 'intermedio' }
+  );
+
+  // Force clean 1-trick round loss for p2 while keeping an emote in awardEvents
+  const trickCompleteState = {
+    ...base,
+    phase: 'TRICK_COMPLETE' as const,
+    players: [
+      { ...base.players[0], hand: [], declaration: 1, tricksWon: 1 },
+      { ...base.players[1], hand: [], declaration: 1, tricksWon: 0 },
+    ],
+    awardEvents: [
+      { kind: 'emote' as const, playerId: 'p1', roundNumber: 1_700_000_001_000, emoji: '🥯', text: 'Tarallo' },
+      { kind: 'attonnato' as const, playerId: 'p2', roundNumber: 1 },
+      { kind: 'serpente' as const, playerId: 'p1', roundNumber: 1 },
+    ],
+  };
+
+  // computeMatchStandings safely ignores 'emote' entries even if present
+  const standingsWithEmote = computeMatchStandings({
+    ...trickCompleteState,
+    winnerIds: ['p1'],
+  });
+  assert.equal(
+    standingsWithEmote.find((s) => s.playerId === 'p1')?.awards.some((a) => a.id === 'serpiente'),
+    true
+  );
+
+  const afterRound = advanceAfterTrick(trickCompleteState);
+  assert.equal(afterRound.awardEvents?.some((ev) => ev.kind === 'emote'), false);
+  assert.equal(afterRound.awardEvents?.some((ev) => ev.kind === 'attonnato'), true);
+  assert.equal(afterRound.awardEvents?.some((ev) => ev.kind === 'serpente'), true);
 });
 
 
