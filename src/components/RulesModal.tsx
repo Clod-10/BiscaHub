@@ -130,7 +130,7 @@ export const RulesModal: React.FC<RulesModalProps> = ({
               4. Dichiarazioni
             </h3>
             <p className="text-[#cbbba0]">
-              Prima di calare la prima carta di ogni mano, a partire dal giocatore alla destra del mazziere e procedendo in senso antiorario, ciascun giocatore dichiara il numero esatto di prese che conta di vincere in quel round. Al termine della mano conserva tutte le proprie vite solo chi centra la dichiarazione; ogni presa di scarto, in eccesso o in difetto, comporta la perdita di una vita. Se in sala d’attesa è attivo il bonus alla cieca (in partite con almeno 2 vite iniziali), nel round da una carta chi dichiara 1 e vince recupera una vita, senza mai superare il massimo iniziale.
+              Prima di calare la prima carta di ogni mano, a partire dal giocatore alla destra del mazziere e procedendo in senso antiorario, ciascun giocatore dichiara il numero esatto di prese che conta di vincere in quel round. Al termine della mano conserva tutte le proprie vite solo chi centra la dichiarazione; ogni presa di scarto, in eccesso o in difetto, comporta la perdita di una vita.
             </p>
           </section>
 
@@ -158,11 +158,22 @@ export const RulesModal: React.FC<RulesModalProps> = ({
 
           <hr className="border-white/10" />
 
+          <section>
+            <h3 className="font-display text-base font-semibold text-[#e7c97f] mb-1.5">
+              7. Bonus Balù
+            </h3>
+            <p className="text-[#cbbba0]">
+              Se attivato (in partite con almeno due vite iniziali), nella mano ad una carta il giocatore che dichiara di prendere e vince la presa recupera immediatamente una vita, senza mai poter superare il numero di vite iniziali. Tale bonus è valido in ogni mano alla cieca nel corso dell’intera partita.
+            </p>
+          </section>
+
+          <hr className="border-white/10" />
+
           <section className="space-y-3">
             <div>
               <h3 className="font-display text-base font-semibold text-[#e7c97f] mb-1.5 flex items-center gap-2">
                 <Award className="w-4 h-4 text-[#d4a74a] shrink-0" />
-                7. Badge Pirata
+                8. Badge Pirata
               </h3>
               <p className="text-[#cbbba0]">
                 Al termine della partita, nella classifica finale vengono assegnati dei badge speciali che celebrano imprese, rimonte e beffe avvenute al tavolo.

@@ -441,19 +441,19 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
                 >
                   <div className="min-w-0">
                     <div className="text-xs font-medium text-[#f5ecd8]">
-                      Bonus +1 vita alla cieca
+                      Bonus Balù
                     </div>
                     <p className="text-[11px] text-[#9e8d73] leading-snug mt-0.5">
                       {isOneLifeMode
                         ? 'Non disponibile con una sola vita iniziale.'
-                        : 'Nel round ad una carta, chi dichiara di prendere e vince recupera una vita (non oltre le vite iniziali).'}
+                        : 'Nel round alla cieca da una carta, chi dichiara 1 e vince recupera una vita (non oltre le vite iniziali).'}
                     </p>
                   </div>
                   <button
                     type="button"
                     role="switch"
                     aria-checked={bonusActive}
-                    aria-label="Bonus +1 vita alla cieca"
+                    aria-label="Bonus Balù"
                     data-testid="bonus-blind-life-toggle"
                     disabled={!canToggleBonus}
                     onClick={() =>

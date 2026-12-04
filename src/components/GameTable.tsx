@@ -2690,7 +2690,7 @@ export const GameTable: React.FC<GameTableProps> = ({
                   data-testid="blind-bonus-summary-banner"
                   className="rounded-lg bg-[#3f161a] border border-[#f87171]/70 px-3.5 py-2.5 text-xs text-[#fecaca] animate-blind-bonus-flash"
                 >
-                  <strong>Bonus alla cieca attivato:</strong>{' '}
+                  <strong>Bonus Balù attivato:</strong>{' '}
                   {winners.map((r) => r.name).join(', ')}{' '}
                   {winners.length > 1
                     ? 'recuperano una vita!'
@@ -2720,7 +2720,7 @@ export const GameTable: React.FC<GameTableProps> = ({
                       )}
                       {r.bonusLifeByBlindWin && (
                         <span className="text-xs font-medium text-[#f87171] whitespace-nowrap">
-                          Bonus Cieca · +1 ♥
+                          Bonus Balù · +1 ♥
                         </span>
                       )}
                       {r.eliminatedNow && (
