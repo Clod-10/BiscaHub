@@ -21,6 +21,8 @@ interface BiscaLobbyProps {
   roomCode: string;
   isOnline: boolean;
   isHost: boolean;
+  currentUserId?: string;
+  isLocalNetworkOnline?: boolean;
   hostUid?: string;
   hostPingAt?: unknown;
   playerPings?: Record<string, unknown>;
@@ -56,6 +58,8 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
   roomCode,
   isOnline,
   isHost,
+  currentUserId,
+  isLocalNetworkOnline = true,
   hostUid,
   hostPingAt,
   playerPings,
@@ -175,6 +179,8 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
                 offlineUids,
                 serverNowMs: nowMs + serverClockOffsetMs,
                 playingPingBlocked,
+                isLocalPlayerOffline:
+                  isOnline && !p.isBot && Boolean(currentUserId) && p.id === currentUserId && !isLocalNetworkOnline,
                 presenceTimeoutMs: LOBBY_PRESENCE_TIMEOUT_MS,
               });
               return (
@@ -193,7 +199,7 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
                           className={`inline-block w-2 h-2 rounded-full ${
                             isSeatOnline ? 'bg-[#34d399]' : 'bg-[#ef4444]'
                           }`}
-                          title={isSeatOnline ? 'Connesso online' : 'Offline'}
+                          title={isSeatOnline ? 'Online' : 'Offline'}
                         />
                       )}
                     </div>
@@ -201,15 +207,11 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
                       Pirata {idx + 1} ·{' '}
                       {p.isBot
                         ? `Bot (${crewMeta?.avatarTitle ?? 'Pirata'})`
-                        : isSeatHost
-                          ? isOnline && !isSeatOnline
-                            ? 'Capitano della stanza · Offline'
-                            : 'Capitano della stanza'
-                          : isOnline
-                            ? isSeatOnline
-                              ? 'Connesso online'
-                              : 'Offline'
-                            : 'Giocatore al tavolo'}
+                        : isOnline
+                          ? isSeatOnline
+                            ? 'Online'
+                            : 'Offline'
+                          : 'Giocatore al tavolo'}
                     </div>
                   </div>
                   {canEdit && !isSeatHost && (
@@ -327,7 +329,13 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
                     key={v}
                     type="button"
                     disabled={!canEdit}
-                    onClick={() => onUpdateRules({ ...rules, initialLives: v })}
+                    onClick={() =>
+                      onUpdateRules({
+                        ...rules,
+                        initialLives: v,
+                        ...(v === 1 ? { bonusLifeOnBlindWin: false } : {}),
+                      })
+                    }
                     className={`py-2 rounded-lg text-xs font-mono-num font-semibold transition-colors ${
                       rules.initialLives === v
                         ? 'bg-[#d4a74a] text-[#140e09]'
@@ -419,6 +427,58 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
                 ))}
               </div>
             </div>
+
+            {/* Opzione: +1 vita nel round alla cieca */}
+            {(() => {
+              const isOneLifeMode = rules.initialLives === 1;
+              const bonusActive = !isOneLifeMode && Boolean(rules.bonusLifeOnBlindWin);
+              const canToggleBonus = canEdit && !isOneLifeMode;
+              return (
+                <div
+                  className={`rounded-lg bg-[#110c09] border border-white/10 px-3.5 py-2.5 flex items-center justify-between gap-3 ${
+                    isOneLifeMode ? 'opacity-50' : ''
+                  }`}
+                >
+                  <div className="min-w-0">
+                    <div className="text-xs font-medium text-[#f5ecd8]">
+                      Bonus +1 vita alla cieca
+                    </div>
+                    <p className="text-[11px] text-[#9e8d73] leading-snug mt-0.5">
+                      {isOneLifeMode
+                        ? 'Non disponibile con una sola vita iniziale.'
+                        : 'Nel round ad una carta, chi dichiara di prendere e vince recupera una vita (non oltre le vite iniziali).'}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={bonusActive}
+                    aria-label="Bonus +1 vita alla cieca"
+                    data-testid="bonus-blind-life-toggle"
+                    disabled={!canToggleBonus}
+                    onClick={() =>
+                      onUpdateRules({
+                        ...rules,
+                        bonusLifeOnBlindWin: !bonusActive,
+                      })
+                    }
+                    className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors ${
+                      bonusActive
+                        ? 'bg-[#d4a74a] border-[#f5d078]'
+                        : 'bg-[#1b140f] border-white/15'
+                    } ${!canToggleBonus ? 'cursor-not-allowed' : 'cursor-pointer'}`}
+                  >
+                    <span
+                      className={`inline-block h-4 w-4 transform rounded-full transition-transform ${
+                        bonusActive
+                          ? 'translate-x-5.5 bg-[#140e09]'
+                          : 'translate-x-1 bg-[#cbbba0]'
+                      }`}
+                    />
+                  </button>
+                </div>
+              );
+            })()}
 
             {roomError && (
               <div

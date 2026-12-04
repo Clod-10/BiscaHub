@@ -40,7 +40,7 @@
         },
         "rules": {
           "type": "object",
-          "description": "Configurable match rules: initialLives, initialCards, turnTimerSeconds, botDifficulty."
+          "description": "Configurable match rules: initialLives, initialCards, turnTimerSeconds, botDifficulty, bonusLifeOnBlindWin."
         },
         "match": {
           "type": "object",
@@ -57,7 +57,7 @@
         },
         "offlineUids": {
           "type": "array",
-          "description": "Bounded list (0 to 8) of memberUids who explicitly exited the active match and should immediately display as offline."
+          "description": "Bounded list (0 to 8) of memberUids who explicitly exited the active match or closed their tab/app and should immediately display as offline."
         },
         "kickedUids": {
           "type": "array",

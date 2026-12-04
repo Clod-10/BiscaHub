@@ -16,6 +16,7 @@ export interface BiscaRules {
   initialCards: number; // 3 | 4 | 5 | 6 | 8 (ciclo fisso N -> 1 -> N)
   turnTimerSeconds: number; // 15 | 20 | 30 | 0 (illimitato)
   botDifficulty: BotDifficulty;
+  bonusLifeOnBlindWin?: boolean;
 }
 
 export const DEFAULT_BISCA_RULES: BiscaRules = {
@@ -23,6 +24,7 @@ export const DEFAULT_BISCA_RULES: BiscaRules = {
   initialCards: 5,
   turnTimerSeconds: 0,
   botDifficulty: 'intermedio',
+  bonusLifeOnBlindWin: false,
 };
 
 export type AceDenariChoice = 'max' | 'min';
@@ -69,11 +71,24 @@ export type MatchPhase =
   | 'GAME_OVER';
 
 export interface MatchAwardEvent {
-  kind: 'attonnato' | 'piccionato' | 'serpente' | 'emote' | 'ping';
+  kind:
+    | 'attonnato'
+    | 'piccionato'
+    | 'serpente'
+    | 'armadio'
+    | 'armadio_a_parete'
+    | 'emote'
+    | 'ping';
   playerId: string;
   roundNumber: number;
   emoji?: string;
   text?: string;
+}
+
+export interface MatchPremove {
+  playerId: string;
+  cardId: string;
+  aceChoice?: AceDenariChoice;
 }
 
 export interface BiscaMatchState {
@@ -93,6 +108,7 @@ export interface BiscaMatchState {
   history: RoundHistoryEntry[];
   winnerIds: string[];
   awardEvents?: MatchAwardEvent[];
+  premoves?: MatchPremove[];
 }
 
 // Gerarchia fissa dei semi: Denari > Coppe > Spade > Bastoni
@@ -323,7 +339,10 @@ export function createMatch(
   const roundSequence = buildRoundSequence(rules.initialCards, players.length);
   const firstSpeaker = getNextAliveIndex(players, dealerIndex);
   const initial: BiscaMatchState = {
-    rules,
+    rules: {
+      ...rules,
+      bonusLifeOnBlindWin: Boolean(rules.bonusLifeOnBlindWin),
+    },
     players,
     roundIndex: 0,
     roundSequence,
@@ -339,9 +358,29 @@ export function createMatch(
     history: [],
     winnerIds: [],
     awardEvents: [],
+    premoves: [],
   };
 
   return dealRound(initial, rng);
+}
+
+export function detectHandArmadioKinds(
+  hand: readonly CardInstance[]
+): ('armadio' | 'armadio_a_parete')[] {
+  if (hand.length < 3) return [];
+  const suits: EngineSuit[] = ['denari', 'coppe', 'spade', 'bastoni'];
+  const kinds: ('armadio' | 'armadio_a_parete')[] = [];
+  for (const suit of suits) {
+    const ranks = new Set(hand.filter((c) => c.suit === suit).map((c) => c.rank));
+    if (ranks.has(10) && ranks.has(9) && ranks.has(8)) {
+      if (ranks.has(7)) {
+        kinds.push('armadio_a_parete');
+      } else {
+        kinds.push('armadio');
+      }
+    }
+  }
+  return kinds;
 }
 
 export function dealRound(
@@ -361,6 +400,15 @@ export function dealRound(
     return { ...p, hand, declaration: null, tricksWon: 0 };
   });
 
+  const roundNumber = state.roundIndex + 1;
+  const dealAwards: MatchAwardEvent[] = [];
+  for (const p of players) {
+    if (p.eliminated) continue;
+    for (const kind of detectHandArmadioKinds(p.hand)) {
+      dealAwards.push({ kind, playerId: p.id, roundNumber });
+    }
+  }
+
   const firstSpeaker = getNextAliveIndex(players, state.dealerIndex);
 
   return {
@@ -373,6 +421,8 @@ export function dealRound(
     playedInRound: [],
     lastTrickWinnerId: null,
     lastTrickMessage: null,
+    awardEvents: [...(state.awardEvents ?? []), ...dealAwards],
+    premoves: [],
   };
 }
 
@@ -420,6 +470,59 @@ export function submitDeclaration(
   };
 }
 
+export function setMatchPremove(
+  state: BiscaMatchState,
+  playerId: string,
+  cardId: string,
+  aceChoice?: AceDenariChoice
+): BiscaMatchState {
+  if (state.phase !== 'PLAYING') {
+    throw new Error('Premoves are only allowed during PLAYING phase');
+  }
+  const cardsCount = getCardsForRound(state.roundIndex, state.roundSequence);
+  if (cardsCount <= 1) {
+    throw new Error('Premoves are disabled in 1-card blind rounds');
+  }
+  const currentActor = state.players[state.turnIndex];
+  if (currentActor?.id === playerId) {
+    throw new Error('Cannot set premove when it is already your turn');
+  }
+  const player = state.players.find((p) => p.id === playerId);
+  if (!player || player.eliminated) {
+    throw new Error('Player cannot set premove');
+  }
+  if (state.tableTrick.some((t) => t.playerId === playerId)) {
+    throw new Error('Player already played in current trick');
+  }
+  const card = player.hand.find((c) => c.id === cardId);
+  if (!card) {
+    throw new Error('Card not in player hand');
+  }
+  const entry: MatchPremove = isAceOfDenari(card)
+    ? { playerId, cardId, aceChoice: aceChoice ?? 'max' }
+    : { playerId, cardId };
+
+  const others = (state.premoves ?? []).filter((pm) => pm.playerId !== playerId);
+  return {
+    ...state,
+    premoves: [...others, entry],
+  };
+}
+
+export function clearMatchPremove(
+  state: BiscaMatchState,
+  playerId: string
+): BiscaMatchState {
+  const existing = state.premoves ?? [];
+  if (!existing.some((pm) => pm.playerId === playerId)) {
+    return state;
+  }
+  return {
+    ...state,
+    premoves: existing.filter((pm) => pm.playerId !== playerId),
+  };
+}
+
 export function playCard(
   state: BiscaMatchState,
   playerId: string,
@@ -451,6 +554,9 @@ export function playCard(
     { playerId, card, aceChoice: resolvedAceChoice },
   ];
   const playedInRound: CardInstance[] = [...(state.playedInRound ?? []), card];
+  const remainingPremoves = (state.premoves ?? []).filter(
+    (pm) => pm.playerId !== playerId
+  );
 
   const aliveCount = players.filter((p) => !p.eliminated).length;
   if (tableTrick.length < aliveCount) {
@@ -459,6 +565,7 @@ export function playCard(
       players,
       tableTrick,
       playedInRound,
+      premoves: remainingPremoves,
       turnIndex: getNextAliveIndex(players, state.turnIndex),
     };
   }
@@ -530,6 +637,7 @@ export function playCard(
     players: updatedPlayers,
     tableTrick,
     playedInRound,
+    premoves: remainingPremoves,
     phase: 'TRICK_COMPLETE',
     lastTrickWinnerId: winningPlay.playerId,
     lastTrickMessage: `${updatedPlayers[winnerIdx].name} vince la presa`,
@@ -562,6 +670,10 @@ export function advanceAfterTrick(state: BiscaMatchState): BiscaMatchState {
   // Round finished: score lives and apply Legge Ivan on the very first death(s)
   const cardsCount = getCardsForRound(state.roundIndex, state.roundSequence);
   const isBlind = cardsCount === 1;
+  const allowBlindBonusLife =
+    isBlind &&
+    Boolean(state.rules.bonusLifeOnBlindWin) &&
+    state.rules.initialLives > 1;
 
   const provisional = state.players.map((p) => {
     if (p.eliminated) {
@@ -576,8 +688,15 @@ export function advanceAfterTrick(state: BiscaMatchState): BiscaMatchState {
     }
     const declared = p.declaration ?? 0;
     const diff = Math.abs(declared - p.tricksWon);
-    const livesDelta = -diff;
-    const rawLivesAfter = Math.max(0, p.lives + livesDelta);
+    let livesDelta = diff === 0 ? 0 : -diff;
+    let rawLivesAfter = Math.max(0, p.lives + livesDelta);
+
+    if (allowBlindBonusLife && diff === 0 && declared === 1 && p.tricksWon === 1) {
+      const gained = p.lives < state.rules.initialLives ? 1 : 0;
+      livesDelta = gained;
+      rawLivesAfter = Math.min(state.rules.initialLives, p.lives + gained);
+    }
+
     return {
       player: p,
       declared,
@@ -679,6 +798,7 @@ export function advanceAfterTrick(state: BiscaMatchState): BiscaMatchState {
       ...state,
       players: updatedPlayers,
       tableTrick: [],
+      premoves: [],
       phase: 'GAME_OVER',
       lastTrickWinnerId: null,
       lastTrickMessage: null,
@@ -693,6 +813,7 @@ export function advanceAfterTrick(state: BiscaMatchState): BiscaMatchState {
     ...state,
     players: updatedPlayers,
     tableTrick: [],
+    premoves: [],
     phase: 'ROUND_SUMMARY',
     lastTrickWinnerId: null,
     lastTrickMessage: null,
@@ -751,6 +872,7 @@ export function convertPlayerToBot(
           }
         : p
     ),
+    premoves: (state.premoves ?? []).filter((pm) => pm.playerId !== playerId),
   };
 }
 
@@ -760,6 +882,8 @@ export type PirateAwardId =
   | 'attonnato'
   | 'piccionato'
   | 'serpiente'
+  | 'armadio'
+  | 'armadio_a_parete'
   | 'kamikaze'
   | 'vile'
   | 'pazzo'
@@ -796,6 +920,16 @@ export const PIRATE_AWARD_DEFINITIONS: PirateAward[] = [
     id: 'serpiente',
     label: 'Serpiente',
     description: 'Ha attonnato o piccionato un altro giocatore.',
+  },
+  {
+    id: 'armadio',
+    label: 'Armadio',
+    description: 'Tutte e tre le figure (10, 9, 8) dello stesso seme in una mano.',
+  },
+  {
+    id: 'armadio_a_parete',
+    label: 'Armadio a parete',
+    description: 'Tutte le figure più almeno il 7 in ordine dello stesso seme (10, 9, 8, 7+).',
   },
   {
     id: 'kamikaze',
@@ -892,6 +1026,8 @@ export function computeMatchStandings(state: BiscaMatchState): PlayerStanding[] 
       attonnatoCount: number;
       piccionatoCount: number;
       serpenteCount: number;
+      armadioCount: number;
+      armadioPareteCount: number;
     }
   >();
 
@@ -907,6 +1043,8 @@ export function computeMatchStandings(state: BiscaMatchState): PlayerStanding[] 
       attonnatoCount: 0,
       piccionatoCount: 0,
       serpenteCount: 0,
+      armadioCount: 0,
+      armadioPareteCount: 0,
     });
   }
 
@@ -928,6 +1066,10 @@ export function computeMatchStandings(state: BiscaMatchState): PlayerStanding[] 
       s.piccionatoCount += 1;
     } else if (ev.kind === 'serpente') {
       s.serpenteCount += 1;
+    } else if (ev.kind === 'armadio') {
+      s.armadioCount += 1;
+    } else if (ev.kind === 'armadio_a_parete') {
+      s.armadioPareteCount += 1;
     }
   }
 
@@ -1004,6 +1146,20 @@ export function computeMatchStandings(state: BiscaMatchState): PlayerStanding[] 
         id: 'serpiente',
         label: 'Serpiente',
         description: `Ha attonnato o piccionato (${s.serpenteCount}x)`,
+      });
+    }
+    if (s.armadioCount > 0) {
+      awards.push({
+        id: 'armadio',
+        label: 'Armadio',
+        description: `Tutte le 3 figure dello stesso seme (${s.armadioCount}x)`,
+      });
+    }
+    if (s.armadioPareteCount > 0) {
+      awards.push({
+        id: 'armadio_a_parete',
+        label: 'Armadio a parete',
+        description: `Armadio + scala dello stesso seme (${s.armadioPareteCount}x)`,
       });
     }
     if (maxDeclared >= 2 && s.totalDeclared === maxDeclared) {

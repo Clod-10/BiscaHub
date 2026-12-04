@@ -149,6 +149,7 @@ export function sanitizeMatchForFirestore(match: BiscaMatchState): BiscaMatchSta
       initialCards: match.rules.initialCards,
       turnTimerSeconds: match.rules.turnTimerSeconds,
       botDifficulty: match.rules.botDifficulty ?? 'intermedio',
+      bonusLifeOnBlindWin: Boolean(match.rules.bonusLifeOnBlindWin),
     },
     players: match.players.map((p) => ({
       id: p.id,
@@ -218,6 +219,11 @@ export function sanitizeMatchForFirestore(match: BiscaMatchState): BiscaMatchSta
             roundNumber: ev.roundNumber,
           }
     ),
+    premoves: (match.premoves ?? []).map((pm) =>
+      pm.aceChoice
+        ? { playerId: pm.playerId, cardId: pm.cardId, aceChoice: pm.aceChoice }
+        : { playerId: pm.playerId, cardId: pm.cardId }
+    ),
   };
 }
 
@@ -250,6 +256,7 @@ export async function createOnlineRoom(
           initialCards: rules.initialCards,
           turnTimerSeconds: rules.turnTimerSeconds,
           botDifficulty: rules.botDifficulty ?? 'intermedio',
+          bonusLifeOnBlindWin: Boolean(rules.bonusLifeOnBlindWin),
         },
         match: null,
         hostPingAt: serverTimestamp(),
@@ -445,6 +452,9 @@ export async function leaveOnlineRoom(roomCode: string, userUid: string): Promis
         if (data.reactions && userUid in data.reactions) {
           hostLeavePatch[`reactions.${userUid}`] = deleteField();
         }
+        if (Array.isArray(data.offlineUids) && data.offlineUids.includes(userUid)) {
+          hostLeavePatch.offlineUids = data.offlineUids.filter((uid) => uid !== userUid);
+        }
         tx.update(roomRef, hostLeavePatch);
         return;
       }
@@ -459,6 +469,9 @@ export async function leaveOnlineRoom(roomCode: string, userUid: string): Promis
       }
       if (data.reactions && userUid in data.reactions) {
         patch[`reactions.${userUid}`] = deleteField();
+      }
+      if (Array.isArray(data.offlineUids) && data.offlineUids.includes(userUid)) {
+        patch.offlineUids = data.offlineUids.filter((uid) => uid !== userUid);
       }
       tx.update(roomRef, patch);
     });
@@ -493,6 +506,34 @@ export async function leaveOnlineGame(roomCode: string, userUid: string): Promis
     });
   } catch {
     // Ignore transient network failures when departing a match
+  }
+}
+
+export async function markRoomMemberOffline(roomCode: string, userUid: string): Promise<void> {
+  const cleanCode = sanitizeRoomCode(roomCode);
+  if (!isValidRoomCode(cleanCode) || !userUid) return;
+  const roomRef = doc(db, 'rooms', cleanCode);
+
+  try {
+    await runTransaction(db, async (tx) => {
+      const snap = await tx.get(roomRef);
+      if (!snap.exists()) return;
+      const data = snap.data() as OnlineRoomDoc;
+      if (!data.memberUids.includes(userUid)) return;
+
+      const existingOffline = Array.isArray(data.offlineUids) ? data.offlineUids : [];
+      const nextOfflineUids = Array.from(new Set([...existingOffline, userUid])).slice(0, 8);
+      const patch: Record<string, unknown> = {
+        offlineUids: nextOfflineUids,
+        updatedAt: serverTimestamp(),
+      };
+      if (data.playerPings && userUid in data.playerPings) {
+        patch[`playerPings.${userUid}`] = deleteField();
+      }
+      tx.update(roomRef, patch);
+    });
+  } catch {
+    // Best-effort offline signaling on tab close/unload
   }
 }
 
@@ -545,6 +586,7 @@ export async function hostKickOnlinePlayer(roomCode: string, targetId: string): 
           initialCards: 8,
           turnTimerSeconds: data.rules.turnTimerSeconds,
           botDifficulty: data.rules.botDifficulty ?? 'intermedio',
+          bonusLifeOnBlindWin: Boolean(data.rules.bonusLifeOnBlindWin),
         };
       }
       tx.update(roomRef, payload);
@@ -580,6 +622,7 @@ export async function hostUpdateOnlineRoom(
       initialCards: patch.rules.initialCards,
       turnTimerSeconds: patch.rules.turnTimerSeconds,
       botDifficulty: patch.rules.botDifficulty ?? 'intermedio',
+      bonusLifeOnBlindWin: Boolean(patch.rules.bonusLifeOnBlindWin),
     };
   }
   if (patch.lobbyPlayers !== undefined) {
@@ -1091,13 +1134,17 @@ export async function claimHostTakeover(
         data.lobbyPlayers.find((p) => p.id === candidateUid)?.name ??
         sanitizePlayerName(candidateName, 'Capitano');
 
-      tx.update(roomRef, {
+      const takeoverPatch: Record<string, unknown> = {
         hostUid: candidateUid,
         hostName: seatName,
         hostPingAt: serverTimestamp(),
         [`playerPings.${candidateUid}`]: serverTimestamp(),
         updatedAt: serverTimestamp(),
-      });
+      };
+      if (Array.isArray(data.offlineUids) && data.offlineUids.includes(candidateUid)) {
+        takeoverPatch.offlineUids = data.offlineUids.filter((uid) => uid !== candidateUid);
+      }
+      tx.update(roomRef, takeoverPatch);
       return true;
     });
   } catch {

@@ -5,12 +5,15 @@ import {
   buildRoundSequence,
   chooseBotDeclaration,
   chooseBotPlay,
+  clearMatchPremove,
   computeBidBalanceInfo,
   computeMatchStandings,
   computeRoundSummaryRows,
   convertPlayerToBot,
   createMatch,
+  dealRound,
   DEFAULT_BISCA_RULES,
+  detectHandArmadioKinds,
   getEffectiveInitialCards,
   getForbiddenDeclaration,
   getLeggeIvanPlayerIds,
@@ -20,6 +23,7 @@ import {
   PIRATE_AWARD_DEFINITIONS,
   playCard,
   resolveTrickWinner,
+  setMatchPremove,
   startNextRound,
   submitDeclaration,
 } from './biscaEngine';
@@ -637,10 +641,22 @@ test('convertPlayerToBot transfers human seat cleanly and computeMatchStandings 
   assert.ok(miracleLuca?.awards.some((a) => a.id === 'miracolato'));
   assert.ok(!miracleLuca?.awards.some((a) => a.id === 're_dei_pirati'));
 
-  assert.equal(PIRATE_AWARD_DEFINITIONS.length, 9);
+  assert.equal(PIRATE_AWARD_DEFINITIONS.length, 11);
   assert.deepEqual(
     PIRATE_AWARD_DEFINITIONS.map((d) => d.id),
-    ['re_dei_pirati', 'miracolato', 'attonnato', 'piccionato', 'serpiente', 'kamikaze', 'vile', 'pazzo', 'ivano']
+    [
+      're_dei_pirati',
+      'miracolato',
+      'attonnato',
+      'piccionato',
+      'serpiente',
+      'armadio',
+      'armadio_a_parete',
+      'kamikaze',
+      'vile',
+      'pazzo',
+      'ivano',
+    ]
   );
   for (const def of PIRATE_AWARD_DEFINITIONS) {
     assert.ok(def.label.length > 0 && def.description.length > 0);
@@ -1305,6 +1321,205 @@ test('buildRandomizedBotRoster replaces Tia Dalma/Elizabeth/Barbanera and keeps 
     assert.equal(Math.abs(pintelIdx - ragettiIdx), 1);
   }
 });
+
+test('detectHandArmadioKinds and computeMatchStandings award Armadio and Armadio a parete badges accurately', () => {
+  // 10, 9, 8 of Spade -> Armadio
+  assert.deepEqual(
+    detectHandArmadioKinds([
+      { id: 'spade-10', suit: 'spade', rank: 10 },
+      { id: 'spade-9', suit: 'spade', rank: 9 },
+      { id: 'spade-8', suit: 'spade', rank: 8 },
+      { id: 'coppe-4', suit: 'coppe', rank: 4 },
+    ]),
+    ['armadio']
+  );
+
+  // 10, 9, 8, 6 of Spade (gap at 7) -> still Armadio, NOT Armadio a parete
+  assert.deepEqual(
+    detectHandArmadioKinds([
+      { id: 'spade-10', suit: 'spade', rank: 10 },
+      { id: 'spade-9', suit: 'spade', rank: 9 },
+      { id: 'spade-8', suit: 'spade', rank: 8 },
+      { id: 'spade-6', suit: 'spade', rank: 6 },
+    ]),
+    ['armadio']
+  );
+
+  // 10, 9, 8, 7 of Spade -> Armadio a parete (and also 10,9,8,7,6 -> still single armadio_a_parete per suit)
+  assert.deepEqual(
+    detectHandArmadioKinds([
+      { id: 'spade-10', suit: 'spade', rank: 10 },
+      { id: 'spade-9', suit: 'spade', rank: 9 },
+      { id: 'spade-8', suit: 'spade', rank: 8 },
+      { id: 'spade-7', suit: 'spade', rank: 7 },
+      { id: 'spade-6', suit: 'spade', rank: 6 },
+    ]),
+    ['armadio_a_parete']
+  );
+
+  // Verify dealRound records events when a dealt hand qualifies and computeMatchStandings builds awards
+  const base = createMatch(
+    [
+      { id: 'p1', name: 'Jack', isBot: false },
+      { id: 'p2', name: 'Barbossa', isBot: true },
+    ],
+    { ...DEFAULT_BISCA_RULES, initialCards: 4 }
+  );
+  const finishedWithArmadio = {
+    ...base,
+    phase: 'GAME_OVER' as const,
+    winnerIds: ['p1'],
+    awardEvents: [
+      { kind: 'armadio' as const, playerId: 'p1', roundNumber: 1 },
+      { kind: 'armadio_a_parete' as const, playerId: 'p2', roundNumber: 1 },
+    ],
+  };
+  const standings = computeMatchStandings(finishedWithArmadio);
+  const p1Awards = standings.find((s) => s.playerId === 'p1')?.awards ?? [];
+  const p2Awards = standings.find((s) => s.playerId === 'p2')?.awards ?? [];
+  assert.equal(p1Awards.some((a) => a.id === 'armadio' && a.label === 'Armadio'), true);
+  assert.equal(p2Awards.some((a) => a.id === 'armadio_a_parete' && a.label === 'Armadio a parete'), true);
+
+  // Verify dealRound actually emits armadio / armadio_a_parete events across deterministic RNG deals or direct hand check
+  const sampleRound = dealRound({ ...base, awardEvents: [] }, () => 0.12);
+  for (const pl of sampleRound.players) {
+    const expectedKinds = detectHandArmadioKinds(pl.hand);
+    const recordedKinds = (sampleRound.awardEvents ?? [])
+      .filter((ev) => ev.playerId === pl.id)
+      .map((ev) => ev.kind);
+    assert.deepEqual(recordedKinds, expectedKinds);
+  }
+});
+
+test('bonusLifeOnBlindWin grants +1 life capped at initialLives when declaring 1 and winning 1 in 1-card blind round', () => {
+  assert.equal(DEFAULT_BISCA_RULES.bonusLifeOnBlindWin, false);
+
+  const mkBlindEndState = (
+    rulesOverride: Partial<typeof DEFAULT_BISCA_RULES>,
+    p1Lives: number,
+    p1Declared: number,
+    p1Won: number
+  ) => {
+    const base = createMatch(
+      [
+        { id: 'p1', name: 'Jack', isBot: false },
+        { id: 'p2', name: 'Barbossa', isBot: true },
+      ],
+      { ...DEFAULT_BISCA_RULES, initialLives: 3, initialCards: 1, ...rulesOverride }
+    );
+    return {
+      ...base,
+      phase: 'TRICK_COMPLETE' as const,
+      players: [
+        { ...base.players[0], lives: p1Lives, hand: [], declaration: p1Declared, tricksWon: p1Won },
+        { ...base.players[1], lives: 3, hand: [], declaration: p1Won === 1 ? 0 : 1, tricksWon: p1Won === 1 ? 0 : 1 },
+      ],
+    };
+  };
+
+  // Enabled, 2/3 lives, declared 1 & won 1 -> gains +1 life (up to 3)
+  const gained = advanceAfterTrick(mkBlindEndState({ bonusLifeOnBlindWin: true }, 2, 1, 1));
+  assert.equal(gained.players[0].lives, 3);
+  assert.equal(gained.history[0].results[0].livesDelta, 1);
+
+  // Enabled, already at max 3/3 lives, declared 1 & won 1 -> capped at 3 (delta 0)
+  const capped = advanceAfterTrick(mkBlindEndState({ bonusLifeOnBlindWin: true }, 3, 1, 1));
+  assert.equal(capped.players[0].lives, 3);
+  assert.equal(capped.history[0].results[0].livesDelta, 0);
+
+  // Enabled, 2/3 lives, declared 0 & won 0 -> no bonus life (delta 0)
+  const zeroBid = advanceAfterTrick(mkBlindEndState({ bonusLifeOnBlindWin: true }, 2, 0, 0));
+  assert.equal(zeroBid.players[0].lives, 2);
+  assert.equal(zeroBid.history[0].results[0].livesDelta, 0);
+
+  // Disabled by default -> no bonus life when winning 1 at 2/3 lives
+  const disabled = advanceAfterTrick(mkBlindEndState({ bonusLifeOnBlindWin: false }, 2, 1, 1));
+  assert.equal(disabled.players[0].lives, 2);
+  assert.equal(disabled.history[0].results[0].livesDelta, 0);
+
+  // Match starting with 1 life per player -> option is ineligible even if flag were true
+  const singleLifeMatch = advanceAfterTrick(
+    mkBlindEndState({ initialLives: 1, bonusLifeOnBlindWin: true }, 1, 1, 1)
+  );
+  assert.equal(singleLifeMatch.players[0].lives, 1);
+  assert.equal(singleLifeMatch.history[0].results[0].livesDelta, 0);
+});
+
+test('setMatchPremove, clearMatchPremove, and playCard enforce premove rules cleanly', () => {
+  let state = createMatch(
+    [
+      { id: 'p0', name: 'Uno', isBot: false },
+      { id: 'p1', name: 'Due', isBot: false },
+      { id: 'p2', name: 'Tre', isBot: false },
+    ],
+    { ...DEFAULT_BISCA_RULES, initialCards: 3 }
+  );
+
+  // Cannot premove during BIDDING
+  assert.throws(() => setMatchPremove(state, 'p0', state.players[0].hand[0].id));
+
+  for (let i = 0; i < 3; i++) {
+    state = submitDeclaration(state, state.players[state.turnIndex].id, 0);
+  }
+  assert.equal(state.phase, 'PLAYING');
+
+  const activeIdx = state.turnIndex;
+  const waitingIdx = (activeIdx + 1) % state.players.length;
+  const activePlayer = state.players[activeIdx];
+  const waitingPlayer = state.players[waitingIdx];
+
+  // Cannot premove on own turn
+  assert.throws(() => setMatchPremove(state, activePlayer.id, activePlayer.hand[0].id));
+
+  // Waiting player sets a premove
+  const firstCard = waitingPlayer.hand[0];
+  state = setMatchPremove(state, waitingPlayer.id, firstCard.id, 'min');
+  assert.equal(state.premoves?.length, 1);
+  assert.equal(state.premoves?.[0].playerId, waitingPlayer.id);
+  assert.equal(state.premoves?.[0].cardId, firstCard.id);
+
+  // Can cancel premove
+  state = clearMatchPremove(state, waitingPlayer.id);
+  assert.equal(state.premoves?.length, 0);
+
+  // Set premove again, advance turn until waitingPlayer is next (using counterclockwise step check)
+  state = setMatchPremove(state, waitingPlayer.id, firstCard.id);
+  while (state.players[state.turnIndex].id !== waitingPlayer.id) {
+    const actor = state.players[state.turnIndex];
+    state = playCard(state, actor.id, actor.hand[0].id);
+  }
+
+  // Playing the locked premove card clears waitingPlayer's premove entry automatically
+  const locked = state.premoves?.find((pm) => pm.playerId === waitingPlayer.id);
+  assert.ok(locked);
+  state = playCard(state, waitingPlayer.id, locked.cardId, locked.aceChoice);
+  assert.equal(state.premoves?.some((pm) => pm.playerId === waitingPlayer.id), false);
+
+  // Convert player to bot clears their premove cleanly
+  const otherWaiting = state.players.find(
+    (p) => !p.eliminated && state.players[state.turnIndex].id !== p.id && !state.tableTrick.some((t) => t.playerId === p.id)
+  );
+  if (otherWaiting && otherWaiting.hand.length > 0) {
+    state = setMatchPremove(state, otherWaiting.id, otherWaiting.hand[0].id);
+    assert.equal(state.premoves?.some((pm) => pm.playerId === otherWaiting.id), true);
+    state = convertPlayerToBot(state, otherWaiting.id);
+    assert.equal(state.premoves?.some((pm) => pm.playerId === otherWaiting.id), false);
+  }
+
+  // Cannot premove in 1-card blind round
+  let blindState = createMatch(
+    [
+      { id: 'b0', name: 'Uno', isBot: false },
+      { id: 'b1', name: 'Due', isBot: false },
+    ],
+    { ...DEFAULT_BISCA_RULES, initialCards: 1 }
+  );
+  blindState = submitDeclaration(blindState, blindState.players[blindState.turnIndex].id, 0);
+  blindState = submitDeclaration(blindState, blindState.players[blindState.turnIndex].id, 1);
+  const waitingBlind = blindState.players.find((p) => p.id !== blindState.players[blindState.turnIndex].id)!;
+  assert.throws(() => setMatchPremove(blindState, waitingBlind.id, waitingBlind.hand[0].id));
+});
+
 
 
 

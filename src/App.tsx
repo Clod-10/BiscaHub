@@ -43,6 +43,7 @@ import {
   leaveOnlineGame,
   leaveOnlineRoom,
   LOBBY_HEARTBEAT_INTERVAL_MS,
+  markRoomMemberOffline,
   normalizePlayerNameKey,
   pingRoomPresence,
   RoomActionError,
@@ -182,6 +183,9 @@ export default function App() {
   const [roomError, setRoomError] = useState<string | null>(null);
   const [serverClockOffsetMs, setServerClockOffsetMs] = useState(0);
   const [playingPingBlocked, setPlayingPingBlocked] = useState(false);
+  const [isNetworkOnline, setIsNetworkOnline] = useState<boolean>(() =>
+    typeof navigator !== 'undefined' ? navigator.onLine : true
+  );
   const [savedSession, setSavedSession] = useState<SavedRoomSession | null>(() =>
     loadSavedRoomSession()
   );
@@ -194,6 +198,17 @@ export default function App() {
   const onlineRoomRef = useRef<OnlineRoomDoc | null>(onlineRoom);
   onlineRoomRef.current = onlineRoom;
   const lastMyPingMsRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    const handleOnline = () => setIsNetworkOnline(true);
+    const handleOffline = () => setIsNetworkOnline(false);
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+    };
+  }, []);
 
   // Listen to Firebase Auth state (never pre-fill suggested names)
   useEffect(() => {
@@ -374,6 +389,9 @@ export default function App() {
       setPlayingPingBlocked(false);
       return;
     }
+    if (onlineStatus !== 'PLAYING') {
+      setPlayingPingBlocked(false);
+    }
     let lastMatchFallbackPingAt = 0;
     const triggerMatchPingFallback = (force: boolean = false) => {
       if (onlineRoomRef.current?.status !== 'PLAYING') return;
@@ -384,14 +402,21 @@ export default function App() {
       void sendMatchPingFallback(onlineRoomCode, authUser.uid);
     };
 
-    const sendPing = () => {
-      const shouldClearOffline = Boolean(
-        onlineRoomRef.current?.offlineUids?.includes(authUser.uid)
-      );
+    const sendPing = (forceClearOffline: boolean = false) => {
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        setIsNetworkOnline(false);
+        return;
+      }
+      setIsNetworkOnline(true);
+      const shouldClearOffline =
+        forceClearOffline ||
+        Boolean(onlineRoomRef.current?.offlineUids?.includes(authUser.uid));
       void pingRoomPresence(onlineRoomCode, authUser.uid, isHost, shouldClearOffline).then(
         (result) => {
           if (result === 'permission-denied' || result === 'host-only') {
-            setPlayingPingBlocked(true);
+            if (onlineRoomRef.current?.status === 'PLAYING') {
+              setPlayingPingBlocked(true);
+            }
             if (result === 'permission-denied') {
               triggerMatchPingFallback();
               void checkOnlineRoomMembership(onlineRoomCode, authUser.uid).then((status) => {
@@ -411,14 +436,14 @@ export default function App() {
     sendPing();
     const heartbeatMs =
       onlineStatus === 'LOBBY' ? LOBBY_HEARTBEAT_INTERVAL_MS : GAME_HEARTBEAT_INTERVAL_MS;
-    const interval = setInterval(sendPing, heartbeatMs);
+    const interval = setInterval(() => sendPing(false), heartbeatMs);
     const onVisible = () => {
       if (document.visibilityState === 'visible') {
-        sendPing();
+        sendPing(true);
       }
     };
     const onResume = () => {
-      sendPing();
+      sendPing(true);
     };
     document.addEventListener('visibilitychange', onVisible);
     window.addEventListener('focus', onResume);
@@ -433,14 +458,16 @@ export default function App() {
     };
   }, [authReady, authUser, onlineRoomCode, isHost, onlineStatus, ejectFromOnlineRoom]);
 
-  // Keep savedAt timestamp fresh while actively connected (so 1-min rejoin window starts at disconnect/tab close)
+  // Keep savedAt timestamp fresh while actively connected & signal offline on page close
   useEffect(() => {
     if (!isOnline || !onlineRoom || !authUser) return;
+    const activeCode = onlineRoom.roomCode;
+    const activeUid = authUser.uid;
     const touchSavedSession = () => {
       const currentRoom = onlineRoomRef.current;
       if (!currentRoom) return;
       const mySeatName =
-        currentRoom.lobbyPlayers.find((p) => p.id === authUser.uid)?.name ??
+        currentRoom.lobbyPlayers.find((p) => p.id === activeUid)?.name ??
         playerNameRef.current.trim() ??
         'Pirata';
       saveRoomSession(currentRoom.roomCode, mySeatName);
@@ -451,13 +478,19 @@ export default function App() {
         touchSavedSession();
       }
     };
-    window.addEventListener('pagehide', touchSavedSession);
-    window.addEventListener('beforeunload', touchSavedSession);
+    const onPageHide = () => {
+      touchSavedSession();
+      if (typeof navigator === 'undefined' || navigator.onLine) {
+        void markRoomMemberOffline(activeCode, activeUid);
+      }
+    };
+    window.addEventListener('pagehide', onPageHide);
+    window.addEventListener('beforeunload', onPageHide);
     document.addEventListener('visibilitychange', onHide);
     return () => {
       clearInterval(refreshInterval);
-      window.removeEventListener('pagehide', touchSavedSession);
-      window.removeEventListener('beforeunload', touchSavedSession);
+      window.removeEventListener('pagehide', onPageHide);
+      window.removeEventListener('beforeunload', onPageHide);
       document.removeEventListener('visibilitychange', onHide);
     };
   }, [isOnline, onlineRoom?.roomCode, authUser]);
@@ -1315,11 +1348,13 @@ export default function App() {
           roomCode={activeRoomCode}
           isOnline={isOnline}
           isHost={isHost}
+          currentUserId={activeHumanId}
+          isLocalNetworkOnline={isNetworkOnline}
           hostUid={onlineRoom?.hostUid}
           hostPingAt={onlineRoom?.hostPingAt}
           playerPings={onlineRoom?.playerPings}
           offlineUids={onlineRoom?.offlineUids}
-          playingPingBlocked={playingPingBlocked}
+          playingPingBlocked={false}
           serverClockOffsetMs={serverClockOffsetMs}
           players={activeLobbyPlayers}
           rules={activeRules}
@@ -1340,6 +1375,7 @@ export default function App() {
           humanId={activeHumanId}
           isOnline={isOnline}
           isHost={isHost}
+          isLocalNetworkOnline={isNetworkOnline}
           hostUid={onlineRoom?.hostUid}
           hostPingAt={onlineRoom?.hostPingAt}
           playerPings={onlineRoom?.playerPings}

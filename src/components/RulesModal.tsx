@@ -130,7 +130,7 @@ export const RulesModal: React.FC<RulesModalProps> = ({
               4. Dichiarazioni
             </h3>
             <p className="text-[#cbbba0]">
-              Prima di calare la prima carta di ogni mano, a partire dal giocatore alla destra del mazziere e procedendo in senso antiorario, ciascun giocatore dichiara il numero esatto di prese che conta di vincere in quel round. Al termine della mano conserva tutte le proprie vite solo chi centra la dichiarazione; ogni presa di scarto, in eccesso o in difetto, comporta la perdita di una vita.
+              Prima di calare la prima carta di ogni mano, a partire dal giocatore alla destra del mazziere e procedendo in senso antiorario, ciascun giocatore dichiara il numero esatto di prese che conta di vincere in quel round. Al termine della mano conserva tutte le proprie vite solo chi centra la dichiarazione; ogni presa di scarto, in eccesso o in difetto, comporta la perdita di una vita. Se in sala d’attesa è attivo il bonus alla cieca (in partite con almeno 2 vite iniziali), nel round da una carta chi dichiara 1 e vince recupera una vita, senza mai superare il massimo iniziale.
             </p>
           </section>
 

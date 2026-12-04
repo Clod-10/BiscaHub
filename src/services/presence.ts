@@ -226,6 +226,7 @@ export function resolveOnlinePlayerStatus(params: {
   localNowMs?: number;
   playingPingBlocked?: boolean;
   isTimedOut?: boolean;
+  isLocalPlayerOffline?: boolean;
   presenceTimeoutMs?: number;
 }): boolean {
   const {
@@ -241,10 +242,12 @@ export function resolveOnlinePlayerStatus(params: {
     localNowMs = Date.now(),
     playingPingBlocked = false,
     isTimedOut = false,
+    isLocalPlayerOffline = false,
     presenceTimeoutMs = ONLINE_PRESENCE_TIMEOUT_MS,
   } = params;
 
   if (!isOnline || isBot) return true;
+  if (isLocalPlayerOffline) return false;
   if (offlineUids?.includes(playerId)) return false;
 
   if (

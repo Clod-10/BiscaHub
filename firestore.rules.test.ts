@@ -782,5 +782,43 @@ test('resolveOnlinePlayerStatus uses observedActivityMs to keep active players o
   );
 });
 
+test('isLocalPlayerOffline forces local player status to Offline immediately when network drops, and rules cover premoves/bonusLifeOnBlindWin/markOffline', () => {
+  const t0 = 1_700_000_000_000;
+  // Even with fresh ping or blocked PLAYING ping, local browser offline state shows Offline
+  assert.equal(
+    resolveOnlinePlayerStatus({
+      isOnline: true,
+      isBot: false,
+      playerId: 'local-uid',
+      hostUid: 'host-uid',
+      playerPings: { 'local-uid': t0 },
+      serverNowMs: t0,
+      playingPingBlocked: true,
+      isLocalPlayerOffline: true,
+    }),
+    false
+  );
+  assert.equal(
+    resolveOnlinePlayerStatus({
+      isOnline: true,
+      isBot: false,
+      playerId: 'local-uid',
+      hostUid: 'host-uid',
+      playerPings: { 'local-uid': t0 },
+      serverNowMs: t0,
+      playingPingBlocked: false,
+      isLocalPlayerOffline: false,
+    }),
+    true
+  );
+
+  const rulesText = fs.readFileSync('firestore.rules', 'utf8');
+  assert.match(rulesText, /bonusLifeOnBlindWin/);
+  assert.match(rulesText, /'premoves'/);
+  assert.match(rulesText, /isMemberMarkOfflineAction\(\)/);
+  assert.match(rulesText, /isSelfOfflineRemoval\(diffKeys\)/);
+});
+
+
 
 

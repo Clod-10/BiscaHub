@@ -35,12 +35,13 @@ service cloud.firestore {
 
     function isValidRules(r) {
       return r is map
-        && r.keys().hasOnly(['initialLives', 'initialCards', 'turnTimerSeconds', 'botDifficulty'])
-        && r.keys().size() == 4
+        && r.keys().hasOnly(['initialLives', 'initialCards', 'turnTimerSeconds', 'botDifficulty', 'bonusLifeOnBlindWin'])
+        && r.keys().size() >= 4 && r.keys().size() <= 5
         && r.initialLives in [1, 2, 3, 5]
         && r.initialCards in [3, 4, 5, 6, 8]
         && r.turnTimerSeconds in [0, 15, 20, 30]
-        && r.botDifficulty in ['principiante', 'intermedio', 'difficile'];
+        && r.botDifficulty in ['principiante', 'intermedio', 'difficile']
+        && (!('bonusLifeOnBlindWin' in r) || r.bonusLifeOnBlindWin is bool);
     }
 
     function isValidMatchPlayer(p) {
@@ -62,9 +63,10 @@ service cloud.firestore {
           'rules', 'players', 'roundIndex', 'roundSequence',
           'dealerIndex', 'turnIndex', 'leadPlayerIndex', 'phase',
           'tableTrick', 'playedInRound', 'lastTrickWinnerId',
-          'lastTrickMessage', 'leggeIvanUsed', 'history', 'winnerIds', 'awardEvents'
+          'lastTrickMessage', 'leggeIvanUsed', 'history', 'winnerIds', 'awardEvents', 'premoves'
         ])
         && (!('awardEvents' in m) || (m.awardEvents is list && m.awardEvents.size() <= 100))
+        && (!('premoves' in m) || (m.premoves is list && m.premoves.size() <= 8))
         && m.rules is map
         && m.players is list && m.players.size() >= 2 && m.players.size() <= 8
         && isValidMatchPlayer(m.players[0])
@@ -154,12 +156,22 @@ service cloud.firestore {
         && isJoinLobbyBody(incoming().diff(existing()).affectedKeys());
     }
 
+    function isSelfOfflineRemoval(diffKeys) {
+      return !('offlineUids' in diffKeys)
+        || (('offlineUids' in existing())
+            && request.auth.uid in existing().offlineUids
+            && !(request.auth.uid in incoming().offlineUids)
+            && existing().offlineUids.hasAll(incoming().offlineUids)
+            && incoming().offlineUids.size() == existing().offlineUids.size() - 1);
+    }
+
     function isLeaveLobbyBody(diffKeys) {
       return (!('playerPings' in diffKeys)
             || (('playerPings' in existing()) && incoming().playerPings.diff(existing().playerPings).affectedKeys().hasOnly([request.auth.uid]) && !(request.auth.uid in incoming().playerPings)))
         && (!('reactions' in diffKeys)
             || (('reactions' in existing()) && incoming().reactions.diff(existing().reactions).affectedKeys().hasOnly([request.auth.uid]) && !(request.auth.uid in incoming().reactions)))
-        && diffKeys.hasOnly(['memberUids', 'lobbyPlayers', 'playerPings', 'reactions', 'updatedAt']);
+        && isSelfOfflineRemoval(diffKeys)
+        && diffKeys.hasOnly(['memberUids', 'lobbyPlayers', 'playerPings', 'offlineUids', 'reactions', 'updatedAt']);
     }
 
     function isLeaveLobbyAction() {
@@ -181,6 +193,7 @@ service cloud.firestore {
             || (('playerPings' in existing()) && incoming().playerPings.diff(existing().playerPings).affectedKeys().hasOnly([request.auth.uid]) && !(request.auth.uid in incoming().playerPings)))
         && (!('reactions' in diffKeys)
             || (('reactions' in existing()) && incoming().reactions.diff(existing().reactions).affectedKeys().hasOnly([request.auth.uid]) && !(request.auth.uid in incoming().reactions)))
+        && isSelfOfflineRemoval(diffKeys)
         && diffKeys.hasOnly([
           'hostUid',
           'hostName',
@@ -188,6 +201,7 @@ service cloud.firestore {
           'memberUids',
           'lobbyPlayers',
           'playerPings',
+          'offlineUids',
           'reactions',
           'updatedAt'
         ]);
@@ -314,6 +328,23 @@ service cloud.firestore {
         && isLeaveGameOfflineBody(incoming().diff(existing()).affectedKeys());
     }
 
+    function isMemberMarkOfflineAction() {
+      return incoming().status == existing().status
+        && request.auth.uid in existing().memberUids
+        && isImmutableHostIdentity()
+        && 'offlineUids' in incoming()
+        && incoming().offlineUids is list
+        && incoming().offlineUids.size() <= 8
+        && request.auth.uid in incoming().offlineUids
+        && (
+          (!('offlineUids' in existing()) && incoming().offlineUids.size() == 1)
+          || (('offlineUids' in existing())
+              && incoming().offlineUids.hasAll(existing().offlineUids)
+              && incoming().offlineUids.size() <= existing().offlineUids.size() + 1)
+        )
+        && isLeaveGameOfflineBody(incoming().diff(existing()).affectedKeys());
+    }
+
     function isValidReactionEntry(entry) {
       return entry is map
         && entry.keys().hasOnly(['emoji', 'text', 'sentAt'])
@@ -354,11 +385,13 @@ service cloud.firestore {
                 || (('playerPings' in existing()) && incoming().playerPings.diff(existing().playerPings).affectedKeys().hasOnly([request.auth.uid]))
               )
             ))
+        && isSelfOfflineRemoval(diffKeys)
         && diffKeys.hasOnly([
           'hostUid',
           'hostName',
           'hostPingAt',
           'playerPings',
+          'offlineUids',
           'updatedAt'
         ]);
     }
@@ -410,6 +443,7 @@ service cloud.firestore {
           || isLeaveLobbyAction()
           || isHostLeaveLobbyAction()
           || isLeaveGameOfflineAction()
+          || isMemberMarkOfflineAction()
           || isPingPresenceAction()
           || isReactionAction()
           || isBotReactionAction()
