@@ -51,6 +51,7 @@ export interface RoundHistoryEntry {
   cardsCount: number;
   isBlind: boolean;
   leggeIvanTriggered: boolean;
+  blindBonusTriggered?: boolean;
   results: {
     playerId: string;
     name: string;
@@ -60,6 +61,7 @@ export interface RoundHistoryEntry {
     livesAfter: number;
     eliminatedNow: boolean;
     revivedByLeggeIvan: boolean;
+    bonusLifeByBlindWin?: boolean;
   }[];
 }
 
@@ -684,17 +686,20 @@ export function advanceAfterTrick(state: BiscaMatchState): BiscaMatchState {
         livesDelta: 0,
         rawLivesAfter: 0,
         wouldDie: false,
+        bonusLifeByBlindWin: false,
       };
     }
     const declared = p.declaration ?? 0;
     const diff = Math.abs(declared - p.tricksWon);
     let livesDelta = diff === 0 ? 0 : -diff;
     let rawLivesAfter = Math.max(0, p.lives + livesDelta);
+    let bonusLifeByBlindWin = false;
 
     if (allowBlindBonusLife && diff === 0 && declared === 1 && p.tricksWon === 1) {
       const gained = p.lives < state.rules.initialLives ? 1 : 0;
       livesDelta = gained;
       rawLivesAfter = Math.min(state.rules.initialLives, p.lives + gained);
+      bonusLifeByBlindWin = gained > 0;
     }
 
     return {
@@ -704,6 +709,7 @@ export function advanceAfterTrick(state: BiscaMatchState): BiscaMatchState {
       livesDelta,
       rawLivesAfter,
       wouldDie: rawLivesAfter <= 0,
+      bonusLifeByBlindWin,
     };
   });
 
@@ -733,6 +739,7 @@ export function advanceAfterTrick(state: BiscaMatchState): BiscaMatchState {
       livesAfter: nextLives,
       eliminatedNow,
       revivedByLeggeIvan,
+      bonusLifeByBlindWin: item.bonusLifeByBlindWin,
     });
 
     return {
@@ -742,11 +749,14 @@ export function advanceAfterTrick(state: BiscaMatchState): BiscaMatchState {
     };
   });
 
+  const blindBonusTriggered = roundResults.some((r) => Boolean(r.bonusLifeByBlindWin));
+
   const historyEntry: RoundHistoryEntry = {
     roundNumber: state.roundIndex + 1,
     cardsCount,
     isBlind,
     leggeIvanTriggered,
+    blindBonusTriggered,
     results: roundResults,
   };
 

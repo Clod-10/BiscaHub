@@ -871,6 +871,39 @@ test('createDebouncedNetworkMonitor ignores brief connection blips and restores 
   monitor.dispose();
 });
 
+test('1-card blind bonus life history and rules serialize cleanly with zero undefined values', () => {
+  let match = createMatch(
+    [
+      { id: 'uid-1', name: 'Capitano', isBot: false },
+      { id: 'uid-2', name: 'Mozzo', isBot: false },
+      { id: 'bot-1', name: 'Barbossa', isBot: true },
+    ],
+    {
+      initialLives: 3,
+      initialCards: 1,
+      turnTimerSeconds: 0,
+      botDifficulty: 'intermedio',
+      bonusLifeOnBlindWin: true,
+    }
+  );
+  match = {
+    ...match,
+    phase: 'TRICK_COMPLETE',
+    players: [
+      { ...match.players[0], lives: 2, hand: [], declaration: 1, tricksWon: 1 },
+      { ...match.players[1], lives: 3, hand: [], declaration: 1, tricksWon: 0 },
+      { ...match.players[2], lives: 3, hand: [], declaration: 0, tricksWon: 0 },
+    ],
+  };
 
+  const after = advanceAfterTrick(match);
+  assert.equal(after.rules.bonusLifeOnBlindWin, true);
+  assert.equal(after.players[0].lives, 3);
+  assert.equal(after.history[0].blindBonusTriggered, true);
+  assert.equal(after.history[0].results[0].bonusLifeByBlindWin, true);
 
-
+  const serialized = JSON.parse(JSON.stringify(after));
+  assert.equal(serialized.history[0].blindBonusTriggered, true);
+  assert.equal(serialized.history[0].results[0].bonusLifeByBlindWin, true);
+  assert.equal(serialized.history[0].results[1].bonusLifeByBlindWin, false);
+});

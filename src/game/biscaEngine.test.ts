@@ -1417,25 +1417,34 @@ test('bonusLifeOnBlindWin grants +1 life capped at initialLives when declaring 1
     };
   };
 
-  // Enabled, 2/3 lives, declared 1 & won 1 -> gains +1 life (up to 3)
+  // Enabled, 2/3 lives, declared 1 & won 1 -> gains +1 life (up to 3) and flags history
   const gained = advanceAfterTrick(mkBlindEndState({ bonusLifeOnBlindWin: true }, 2, 1, 1));
   assert.equal(gained.players[0].lives, 3);
   assert.equal(gained.history[0].results[0].livesDelta, 1);
+  assert.equal(gained.history[0].blindBonusTriggered, true);
+  assert.equal(gained.history[0].results[0].bonusLifeByBlindWin, true);
+  assert.equal(gained.history[0].results[1].bonusLifeByBlindWin, false);
 
-  // Enabled, already at max 3/3 lives, declared 1 & won 1 -> capped at 3 (delta 0)
+  // Enabled, already at max 3/3 lives, declared 1 & won 1 -> capped at 3 (delta 0, no blindBonusTriggered)
   const capped = advanceAfterTrick(mkBlindEndState({ bonusLifeOnBlindWin: true }, 3, 1, 1));
   assert.equal(capped.players[0].lives, 3);
   assert.equal(capped.history[0].results[0].livesDelta, 0);
+  assert.equal(capped.history[0].blindBonusTriggered, false);
+  assert.equal(capped.history[0].results[0].bonusLifeByBlindWin, false);
 
   // Enabled, 2/3 lives, declared 0 & won 0 -> no bonus life (delta 0)
   const zeroBid = advanceAfterTrick(mkBlindEndState({ bonusLifeOnBlindWin: true }, 2, 0, 0));
   assert.equal(zeroBid.players[0].lives, 2);
   assert.equal(zeroBid.history[0].results[0].livesDelta, 0);
+  assert.equal(zeroBid.history[0].blindBonusTriggered, false);
+  assert.equal(zeroBid.history[0].results[0].bonusLifeByBlindWin, false);
 
   // Disabled by default -> no bonus life when winning 1 at 2/3 lives
   const disabled = advanceAfterTrick(mkBlindEndState({ bonusLifeOnBlindWin: false }, 2, 1, 1));
   assert.equal(disabled.players[0].lives, 2);
   assert.equal(disabled.history[0].results[0].livesDelta, 0);
+  assert.equal(disabled.history[0].blindBonusTriggered, false);
+  assert.equal(disabled.history[0].results[0].bonusLifeByBlindWin, false);
 
   // Match starting with 1 life per player -> option is ineligible even if flag were true
   const singleLifeMatch = advanceAfterTrick(
@@ -1443,6 +1452,8 @@ test('bonusLifeOnBlindWin grants +1 life capped at initialLives when declaring 1
   );
   assert.equal(singleLifeMatch.players[0].lives, 1);
   assert.equal(singleLifeMatch.history[0].results[0].livesDelta, 0);
+  assert.equal(singleLifeMatch.history[0].blindBonusTriggered, false);
+  assert.equal(singleLifeMatch.history[0].results[0].bonusLifeByBlindWin, false);
 });
 
 test('setMatchPremove, clearMatchPremove, and playCard enforce premove rules cleanly', () => {

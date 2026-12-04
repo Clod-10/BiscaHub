@@ -56,6 +56,7 @@ import {
   isMobileVibrationSupported,
   PIRATE_QUICK_REACTIONS,
   saveVibrationEnabled,
+  shouldShowBidBalanceBanner,
   sortHandCards,
   type HandSortMode,
 } from '../utils/handHelpers';
@@ -177,6 +178,7 @@ export const GameTable: React.FC<GameTableProps> = ({
     (BidBalanceInfo & { roundIndex: number; expiresAt: number }) | null
   >(null);
   const playedIvanSoundRoundRef = useRef<number | null>(null);
+  const playedBlindBonusSoundRoundRef = useRef<number | null>(null);
   const seenReactionSigsRef = useRef<Set<string>>(new Set());
   const reactionsInitializedRef = useRef<boolean>(false);
   const initializedFreshMatchRef = useRef<boolean>(false);
@@ -523,15 +525,23 @@ export const GameTable: React.FC<GameTableProps> = ({
     return () => clearInterval(interval);
   }, [isOnline, hasVisibleBubbles, isBidPauseActive]);
 
-  // Play Legge Ivan audio chime + subtle haptic when Legge Ivan triggers on round summary
+  // Play audio chime + subtle haptic when Legge Ivan or Blind Bonus triggers on round summary
   useEffect(() => {
     if (match.phase === 'ROUND_SUMMARY') {
       const latest = match.history[match.history.length - 1];
-      if (latest?.leggeIvanTriggered && playedIvanSoundRoundRef.current !== latest.roundNumber) {
+      if (!latest) return;
+      if (latest.leggeIvanTriggered && playedIvanSoundRoundRef.current !== latest.roundNumber) {
         playedIvanSoundRoundRef.current = latest.roundNumber;
         soundFx.playLeggeIvan();
         if (vibrationEnabled && isMobileVibrationSupported()) {
           navigator.vibrate([50, 40, 80]);
+        }
+      }
+      if (latest.blindBonusTriggered && playedBlindBonusSoundRoundRef.current !== latest.roundNumber) {
+        playedBlindBonusSoundRoundRef.current = latest.roundNumber;
+        soundFx.playBlindBonusLife();
+        if (vibrationEnabled && isMobileVibrationSupported()) {
+          navigator.vibrate([45, 35, 65]);
         }
       }
     }
@@ -592,7 +602,7 @@ export const GameTable: React.FC<GameTableProps> = ({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
-  // Show +X/-X bid balance banner for 5s right after the dealer finishes bidding (pauses all plays & timers)
+  // Show +X/-X bid balance banner for 5s right after the dealer finishes bidding (skipped in 1-card blind rounds)
   useEffect(() => {
     const prev = prevPhaseForBidBannerRef.current;
     prevPhaseForBidBannerRef.current = { phase: match.phase, roundIndex: match.roundIndex };
@@ -603,6 +613,10 @@ export const GameTable: React.FC<GameTableProps> = ({
       prev.roundIndex === match.roundIndex
     ) {
       const info = computeBidBalanceInfo(match);
+      if (!shouldShowBidBalanceBanner(info.cardsCount)) {
+        setBidBalanceBanner(null);
+        return;
+      }
       const now = Date.now();
       setNowMs(now);
       setBidBalanceBanner({
@@ -1467,9 +1481,10 @@ export const GameTable: React.FC<GameTableProps> = ({
     isTimedOut: timedOutPlayerIds.has(humanPlayer.id),
     isLocalPlayerOffline: isOnline && !isLocalNetworkOnline,
   });
-  const isRoundSummaryIvan =
-    match.phase === 'ROUND_SUMMARY' &&
-    Boolean(match.history[match.history.length - 1]?.leggeIvanTriggered);
+  const latestSummaryEntry =
+    match.phase === 'ROUND_SUMMARY' ? match.history[match.history.length - 1] : undefined;
+  const isRoundSummaryIvan = Boolean(latestSummaryEntry?.leggeIvanTriggered);
+  const isRoundSummaryBlindBonus = Boolean(latestSummaryEntry?.blindBonusTriggered);
 
   return (
     <div
@@ -1657,7 +1672,11 @@ export const GameTable: React.FC<GameTableProps> = ({
         {/* Mahogany + Dynamic Felt Arena */}
         <div
           className={`relative flex-1 min-h-[215px] sm:min-h-[420px] rounded-[22px] sm:rounded-[36px] p-2 sm:p-3 mahogany-rim flex flex-col ${
-            isRoundSummaryIvan ? 'animate-ivan-flash' : ''
+            isRoundSummaryBlindBonus
+              ? 'animate-blind-bonus-flash'
+              : isRoundSummaryIvan
+                ? 'animate-ivan-flash'
+                : ''
           }`}
         >
           <div
@@ -2589,9 +2608,11 @@ export const GameTable: React.FC<GameTableProps> = ({
         >
           <div
             className={`w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-xl bg-[#19120d] border p-4 sm:p-6 space-y-4 ${
-              isRoundSummaryIvan
-                ? 'border-[#34d399]/65 animate-ivan-flash'
-                : 'border-[#d4a74a]/40'
+              isRoundSummaryBlindBonus
+                ? 'border-[#ef4444]/65 animate-blind-bonus-flash'
+                : isRoundSummaryIvan
+                  ? 'border-[#34d399]/65 animate-ivan-flash'
+                  : 'border-[#d4a74a]/40'
             }`}
           >
             <div>
@@ -2618,6 +2639,24 @@ export const GameTable: React.FC<GameTableProps> = ({
               );
             })()}
 
+            {match.history[match.history.length - 1]?.blindBonusTriggered && (() => {
+              const winners = match.history[match.history.length - 1].results.filter(
+                (r) => r.bonusLifeByBlindWin
+              );
+              return (
+                <div
+                  data-testid="blind-bonus-summary-banner"
+                  className="rounded-lg bg-[#2a1114] border border-[#ef4444]/45 px-3.5 py-2.5 text-xs text-[#fca5a5]"
+                >
+                  <strong>Bonus alla cieca attivato:</strong>{' '}
+                  {winners.map((r) => r.name).join(', ')}{' '}
+                  {winners.length > 1
+                    ? 'recuperano una vita!'
+                    : 'recupera una vita!'}
+                </div>
+              );
+            })()}
+
             <div className="space-y-2">
               {computeRoundSummaryRows(match.history[match.history.length - 1]?.results ?? []).map(
                 ({ rank, result: r }) => (
@@ -2635,6 +2674,11 @@ export const GameTable: React.FC<GameTableProps> = ({
                       {r.revivedByLeggeIvan && (
                         <span className="text-xs font-medium text-[#34d399] whitespace-nowrap">
                           Legge Ivan · 1 ♥
+                        </span>
+                      )}
+                      {r.bonusLifeByBlindWin && (
+                        <span className="text-xs font-medium text-[#f87171] whitespace-nowrap">
+                          Bonus Cieca · +1 ♥
                         </span>
                       )}
                       {r.eliminatedNow && (
@@ -2666,9 +2710,11 @@ export const GameTable: React.FC<GameTableProps> = ({
                       </span>
                       <span
                         className={
-                          r.livesAfter === 1 && ivanPlayerIds.has(r.playerId)
-                            ? 'text-[#6ee7b7]'
-                            : 'text-[#f5d078]'
+                          r.bonusLifeByBlindWin
+                            ? 'text-[#fca5a5] font-semibold'
+                            : r.livesAfter === 1 && ivanPlayerIds.has(r.playerId)
+                              ? 'text-[#6ee7b7]'
+                              : 'text-[#f5d078]'
                         }
                       >
                         {r.livesAfter} ♥

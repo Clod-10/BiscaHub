@@ -210,6 +210,7 @@ export function sanitizeMatchForFirestore(match: BiscaMatchState): BiscaMatchSta
       cardsCount: h.cardsCount,
       isBlind: Boolean(h.isBlind),
       leggeIvanTriggered: Boolean(h.leggeIvanTriggered),
+      blindBonusTriggered: Boolean(h.blindBonusTriggered),
       results: h.results.map((r) => ({
         playerId: r.playerId,
         name: sanitizePlayerName(r.name, 'Pirata'),
@@ -219,6 +220,7 @@ export function sanitizeMatchForFirestore(match: BiscaMatchState): BiscaMatchSta
         livesAfter: r.livesAfter,
         eliminatedNow: Boolean(r.eliminatedNow),
         revivedByLeggeIvan: Boolean(r.revivedByLeggeIvan),
+        bonusLifeByBlindWin: Boolean(r.bonusLifeByBlindWin),
       })),
     })),
     winnerIds: [...match.winnerIds],
@@ -258,6 +260,14 @@ export function hydrateMatchFromFirestore(match: BiscaMatchState): BiscaMatchSta
         typeof p.declaration === 'number' && p.declaration >= 0 && p.declaration <= 8
           ? p.declaration
           : null,
+    })),
+    history: (match.history ?? []).map((h) => ({
+      ...h,
+      blindBonusTriggered: Boolean(h.blindBonusTriggered),
+      results: (h.results ?? []).map((r) => ({
+        ...r,
+        bonusLifeByBlindWin: Boolean(r.bonusLifeByBlindWin),
+      })),
     })),
     lastTrickWinnerId:
       typeof match.lastTrickWinnerId === 'string' && match.lastTrickWinnerId.length > 0

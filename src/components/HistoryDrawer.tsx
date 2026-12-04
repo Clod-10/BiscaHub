@@ -59,6 +59,11 @@ export const HistoryDrawer: React.FC<HistoryDrawerProps> = ({ isOpen, onClose, h
                     Legge Ivan: rientro con 1 ♥
                   </div>
                 )}
+                {entry.blindBonusTriggered && (
+                  <div className="text-[11px] text-[#f87171]">
+                    Bonus alla cieca: +1 ♥
+                  </div>
+                )}
                 <div className="space-y-1.5 text-xs">
                   {entry.results.map((r) => (
                     <div
@@ -69,6 +74,9 @@ export const HistoryDrawer: React.FC<HistoryDrawerProps> = ({ isOpen, onClose, h
                         {r.name}
                         {r.revivedByLeggeIvan && (
                           <span className="ml-1.5 text-[11px] text-[#34d399]">(Legge Ivan)</span>
+                        )}
+                        {r.bonusLifeByBlindWin && (
+                          <span className="ml-1.5 text-[11px] text-[#f87171]">(Bonus Cieca)</span>
                         )}
                       </span>
                       <div className="flex items-center gap-3 font-mono-num">

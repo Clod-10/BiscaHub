@@ -198,6 +198,16 @@ export default function App() {
   playerNameRef.current = playerName;
   const onlineRoomRef = useRef<OnlineRoomDoc | null>(onlineRoom);
   onlineRoomRef.current = onlineRoom;
+  const [optimisticOnlineRules, setOptimisticOnlineRules] = useState<{
+    roomCode: string;
+    rules: BiscaRules;
+    seq: number;
+  } | null>(null);
+  const optimisticOnlineRulesRef = useRef(optimisticOnlineRules);
+  optimisticOnlineRulesRef.current = optimisticOnlineRules;
+  const rulesWriteSeqRef = useRef(0);
+  const rulesWriteInFlightRef = useRef(0);
+  const rulesWriteQueueRef = useRef<Promise<void>>(Promise.resolve());
   const lastMyPingMsRef = useRef<number | null>(null);
   const networkMonitorRef = useRef<NetworkDebounceController | null>(null);
 
@@ -321,6 +331,10 @@ export default function App() {
     setRoomError(message);
   }, []);
 
+  useEffect(() => {
+    setOptimisticOnlineRules(null);
+  }, [onlineRoomCode]);
+
   // Subscribe to active online Firestore room only when authenticated and room code is set
   useEffect(() => {
     if (!authReady || !authUser || !onlineRoomCode) {
@@ -340,6 +354,24 @@ export default function App() {
           return;
         }
         setOnlineRoom(room);
+        const pendingRules = optimisticOnlineRulesRef.current;
+        if (
+          pendingRules &&
+          pendingRules.roomCode === room.roomCode &&
+          rulesWriteInFlightRef.current === 0 &&
+          !meta.hasPendingWrites
+        ) {
+          const sameRules =
+            room.rules.initialLives === pendingRules.rules.initialLives &&
+            room.rules.initialCards === pendingRules.rules.initialCards &&
+            room.rules.turnTimerSeconds === pendingRules.rules.turnTimerSeconds &&
+            room.rules.botDifficulty === pendingRules.rules.botDifficulty &&
+            Boolean(room.rules.bonusLifeOnBlindWin) ===
+              Boolean(pendingRules.rules.bonusLifeOnBlindWin);
+          if (sameRules) {
+            setOptimisticOnlineRules(null);
+          }
+        }
         if (!meta.fromCache) {
           networkMonitorRef.current?.handleOnlineSignal();
         }
@@ -395,7 +427,11 @@ export default function App() {
   const canStayInOnlineRoom =
     !isOnline || isUserStillRoomMember(onlineRoom, authUser?.uid);
   const isHost = isOnline ? onlineRoom!.hostUid === authUser!.uid : true;
-  const activeRules = isOnline ? onlineRoom!.rules : rules;
+  const activeRules = isOnline
+    ? optimisticOnlineRules && optimisticOnlineRules.roomCode === onlineRoom!.roomCode
+      ? optimisticOnlineRules.rules
+      : onlineRoom!.rules
+    : rules;
   const activeLobbyPlayers = isOnline ? onlineRoom!.lobbyPlayers : lobbyPlayers;
   const activeMatch = isOnline ? onlineRoom!.match : match;
   const activeRoomCode = isOnline ? onlineRoom!.roomCode : roomCode;
@@ -861,17 +897,42 @@ export default function App() {
   };
 
   const handleUpdateRules = async (nextRules: BiscaRules) => {
+    const normalizedRules: BiscaRules = {
+      ...nextRules,
+      bonusLifeOnBlindWin:
+        nextRules.initialLives > 1 ? Boolean(nextRules.bonusLifeOnBlindWin) : false,
+    };
     if (isOnline && onlineRoomCode) {
       if (!isHost) return;
+      const targetRoomCode = onlineRoomCode;
+      const seq = ++rulesWriteSeqRef.current;
+      rulesWriteInFlightRef.current += 1;
       setRoomError(null);
-      try {
-        await hostUpdateOnlineRoom(onlineRoomCode, { rules: nextRules });
-      } catch {
-        setRoomError('Impossibile aggiornare le opzioni della stanza. Riprova.');
-      }
+      setOptimisticOnlineRules({
+        roomCode: targetRoomCode,
+        rules: normalizedRules,
+        seq,
+      });
+
+      const writeTask = rulesWriteQueueRef.current
+        .catch(() => {})
+        .then(async () => {
+          try {
+            await hostUpdateOnlineRoom(targetRoomCode, { rules: normalizedRules });
+          } catch {
+            if (rulesWriteSeqRef.current === seq) {
+              setOptimisticOnlineRules(null);
+              setRoomError('Impossibile aggiornare le opzioni della stanza. Riprova.');
+            }
+          } finally {
+            rulesWriteInFlightRef.current = Math.max(0, rulesWriteInFlightRef.current - 1);
+          }
+        });
+      rulesWriteQueueRef.current = writeTask;
+      await writeTask;
       return;
     }
-    setRules(nextRules);
+    setRules(normalizedRules);
   };
 
   const handleAddBot = async () => {
@@ -902,6 +963,8 @@ export default function App() {
       if (id === onlineRoom.hostUid) return;
       setRoomError(null);
       try {
+        await rulesWriteQueueRef.current.catch(() => {});
+        setOptimisticOnlineRules(null);
         await hostKickOnlinePlayer(onlineRoomCode, id);
       } catch {
         setRoomError('Impossibile rimuovere il giocatore dalla stanza. Riprova.');
@@ -924,7 +987,15 @@ export default function App() {
       setRoomError(null);
       setRoomBusy(true);
       try {
-        const freshMatch = createMatch(activeLobbyPlayers, activeRules, Math.random, {
+        await rulesWriteQueueRef.current.catch(() => {});
+        const latestRoom = onlineRoomRef.current;
+        const latestPlayers = latestRoom?.lobbyPlayers ?? activeLobbyPlayers;
+        const pendingRules = optimisticOnlineRulesRef.current;
+        const resolvedRules =
+          pendingRules && pendingRules.roomCode === onlineRoomCode
+            ? pendingRules.rules
+            : latestRoom?.rules ?? activeRules;
+        const freshMatch = createMatch(latestPlayers, resolvedRules, Math.random, {
           randomizeSeating: true,
           randomizeDealer: true,
         });
@@ -1000,10 +1071,17 @@ export default function App() {
     [isOnline, isHost, onlineRoomCode, authUser]
   );
 
-  const handleRestartMatch = () => {
+  const handleRestartMatch = async () => {
     if (isOnline) {
       if (!isHost || !onlineRoomCode) return;
-      const freshMatch = createMatch(activeLobbyPlayers, activeRules, Math.random, {
+      await rulesWriteQueueRef.current.catch(() => {});
+      const latestRoom = onlineRoomRef.current;
+      const pendingRules = optimisticOnlineRulesRef.current;
+      const resolvedRules =
+        pendingRules && pendingRules.roomCode === onlineRoomCode
+          ? pendingRules.rules
+          : latestRoom?.rules ?? activeRules;
+      const freshMatch = createMatch(latestRoom?.lobbyPlayers ?? activeLobbyPlayers, resolvedRules, Math.random, {
         randomizeSeating: true,
         randomizeDealer: true,
       });

@@ -149,6 +149,10 @@ export function isMobileVibrationSupported(): boolean {
 
 export const BID_BALANCE_BANNER_DURATION_MS = 5000;
 
+export function shouldShowBidBalanceBanner(cardsCount: number): boolean {
+  return cardsCount > 1;
+}
+
 export function shouldToggleMusicOnKeydown(params: {
   screen: 'TITLE' | 'LOBBY' | 'PLAYING';
   key: string;

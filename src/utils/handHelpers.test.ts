@@ -6,6 +6,7 @@ import {
   getSwipeTowardCenterOffset,
   getTrickCompleteTimings,
   PIRATE_QUICK_REACTIONS,
+  shouldShowBidBalanceBanner,
   shouldToggleMusicOnKeydown,
   sortHandCards,
 } from './handHelpers';
@@ -74,8 +75,12 @@ test('getTrickCompleteTimings adds 2000ms pause when live stamps appear on the t
   assert.equal(withStamps.advanceDelayMs - normal.advanceDelayMs, 2000);
 });
 
-test('BID_BALANCE_BANNER_DURATION_MS is 5 seconds and Spacebar toggles music only on TITLE/LOBBY outside inputs', () => {
+test('BID_BALANCE_BANNER_DURATION_MS is 5 seconds, suppressed in 1-card blind hands, and Spacebar toggles music only on TITLE/LOBBY outside inputs', () => {
   assert.equal(BID_BALANCE_BANNER_DURATION_MS, 5000);
+  assert.equal(shouldShowBidBalanceBanner(1), false);
+  assert.equal(shouldShowBidBalanceBanner(0), false);
+  assert.equal(shouldShowBidBalanceBanner(2), true);
+  assert.equal(shouldShowBidBalanceBanner(5), true);
 
   assert.equal(
     shouldToggleMusicOnKeydown({ screen: 'TITLE', key: ' ', code: 'Space', targetTagName: 'BODY' }),
