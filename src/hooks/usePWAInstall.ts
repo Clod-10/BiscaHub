@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { createDebouncedNetworkMonitor, NETWORK_OFFLINE_DEBOUNCE_MS } from '../services/presence';
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -59,16 +60,26 @@ export function usePWAInstall() {
 }
 
 export function useOnlineStatus() {
-  const [isOnline, setIsOnline] = useState(
-    typeof navigator !== 'undefined' ? navigator.onLine : true
-  );
+  const [isOnline, setIsOnline] = useState(true);
 
   useEffect(() => {
-    const onOnline = () => setIsOnline(true);
-    const onOffline = () => setIsOnline(false);
+    const monitor = createDebouncedNetworkMonitor({
+      initialOnline: true,
+      debounceMs: NETWORK_OFFLINE_DEBOUNCE_MS,
+      checkNavigatorOnline: () => (typeof navigator !== 'undefined' ? navigator.onLine : true),
+      onChange: (online) => setIsOnline(online),
+    });
+
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      monitor.handleOfflineSignal();
+    }
+
+    const onOnline = () => monitor.handleOnlineSignal();
+    const onOffline = () => monitor.handleOfflineSignal();
     window.addEventListener('online', onOnline);
     window.addEventListener('offline', onOffline);
     return () => {
+      monitor.dispose();
       window.removeEventListener('online', onOnline);
       window.removeEventListener('offline', onOffline);
     };

@@ -1,6 +1,6 @@
 import type { TableThemeId } from './tableThemes';
 
-const HOMEPAGE_THEME_URL = '/assets/audio/hes_a_pirate.mp3';
+const HOMEPAGE_THEME_URL = '/assets/audio/hes_a_pirate.mp3?v=20261204';
 
 const POKEMON_CRY_URLS: Partial<Record<TableThemeId, string>> = {
   emerald: '/assets/pokemon/cries/rayquaza.mp3',
@@ -8,7 +8,7 @@ const POKEMON_CRY_URLS: Partial<Record<TableThemeId, string>> = {
   mahogany: '/assets/pokemon/cries/groudon.mp3',
   togepi: '/assets/pokemon/cries/togepi.mp3',
   jigglypuff: '/assets/pokemon/cries/jigglypuff.mp3',
-  upisdown: '/assets/audio/up_is_down_sparrow.mp3',
+  upisdown: '/assets/audio/up_is_down_sparrow.mp3?v=20261204',
 };
 
 const THEME_SOUND_VOLUMES: Partial<Record<TableThemeId, number>> = {
@@ -127,7 +127,7 @@ class SoundEngine {
       this.themeRawPromise = Promise.resolve(null);
       return this.themeRawPromise;
     }
-    this.themeRawPromise = fetch(HOMEPAGE_THEME_URL)
+    this.themeRawPromise = fetch(HOMEPAGE_THEME_URL, { cache: 'reload' })
       .then((res) => (res.ok ? res.arrayBuffer() : null))
       .catch(() => null);
     return this.themeRawPromise;

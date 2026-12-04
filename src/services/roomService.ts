@@ -46,6 +46,7 @@ export interface OnlineRoomDoc {
 
 import {
   collectIncomingReactions,
+  createDebouncedNetworkMonitor,
   estimateServerClockOffsetMs,
   evaluateQuickRejoinEligibility,
   firestoreTimestampToMillis,
@@ -64,16 +65,19 @@ import {
   LOBBY_HEARTBEAT_INTERVAL_MS,
   LOBBY_HOST_FAILOVER_TIMEOUT_MS,
   LOBBY_PRESENCE_TIMEOUT_MS,
+  NETWORK_OFFLINE_DEBOUNCE_MS,
   normalizePlayerNameKey,
   ONLINE_PRESENCE_TIMEOUT_MS,
   pickNextHostCandidateUid,
   resolveOnlinePlayerStatus,
   SAVED_ROOM_TTL_MS,
+  type NetworkDebounceController,
   type QuickRejoinEligibility,
 } from './presence';
 
 export {
   collectIncomingReactions,
+  createDebouncedNetworkMonitor,
   estimateServerClockOffsetMs,
   evaluateQuickRejoinEligibility,
   firestoreTimestampToMillis,
@@ -92,11 +96,13 @@ export {
   LOBBY_HEARTBEAT_INTERVAL_MS,
   LOBBY_HOST_FAILOVER_TIMEOUT_MS,
   LOBBY_PRESENCE_TIMEOUT_MS,
+  NETWORK_OFFLINE_DEBOUNCE_MS,
   normalizePlayerNameKey,
   ONLINE_PRESENCE_TIMEOUT_MS,
   pickNextHostCandidateUid,
   resolveOnlinePlayerStatus,
   SAVED_ROOM_TTL_MS,
+  type NetworkDebounceController,
   type QuickRejoinEligibility,
 };
 
@@ -141,7 +147,10 @@ function generateCandidateCode(): string {
   return code;
 }
 
-// Firestore forbids `undefined` values inside maps/arrays
+// Firestore forbids `undefined` values inside maps/arrays, and Enterprise rules
+// reject comparing `null` or negative unary literals on optional fields, so
+// undeclared (`null`) bids are stored as `9` (outside [0..8]) and transient null
+// trick strings are omitted on write, then hydrated back to `null` on read.
 export function sanitizeMatchForFirestore(match: BiscaMatchState): BiscaMatchState {
   return {
     rules: {
@@ -158,7 +167,10 @@ export function sanitizeMatchForFirestore(match: BiscaMatchState): BiscaMatchSta
       lives: p.lives,
       eliminated: Boolean(p.eliminated),
       hand: p.hand.map((c) => ({ id: c.id, suit: c.suit, rank: c.rank })),
-      declaration: p.declaration ?? null,
+      declaration:
+        typeof p.declaration === 'number' && p.declaration >= 0 && p.declaration <= 8
+          ? p.declaration
+          : 9,
       tricksWon: p.tricksWon,
     })),
     roundIndex: match.roundIndex,
@@ -184,8 +196,14 @@ export function sanitizeMatchForFirestore(match: BiscaMatchState): BiscaMatchSta
       suit: c.suit,
       rank: c.rank,
     })),
-    lastTrickWinnerId: null,
-    lastTrickMessage: null,
+    lastTrickWinnerId:
+      typeof match.lastTrickWinnerId === 'string'
+        ? match.lastTrickWinnerId.slice(0, 128)
+        : '',
+    lastTrickMessage:
+      typeof match.lastTrickMessage === 'string'
+        ? match.lastTrickMessage.slice(0, 200)
+        : '',
     leggeIvanUsed: Boolean(match.leggeIvanUsed),
     history: match.history.map((h) => ({
       roundNumber: h.roundNumber,
@@ -224,6 +242,42 @@ export function sanitizeMatchForFirestore(match: BiscaMatchState): BiscaMatchSta
         ? { playerId: pm.playerId, cardId: pm.cardId, aceChoice: pm.aceChoice }
         : { playerId: pm.playerId, cardId: pm.cardId }
     ),
+  } as BiscaMatchState;
+}
+
+export function hydrateMatchFromFirestore(match: BiscaMatchState): BiscaMatchState {
+  return {
+    ...match,
+    rules: {
+      ...match.rules,
+      bonusLifeOnBlindWin: Boolean(match.rules?.bonusLifeOnBlindWin),
+    },
+    players: (match.players ?? []).map((p) => ({
+      ...p,
+      declaration:
+        typeof p.declaration === 'number' && p.declaration >= 0 && p.declaration <= 8
+          ? p.declaration
+          : null,
+    })),
+    lastTrickWinnerId:
+      typeof match.lastTrickWinnerId === 'string' && match.lastTrickWinnerId.length > 0
+        ? match.lastTrickWinnerId
+        : null,
+    lastTrickMessage:
+      typeof match.lastTrickMessage === 'string' && match.lastTrickMessage.length > 0
+        ? match.lastTrickMessage
+        : null,
+    playedInRound: match.playedInRound ?? [],
+    awardEvents: match.awardEvents ?? [],
+    premoves: match.premoves ?? [],
+  };
+}
+
+function hydrateOnlineRoomDoc(room: OnlineRoomDoc): OnlineRoomDoc {
+  if (!room.match) return room;
+  return {
+    ...room,
+    match: hydrateMatchFromFirestore(room.match),
   };
 }
 
@@ -396,7 +450,7 @@ export async function joinOnlineRoom(
       }
     }
 
-    return txResult.room;
+    return hydrateOnlineRoomDoc(txResult.room);
   } catch (error) {
     if (error instanceof RoomActionError) {
       throw error;
@@ -731,7 +785,7 @@ export async function submitOnlineMatchTransition(
         const data = snap.data() as OnlineRoomDoc;
         if (data.status !== 'PLAYING' || !data.match) return;
 
-        const nextMatch = updater(data.match);
+        const nextMatch = updater(hydrateMatchFromFirestore(data.match));
         if (!nextMatch) return;
 
         const stampedMatch =
@@ -745,18 +799,13 @@ export async function submitOnlineMatchTransition(
               }
             : nextMatch;
 
-        const payload: Record<string, unknown> = {
+        committedAsHost = Boolean(actorUid && actorUid === data.hostUid);
+        tx.update(roomRef, {
           match: sanitizeMatchForFirestore(stampedMatch),
           updatedAt: serverTimestamp(),
-        };
-        committedAsHost = Boolean(actorUid && actorUid === data.hostUid);
-        if (committedAsHost) {
-          payload.hostPingAt = serverTimestamp();
-        }
-
-        tx.update(roomRef, payload);
+        });
       });
-      if (committedAsHost !== null && actorUid && !blockedPingRooms.has(cleanCode)) {
+      if (committedAsHost !== null && actorUid) {
         void pingRoomPresence(cleanCode, actorUid, committedAsHost);
       }
       return;
@@ -866,21 +915,18 @@ export async function sendMatchPingFallback(
         if (data.status !== 'PLAYING' || !data.match || data.match.phase === 'GAME_OVER') {
           return;
         }
+        const hydratedMatch = hydrateMatchFromFirestore(data.match);
         const nextAwards = mergeAwardEventsWithPing(
-          data.match.awardEvents ?? [],
+          hydratedMatch.awardEvents ?? [],
           actorId
         );
-        const payload: Record<string, unknown> = {
+        tx.update(roomRef, {
           match: sanitizeMatchForFirestore({
-            ...data.match,
+            ...hydratedMatch,
             awardEvents: nextAwards,
           }),
           updatedAt: serverTimestamp(),
-        };
-        if (data.hostUid === actorId) {
-          payload.hostPingAt = serverTimestamp();
-        }
-        tx.update(roomRef, payload);
+        });
         wrote = true;
       });
       return wrote;
@@ -972,7 +1018,8 @@ async function sendMatchEmoteFallback(
         if (data.status !== 'PLAYING' || !data.match || data.match.phase === 'GAME_OVER') {
           return;
         }
-        const existingAwards = data.match.awardEvents ?? [];
+        const hydratedMatch = hydrateMatchFromFirestore(data.match);
+        const existingAwards = hydratedMatch.awardEvents ?? [];
         const realAwards = existingAwards.filter(
           (ev) => ev.kind !== 'emote' && ev.kind !== 'ping'
         );
@@ -1001,7 +1048,7 @@ async function sendMatchEmoteFallback(
 
         tx.update(roomRef, {
           match: sanitizeMatchForFirestore({
-            ...data.match,
+            ...hydratedMatch,
             awardEvents: nextAwards,
           }),
           updatedAt: serverTimestamp(),
@@ -1181,7 +1228,9 @@ export function subscribeToOnlineRoom(
                 onMissing();
               } else {
                 onRoom(
-                  serverSnap.data({ serverTimestamps: 'estimate' }) as OnlineRoomDoc,
+                  hydrateOnlineRoomDoc(
+                    serverSnap.data({ serverTimestamps: 'estimate' }) as OnlineRoomDoc
+                  ),
                   { hasPendingWrites: false, fromCache: false }
                 );
               }
@@ -1198,7 +1247,9 @@ export function subscribeToOnlineRoom(
         return;
       }
       onRoom(
-        snap.data({ serverTimestamps: 'estimate' }) as OnlineRoomDoc,
+        hydrateOnlineRoomDoc(
+          snap.data({ serverTimestamps: 'estimate' }) as OnlineRoomDoc
+        ),
         {
           hasPendingWrites: snap.metadata.hasPendingWrites,
           fromCache: snap.metadata.fromCache,

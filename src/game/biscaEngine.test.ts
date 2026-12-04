@@ -1378,7 +1378,7 @@ test('detectHandArmadioKinds and computeMatchStandings award Armadio and Armadio
   const p1Awards = standings.find((s) => s.playerId === 'p1')?.awards ?? [];
   const p2Awards = standings.find((s) => s.playerId === 'p2')?.awards ?? [];
   assert.equal(p1Awards.some((a) => a.id === 'armadio' && a.label === 'Armadio'), true);
-  assert.equal(p2Awards.some((a) => a.id === 'armadio_a_parete' && a.label === 'Armadio a parete'), true);
+  assert.equal(p2Awards.some((a) => a.id === 'armadio_a_parete' && a.label === 'ARMADIO'), true);
 
   // Verify dealRound actually emits armadio / armadio_a_parete events across deterministic RNG deals or direct hand check
   const sampleRound = dealRound({ ...base, awardEvents: [] }, () => 0.12);

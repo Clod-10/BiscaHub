@@ -16,6 +16,7 @@ import {
   Volume2,
   VolumeX,
   Waves,
+  X,
 } from 'lucide-react';
 import {
   advanceAfterTrick,
@@ -100,6 +101,8 @@ interface GameTableProps {
   offlineUids?: readonly string[];
   playingPingBlocked?: boolean;
   serverClockOffsetMs?: number;
+  roomError?: string | null;
+  onDismissRoomError?: () => void;
   reactions?: Record<string, RoomReaction>;
   botReaction?: RoomBotReaction;
   onSendReaction?: (emoji: string, text: string) => void;
@@ -123,6 +126,8 @@ export const GameTable: React.FC<GameTableProps> = ({
   offlineUids,
   playingPingBlocked = false,
   serverClockOffsetMs = 0,
+  roomError = null,
+  onDismissRoomError,
   reactions,
   botReaction,
   onSendReaction,
@@ -176,6 +181,8 @@ export const GameTable: React.FC<GameTableProps> = ({
   const observedActivityRef = useRef<Record<string, number>>({});
   const observedPingSeqRef = useRef<Record<string, number>>({});
   const pingActivityInitRef = useRef<boolean>(false);
+  const prevServerPingMsRef = useRef<Record<string, number>>({});
+  const serverPingInitRef = useRef<boolean>(false);
   const recentLocalBotReactionsRef = useRef<Map<string, { text: string; at: number }>>(new Map());
   const prevBotDeclsRef = useRef<Record<string, number | null>>({});
   const spokenBidKeysRef = useRef<Set<string>>(new Set());
@@ -376,6 +383,68 @@ export const GameTable: React.FC<GameTableProps> = ({
       });
     }
   }, [match.awardEvents]);
+
+  // Immediately clear timed-out flag & mark online whenever Firestore playerPings/hostPingAt advances or local network recovers
+  useEffect(() => {
+    if (!isOnline) return;
+    const hostMs = firestoreTimestampToMillis(hostPingAt);
+    const getPlayerLatestMs = (pid: string): number | null => {
+      const pMs = firestoreTimestampToMillis(playerPings?.[pid]);
+      if (hostUid && pid === hostUid) {
+        if (hostMs === null && pMs === null) return null;
+        return Math.max(hostMs ?? -Infinity, pMs ?? -Infinity);
+      }
+      return pMs;
+    };
+
+    if (!serverPingInitRef.current) {
+      serverPingInitRef.current = true;
+      for (const p of match.players) {
+        if (p.isBot) continue;
+        const ms = getPlayerLatestMs(p.id);
+        if (ms !== null && Number.isFinite(ms)) {
+          prevServerPingMsRef.current[p.id] = ms;
+        }
+      }
+      return;
+    }
+
+    const recoveredIds: string[] = [];
+    const now = Date.now();
+    for (const p of match.players) {
+      if (p.isBot) continue;
+      const ms = getPlayerLatestMs(p.id);
+      if (ms !== null && Number.isFinite(ms)) {
+        const prev = prevServerPingMsRef.current[p.id] ?? 0;
+        if (ms > prev) {
+          prevServerPingMsRef.current[p.id] = ms;
+          observedActivityRef.current[p.id] = now;
+          recoveredIds.push(p.id);
+        }
+      }
+    }
+    if (recoveredIds.length > 0) {
+      setTimedOutPlayerIds((current) => {
+        let changed = false;
+        const next = new Set(current);
+        for (const id of recoveredIds) {
+          if (next.delete(id)) changed = true;
+        }
+        return changed ? next : current;
+      });
+    }
+  }, [isOnline, playerPings, hostPingAt, hostUid, match.players]);
+
+  useEffect(() => {
+    if (!isOnline || !isLocalNetworkOnline) return;
+    observedActivityRef.current[humanPlayer.id] = Date.now();
+    setTimedOutPlayerIds((current) => {
+      if (!current.has(humanPlayer.id)) return current;
+      const next = new Set(current);
+      next.delete(humanPlayer.id);
+      return next;
+    });
+  }, [isOnline, isLocalNetworkOnline, humanPlayer.id]);
 
   // Clear timed-out status & record live activity when a remote player actively makes a manual move
   useEffect(() => {
@@ -1502,6 +1571,26 @@ export const GameTable: React.FC<GameTableProps> = ({
           </button>
         </div>
       </header>
+
+      {roomError && (
+        <div
+          role="alert"
+          data-testid="gametable-sync-error"
+          className="mx-2 sm:mx-6 mt-2 max-w-7xl self-center w-[calc(100%-1rem)] sm:w-[calc(100%-3rem)] rounded-lg bg-[#2a1212] border border-[#f87171]/45 px-3 py-2 text-xs text-[#fca5a5] flex items-center justify-between gap-2 shadow-lg"
+        >
+          <span>{roomError}</span>
+          {onDismissRoomError && (
+            <button
+              type="button"
+              onClick={onDismissRoomError}
+              aria-label="Chiudi avviso"
+              className="p-1 rounded hover:bg-white/10 text-[#fca5a5] hover:text-white cursor-pointer shrink-0"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          )}
+        </div>
+      )}
 
       {/* Main Felt Table */}
       <main className="flex-1 flex flex-col justify-between p-2 sm:p-6 gap-2 sm:gap-4 max-w-7xl w-full mx-auto">

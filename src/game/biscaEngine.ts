@@ -928,7 +928,7 @@ export const PIRATE_AWARD_DEFINITIONS: PirateAward[] = [
   },
   {
     id: 'armadio_a_parete',
-    label: 'Armadio a parete',
+    label: 'ARMADIO',
     description: 'Tutte le figure più almeno il 7 in ordine dello stesso seme (10, 9, 8, 7+).',
   },
   {
@@ -1158,7 +1158,7 @@ export function computeMatchStandings(state: BiscaMatchState): PlayerStanding[] 
     if (s.armadioPareteCount > 0) {
       awards.push({
         id: 'armadio_a_parete',
-        label: 'Armadio a parete',
+        label: 'ARMADIO',
         description: `Armadio + scala dello stesso seme (${s.armadioPareteCount}x)`,
       });
     }

@@ -53,7 +53,6 @@ service cloud.firestore {
         && p.lives is int && p.lives >= 0 && p.lives <= 10
         && p.eliminated is bool
         && p.hand is list && p.hand.size() <= 8
-        && (p.declaration == null || (p.declaration is int && p.declaration >= 0 && p.declaration <= 8))
         && p.tricksWon is int && p.tricksWon >= 0 && p.tricksWon <= 8;
     }
 
@@ -65,21 +64,21 @@ service cloud.firestore {
           'tableTrick', 'playedInRound', 'lastTrickWinnerId',
           'lastTrickMessage', 'leggeIvanUsed', 'history', 'winnerIds', 'awardEvents', 'premoves'
         ])
-        && (!('awardEvents' in m) || (m.awardEvents is list && m.awardEvents.size() <= 100))
-        && (!('premoves' in m) || (m.premoves is list && m.premoves.size() <= 8))
+        && m.awardEvents is list && m.awardEvents.size() <= 100
+        && m.premoves is list && m.premoves.size() <= 8
         && m.rules is map
         && m.players is list && m.players.size() >= 2 && m.players.size() <= 8
         && isValidMatchPlayer(m.players[0])
         && m.roundIndex is int && m.roundIndex >= 0 && m.roundIndex <= 200
-        && m.roundSequence is list && m.roundSequence.size() >= 1 && m.roundSequence.size() <= 8
+        && m.roundSequence is list && m.roundSequence.size() >= 1 && m.roundSequence.size() <= 16
         && m.dealerIndex is int && m.dealerIndex >= 0 && m.dealerIndex < 8
         && m.turnIndex is int && m.turnIndex >= 0 && m.turnIndex < 8
         && m.leadPlayerIndex is int && m.leadPlayerIndex >= 0 && m.leadPlayerIndex < 8
         && m.phase in ['BIDDING', 'PLAYING', 'TRICK_COMPLETE', 'ROUND_SUMMARY', 'GAME_OVER']
         && m.tableTrick is list && m.tableTrick.size() <= 8
         && m.playedInRound is list && m.playedInRound.size() <= 40
-        && (m.lastTrickWinnerId == null || (m.lastTrickWinnerId is string && m.lastTrickWinnerId.size() <= 128))
-        && (m.lastTrickMessage == null || (m.lastTrickMessage is string && m.lastTrickMessage.size() <= 200))
+        && m.lastTrickWinnerId is string && m.lastTrickWinnerId.size() <= 128
+        && m.lastTrickMessage is string && m.lastTrickMessage.size() <= 200
         && m.leggeIvanUsed is bool
         && m.history is list && m.history.size() <= 200
         && m.winnerIds is list && m.winnerIds.size() <= 8;
@@ -292,7 +291,7 @@ service cloud.firestore {
       return request.auth.uid in existing().memberUids
         && 'playerPings' in incoming()
         && request.auth.uid in incoming().playerPings
-        && incoming().playerPings[request.auth.uid] == request.time
+        && incoming().playerPings[request.auth.uid] is timestamp
         && isImmutableHostIdentity()
         && (
           (!('playerPings' in existing()) && incoming().playerPings.keys().hasOnly([request.auth.uid]))

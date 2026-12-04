@@ -4,6 +4,75 @@ export const LOBBY_PRESENCE_TIMEOUT_MS = 20_000;
 export const LOBBY_HOST_FAILOVER_TIMEOUT_MS = 24_000;
 export const LOBBY_HEARTBEAT_INTERVAL_MS = 3_000;
 export const GAME_HEARTBEAT_INTERVAL_MS = 10_000;
+export const NETWORK_OFFLINE_DEBOUNCE_MS = 2_800;
+
+export interface NetworkDebounceController {
+  isOnline: () => boolean;
+  handleOfflineSignal: () => void;
+  handleOnlineSignal: () => void;
+  dispose: () => void;
+}
+
+export function createDebouncedNetworkMonitor(params: {
+  initialOnline?: boolean;
+  debounceMs?: number;
+  checkNavigatorOnline?: () => boolean;
+  onChange: (online: boolean) => void;
+}): NetworkDebounceController {
+  const {
+    initialOnline = true,
+    debounceMs = NETWORK_OFFLINE_DEBOUNCE_MS,
+    checkNavigatorOnline,
+    onChange,
+  } = params;
+
+  let currentOnline = initialOnline;
+  let offlineTimer: ReturnType<typeof setTimeout> | null = null;
+  let disposed = false;
+
+  const clearOfflineTimer = () => {
+    if (offlineTimer !== null) {
+      clearTimeout(offlineTimer);
+      offlineTimer = null;
+    }
+  };
+
+  const handleOnlineSignal = () => {
+    if (disposed) return;
+    clearOfflineTimer();
+    if (!currentOnline) {
+      currentOnline = true;
+      onChange(true);
+    }
+  };
+
+  const handleOfflineSignal = () => {
+    if (disposed || !currentOnline || offlineTimer !== null) return;
+    offlineTimer = setTimeout(() => {
+      offlineTimer = null;
+      if (disposed) return;
+      if (checkNavigatorOnline && checkNavigatorOnline()) {
+        return;
+      }
+      if (currentOnline) {
+        currentOnline = false;
+        onChange(false);
+      }
+    }, debounceMs);
+  };
+
+  const dispose = () => {
+    disposed = true;
+    clearOfflineTimer();
+  };
+
+  return {
+    isOnline: () => currentOnline,
+    handleOfflineSignal,
+    handleOnlineSignal,
+    dispose,
+  };
+}
 
 export function getPresenceTimeoutMs(status?: 'LOBBY' | 'PLAYING'): number {
   return status === 'LOBBY' ? LOBBY_PRESENCE_TIMEOUT_MS : ONLINE_PRESENCE_TIMEOUT_MS;

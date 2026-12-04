@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import { advanceAfterTrick, computeMatchStandings, createMatch, playCard, submitDeclaration } from './src/game/biscaEngine';
 import {
   collectIncomingReactions,
+  createDebouncedNetworkMonitor,
   evaluateQuickRejoinEligibility,
   getHostFailoverTimeoutMs,
   getHostTakeoverCandidateRank,
@@ -16,6 +17,7 @@ import {
   isUserStillRoomMember,
   LOBBY_HOST_FAILOVER_TIMEOUT_MS,
   LOBBY_PRESENCE_TIMEOUT_MS,
+  NETWORK_OFFLINE_DEBOUNCE_MS,
   normalizePlayerNameKey,
   ONLINE_PRESENCE_TIMEOUT_MS,
   pickNextHostCandidateUid,
@@ -817,6 +819,45 @@ test('isLocalPlayerOffline forces local player status to Offline immediately whe
   assert.match(rulesText, /'premoves'/);
   assert.match(rulesText, /isMemberMarkOfflineAction\(\)/);
   assert.match(rulesText, /isSelfOfflineRemoval\(diffKeys\)/);
+});
+
+test('createDebouncedNetworkMonitor ignores brief connection blips and restores online immediately upon reconnect', async () => {
+  assert.ok(NETWORK_OFFLINE_DEBOUNCE_MS >= 2000);
+
+  const changes: boolean[] = [];
+  let navOnline = false;
+  const monitor = createDebouncedNetworkMonitor({
+    initialOnline: true,
+    debounceMs: 60,
+    checkNavigatorOnline: () => navOnline,
+    onChange: (online) => changes.push(online),
+  });
+
+  // 1. Sub-debounce blip (offline for 20ms, then online) -> never flags Offline
+  monitor.handleOfflineSignal();
+  assert.equal(monitor.isOnline(), true);
+  await new Promise((r) => setTimeout(r, 20));
+  navOnline = true;
+  monitor.handleOnlineSignal();
+  await new Promise((r) => setTimeout(r, 60));
+  assert.equal(monitor.isOnline(), true);
+  assert.deepEqual(changes, []);
+
+  // 2. Sustained offline (> debounce window) -> marks Offline cleanly
+  navOnline = false;
+  monitor.handleOfflineSignal();
+  assert.equal(monitor.isOnline(), true);
+  await new Promise((r) => setTimeout(r, 85));
+  assert.equal(monitor.isOnline(), false);
+  assert.deepEqual(changes, [false]);
+
+  // 3. Reconnect -> restores Online synchronously with 0 delay
+  navOnline = true;
+  monitor.handleOnlineSignal();
+  assert.equal(monitor.isOnline(), true);
+  assert.deepEqual(changes, [false, true]);
+
+  monitor.dispose();
 });
 
 

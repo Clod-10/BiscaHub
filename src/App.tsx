@@ -28,6 +28,7 @@ import {
   checkOnlineRoomMembership,
   checkQuickRejoinStatus,
   claimHostTakeover,
+  createDebouncedNetworkMonitor,
   createOnlineRoom,
   estimateServerClockOffsetMs,
   firestoreTimestampToMillis,
@@ -44,6 +45,7 @@ import {
   leaveOnlineRoom,
   LOBBY_HEARTBEAT_INTERVAL_MS,
   markRoomMemberOffline,
+  NETWORK_OFFLINE_DEBOUNCE_MS,
   normalizePlayerNameKey,
   pingRoomPresence,
   RoomActionError,
@@ -55,6 +57,7 @@ import {
   sendRoomReaction,
   submitOnlineMatchTransition,
   subscribeToOnlineRoom,
+  type NetworkDebounceController,
   type OnlineRoomDoc,
   type QuickRejoinEligibility,
 } from './services/roomService';
@@ -183,9 +186,7 @@ export default function App() {
   const [roomError, setRoomError] = useState<string | null>(null);
   const [serverClockOffsetMs, setServerClockOffsetMs] = useState(0);
   const [playingPingBlocked, setPlayingPingBlocked] = useState(false);
-  const [isNetworkOnline, setIsNetworkOnline] = useState<boolean>(() =>
-    typeof navigator !== 'undefined' ? navigator.onLine : true
-  );
+  const [isNetworkOnline, setIsNetworkOnline] = useState<boolean>(true);
   const [savedSession, setSavedSession] = useState<SavedRoomSession | null>(() =>
     loadSavedRoomSession()
   );
@@ -198,15 +199,32 @@ export default function App() {
   const onlineRoomRef = useRef<OnlineRoomDoc | null>(onlineRoom);
   onlineRoomRef.current = onlineRoom;
   const lastMyPingMsRef = useRef<number | null>(null);
+  const networkMonitorRef = useRef<NetworkDebounceController | null>(null);
 
   useEffect(() => {
-    const handleOnline = () => setIsNetworkOnline(true);
-    const handleOffline = () => setIsNetworkOnline(false);
+    const monitor = createDebouncedNetworkMonitor({
+      initialOnline: true,
+      debounceMs: NETWORK_OFFLINE_DEBOUNCE_MS,
+      checkNavigatorOnline: () => (typeof navigator !== 'undefined' ? navigator.onLine : true),
+      onChange: (online) => setIsNetworkOnline(online),
+    });
+    networkMonitorRef.current = monitor;
+
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      monitor.handleOfflineSignal();
+    }
+
+    const handleOnline = () => monitor.handleOnlineSignal();
+    const handleOffline = () => monitor.handleOfflineSignal();
     window.addEventListener('online', handleOnline);
     window.addEventListener('offline', handleOffline);
     return () => {
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
+      monitor.dispose();
+      if (networkMonitorRef.current === monitor) {
+        networkMonitorRef.current = null;
+      }
     };
   }, []);
 
@@ -404,10 +422,10 @@ export default function App() {
 
     const sendPing = (forceClearOffline: boolean = false) => {
       if (typeof navigator !== 'undefined' && !navigator.onLine) {
-        setIsNetworkOnline(false);
+        networkMonitorRef.current?.handleOfflineSignal();
         return;
       }
-      setIsNetworkOnline(true);
+      networkMonitorRef.current?.handleOnlineSignal();
       const shouldClearOffline =
         forceClearOffline ||
         Boolean(onlineRoomRef.current?.offlineUids?.includes(authUser.uid));
@@ -429,6 +447,7 @@ export default function App() {
             }
           } else if (result === 'ok') {
             setPlayingPingBlocked(false);
+            networkMonitorRef.current?.handleOnlineSignal();
           }
         }
       );
@@ -439,10 +458,16 @@ export default function App() {
     const interval = setInterval(() => sendPing(false), heartbeatMs);
     const onVisible = () => {
       if (document.visibilityState === 'visible') {
+        if (typeof navigator === 'undefined' || navigator.onLine) {
+          networkMonitorRef.current?.handleOnlineSignal();
+        }
         sendPing(true);
       }
     };
     const onResume = () => {
+      if (typeof navigator === 'undefined' || navigator.onLine) {
+        networkMonitorRef.current?.handleOnlineSignal();
+      }
       sendPing(true);
     };
     document.addEventListener('visibilitychange', onVisible);
@@ -908,9 +933,15 @@ export default function App() {
   const handleMatchTransition = useCallback(
     (updater: (current: BiscaMatchState) => BiscaMatchState | null) => {
       if (isOnline && onlineRoomCode) {
-        void submitOnlineMatchTransition(onlineRoomCode, updater, authUser?.uid).catch(() => {
-          setRoomError('Sincronizzazione momentanea non riuscita. Riprova tra un attimo.');
-        });
+        void submitOnlineMatchTransition(onlineRoomCode, updater, authUser?.uid)
+          .then(() => {
+            setRoomError((prev) =>
+              prev?.startsWith('Sincronizzazione momentanea') ? null : prev
+            );
+          })
+          .catch(() => {
+            setRoomError('Sincronizzazione momentanea non riuscita. Riprova tra un attimo.');
+          });
         return;
       }
       setMatch((prev) => {
@@ -1382,6 +1413,8 @@ export default function App() {
           offlineUids={onlineRoom?.offlineUids}
           playingPingBlocked={playingPingBlocked}
           serverClockOffsetMs={serverClockOffsetMs}
+          roomError={roomError}
+          onDismissRoomError={() => setRoomError(null)}
           reactions={onlineRoom?.reactions}
           botReaction={onlineRoom?.botReaction}
           onSendReaction={handleSendReaction}
