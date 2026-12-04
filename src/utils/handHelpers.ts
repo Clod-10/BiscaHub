@@ -35,11 +35,14 @@ export interface MobileFanStyle {
   archPx: number;
 }
 
-export function getMobileFanMetrics(count: number): {
+export function getMobileFanMetrics(
+  count: number,
+  maxWidthPx: number = 326
+): {
   overlapPx: number;
   items: MobileFanStyle[];
 } {
-  if (count <= 3) {
+  if (count <= 1) {
     return {
       overlapPx: 0,
       items: Array.from({ length: count }, () => ({
@@ -50,15 +53,34 @@ export function getMobileFanMetrics(count: number): {
     };
   }
 
-  // Dock width on 390px phone is ~354px; card width (md) is 96px.
+  const cardWidth = 96;
+  const requiredOverlap = Math.max(
+    0,
+    Math.ceil((count * cardWidth - maxWidthPx) / Math.max(1, count - 1))
+  );
+
+  if (count <= 3) {
+    const overlapPx = count * cardWidth <= maxWidthPx ? 0 : requiredOverlap;
+    return {
+      overlapPx,
+      items: Array.from({ length: count }, (_, idx) => ({
+        overlapPx: idx === 0 ? 0 : overlapPx,
+        rotateDeg: 0,
+        archPx: 0,
+      })),
+    };
+  }
+
+  // Fit comfortably inside 360px phones (~326px inner dock width) while keeping cards tappable.
   const overlapMap: Record<number, number> = {
-    4: 14,
-    5: 34,
-    6: 46,
-    7: 54,
-    8: 60,
+    4: 24,
+    5: 40,
+    6: 50,
+    7: 58,
+    8: 64,
   };
-  const overlapPx = overlapMap[count] ?? Math.min(64, Math.max(0, Math.round((count * 96 - 344) / Math.max(1, count - 1))));
+  const baseOverlap = overlapMap[count] ?? requiredOverlap;
+  const overlapPx = Math.min(72, Math.max(baseOverlap, requiredOverlap));
   const maxAngle = count >= 7 ? 3.5 : 3;
   const center = (count - 1) / 2;
 

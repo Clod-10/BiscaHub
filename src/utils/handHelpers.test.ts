@@ -33,11 +33,17 @@ test('sortHandCards preserves order in deal mode and puts Asso di Denari first t
   );
 });
 
-test('getMobileFanMetrics fits 8 cards cleanly within 354px mobile dock width', () => {
-  const m8 = getMobileFanMetrics(8);
-  assert.equal(m8.items.length, 8);
-  const totalWidth = 96 + 7 * (96 - m8.overlapPx);
-  assert.ok(totalWidth <= 354, `expected <= 354px, got ${totalWidth}`);
+test('getMobileFanMetrics fits 8 cards cleanly within 328px mobile dock width and adapts to 320px screens', () => {
+  for (let n = 4; n <= 8; n++) {
+    const m = getMobileFanMetrics(n);
+    assert.equal(m.items.length, n);
+    const totalWidth = 96 + (n - 1) * (96 - m.overlapPx);
+    assert.ok(totalWidth <= 328, `expected ${n} cards <= 328px, got ${totalWidth}`);
+  }
+
+  const narrow8 = getMobileFanMetrics(8, 276);
+  const narrowWidth = 96 + 7 * (96 - narrow8.overlapPx);
+  assert.ok(narrowWidth <= 276, `expected <= 276px, got ${narrowWidth}`);
 
   const m3 = getMobileFanMetrics(3);
   assert.equal(m3.overlapPx, 0);

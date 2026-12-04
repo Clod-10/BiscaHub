@@ -16,7 +16,23 @@ const THEME_SOUND_VOLUMES: Partial<Record<TableThemeId, number>> = {
 };
 const DEFAULT_THEME_SOUND_VOLUME = 0.42;
 
-const HOMEPAGE_THEME_VOLUME = 0.032;
+const HOMEPAGE_THEME_VOLUME_DESKTOP = 0.032;
+const HOMEPAGE_THEME_VOLUME_MOBILE = 0.095;
+
+function isMobileAudioDevice(): boolean {
+  if (typeof window === 'undefined' || typeof navigator === 'undefined') return false;
+  const isCoarsePointer =
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(pointer: coarse)').matches;
+  const uaMobile = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(
+    navigator.userAgent ?? ''
+  );
+  return isCoarsePointer || uaMobile || window.innerWidth < 640;
+}
+
+function getHomepageThemeVolume(): number {
+  return isMobileAudioDevice() ? HOMEPAGE_THEME_VOLUME_MOBILE : HOMEPAGE_THEME_VOLUME_DESKTOP;
+}
 
 class SoundEngine {
   private ctx: AudioContext | null = null;
@@ -198,7 +214,7 @@ class SoundEngine {
     source.loop = true;
 
     const gain = ctx.createGain();
-    gain.gain.setValueAtTime(HOMEPAGE_THEME_VOLUME, ctx.currentTime);
+    gain.gain.setValueAtTime(getHomepageThemeVolume(), ctx.currentTime);
     source.connect(gain).connect(ctx.destination);
 
     const safeOffset =
@@ -219,14 +235,15 @@ class SoundEngine {
     ) {
       return;
     }
+    const targetVol = getHomepageThemeVolume();
     if (!this.themeAudio) {
       const audio = new Audio(HOMEPAGE_THEME_URL);
       audio.loop = true;
       audio.preload = 'auto';
-      audio.volume = HOMEPAGE_THEME_VOLUME;
+      audio.volume = targetVol;
       this.themeAudio = audio;
     }
-    this.themeAudio.volume = HOMEPAGE_THEME_VOLUME;
+    this.themeAudio.volume = targetVol;
     if (this.themeAudio.paused) {
       const playPromise = this.themeAudio.play();
       if (playPromise && typeof playPromise.catch === 'function') {

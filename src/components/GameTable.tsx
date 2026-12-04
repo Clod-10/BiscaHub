@@ -144,10 +144,17 @@ export const GameTable: React.FC<GameTableProps> = ({
   const [vibrationEnabled, setVibrationEnabled] = useState(() => getSavedVibrationEnabled());
   const [tableThemeId, setTableThemeId] = useState<TableThemeId>(() => getSavedTableTheme());
   const [themeMenuOpen, setThemeMenuOpen] = useState(false);
+  const [viewportWidth, setViewportWidth] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth : 390
+  );
 
   useEffect(() => {
     preloadTableThemeAssets();
     soundFx.preloadPokemonCries();
+    if (typeof window === 'undefined') return;
+    const onResize = () => setViewportWidth(window.innerWidth);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
   }, []);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [pendingAceCardId, setPendingAceCardId] = useState<string | null>(null);
@@ -1465,9 +1472,10 @@ export const GameTable: React.FC<GameTableProps> = ({
         : humanPlayer.hand;
     return sortHandCards(filtered, sortMode);
   }, [humanPlayer.hand, humanLockedPremove, match.phase, sortMode]);
+  const mobileFanMaxWidth = Math.min(326, Math.max(256, viewportWidth - 44));
   const mobileFanMetrics = useMemo(
-    () => getMobileFanMetrics(displayedHand.length),
-    [displayedHand.length]
+    () => getMobileFanMetrics(displayedHand.length, mobileFanMaxWidth),
+    [displayedHand.length, mobileFanMaxWidth]
   );
   const isHumanOnline = resolveOnlinePlayerStatus({
     isOnline,
@@ -1500,7 +1508,7 @@ export const GameTable: React.FC<GameTableProps> = ({
       }}
     >
       {/* Compact Game HUD Header */}
-      <header className="flex items-center justify-between gap-1.5 sm:gap-2 px-2.5 sm:px-5 py-2 sm:py-2.5 border-b border-white/10 bg-[#140e0a]">
+      <header className="flex items-center justify-between gap-1 sm:gap-2 px-2 sm:px-5 py-2 sm:py-2.5 border-b border-white/10 bg-[#140e0a]">
         <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
           <img
             src="/favicon.png"
@@ -1512,7 +1520,7 @@ export const GameTable: React.FC<GameTableProps> = ({
           </span>
         </div>
 
-        <div className="flex items-center gap-1.5 sm:gap-2 text-[11px] sm:text-xs font-mono-num text-[#e7c97f] whitespace-nowrap shrink-0">
+        <div className="flex items-center gap-1 sm:gap-2 text-[11px] sm:text-xs font-mono-num text-[#e7c97f] whitespace-nowrap shrink-0">
           <span>
             <span className="hidden sm:inline">Round </span>
             <span className="sm:hidden">R</span>
@@ -1532,12 +1540,12 @@ export const GameTable: React.FC<GameTableProps> = ({
           )}
         </div>
 
-        <div className="flex items-center gap-1 sm:gap-1.5 shrink-0 relative">
+        <div className="flex items-center gap-0.5 min-[380px]:gap-1 sm:gap-1.5 shrink-0 relative">
           <button
             type="button"
             onClick={() => setHistoryOpen(true)}
             aria-label="Apri diario"
-            className="inline-flex items-center gap-1.5 p-1.5 sm:px-2.5 sm:py-1.5 rounded-lg border border-white/12 text-xs text-[#d6cbb8] hover:text-white hover:bg-white/5 cursor-pointer whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 p-1 min-[380px]:p-1.5 sm:px-2.5 sm:py-1.5 rounded-lg border border-white/12 text-xs text-[#d6cbb8] hover:text-white hover:bg-white/5 cursor-pointer whitespace-nowrap"
           >
             <History className="w-3.5 h-3.5" />
             <span className="hidden sm:inline">Diario</span>
@@ -1546,7 +1554,7 @@ export const GameTable: React.FC<GameTableProps> = ({
             type="button"
             onClick={onOpenRules}
             aria-label="Apri regole"
-            className="inline-flex items-center gap-1.5 p-1.5 sm:px-2.5 sm:py-1.5 rounded-lg border border-white/12 text-xs text-[#d6cbb8] hover:text-white hover:bg-white/5 cursor-pointer whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 p-1 min-[380px]:p-1.5 sm:px-2.5 sm:py-1.5 rounded-lg border border-white/12 text-xs text-[#d6cbb8] hover:text-white hover:bg-white/5 cursor-pointer whitespace-nowrap"
           >
             <BookOpen className="w-3.5 h-3.5" />
             <span className="hidden sm:inline">Regole</span>
@@ -1557,7 +1565,7 @@ export const GameTable: React.FC<GameTableProps> = ({
               onClick={() => setThemeMenuOpen((v) => !v)}
               aria-label="Tema tavolo"
               title="Cambia colore del tavolo"
-              className={`p-1.5 sm:p-2 rounded-lg border text-xs cursor-pointer transition-colors ${
+              className={`p-1 min-[380px]:p-1.5 sm:p-2 rounded-lg border text-xs cursor-pointer transition-colors ${
                 themeMenuOpen
                   ? 'border-[#d4a74a] bg-[#241912] text-[#f5d078]'
                   : 'border-white/12 text-[#d6cbb8] hover:text-white hover:bg-white/5'
@@ -1597,7 +1605,7 @@ export const GameTable: React.FC<GameTableProps> = ({
             aria-pressed={ambientEnabled && !muted}
             aria-label={ambientEnabled ? 'Disattiva audio ambientale' : 'Attiva audio ambientale'}
             title={ambientEnabled ? 'Onde del mare attive' : 'Attiva onde del mare'}
-            className={`p-1.5 sm:p-2 rounded-lg border cursor-pointer transition-colors ${
+            className={`p-1 min-[380px]:p-1.5 sm:p-2 rounded-lg border cursor-pointer transition-colors ${
               ambientEnabled && !muted
                 ? 'border-[#d4a74a]/60 bg-[#231910] text-[#f5d078]'
                 : 'border-white/12 text-[#d6cbb8] hover:text-white hover:bg-white/5'
@@ -1611,7 +1619,7 @@ export const GameTable: React.FC<GameTableProps> = ({
             aria-label={vibrationEnabled ? 'Disattiva vibrazione' : 'Attiva vibrazione'}
             aria-pressed={vibrationEnabled}
             title={vibrationEnabled ? 'Vibrazione attiva' : 'Vibrazione disattivata'}
-            className={`sm:hidden p-1.5 rounded-lg border cursor-pointer transition-colors ${
+            className={`sm:hidden p-1 min-[380px]:p-1.5 rounded-lg border cursor-pointer transition-colors ${
               vibrationEnabled
                 ? 'border-[#d4a74a]/60 bg-[#231910] text-[#f5d078]'
                 : 'border-white/12 text-[#7e725f] hover:text-white hover:bg-white/5'
@@ -1625,7 +1633,7 @@ export const GameTable: React.FC<GameTableProps> = ({
             aria-pressed={!muted}
             aria-label={muted ? 'Attiva suoni' : 'Disattiva suoni'}
             title={muted ? 'Suoni disattivati' : 'Suoni attivi'}
-            className={`p-1.5 sm:p-2 rounded-lg border cursor-pointer transition-colors ${
+            className={`p-1 min-[380px]:p-1.5 sm:p-2 rounded-lg border cursor-pointer transition-colors ${
               !muted
                 ? 'border-[#d4a74a]/60 bg-[#231910] text-[#f5d078]'
                 : 'border-white/12 text-[#d6cbb8] hover:text-white hover:bg-white/5'
@@ -1644,7 +1652,7 @@ export const GameTable: React.FC<GameTableProps> = ({
               }
             }}
             aria-label="Esci dalla partita"
-            className="inline-flex items-center gap-1.5 p-1.5 sm:px-2.5 sm:py-1.5 rounded-lg border border-white/12 text-xs text-[#d6cbb8] hover:text-white hover:bg-white/5 cursor-pointer whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 p-1 min-[380px]:p-1.5 sm:px-2.5 sm:py-1.5 rounded-lg border border-white/12 text-xs text-[#d6cbb8] hover:text-white hover:bg-white/5 cursor-pointer whitespace-nowrap"
           >
             <LogOut className="w-3.5 h-3.5" />
             <span className="hidden sm:inline">Esci</span>
@@ -1758,19 +1766,19 @@ export const GameTable: React.FC<GameTableProps> = ({
                 return (
                   <div
                     key={opp.id}
-                    className="relative flex flex-col items-center gap-1 sm:gap-2"
+                    className="relative flex flex-col items-center gap-1 sm:gap-2 min-w-0"
                   >
                     {activeBubble && (
                       <div
                         key={activeBubble.key}
-                        className="animate-emote-pop absolute -top-6 sm:-top-7 left-1/2 -translate-x-1/2 z-30 pointer-events-none rounded-full bg-[#19120d]/95 border border-[#d4a74a] px-2.5 py-0.5 text-[11px] font-semibold text-[#fdf8ec] shadow-xl whitespace-nowrap"
+                        className={`animate-emote-pop absolute -top-6 sm:-top-7 ${mobilePopoverAlignClass} z-30 pointer-events-none rounded-full bg-[#19120d]/95 border border-[#d4a74a] px-2.5 py-0.5 text-[11px] font-semibold text-[#fdf8ec] shadow-xl whitespace-nowrap max-w-[calc(100vw-2rem)] truncate`}
                       >
                         <span className="mr-1">{activeBubble.emoji}</span>
                         {activeBubble.text}
                       </div>
                     )}
 
-                    <div className="relative group/opp w-full sm:w-auto">
+                    <div className="relative group/opp w-full min-w-0 sm:w-auto">
                       <div
                         onClick={
                           canManageOppBot
@@ -1788,7 +1796,7 @@ export const GameTable: React.FC<GameTableProps> = ({
                               : 'Giocatore offline · clicca per passare a Bot'
                             : undefined
                         }
-                        className={`rounded-xl px-2 py-1.5 sm:px-3.5 sm:py-2 border text-[11px] sm:text-xs w-full sm:w-auto sm:min-w-[156px] transition-opacity ${
+                        className={`rounded-xl px-2 py-1.5 sm:px-3.5 sm:py-2 border text-[11px] sm:text-xs w-full min-w-0 sm:w-auto sm:min-w-[156px] transition-opacity ${
                           opp.eliminated ? 'opacity-40' : ''
                         } ${canManageOppBot ? 'cursor-pointer' : ''} ${
                           isTurn
@@ -1847,16 +1855,10 @@ export const GameTable: React.FC<GameTableProps> = ({
                               </span>
                             );
                           })()}
-                          {opp.eliminated ? (
-                            <span className="text-[#f87171] font-medium text-[9.5px] sm:text-[11px] tracking-tight sm:tracking-normal whitespace-nowrap">
-                              Affondato
-                            </span>
-                          ) : (
-                            <span className="text-[#cbbba0] whitespace-nowrap">
-                              <span className="hidden sm:inline">Prese: </span>
-                              {opp.tricksWon}/{opp.declaration ?? '—'}
-                            </span>
-                          )}
+                          <span className="text-[#cbbba0] whitespace-nowrap">
+                            <span className="hidden sm:inline">Prese: </span>
+                            {opp.tricksWon}/{opp.declaration ?? '—'}
+                          </span>
                         </div>
                       </div>
 
@@ -2114,7 +2116,7 @@ export const GameTable: React.FC<GameTableProps> = ({
                           />
                         </div>
                         <span
-                          className={`text-[10px] sm:text-[11px] font-medium ${
+                          className={`text-[10px] sm:text-[11px] font-medium max-w-[76px] sm:max-w-[104px] truncate text-center ${
                             isWinner ? 'text-[#f5d078] font-bold' : 'text-[#cce3d5]'
                           }`}
                         >
@@ -2278,18 +2280,18 @@ export const GameTable: React.FC<GameTableProps> = ({
           )}
 
           {/* Player Info + Cards */}
-          <div className="flex flex-col md:flex-row items-center justify-between gap-2.5 sm:gap-4">
-            <div className="flex flex-col gap-1.5 w-full md:w-auto">
-              <div className="flex items-center gap-2 w-full md:w-auto justify-between md:justify-start">
+          <div className="flex flex-col md:flex-row items-center justify-between gap-2.5 sm:gap-4 min-w-0">
+            <div className="flex flex-col gap-1.5 w-full min-w-0 md:w-auto">
+              <div className="flex items-center gap-1.5 sm:gap-2 w-full min-w-0 md:w-auto justify-between md:justify-start">
               <div
-                className={`flex-1 md:flex-initial rounded-xl px-3 py-2 sm:px-4 sm:py-3 border flex items-center justify-between md:justify-start gap-3 sm:gap-4 text-xs ${
+                className={`flex-1 min-w-0 md:flex-initial rounded-xl px-2.5 py-2 sm:px-4 sm:py-3 border flex items-center justify-between md:justify-start gap-2 sm:gap-4 text-xs ${
                   isHumanTurnToBid || canHumanPlayNow
                     ? 'bg-[#11241a] border-[#34d399]/60 shadow-[0_0_20px_rgba(16,185,129,0.2)]'
                     : 'bg-[#110c09] border-white/10'
                 }`}
               >
                 <div className="min-w-0">
-                  <div className="font-semibold text-xs sm:text-sm text-[#fdf8ec] truncate flex items-center gap-1.5">
+                  <div className="font-semibold text-xs sm:text-sm text-[#fdf8ec] truncate flex items-center gap-1 sm:gap-1.5">
                     {isOnline && (
                       <span
                         className={`inline-block w-2 h-2 rounded-full shrink-0 ${
@@ -2308,15 +2310,15 @@ export const GameTable: React.FC<GameTableProps> = ({
                         className="ml-0.5 inline-flex items-center gap-1 font-mono-num text-[10px] text-[#e7c97f] align-middle shrink-0"
                       >
                         <PirateCompassIcon className="w-3.5 h-3.5 shrink-0" />
-                        <span>Mazziere</span>
+                        <span className="hidden sm:inline">Mazziere</span>
                       </span>
                     )}
                   </div>
                   {humanPlayer.eliminated && (
-                    <div className="text-[11px] text-[#f87171]">Affondato</div>
+                    <div className="text-[11px] text-[#f87171]">Eliminato dalla ciurma</div>
                   )}
                 </div>
-                <div className="flex items-center gap-2.5 sm:gap-3 font-mono-num shrink-0">
+                <div className="flex items-center gap-2 sm:gap-3 font-mono-num shrink-0">
                   {(() => {
                     const isHumanIvanOne =
                       !humanPlayer.eliminated &&

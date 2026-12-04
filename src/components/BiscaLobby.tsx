@@ -303,7 +303,7 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
                     type="button"
                     disabled={!canEdit}
                     onClick={() => onUpdateRules({ ...rules, turnTimerSeconds: opt.value })}
-                    className={`py-2 rounded-lg text-xs font-mono-num font-semibold transition-colors whitespace-nowrap ${
+                    className={`py-2 px-1 rounded-lg text-[11px] sm:text-xs font-mono-num font-semibold transition-colors whitespace-nowrap ${
                       rules.turnTimerSeconds === opt.value
                         ? 'bg-[#d4a74a] text-[#140e09]'
                         : 'bg-[#110c09] border border-white/10 text-[#d6cbb8] hover:border-white/25'
@@ -351,7 +351,7 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
                   data-testid="one-life-ivan-disclaimer"
                   className="text-[11px] text-[#e7c97f] mt-1.5"
                 >
-                  Con una sola vita a testa la Legge Ivan non vale: chi sbaglia viene subito affondato.
+                  Con una sola vita a testa la Legge Ivan non vale: chi sbaglia viene subito eliminato.
                 </p>
               )}
             </div>
@@ -414,7 +414,7 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
                     type="button"
                     disabled={!canEditBotDifficulty}
                     onClick={() => onUpdateRules({ ...rules, botDifficulty: opt.value })}
-                    className={`py-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+                    className={`py-2 px-1 rounded-lg text-[11px] sm:text-xs font-semibold transition-colors whitespace-nowrap ${
                       !hasBots
                         ? 'bg-[#110c09]/50 border border-white/5 text-[#6f624e] cursor-not-allowed'
                         : rules.botDifficulty === opt.value
