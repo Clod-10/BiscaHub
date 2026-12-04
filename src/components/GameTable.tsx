@@ -79,8 +79,8 @@ import {
 } from '../services/roomService';
 import {
   chooseImpatientBotReaction,
+  collectAutoBidReactions,
   evaluateBotTrickReaction,
-  evaluateConfidentBidPhrase,
 } from '../game/botReactions';
 
 interface VisibleReactionBubble {
@@ -196,7 +196,8 @@ export const GameTable: React.FC<GameTableProps> = ({
   const prevServerPingMsRef = useRef<Record<string, number>>({});
   const serverPingInitRef = useRef<boolean>(false);
   const recentLocalBotReactionsRef = useRef<Map<string, { text: string; at: number }>>(new Map());
-  const prevBotDeclsRef = useRef<Record<string, number | null>>({});
+  const prevBidDeclsRef = useRef<Record<string, number | null>>({});
+  const prevBidRoundRef = useRef<number | null>(null);
   const spokenBidKeysRef = useRef<Set<string>>(new Set());
   const lastBotImpatientTurnKeyRef = useRef<string>('');
   const lastBotTrickReactionKeyRef = useRef<string>('');
@@ -356,7 +357,8 @@ export const GameTable: React.FC<GameTableProps> = ({
         lastBotImpatientTurnKeyRef.current = '';
         lastBotTrickReactionKeyRef.current = '';
         lastCasualBeersAtRef.current = 0;
-        prevBotDeclsRef.current = {};
+        prevBidDeclsRef.current = {};
+        prevBidRoundRef.current = null;
       }
     } else {
       initializedFreshMatchRef.current = false;
@@ -807,61 +809,48 @@ export const GameTable: React.FC<GameTableProps> = ({
     pendingBotTimersRef.current.add(timer);
   };
 
-  // Bot confident-bid reactions: Tarallo (optimal 0), Soldato Desmond (optimal 2), Famiglia Desmond (optimal 3)
+  const scheduleLocalBidReaction = (
+    playerId: string,
+    emoji: string,
+    text: string,
+    delayMs: number
+  ) => {
+    const timer = setTimeout(() => {
+      pendingBotTimersRef.current.delete(timer);
+      if (unmountedRef.current) return;
+      const now = Date.now();
+      setVisibleReactions((prev) => ({
+        ...prev,
+        [playerId]: {
+          emoji,
+          text,
+          key: `bid-${playerId}-${now}`,
+          expiresAt: now + 4000,
+        },
+      }));
+      soundFx.playEmote();
+    }, delayMs);
+    pendingBotTimersRef.current.add(timer);
+  };
+
+  // Universal automatic bid phrases for BOTH bots and human players (does NOT consume manual phrase cooldown):
+  // 0 -> Tarallo, 1 -> Mezzo Soldato, 2 -> Soldato Desmond, 3 -> Famiglia Desmond
   useEffect(() => {
-    if (isOnline && !isHost) return;
-    if (match.phase !== 'BIDDING' && match.phase !== 'PLAYING') {
-      const snapshot: Record<string, number | null> = {};
-      for (const p of match.players) {
-        snapshot[p.id] = p.declaration;
-      }
-      prevBotDeclsRef.current = snapshot;
-      return;
-    }
-
-    const prevMap = prevBotDeclsRef.current;
-    const nextMap: Record<string, number | null> = {};
-    const newlyBidBots: {
-      botId: string;
-      bid: number;
-      hand: BiscaMatchState['players'][number]['hand'];
-    }[] = [];
-
-    for (const p of match.players) {
-      nextMap[p.id] = p.declaration;
-      const hadPrev = p.id in prevMap;
-      if (
-        p.isBot &&
-        !p.eliminated &&
-        hadPrev &&
-        prevMap[p.id] === null &&
-        p.declaration !== null
-      ) {
-        newlyBidBots.push({ botId: p.id, bid: p.declaration, hand: p.hand });
-      }
-    }
-    prevBotDeclsRef.current = nextMap;
-
-    newlyBidBots.forEach((entry, idx) => {
-      const bidKey = `${match.roundIndex}-${entry.botId}`;
-      if (spokenBidKeysRef.current.has(bidKey)) return;
-      const opponentsVisibleCards =
-        cardsCount === 1
-          ? match.players
-              .filter((other) => other.id !== entry.botId && !other.eliminated)
-              .flatMap((other) => other.hand)
-          : [];
-      const phrase = evaluateConfidentBidPhrase({
-        hand: entry.hand,
-        declaredBid: entry.bid,
-        cardsCount,
-        opponentsVisibleCards,
-      });
-      if (!phrase) return;
-      spokenBidKeysRef.current.add(bidKey);
-      scheduleBotReaction(entry.botId, phrase.emoji, phrase.text, 280 + idx * 450);
+    const { events, nextDeclarations, nextRoundIndex } = collectAutoBidReactions({
+      phase: match.phase,
+      roundIndex: match.roundIndex,
+      players: match.players,
+      prevDeclarations: prevBidDeclsRef.current,
+      prevRoundIndex: prevBidRoundRef.current,
+      spokenBidKeys: spokenBidKeysRef.current,
     });
-  }, [isOnline, isHost, match.phase, match.roundIndex, match.players, cardsCount]);
+    prevBidDeclsRef.current = nextDeclarations;
+    prevBidRoundRef.current = nextRoundIndex;
+
+    events.forEach((ev, idx) => {
+      scheduleLocalBidReaction(ev.playerId, ev.reaction.emoji, ev.reaction.text, 160 + idx * 320);
+    });
+  }, [match.phase, match.roundIndex, match.players]);
 
   // Bot impatient reactions ("JAMOOOO", "Lo zì...") when a human player takes a long time on their turn
   useEffect(() => {
@@ -2197,7 +2186,7 @@ export const GameTable: React.FC<GameTableProps> = ({
           {reactionsOpen && (
             <div
               data-testid="reactions-drawer"
-              className="rounded-xl bg-[#1d140e] border border-[#d4a74a]/40 p-2 flex flex-wrap lg:grid lg:grid-cols-5 gap-1.5 justify-center"
+              className="rounded-xl bg-[#1d140e] border border-[#d4a74a]/40 p-2 flex flex-wrap gap-1.5 justify-center"
             >
               {PIRATE_QUICK_REACTIONS.map((item) => (
                 <button

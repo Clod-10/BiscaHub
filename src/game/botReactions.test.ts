@@ -6,8 +6,11 @@ import {
   BOT_ATTONNATO_VICTIM_PHRASES,
   BOT_IMPATIENT_PHRASES,
   chooseImpatientBotReaction,
+  collectAutoBidReactions,
   evaluateBotTrickReaction,
   evaluateConfidentBidPhrase,
+  getAutoBidReaction,
+  getReactionByText,
 } from './botReactions';
 
 function card(suit: CardInstance['suit'], rank: CardInstance['rank']): CardInstance {
@@ -49,85 +52,111 @@ function makePlayers(): PlayerState[] {
   ];
 }
 
-test('evaluateConfidentBidPhrase triggers Tarallo only when declaring 0 with an optimal zero hand', () => {
-  const optimalZero = [
-    card('bastoni', 1),
-    card('bastoni', 2),
-    card('spade', 3),
-    card('coppe', 2),
-  ];
-  const phrase = evaluateConfidentBidPhrase({
-    hand: optimalZero,
-    declaredBid: 0,
-    cardsCount: 4,
-  });
-  assert.equal(phrase?.text, 'Tarallo');
-  assert.equal(phrase?.emoji, '🥯');
-
-  // Same optimal zero hand declaring 1 does NOT say Tarallo
-  assert.equal(
-    evaluateConfidentBidPhrase({ hand: optimalZero, declaredBid: 1, cardsCount: 4 }),
-    null
-  );
-
-  // Declaring 0 with a risky Denari 8 does NOT say Tarallo
-  assert.equal(
-    evaluateConfidentBidPhrase({
-      hand: [card('bastoni', 2), card('spade', 3), card('denari', 8)],
-      declaredBid: 0,
-      cardsCount: 3,
-    }),
-    null
-  );
-
-  // Blind 1-card round: declaring 0 when an opponent visibly holds Denari 9 -> Tarallo
-  const blindPhrase = evaluateConfidentBidPhrase({
-    hand: [card('bastoni', 1)],
-    declaredBid: 0,
-    cardsCount: 1,
-    opponentsVisibleCards: [card('denari', 9), card('spade', 4)],
-  });
-  assert.equal(blindPhrase?.text, 'Tarallo');
-});
-
-test('evaluateConfidentBidPhrase triggers Soldato Desmond on optimal 2 and Famiglia Desmond on optimal 3', () => {
-  const optimalTwo = [
-    card('denari', 1),
-    card('denari', 9),
-    card('bastoni', 2),
-    card('spade', 1),
-  ];
-  const soldato = evaluateConfidentBidPhrase({
-    hand: optimalTwo,
-    declaredBid: 2,
-    cardsCount: 4,
-  });
-  assert.equal(soldato?.text, 'Soldato Desmond');
-
-  // Not Soldato Desmond if third card is strong enough to ruin exact 2
-  assert.equal(
-    evaluateConfidentBidPhrase({
-      hand: [card('denari', 1), card('denari', 9), card('denari', 7), card('bastoni', 2)],
-      declaredBid: 2,
-      cardsCount: 4,
-    }),
-    null
-  );
-
-  const optimalThree = [
+test('getAutoBidReaction always maps 0..3 to Tarallo, Mezzo Soldato, Soldato Desmond, Famiglia Desmond regardless of hand cards', () => {
+  const strongHand = [
     card('denari', 1),
     card('denari', 10),
+    card('denari', 9),
     card('denari', 8),
-    card('bastoni', 1),
-    card('spade', 2),
   ];
-  const famiglia = evaluateConfidentBidPhrase({
-    hand: optimalThree,
-    declaredBid: 3,
-    cardsCount: 5,
+
+  const zero = getAutoBidReaction(0);
+  assert.deepEqual(zero, { emoji: '👌👀👌', text: 'Tarallo' });
+  assert.deepEqual(evaluateConfidentBidPhrase({ hand: strongHand, declaredBid: 0, cardsCount: 4 }), zero);
+
+  const one = getAutoBidReaction(1);
+  assert.deepEqual(one, { emoji: '🫥', text: 'Mezzo Soldato' });
+  assert.deepEqual(evaluateConfidentBidPhrase({ hand: strongHand, declaredBid: 1, cardsCount: 4 }), one);
+
+  const two = getAutoBidReaction(2);
+  assert.deepEqual(two, { emoji: '🫡', text: 'Soldato Desmond' });
+  assert.deepEqual(evaluateConfidentBidPhrase({ hand: strongHand, declaredBid: 2, cardsCount: 4 }), two);
+
+  const three = getAutoBidReaction(3);
+  assert.deepEqual(three, { emoji: '🫡🫡🫡', text: 'Famiglia Desmond' });
+  assert.deepEqual(evaluateConfidentBidPhrase({ hand: strongHand, declaredBid: 3, cardsCount: 4 }), three);
+
+  assert.equal(getAutoBidReaction(4), null);
+  assert.equal(getAutoBidReaction(8), null);
+  assert.deepEqual(getReactionByText('Mezzo Soldato'), { emoji: '🫥', text: 'Mezzo Soldato' });
+});
+
+test('collectAutoBidReactions fires for both bots and humans on null -> 0..3 transitions without replaying on mount', () => {
+  const players = makePlayers();
+  const spoken = new Set<string>();
+
+  // Initial mount with an already-declared player -> suppressed (no replay on join/refresh)
+  const mountStep = collectAutoBidReactions({
+    phase: 'BIDDING',
+    roundIndex: 0,
+    players: players.map((p, idx) => (idx === 0 ? { ...p, declaration: 0 } : p)),
+    prevDeclarations: {},
+    prevRoundIndex: null,
+    spokenBidKeys: spoken,
   });
-  assert.equal(famiglia?.text, 'Famiglia Desmond');
-  assert.equal(famiglia?.emoji, '🫡🫡🫡');
+  assert.equal(mountStep.events.length, 0);
+  assert.equal(mountStep.nextRoundIndex, 0);
+
+  // Bot-1 declares 1 -> fires Mezzo Soldato; Bot-2 declares 2 -> fires Soldato Desmond
+  const step1 = collectAutoBidReactions({
+    phase: 'BIDDING',
+    roundIndex: 0,
+    players: players.map((p, idx) =>
+      idx === 0 ? { ...p, declaration: 0 } : idx === 1 ? { ...p, declaration: 1 } : { ...p, declaration: 2 }
+    ),
+    prevDeclarations: mountStep.nextDeclarations,
+    prevRoundIndex: mountStep.nextRoundIndex,
+    spokenBidKeys: spoken,
+  });
+  assert.deepEqual(
+    step1.events.map((e) => [e.playerId, e.reaction.text, e.reaction.emoji]),
+    [
+      ['bot-1', 'Mezzo Soldato', '🫥'],
+      ['bot-2', 'Soldato Desmond', '🫡'],
+    ]
+  );
+
+  // Next render in same round does NOT re-emit
+  const repeatSame = collectAutoBidReactions({
+    phase: 'PLAYING',
+    roundIndex: 0,
+    players: players.map((p, idx) =>
+      idx === 0 ? { ...p, declaration: 0 } : idx === 1 ? { ...p, declaration: 1 } : { ...p, declaration: 2 }
+    ),
+    prevDeclarations: step1.nextDeclarations,
+    prevRoundIndex: step1.nextRoundIndex,
+    spokenBidKeys: spoken,
+  });
+  assert.equal(repeatSame.events.length, 0);
+
+  // Round summary clears into Round 1 where human declares 3 and bot-1 declares 0 (even in coalesced snapshot)
+  const roundSummary = collectAutoBidReactions({
+    phase: 'ROUND_SUMMARY',
+    roundIndex: 0,
+    players: players.map((p) => ({ ...p, declaration: 2 })),
+    prevDeclarations: repeatSame.nextDeclarations,
+    prevRoundIndex: repeatSame.nextRoundIndex,
+    spokenBidKeys: spoken,
+  });
+  assert.equal(roundSummary.events.length, 0);
+
+  const nextRound = collectAutoBidReactions({
+    phase: 'BIDDING',
+    roundIndex: 1,
+    players: players.map((p, idx) =>
+      idx === 0 ? { ...p, declaration: 3 } : idx === 1 ? { ...p, declaration: 0 } : { ...p, declaration: null }
+    ),
+    prevDeclarations: roundSummary.nextDeclarations,
+    prevRoundIndex: roundSummary.nextRoundIndex,
+    spokenBidKeys: spoken,
+  });
+  assert.deepEqual(
+    nextRound.events.map((e) => [e.playerId, e.reaction.text, e.reaction.emoji]),
+    [
+      ['human-1', 'Famiglia Desmond', '🫡🫡🫡'],
+      ['bot-1', 'Tarallo', '👌👀👌'],
+    ]
+  );
 });
 
 test('evaluateBotTrickReaction maps serpente to attacker phrases, attonnato/piccionato to victim phrases, and non-trap only to Beers?', () => {

@@ -217,6 +217,13 @@ export interface PirateQuickReaction {
   text: string;
 }
 
+export const AUTO_BID_REACTIONS: Readonly<Record<number, PirateQuickReaction>> = {
+  0: { emoji: '👌👀👌', text: 'Tarallo' },
+  1: { emoji: '🫥', text: 'Mezzo Soldato' },
+  2: { emoji: '🫡', text: 'Soldato Desmond' },
+  3: { emoji: '🫡🫡🫡', text: 'Famiglia Desmond' },
+};
+
 export const PIRATE_QUICK_REACTIONS: readonly PirateQuickReaction[] = [
   { emoji: '🦜', text: 'Attonnato!' },
   { emoji: '😏', text: 'Lo zì...' },
@@ -224,8 +231,5 @@ export const PIRATE_QUICK_REACTIONS: readonly PirateQuickReaction[] = [
   { emoji: '🤬', text: 'JAMOOOO' },
   { emoji: '🍺', text: 'Beers?' },
   { emoji: '🐍', text: 'Serpiente!' },
-  { emoji: '🥯', text: 'Tarallo' },
-  { emoji: '🫡', text: 'Soldato Desmond' },
-  { emoji: '🫡🫡🫡', text: 'Famiglia Desmond' },
   { emoji: '😢', text: 'Gni gni gni' },
 ];

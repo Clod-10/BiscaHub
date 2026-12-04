@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  AUTO_BID_REACTIONS,
   BID_BALANCE_BANNER_DURATION_MS,
   getMobileFanMetrics,
   getSwipeTowardCenterOffset,
@@ -122,15 +123,24 @@ test('BID_BALANCE_BANNER_DURATION_MS is 5 seconds, suppressed in 1-card blind ha
   );
 });
 
-test('PIRATE_QUICK_REACTIONS contains all phrases within Firestore reaction and roomService length limits', () => {
-  const texts = PIRATE_QUICK_REACTIONS.map((r) => r.text);
-  assert.equal(new Set(texts).size, PIRATE_QUICK_REACTIONS.length);
-  for (const required of ['Tarallo', 'Soldato Desmond', 'Famiglia Desmond', 'Gni gni gni']) {
-    assert.ok(texts.includes(required), `missing reaction ${required}`);
+test('PIRATE_QUICK_REACTIONS excludes automatic bid phrases and AUTO_BID_REACTIONS covers 0..3 within Firestore limits', () => {
+  const manualTexts = PIRATE_QUICK_REACTIONS.map((r) => r.text);
+  assert.equal(new Set(manualTexts).size, PIRATE_QUICK_REACTIONS.length);
+  for (const requiredManual of ['Attonnato!', 'Lo zì...', 'Stai a fa il bambino', 'JAMOOOO', 'Beers?', 'Serpiente!', 'Gni gni gni']) {
+    assert.ok(manualTexts.includes(requiredManual), `missing manual reaction ${requiredManual}`);
   }
-  const famiglia = PIRATE_QUICK_REACTIONS.find((r) => r.text === 'Famiglia Desmond');
-  assert.ok(famiglia && [...famiglia.emoji].length > 1, 'Famiglia Desmond must use multiple soldier emojis');
-  for (const r of PIRATE_QUICK_REACTIONS) {
+  for (const excludedAuto of ['Tarallo', 'Mezzo Soldato', 'Soldato Desmond', 'Famiglia Desmond']) {
+    assert.ok(!manualTexts.includes(excludedAuto), `automatic bid phrase ${excludedAuto} should not be in manual list`);
+  }
+
+  assert.deepEqual(AUTO_BID_REACTIONS[0], { emoji: '👌👀👌', text: 'Tarallo' });
+  assert.deepEqual(AUTO_BID_REACTIONS[1], { emoji: '🫥', text: 'Mezzo Soldato' });
+  assert.deepEqual(AUTO_BID_REACTIONS[2], { emoji: '🫡', text: 'Soldato Desmond' });
+  assert.deepEqual(AUTO_BID_REACTIONS[3], { emoji: '🫡🫡🫡', text: 'Famiglia Desmond' });
+  assert.equal(AUTO_BID_REACTIONS[4], undefined);
+
+  const allReactions = [...PIRATE_QUICK_REACTIONS, ...Object.values(AUTO_BID_REACTIONS)];
+  for (const r of allReactions) {
     assert.ok([...r.emoji].length >= 1 && [...r.emoji].length <= 8, `emoji codepoints out of bounds for ${r.text}`);
     assert.equal(r.emoji.slice(0, 8), r.emoji, `UTF-16 slice(0, 8) would truncate ${r.text}`);
     assert.ok(r.text.length >= 1 && r.text.length <= 40, `text length out of bounds for ${r.text}`);

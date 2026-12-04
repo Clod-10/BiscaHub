@@ -1,5 +1,15 @@
-import type { CardInstance, EngineSuit, MatchAwardEvent, PlayerState } from './biscaEngine';
-import { PIRATE_QUICK_REACTIONS, type PirateQuickReaction } from '../utils/handHelpers';
+import type {
+  BiscaMatchState,
+  CardInstance,
+  EngineSuit,
+  MatchAwardEvent,
+  PlayerState,
+} from './biscaEngine';
+import {
+  AUTO_BID_REACTIONS,
+  PIRATE_QUICK_REACTIONS,
+  type PirateQuickReaction,
+} from '../utils/handHelpers';
 
 const SUIT_BASE: Record<EngineSuit, number> = {
   bastoni: 0,
@@ -20,8 +30,10 @@ export function getBotCardHierarchyScore(card: CardInstance): number {
 }
 
 export function getReactionByText(text: string): PirateQuickReaction {
-  const found = PIRATE_QUICK_REACTIONS.find((r) => r.text === text);
-  if (found) return found;
+  const manualFound = PIRATE_QUICK_REACTIONS.find((r) => r.text === text);
+  if (manualFound) return manualFound;
+  const autoFound = Object.values(AUTO_BID_REACTIONS).find((r) => r.text === text);
+  if (autoFound) return autoFound;
   return PIRATE_QUICK_REACTIONS[0];
 }
 
@@ -90,23 +102,83 @@ function isOptimalExactHighBidHand(
   return restSlice.every((c) => isAceOfDenari(c) || getBotCardHierarchyScore(c) <= 22);
 }
 
-export function evaluateConfidentBidPhrase(params: {
-  hand: readonly CardInstance[];
+export function getAutoBidReaction(declaredBid: number): PirateQuickReaction | null {
+  return AUTO_BID_REACTIONS[declaredBid] ?? null;
+}
+
+export interface AutoBidReactionEvent {
+  playerId: string;
   declaredBid: number;
-  cardsCount: number;
+  reaction: PirateQuickReaction;
+}
+
+export function collectAutoBidReactions(params: {
+  phase: BiscaMatchState['phase'];
+  roundIndex: number;
+  players: readonly PlayerState[];
+  prevDeclarations: Record<string, number | null>;
+  prevRoundIndex: number | null;
+  spokenBidKeys: Set<string>;
+}): {
+  events: AutoBidReactionEvent[];
+  nextDeclarations: Record<string, number | null>;
+  nextRoundIndex: number;
+} {
+  const { phase, roundIndex, players, prevDeclarations, prevRoundIndex, spokenBidKeys } = params;
+  const nextDeclarations: Record<string, number | null> = {};
+  for (const p of players) {
+    nextDeclarations[p.id] = p.declaration;
+  }
+
+  // On initial mount, record baseline without replaying prior bids;
+  // outside BIDDING/PLAYING, only keep the snapshot synchronized.
+  if (prevRoundIndex === null || (phase !== 'BIDDING' && phase !== 'PLAYING')) {
+    return {
+      events: [],
+      nextDeclarations,
+      nextRoundIndex: roundIndex,
+    };
+  }
+
+  const isNewRoundTransition = roundIndex !== prevRoundIndex;
+  const events: AutoBidReactionEvent[] = [];
+
+  for (const p of players) {
+    if (p.eliminated || p.declaration === null) continue;
+    const hadPrev = p.id in prevDeclarations;
+    const becameDeclared = isNewRoundTransition
+      ? true
+      : hadPrev && prevDeclarations[p.id] === null;
+    if (!becameDeclared) continue;
+
+    const bidKey = `${roundIndex}-${p.id}`;
+    if (spokenBidKeys.has(bidKey)) continue;
+
+    const reaction = getAutoBidReaction(p.declaration);
+    if (!reaction) continue;
+
+    spokenBidKeys.add(bidKey);
+    events.push({
+      playerId: p.id,
+      declaredBid: p.declaration,
+      reaction,
+    });
+  }
+
+  return {
+    events,
+    nextDeclarations,
+    nextRoundIndex: roundIndex,
+  };
+}
+
+export function evaluateConfidentBidPhrase(params: {
+  hand?: readonly CardInstance[];
+  declaredBid: number;
+  cardsCount?: number;
   opponentsVisibleCards?: readonly CardInstance[];
 }): PirateQuickReaction | null {
-  const { hand, declaredBid, cardsCount, opponentsVisibleCards = [] } = params;
-  if (declaredBid === 0 && isOptimalZeroHand(hand, cardsCount, opponentsVisibleCards)) {
-    return getReactionByText('Tarallo');
-  }
-  if (declaredBid === 2 && isOptimalExactHighBidHand(hand, cardsCount, 2)) {
-    return getReactionByText('Soldato Desmond');
-  }
-  if (declaredBid === 3 && isOptimalExactHighBidHand(hand, cardsCount, 3)) {
-    return getReactionByText('Famiglia Desmond');
-  }
-  return null;
+  return getAutoBidReaction(params.declaredBid);
 }
 
 export type BotTrickReactionReason =

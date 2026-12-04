@@ -17,7 +17,7 @@ const THEME_SOUND_VOLUMES: Partial<Record<TableThemeId, number>> = {
 const DEFAULT_THEME_SOUND_VOLUME = 0.42;
 
 const HOMEPAGE_THEME_VOLUME_DESKTOP = 0.032;
-const HOMEPAGE_THEME_VOLUME_MOBILE = 0.095;
+const HOMEPAGE_THEME_VOLUME_MOBILE = 0.13;
 
 function isMobileAudioDevice(): boolean {
   if (typeof window === 'undefined' || typeof navigator === 'undefined') return false;
