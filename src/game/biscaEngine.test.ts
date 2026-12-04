@@ -1322,7 +1322,7 @@ test('buildRandomizedBotRoster replaces Tia Dalma/Elizabeth/Barbanera and keeps 
   }
 });
 
-test('detectHandArmadioKinds and computeMatchStandings award Armadio and Armadio a parete badges accurately', () => {
+test('detectHandArmadioKinds and computeMatchStandings award Armadio and ARMADIO badges accurately', () => {
   // 10, 9, 8 of Spade -> Armadio
   assert.deepEqual(
     detectHandArmadioKinds([

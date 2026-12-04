@@ -340,6 +340,9 @@ export default function App() {
           return;
         }
         setOnlineRoom(room);
+        if (!meta.fromCache) {
+          networkMonitorRef.current?.handleOnlineSignal();
+        }
         if (!meta.hasPendingWrites && !meta.fromCache) {
           const myPingMs = firestoreTimestampToMillis(room.playerPings?.[authUser.uid]);
           if (myPingMs !== null && myPingMs !== lastMyPingMsRef.current) {
@@ -410,7 +413,8 @@ export default function App() {
     if (onlineStatus !== 'PLAYING') {
       setPlayingPingBlocked(false);
     }
-    let lastMatchFallbackPingAt = 0;
+    let lastMatchFallbackPingAt = onlineStatus === 'PLAYING' ? Date.now() : 0;
+    let consecutivePingErrors = 0;
     const triggerMatchPingFallback = (force: boolean = false) => {
       if (onlineRoomRef.current?.status !== 'PLAYING') return;
       if (onlineRoomRef.current?.match?.phase === 'GAME_OVER') return;
@@ -425,20 +429,34 @@ export default function App() {
         networkMonitorRef.current?.handleOfflineSignal();
         return;
       }
-      networkMonitorRef.current?.handleOnlineSignal();
-      const shouldClearOffline =
-        forceClearOffline ||
-        Boolean(onlineRoomRef.current?.offlineUids?.includes(authUser.uid));
+      const isMarkedOffline = Boolean(onlineRoomRef.current?.offlineUids?.includes(authUser.uid));
+      const shouldClearOffline = isMarkedOffline || (forceClearOffline && isMarkedOffline);
       void pingRoomPresence(onlineRoomCode, authUser.uid, isHost, shouldClearOffline).then(
         (result) => {
+          if (result === 'error') {
+            consecutivePingErrors += 1;
+            if (
+              consecutivePingErrors >= 2 ||
+              (typeof navigator !== 'undefined' && !navigator.onLine)
+            ) {
+              networkMonitorRef.current?.handleOfflineSignal(true);
+            }
+            return;
+          }
+          consecutivePingErrors = 0;
           if (result === 'permission-denied' || result === 'host-only') {
             if (onlineRoomRef.current?.status === 'PLAYING') {
               setPlayingPingBlocked(true);
             }
+            if (result === 'host-only') {
+              networkMonitorRef.current?.handleOnlineSignal();
+            }
             if (result === 'permission-denied') {
-              triggerMatchPingFallback();
+              triggerMatchPingFallback(forceClearOffline);
               void checkOnlineRoomMembership(onlineRoomCode, authUser.uid).then((status) => {
-                if (status === 'kicked') {
+                if (status === 'member') {
+                  networkMonitorRef.current?.handleOnlineSignal();
+                } else if (status === 'kicked') {
                   ejectFromOnlineRoom('Sei stato rimosso dalla stanza dall’host.');
                 } else if (status === 'missing') {
                   ejectFromOnlineRoom('La stanza è stata chiusa dall’host.');
@@ -931,23 +949,25 @@ export default function App() {
   };
 
   const handleMatchTransition = useCallback(
-    (updater: (current: BiscaMatchState) => BiscaMatchState | null) => {
+    async (updater: (current: BiscaMatchState) => BiscaMatchState | null): Promise<boolean> => {
       if (isOnline && onlineRoomCode) {
-        void submitOnlineMatchTransition(onlineRoomCode, updater, authUser?.uid)
-          .then(() => {
-            setRoomError((prev) =>
-              prev?.startsWith('Sincronizzazione momentanea') ? null : prev
-            );
-          })
-          .catch(() => {
-            setRoomError('Sincronizzazione momentanea non riuscita. Riprova tra un attimo.');
-          });
-        return;
+        try {
+          await submitOnlineMatchTransition(onlineRoomCode, updater, authUser?.uid);
+          networkMonitorRef.current?.handleOnlineSignal();
+          setRoomError((prev) =>
+            prev?.startsWith('Sincronizzazione momentanea') ? null : prev
+          );
+          return true;
+        } catch {
+          setRoomError('Sincronizzazione momentanea non riuscita. Riprova tra un attimo.');
+          return false;
+        }
       }
       setMatch((prev) => {
         if (!prev) return prev;
         return updater(prev) ?? prev;
       });
+      return true;
     },
     [isOnline, onlineRoomCode, authUser?.uid]
   );

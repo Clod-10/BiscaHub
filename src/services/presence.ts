@@ -8,7 +8,7 @@ export const NETWORK_OFFLINE_DEBOUNCE_MS = 2_800;
 
 export interface NetworkDebounceController {
   isOnline: () => boolean;
-  handleOfflineSignal: () => void;
+  handleOfflineSignal: (bypassNavigatorCheck?: boolean) => void;
   handleOnlineSignal: () => void;
   dispose: () => void;
 }
@@ -28,6 +28,7 @@ export function createDebouncedNetworkMonitor(params: {
 
   let currentOnline = initialOnline;
   let offlineTimer: ReturnType<typeof setTimeout> | null = null;
+  let pendingBypassNavigatorCheck = false;
   let disposed = false;
 
   const clearOfflineTimer = () => {
@@ -35,6 +36,7 @@ export function createDebouncedNetworkMonitor(params: {
       clearTimeout(offlineTimer);
       offlineTimer = null;
     }
+    pendingBypassNavigatorCheck = false;
   };
 
   const handleOnlineSignal = () => {
@@ -46,12 +48,18 @@ export function createDebouncedNetworkMonitor(params: {
     }
   };
 
-  const handleOfflineSignal = () => {
-    if (disposed || !currentOnline || offlineTimer !== null) return;
+  const handleOfflineSignal = (bypassNavigatorCheck: boolean = false) => {
+    if (disposed || !currentOnline) return;
+    if (bypassNavigatorCheck) {
+      pendingBypassNavigatorCheck = true;
+    }
+    if (offlineTimer !== null) return;
     offlineTimer = setTimeout(() => {
+      const shouldBypass = pendingBypassNavigatorCheck;
       offlineTimer = null;
+      pendingBypassNavigatorCheck = false;
       if (disposed) return;
-      if (checkNavigatorOnline && checkNavigatorOnline()) {
+      if (!shouldBypass && checkNavigatorOnline && checkNavigatorOnline()) {
         return;
       }
       if (currentOnline) {

@@ -713,25 +713,30 @@ export async function hostUpdateOnlineRoom(
 
   try {
     await updateDoc(roomRef, payload);
-    if (patch.status !== undefined) {
-      void updateDoc(roomRef, {
-        hostPingAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      }).catch(() => {});
-    }
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
 }
 
-function isTransientFirestoreError(error: unknown): boolean {
+export function isTransientFirestoreError(error: unknown): boolean {
   if (!error || typeof error !== 'object') return false;
   const code = (error as { code?: unknown }).code;
-  return (
+  if (
     code === 'aborted' ||
     code === 'unavailable' ||
     code === 'deadline-exceeded' ||
-    code === 'resource-exhausted'
+    code === 'resource-exhausted' ||
+    code === 'failed-precondition' ||
+    code === 'cancelled'
+  ) {
+    return true;
+  }
+  const message = error instanceof Error ? error.message.toLowerCase() : '';
+  return (
+    message.includes('failed_precondition') ||
+    message.includes('failed-precondition') ||
+    message.includes('stored version') ||
+    message.includes('aborted')
   );
 }
 
@@ -764,6 +769,9 @@ function mergeAwardEventsWithPing(
   ].slice(-100);
 }
 
+const lastTransitionPingAt = new Map<string, number>();
+const TRANSITION_PING_THROTTLE_MS = 15_000;
+
 export async function submitOnlineMatchTransition(
   roomCode: string,
   updater: (currentMatch: BiscaMatchState) => BiscaMatchState | null,
@@ -773,7 +781,7 @@ export async function submitOnlineMatchTransition(
   const path = `rooms/${cleanCode}`;
   const roomRef = doc(db, 'rooms', cleanCode);
 
-  const maxAttempts = 3;
+  const maxAttempts = 6;
   let lastError: unknown = null;
 
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
@@ -806,13 +814,21 @@ export async function submitOnlineMatchTransition(
         });
       });
       if (committedAsHost !== null && actorUid) {
-        void pingRoomPresence(cleanCode, actorUid, committedAsHost);
+        const pingKey = `${cleanCode}:${actorUid}`;
+        const now = Date.now();
+        const shouldSkipNonHostBlocked = !committedAsHost && blockedPingRooms.has(cleanCode);
+        const lastPing = lastTransitionPingAt.get(pingKey) ?? 0;
+        if (!shouldSkipNonHostBlocked && now - lastPing >= TRANSITION_PING_THROTTLE_MS) {
+          lastTransitionPingAt.set(pingKey, now);
+          void pingRoomPresence(cleanCode, actorUid, committedAsHost);
+        }
       }
       return;
     } catch (error) {
       lastError = error;
       if (attempt < maxAttempts - 1 && isTransientFirestoreError(error)) {
-        await new Promise((resolve) => setTimeout(resolve, 120 * (attempt + 1)));
+        const jitterDelay = Math.round((65 + Math.random() * 75) * (attempt + 1));
+        await new Promise((resolve) => setTimeout(resolve, jitterDelay));
         continue;
       }
       break;
@@ -853,16 +869,40 @@ export async function pingRoomPresence(
     return 'permission-denied';
   }
 
-  const memberPayload: Record<string, unknown> = {
+  const basePingPayload: Record<string, unknown> = {
     [`playerPings.${userUid}`]: serverTimestamp(),
     updatedAt: serverTimestamp(),
   };
+
   if (clearOfflineUid) {
-    memberPayload.offlineUids = arrayRemove(userUid);
+    try {
+      await updateDoc(roomRef, {
+        ...basePingPayload,
+        offlineUids: arrayRemove(userUid),
+      });
+      blockedPingRooms.delete(cleanCode);
+      if (isHost) {
+        try {
+          await updateDoc(roomRef, {
+            hostPingAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        } catch {
+          // Ignore secondary host ping errors
+        }
+      }
+      return 'ok';
+    } catch (error) {
+      if (!isPermissionDeniedError(error)) {
+        return 'error';
+      }
+      // If offlineUids arrayRemove was rejected (e.g., field absent or PLAYING rules),
+      // fall through and try the standard ping payload before marking the room blocked.
+    }
   }
 
   try {
-    await updateDoc(roomRef, memberPayload);
+    await updateDoc(roomRef, basePingPayload);
     blockedPingRooms.delete(cleanCode);
   } catch (error) {
     if (isPermissionDeniedError(error)) {
@@ -903,9 +943,10 @@ export async function sendMatchPingFallback(
 ): Promise<boolean> {
   const cleanCode = sanitizeRoomCode(roomCode);
   if (!isValidRoomCode(cleanCode)) return false;
+  if (typeof navigator !== 'undefined' && !navigator.onLine) return false;
   const roomRef = doc(db, 'rooms', cleanCode);
 
-  for (let attempt = 0; attempt < 2; attempt++) {
+  for (let attempt = 0; attempt < 3; attempt++) {
     try {
       let wrote = false;
       await runTransaction(db, async (tx) => {
@@ -931,8 +972,9 @@ export async function sendMatchPingFallback(
       });
       return wrote;
     } catch (error) {
-      if (attempt < 1 && isTransientFirestoreError(error)) {
-        await new Promise((resolve) => setTimeout(resolve, 120));
+      if (attempt < 2 && isTransientFirestoreError(error)) {
+        const jitterDelay = Math.round((90 + Math.random() * 80) * (attempt + 1));
+        await new Promise((resolve) => setTimeout(resolve, jitterDelay));
         continue;
       }
       return false;

@@ -1,6 +1,6 @@
 import type { TableThemeId } from './tableThemes';
 
-const HOMEPAGE_THEME_URL = '/assets/audio/hes_a_pirate.mp3?v=20261204';
+const HOMEPAGE_THEME_URL = '/assets/audio/hes_a_pirate_instrumental.mp3';
 
 const POKEMON_CRY_URLS: Partial<Record<TableThemeId, string>> = {
   emerald: '/assets/pokemon/cries/rayquaza.mp3',
@@ -127,7 +127,7 @@ class SoundEngine {
       this.themeRawPromise = Promise.resolve(null);
       return this.themeRawPromise;
     }
-    this.themeRawPromise = fetch(HOMEPAGE_THEME_URL, { cache: 'reload' })
+    this.themeRawPromise = fetch(HOMEPAGE_THEME_URL, { cache: 'no-store' })
       .then((res) => (res.ok ? res.arrayBuffer() : null))
       .catch(() => null);
     return this.themeRawPromise;

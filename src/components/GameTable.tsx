@@ -108,7 +108,7 @@ interface GameTableProps {
   onSendReaction?: (emoji: string, text: string) => void;
   onSendBotReaction?: (botId: string, emoji: string, text: string) => void;
   onConvertPlayerToBot?: (playerId: string) => void;
-  onMatchTransition: (updater: (current: BiscaMatchState) => BiscaMatchState | null) => void;
+  onMatchTransition: (updater: (current: BiscaMatchState) => BiscaMatchState | null) => Promise<boolean> | void;
   onRestartMatch: () => void;
   onOpenRules: () => void;
   onLeave: () => void;
@@ -151,6 +151,8 @@ export const GameTable: React.FC<GameTableProps> = ({
   const [historyOpen, setHistoryOpen] = useState(false);
   const [pendingAceCardId, setPendingAceCardId] = useState<string | null>(null);
   const [pendingPremoveCardId, setPendingPremoveCardId] = useState<string | null>(null);
+  const [pendingBid, setPendingBid] = useState<{ turnKey: string; value: number } | null>(null);
+  const [driverRetryTick, setDriverRetryTick] = useState(0);
   const [selectedCardId, setSelectedCardId] = useState<string | null>(null);
   const [sortMode, setSortMode] = useState<HandSortMode>('deal');
   const [reactionsOpen, setReactionsOpen] = useState(false);
@@ -220,10 +222,20 @@ export const GameTable: React.FC<GameTableProps> = ({
   }, []);
 
   const turnKey = `${match.roundIndex}-${match.phase}-${match.turnIndex}-${match.tableTrick.length}`;
+  const turnKeyRef = useRef(turnKey);
+  turnKeyRef.current = turnKey;
   const [timerState, setTimerState] = useState({
     key: turnKey,
     remaining: match.rules.turnTimerSeconds,
   });
+
+  useEffect(() => {
+    setPendingBid((prev) => {
+      if (!prev) return null;
+      if (match.phase !== 'BIDDING' || prev.turnKey !== turnKey) return null;
+      return prev;
+    });
+  }, [turnKey, match.phase]);
 
   const cardsCount = getCardsForRound(match.roundIndex, match.roundSequence);
   const isBlindRound = cardsCount === 1;
@@ -554,6 +566,12 @@ export const GameTable: React.FC<GameTableProps> = ({
   }, [canHumanPlayNow, canHumanPremoveNow, match.roundIndex, match.turnIndex]);
 
   useEffect(() => {
+    if (!canHumanPlayNow) {
+      setPendingAceCardId(null);
+    }
+  }, [canHumanPlayNow]);
+
+  useEffect(() => {
     if (!canHumanPremoveNow) {
       setPendingPremoveCardId(null);
     }
@@ -563,6 +581,7 @@ export const GameTable: React.FC<GameTableProps> = ({
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setSelectedCardId(null);
+        setPendingAceCardId(null);
         setPendingPremoveCardId(null);
         setThemeMenuOpen(false);
         setShowLastTrick(false);
@@ -906,13 +925,27 @@ export const GameTable: React.FC<GameTableProps> = ({
     !isBlindRound &&
     Boolean(activePlayerId && (match.premoves ?? []).some((pm) => pm.playerId === activePlayerId));
 
+  const isBidSubmitting =
+    match.phase === 'BIDDING' && pendingBid !== null && pendingBid.turnKey === turnKey;
+
   const isTimerExpired =
     !isBidPauseActive &&
+    !isBidSubmitting &&
     !(match.phase === 'PLAYING' && isBlindRound) &&
     !activePlayerHasPremove &&
     match.rules.turnTimerSeconds > 0 &&
     timerState.key === turnKey &&
     timerState.remaining === 0;
+
+  const scheduleDriverRetry = () => {
+    const retryTimer = setTimeout(() => {
+      pendingBotTimersRef.current.delete(retryTimer);
+      if (!unmountedRef.current) {
+        setDriverRetryTick((tick) => tick + 1);
+      }
+    }, 750);
+    pendingBotTimersRef.current.add(retryTimer);
+  };
 
   // Enforce automatic fallback when human decision timer hits 0
   useEffect(() => {
@@ -935,23 +968,47 @@ export const GameTable: React.FC<GameTableProps> = ({
     const dispatchTimeoutMove = () => {
       if (expectedPhase === 'BIDDING') {
         soundFx.playCardSnap();
-        onMatchTransition((current) => {
-          if (
-            current.phase !== 'BIDDING' ||
-            current.roundIndex !== expectedRound ||
-            current.turnIndex !== expectedTurn ||
-            current.players[current.turnIndex]?.id !== targetId
-          ) {
-            return null;
-          }
-          const autoBid = chooseBotDeclaration(current, targetId);
-          return submitDeclaration(current, targetId, autoBid);
+        void Promise.resolve(
+          onMatchTransition((current) => {
+            if (
+              current.phase !== 'BIDDING' ||
+              current.roundIndex !== expectedRound ||
+              current.turnIndex !== expectedTurn ||
+              current.players[current.turnIndex]?.id !== targetId
+            ) {
+              return null;
+            }
+            const autoBid = chooseBotDeclaration(current, targetId);
+            return submitDeclaration(current, targetId, autoBid);
+          })
+        ).then((ok) => {
+          if (ok === false) scheduleDriverRetry();
         });
       } else if (expectedPhase === 'PLAYING') {
         if (isMyTurn && pendingAceCardId) {
           const id = pendingAceCardId;
           setPendingAceCardId(null);
           soundFx.playCardSnap();
+          void Promise.resolve(
+            onMatchTransition((current) => {
+              if (
+                current.phase !== 'PLAYING' ||
+                current.roundIndex !== expectedRound ||
+                current.turnIndex !== expectedTurn ||
+                current.tableTrick.length !== expectedTrickLen ||
+                current.players[current.turnIndex]?.id !== targetId
+              ) {
+                return null;
+              }
+              return playCard(current, targetId, id, 'max');
+            })
+          ).then((ok) => {
+            if (ok === false) scheduleDriverRetry();
+          });
+          return;
+        }
+        soundFx.playCardSnap();
+        void Promise.resolve(
           onMatchTransition((current) => {
             if (
               current.phase !== 'PLAYING' ||
@@ -962,23 +1019,11 @@ export const GameTable: React.FC<GameTableProps> = ({
             ) {
               return null;
             }
-            return playCard(current, targetId, id, 'max');
-          });
-          return;
-        }
-        soundFx.playCardSnap();
-        onMatchTransition((current) => {
-          if (
-            current.phase !== 'PLAYING' ||
-            current.roundIndex !== expectedRound ||
-            current.turnIndex !== expectedTurn ||
-            current.tableTrick.length !== expectedTrickLen ||
-            current.players[current.turnIndex]?.id !== targetId
-          ) {
-            return null;
-          }
-          const move = chooseBotPlay(current, targetId);
-          return playCard(current, targetId, move.cardId, move.aceChoice);
+            const move = chooseBotPlay(current, targetId);
+            return playCard(current, targetId, move.cardId, move.aceChoice);
+          })
+        ).then((ok) => {
+          if (ok === false) scheduleDriverRetry();
         });
       }
     };
@@ -1014,6 +1059,7 @@ export const GameTable: React.FC<GameTableProps> = ({
     isHost,
     pendingAceCardId,
     onMatchTransition,
+    driverRetryTick,
   ]);
 
   // Automated Bot Turn Driver, 1-card blind auto-play driver & Trick Clear Driver (only Host or offline mode runs this)
@@ -1025,26 +1071,30 @@ export const GameTable: React.FC<GameTableProps> = ({
       const expectedTrickLen = match.tableTrick.length;
       const { advanceDelayMs } = getTrickCompleteTimings(hasLiveTrickStamps);
       const timer = setTimeout(() => {
-        onMatchTransition((current) => {
-          if (
-            current.phase !== 'TRICK_COMPLETE' ||
-            current.roundIndex !== expectedRound ||
-            current.tableTrick.length !== expectedTrickLen
-          ) {
-            return null;
-          }
-          const next = advanceAfterTrick(current);
-          if (next.phase === 'ROUND_SUMMARY' || next.phase === 'GAME_OVER') {
-            const humanEntry = next.history[next.history.length - 1]?.results.find(
-              (r) => r.playerId === humanPlayer.id
-            );
-            if (humanEntry && humanEntry.livesDelta < 0) {
-              soundFx.playLifeLost();
-            } else {
-              soundFx.playTrickWin();
+        void Promise.resolve(
+          onMatchTransition((current) => {
+            if (
+              current.phase !== 'TRICK_COMPLETE' ||
+              current.roundIndex !== expectedRound ||
+              current.tableTrick.length !== expectedTrickLen
+            ) {
+              return null;
             }
-          }
-          return next;
+            const next = advanceAfterTrick(current);
+            if (next.phase === 'ROUND_SUMMARY' || next.phase === 'GAME_OVER') {
+              const humanEntry = next.history[next.history.length - 1]?.results.find(
+                (r) => r.playerId === humanPlayer.id
+              );
+              if (humanEntry && humanEntry.livesDelta < 0) {
+                soundFx.playLifeLost();
+              } else {
+                soundFx.playTrickWin();
+              }
+            }
+            return next;
+          })
+        ).then((ok) => {
+          if (ok === false) scheduleDriverRetry();
         });
       }, advanceDelayMs);
       return () => clearTimeout(timer);
@@ -1065,41 +1115,45 @@ export const GameTable: React.FC<GameTableProps> = ({
 
       const timer = setTimeout(() => {
         soundFx.playCardSnap();
-        onMatchTransition((current) => {
-          if (
-            current.phase !== expectedPhase ||
-            current.roundIndex !== expectedRound ||
-            current.turnIndex !== expectedTurn ||
-            current.tableTrick.length !== expectedTrickLen ||
-            current.players[current.turnIndex]?.id !== actorId
-          ) {
-            return null;
-          }
-          if (current.phase === 'BIDDING') {
-            const bid = chooseBotDeclaration(current, actorId);
-            return submitDeclaration(current, actorId, bid);
-          }
-          const currentActor = current.players[current.turnIndex];
-          const currentCardsCount = getCardsForRound(current.roundIndex, current.roundSequence);
-          if (currentCardsCount === 1 && currentActor.hand.length === 1) {
-            const blindCard = currentActor.hand[0];
-            const aceChoice: AceDenariChoice | undefined = isAceOfDenari(blindCard)
-              ? (currentActor.declaration ?? 0) > currentActor.tricksWon
-                ? 'max'
-                : 'min'
-              : undefined;
-            const next = playCard(current, actorId, blindCard.id, aceChoice);
+        void Promise.resolve(
+          onMatchTransition((current) => {
+            if (
+              current.phase !== expectedPhase ||
+              current.roundIndex !== expectedRound ||
+              current.turnIndex !== expectedTurn ||
+              current.tableTrick.length !== expectedTrickLen ||
+              current.players[current.turnIndex]?.id !== actorId
+            ) {
+              return null;
+            }
+            if (current.phase === 'BIDDING') {
+              const bid = chooseBotDeclaration(current, actorId);
+              return submitDeclaration(current, actorId, bid);
+            }
+            const currentActor = current.players[current.turnIndex];
+            const currentCardsCount = getCardsForRound(current.roundIndex, current.roundSequence);
+            if (currentCardsCount === 1 && currentActor.hand.length === 1) {
+              const blindCard = currentActor.hand[0];
+              const aceChoice: AceDenariChoice | undefined = isAceOfDenari(blindCard)
+                ? (currentActor.declaration ?? 0) > currentActor.tricksWon
+                  ? 'max'
+                  : 'min'
+                : undefined;
+              const next = playCard(current, actorId, blindCard.id, aceChoice);
+              if (next.phase === 'TRICK_COMPLETE') {
+                soundFx.playTrickWin();
+              }
+              return next;
+            }
+            const move = chooseBotPlay(current, actorId);
+            const next = playCard(current, actorId, move.cardId, move.aceChoice);
             if (next.phase === 'TRICK_COMPLETE') {
               soundFx.playTrickWin();
             }
             return next;
-          }
-          const move = chooseBotPlay(current, actorId);
-          const next = playCard(current, actorId, move.cardId, move.aceChoice);
-          if (next.phase === 'TRICK_COMPLETE') {
-            soundFx.playTrickWin();
-          }
-          return next;
+          })
+        ).then((ok) => {
+          if (ok === false) scheduleDriverRetry();
         });
       }, 650);
       return () => clearTimeout(timer);
@@ -1118,6 +1172,7 @@ export const GameTable: React.FC<GameTableProps> = ({
     hasLiveTrickStamps,
     humanPlayer.id,
     onMatchTransition,
+    driverRetryTick,
   ]);
 
   // Execute locked premove immediately when that player's turn arrives
@@ -1149,23 +1204,27 @@ export const GameTable: React.FC<GameTableProps> = ({
 
     const timer = setTimeout(() => {
       soundFx.playCardSnap();
-      onMatchTransition((current) => {
-        if (
-          current.phase !== 'PLAYING' ||
-          current.roundIndex !== expectedRound ||
-          current.turnIndex !== expectedTurn ||
-          current.tableTrick.length !== expectedTrickLen ||
-          current.players[current.turnIndex]?.id !== actorId
-        ) {
-          return null;
-        }
-        const livePremove = (current.premoves ?? []).find((entry) => entry.playerId === actorId);
-        if (!livePremove) return null;
-        const next = playCard(current, actorId, livePremove.cardId, livePremove.aceChoice);
-        if (next.phase === 'TRICK_COMPLETE') {
-          soundFx.playTrickWin();
-        }
-        return next;
+      void Promise.resolve(
+        onMatchTransition((current) => {
+          if (
+            current.phase !== 'PLAYING' ||
+            current.roundIndex !== expectedRound ||
+            current.turnIndex !== expectedTurn ||
+            current.tableTrick.length !== expectedTrickLen ||
+            current.players[current.turnIndex]?.id !== actorId
+          ) {
+            return null;
+          }
+          const livePremove = (current.premoves ?? []).find((entry) => entry.playerId === actorId);
+          if (!livePremove) return null;
+          const next = playCard(current, actorId, livePremove.cardId, livePremove.aceChoice);
+          if (next.phase === 'TRICK_COMPLETE') {
+            soundFx.playTrickWin();
+          }
+          return next;
+        })
+      ).then((ok) => {
+        if (ok === false) scheduleDriverRetry();
       });
     }, dispatchDelayMs);
 
@@ -1185,6 +1244,7 @@ export const GameTable: React.FC<GameTableProps> = ({
     isOnline,
     isHost,
     onMatchTransition,
+    driverRetryTick,
   ]);
 
   const handleHumanPlayCard = (cardId: string) => {
@@ -2128,32 +2188,48 @@ export const GameTable: React.FC<GameTableProps> = ({
               <div className="flex flex-wrap gap-1.5 sm:gap-2">
                 {Array.from({ length: cardsCount + 1 }, (_, n) => {
                   const isForbidden = forbiddenBid === n;
+                  const isSelectedPending = isBidSubmitting && pendingBid?.value === n;
                   return (
                     <button
                       key={n}
                       type="button"
-                      disabled={isForbidden}
+                      disabled={isForbidden || isBidSubmitting}
                       onClick={() => {
+                        if (isForbidden || isBidSubmitting) return;
+                        const submittedTurnKey = turnKey;
                         const actorId = humanPlayer.id;
                         const expectedRound = match.roundIndex;
                         const expectedTurn = match.turnIndex;
+                        setPendingBid({ turnKey: submittedTurnKey, value: n });
                         soundFx.playCardSnap();
-                        onMatchTransition((current) => {
-                          if (
-                            current.phase !== 'BIDDING' ||
-                            current.roundIndex !== expectedRound ||
-                            current.turnIndex !== expectedTurn ||
-                            current.players[current.turnIndex]?.id !== actorId
-                          ) {
-                            return null;
+                        void Promise.resolve(
+                          onMatchTransition((current) => {
+                            if (
+                              current.phase !== 'BIDDING' ||
+                              current.roundIndex !== expectedRound ||
+                              current.turnIndex !== expectedTurn ||
+                              current.players[current.turnIndex]?.id !== actorId
+                            ) {
+                              return null;
+                            }
+                            return submitDeclaration(current, actorId, n);
+                          })
+                        ).finally(() => {
+                          if (!unmountedRef.current && turnKeyRef.current === submittedTurnKey) {
+                            setPendingBid((prev) =>
+                              prev?.turnKey === submittedTurnKey ? null : prev
+                            );
                           }
-                          return submitDeclaration(current, actorId, n);
                         });
                       }}
                       className={`w-9 h-9 sm:w-11 sm:h-11 rounded-lg font-mono-num font-bold text-xs sm:text-sm transition-colors ${
                         isForbidden
                           ? 'bg-white/5 text-[#6d5f4b] line-through cursor-not-allowed'
-                          : 'bg-[#d4a74a] text-[#140e09] hover:bg-[#e5b95f] cursor-pointer'
+                          : isSelectedPending
+                            ? 'bg-[#e5b95f] text-[#140e09] ring-2 ring-[#fdf8ec] opacity-90 cursor-wait'
+                            : isBidSubmitting
+                              ? 'bg-[#d4a74a]/50 text-[#140e09]/70 cursor-wait'
+                              : 'bg-[#d4a74a] text-[#140e09] hover:bg-[#e5b95f] cursor-pointer'
                       }`}
                     >
                       {n}

@@ -857,6 +857,17 @@ test('createDebouncedNetworkMonitor ignores brief connection blips and restores 
   assert.equal(monitor.isOnline(), true);
   assert.deepEqual(changes, [false, true]);
 
+  // 4. Repeated Firestore error while navigator.onLine remains true -> bypassNavigatorCheck triggers offline after debounce
+  monitor.handleOfflineSignal(true);
+  assert.equal(monitor.isOnline(), true);
+  await new Promise((r) => setTimeout(r, 85));
+  assert.equal(monitor.isOnline(), false);
+  assert.deepEqual(changes, [false, true, false]);
+
+  monitor.handleOnlineSignal();
+  assert.equal(monitor.isOnline(), true);
+  assert.deepEqual(changes, [false, true, false, true]);
+
   monitor.dispose();
 });
 

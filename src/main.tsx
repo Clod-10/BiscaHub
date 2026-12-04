@@ -4,6 +4,25 @@ import App from './App.tsx';
 import { ErrorBoundary } from './components/ErrorBoundary.tsx';
 import './index.css';
 
+if (typeof window !== 'undefined' && 'caches' in window) {
+  void window.caches
+    .keys()
+    .then((cacheNames) =>
+      Promise.all(
+        cacheNames.map(async (cacheName) => {
+          const cache = await window.caches.open(cacheName);
+          const requests = await cache.keys();
+          await Promise.all(
+            requests
+              .filter((req) => req.url.includes('hes_a_pirate.mp3'))
+              .map((req) => cache.delete(req))
+          );
+        })
+      )
+    )
+    .catch(() => {});
+}
+
 if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
   const hadController = Boolean(navigator.serviceWorker.controller);
   let refreshing = false;
@@ -18,6 +37,7 @@ if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
     immediate: true,
     onRegisteredSW(_swUrl, registration) {
       if (!registration) return;
+      void registration.update();
       document.addEventListener('visibilitychange', () => {
         if (document.visibilityState === 'visible') {
           void registration.update();
