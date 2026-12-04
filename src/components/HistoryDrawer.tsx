@@ -70,13 +70,18 @@ export const HistoryDrawer: React.FC<HistoryDrawerProps> = ({ isOpen, onClose, h
                       key={r.playerId}
                       className="flex items-center justify-between py-1 border-b border-white/5 last:border-b-0"
                     >
-                      <span className={r.eliminatedNow ? 'line-through text-[#8c7b64]' : 'text-[#f5ecd8]'}>
-                        {r.name}
+                      <span>
+                        <span className={r.eliminatedNow ? 'line-through text-[#8c7b64]' : 'text-[#f5ecd8]'}>
+                          {r.name}
+                        </span>
                         {r.revivedByLeggeIvan && (
                           <span className="ml-1.5 text-[11px] text-[#34d399]">(Legge Ivan)</span>
                         )}
                         {r.bonusLifeByBlindWin && (
                           <span className="ml-1.5 text-[11px] text-[#f87171]">(Bonus Balù)</span>
+                        )}
+                        {r.eliminatedNow && (
+                          <span className="ml-1.5 text-[11px] text-[#f87171]">(Affondato)</span>
                         )}
                       </span>
                       <div className="flex items-center gap-3 font-mono-num">

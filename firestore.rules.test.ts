@@ -17,6 +17,7 @@ import {
   isUserStillRoomMember,
   LOBBY_HOST_FAILOVER_TIMEOUT_MS,
   LOBBY_PRESENCE_TIMEOUT_MS,
+  mergeEffectiveOfflineUids,
   NETWORK_OFFLINE_DEBOUNCE_MS,
   normalizePlayerNameKey,
   ONLINE_PRESENCE_TIMEOUT_MS,
@@ -389,6 +390,33 @@ test('explicit mid-game exit marks player immediately offline even when pings ar
     }),
     false
   );
+
+  // When live rules block offlineUids writes, match.awardEvents 'offline' marker also forces immediate offline
+  const fallbackOffline = mergeEffectiveOfflineUids([], [
+    { kind: 'ping', playerId: 'guest-left', roundNumber: t0 - 5_000 },
+    { kind: 'offline', playerId: 'guest-left', roundNumber: t0 - 1_000 },
+  ]);
+  assert.deepEqual(fallbackOffline, ['guest-left']);
+  assert.equal(
+    resolveOnlinePlayerStatus({
+      isOnline: true,
+      isBot: false,
+      playerId: 'guest-left',
+      hostUid: 'host-1',
+      playerPings: { 'guest-left': t0 - 1_000 },
+      offlineUids: fallbackOffline,
+      serverNowMs: t0,
+      playingPingBlocked: true,
+    }),
+    false
+  );
+
+  // A newer 'ping' event after the 'offline' marker clears the fallback offline state
+  const afterReconnect = mergeEffectiveOfflineUids([], [
+    { kind: 'offline', playerId: 'guest-left', roundNumber: t0 - 1_000 },
+    { kind: 'ping', playerId: 'guest-left', roundNumber: t0 + 2_000 },
+  ]);
+  assert.deepEqual(afterReconnect, []);
 
   // If offlineUids clears upon rejoin, player becomes online again
   assert.equal(

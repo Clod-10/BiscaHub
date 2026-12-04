@@ -65,6 +65,7 @@ import {
   LOBBY_HEARTBEAT_INTERVAL_MS,
   LOBBY_HOST_FAILOVER_TIMEOUT_MS,
   LOBBY_PRESENCE_TIMEOUT_MS,
+  mergeEffectiveOfflineUids,
   NETWORK_OFFLINE_DEBOUNCE_MS,
   normalizePlayerNameKey,
   ONLINE_PRESENCE_TIMEOUT_MS,
@@ -96,6 +97,7 @@ export {
   LOBBY_HEARTBEAT_INTERVAL_MS,
   LOBBY_HOST_FAILOVER_TIMEOUT_MS,
   LOBBY_PRESENCE_TIMEOUT_MS,
+  mergeEffectiveOfflineUids,
   NETWORK_OFFLINE_DEBOUNCE_MS,
   normalizePlayerNameKey,
   ONLINE_PRESENCE_TIMEOUT_MS,
@@ -446,17 +448,25 @@ export async function joinOnlineRoom(
       const needsOfflineClear =
         Array.isArray(txResult.room.offlineUids) &&
         txResult.room.offlineUids.includes(userUid);
+      const hasMatchOfflineMarker = Boolean(
+        txResult.room.match?.awardEvents?.some(
+          (ev) => ev.kind === 'offline' && ev.playerId === userUid
+        )
+      );
       const pingResult = await pingRoomPresence(
         roomCode,
         userUid,
         isHostMember,
         needsOfflineClear
       );
+      if (pingResult === 'permission-denied' && hasMatchOfflineMarker) {
+        await sendMatchPingFallback(roomCode, userUid);
+      }
       if (pingResult === 'ok' && needsOfflineClear && txResult.room.offlineUids) {
-        return {
+        return hydrateOnlineRoomDoc({
           ...txResult.room,
           offlineUids: txResult.room.offlineUids.filter((uid) => uid !== userUid),
-        };
+        });
       }
     }
 
@@ -546,30 +556,41 @@ export async function leaveOnlineRoom(roomCode: string, userUid: string): Promis
 
 export async function leaveOnlineGame(roomCode: string, userUid: string): Promise<void> {
   const cleanCode = sanitizeRoomCode(roomCode);
-  if (!isValidRoomCode(cleanCode)) return;
+  if (!isValidRoomCode(cleanCode) || !userUid) return;
   const roomRef = doc(db, 'rooms', cleanCode);
 
-  try {
-    await runTransaction(db, async (tx) => {
-      const snap = await tx.get(roomRef);
-      if (!snap.exists()) return;
-      const data = snap.data() as OnlineRoomDoc;
-      if (data.status !== 'PLAYING' || data.hostUid === userUid || !data.memberUids.includes(userUid)) {
+  for (let attempt = 0; attempt < 4; attempt++) {
+    try {
+      await runTransaction(db, async (tx) => {
+        const snap = await tx.get(roomRef);
+        if (!snap.exists()) return;
+        const data = snap.data() as OnlineRoomDoc;
+        if (data.status !== 'PLAYING' || data.hostUid === userUid || !data.memberUids.includes(userUid)) {
+          return;
+        }
+
+        const nextOfflineUids = Array.from(new Set([...(data.offlineUids ?? []), userUid]));
+        const patch: Record<string, unknown> = {
+          offlineUids: nextOfflineUids,
+          updatedAt: serverTimestamp(),
+        };
+        if (data.playerPings && userUid in data.playerPings) {
+          patch[`playerPings.${userUid}`] = deleteField();
+        }
+        tx.update(roomRef, patch);
+      });
+      return;
+    } catch (error) {
+      if (isPermissionDeniedError(error)) {
+        await sendMatchOfflineFallback(cleanCode, userUid);
         return;
       }
-
-      const nextOfflineUids = Array.from(new Set([...(data.offlineUids ?? []), userUid]));
-      const patch: Record<string, unknown> = {
-        offlineUids: nextOfflineUids,
-        updatedAt: serverTimestamp(),
-      };
-      if (data.playerPings && userUid in data.playerPings) {
-        patch[`playerPings.${userUid}`] = deleteField();
+      if (attempt < 3 && isTransientFirestoreError(error)) {
+        await new Promise((resolve) => setTimeout(resolve, 90 * (attempt + 1)));
+        continue;
       }
-      tx.update(roomRef, patch);
-    });
-  } catch {
-    // Ignore transient network failures when departing a match
+      return;
+    }
   }
 }
 
@@ -596,8 +617,10 @@ export async function markRoomMemberOffline(roomCode: string, userUid: string): 
       }
       tx.update(roomRef, patch);
     });
-  } catch {
-    // Best-effort offline signaling on tab close/unload
+  } catch (error) {
+    if (isPermissionDeniedError(error)) {
+      await sendMatchOfflineFallback(cleanCode, userUid);
+    }
   }
 }
 
@@ -755,21 +778,28 @@ function mergeAwardEventsWithPing(
   actorId: string
 ): NonNullable<BiscaMatchState['awardEvents']> {
   const realAwards = existingAwards.filter(
-    (ev) => ev.kind !== 'emote' && ev.kind !== 'ping'
+    (ev) => ev.kind !== 'emote' && ev.kind !== 'ping' && ev.kind !== 'offline'
   );
   const emotes = existingAwards
     .filter((ev) => ev.kind === 'emote')
     .slice(-8);
+  const otherOfflines = existingAwards
+    .filter((ev) => ev.kind === 'offline' && ev.playerId !== actorId)
+    .slice(-7);
   const otherPings = existingAwards
     .filter((ev) => ev.kind === 'ping' && ev.playerId !== actorId)
     .slice(-7);
   const maxSeq = existingAwards.reduce(
-    (max, ev) => (ev.kind === 'ping' && ev.roundNumber > max ? ev.roundNumber : max),
+    (max, ev) =>
+      (ev.kind === 'ping' || ev.kind === 'offline') && ev.roundNumber > max
+        ? ev.roundNumber
+        : max,
     0
   );
   return [
     ...realAwards,
     ...emotes,
+    ...otherOfflines,
     ...otherPings,
     {
       kind: 'ping' as const,
@@ -777,6 +807,86 @@ function mergeAwardEventsWithPing(
       roundNumber: Math.max(Date.now(), maxSeq + 1),
     },
   ].slice(-100);
+}
+
+function mergeAwardEventsWithOffline(
+  existingAwards: NonNullable<BiscaMatchState['awardEvents']>,
+  actorId: string
+): NonNullable<BiscaMatchState['awardEvents']> {
+  const realAwards = existingAwards.filter(
+    (ev) => ev.kind !== 'emote' && ev.kind !== 'ping' && ev.kind !== 'offline'
+  );
+  const emotes = existingAwards
+    .filter((ev) => ev.kind === 'emote')
+    .slice(-8);
+  const otherPings = existingAwards
+    .filter((ev) => ev.kind === 'ping' && ev.playerId !== actorId)
+    .slice(-7);
+  const otherOfflines = existingAwards
+    .filter((ev) => ev.kind === 'offline' && ev.playerId !== actorId)
+    .slice(-7);
+  const maxSeq = existingAwards.reduce(
+    (max, ev) =>
+      (ev.kind === 'ping' || ev.kind === 'offline') && ev.roundNumber > max
+        ? ev.roundNumber
+        : max,
+    0
+  );
+  return [
+    ...realAwards,
+    ...emotes,
+    ...otherPings,
+    ...otherOfflines,
+    {
+      kind: 'offline' as const,
+      playerId: actorId.slice(0, 128),
+      roundNumber: Math.max(Date.now(), maxSeq + 1),
+    },
+  ].slice(-100);
+}
+
+async function sendMatchOfflineFallback(
+  roomCode: string,
+  actorId: string
+): Promise<boolean> {
+  const cleanCode = sanitizeRoomCode(roomCode);
+  if (!isValidRoomCode(cleanCode) || !actorId) return false;
+  const roomRef = doc(db, 'rooms', cleanCode);
+
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      let wrote = false;
+      await runTransaction(db, async (tx) => {
+        const snap = await tx.get(roomRef);
+        if (!snap.exists()) return;
+        const data = snap.data() as OnlineRoomDoc;
+        if (data.status !== 'PLAYING' || !data.match || data.match.phase === 'GAME_OVER') {
+          return;
+        }
+        const hydratedMatch = hydrateMatchFromFirestore(data.match);
+        const nextAwards = mergeAwardEventsWithOffline(
+          hydratedMatch.awardEvents ?? [],
+          actorId
+        );
+        tx.update(roomRef, {
+          match: sanitizeMatchForFirestore({
+            ...hydratedMatch,
+            awardEvents: nextAwards,
+          }),
+          updatedAt: serverTimestamp(),
+        });
+        wrote = true;
+      });
+      return wrote;
+    } catch (error) {
+      if (attempt < 2 && isTransientFirestoreError(error)) {
+        await new Promise((resolve) => setTimeout(resolve, 90 * (attempt + 1)));
+        continue;
+      }
+      return false;
+    }
+  }
+  return false;
 }
 
 const lastTransitionPingAt = new Map<string, number>();

@@ -1716,7 +1716,15 @@ export const GameTable: React.FC<GameTableProps> = ({
 
             {/* Opponents Row (compact 2/3-col grid on smartphone, classic centered flex row on desktop) */}
             <div className={`relative z-10 grid ${mobileOppColsClass} sm:flex sm:flex-wrap items-start justify-center gap-1.5 sm:gap-8`}>
-              {opponents.map((opp) => {
+              {opponents.map((opp, oppIdx) => {
+                const oppCols = opponents.length <= 2 ? 2 : 3;
+                const oppColPos = oppIdx % oppCols;
+                const mobilePopoverAlignClass =
+                  oppColPos === 0
+                    ? 'left-0 sm:left-1/2 sm:-translate-x-1/2'
+                    : oppColPos === oppCols - 1
+                      ? 'right-0 sm:right-auto sm:left-1/2 sm:-translate-x-1/2'
+                      : 'left-1/2 -translate-x-1/2';
                 const isTurn =
                   (match.phase === 'BIDDING' || match.phase === 'PLAYING') &&
                   activePlayer?.id === opp.id;
@@ -1817,7 +1825,7 @@ export const GameTable: React.FC<GameTableProps> = ({
                           )}
                         </div>
 
-                        <div className="flex items-center justify-between gap-2 mt-0.5 sm:mt-1 text-[10px] sm:text-[11px] font-mono-num">
+                        <div className="flex items-center justify-between gap-1 sm:gap-2 mt-0.5 sm:mt-1 text-[10px] sm:text-[11px] font-mono-num">
                           {(() => {
                             const isIvanOne =
                               !opp.eliminated && opp.lives === 1 && ivanPlayerIds.has(opp.id);
@@ -1839,29 +1847,35 @@ export const GameTable: React.FC<GameTableProps> = ({
                               </span>
                             );
                           })()}
-                          <span className="text-[#cbbba0]">
-                            <span className="hidden sm:inline">Prese: </span>
-                            {opp.tricksWon}/{opp.declaration ?? '—'}
-                          </span>
+                          {opp.eliminated ? (
+                            <span className="text-[#f87171] font-medium text-[9.5px] sm:text-[11px] tracking-tight sm:tracking-normal whitespace-nowrap">
+                              Affondato
+                            </span>
+                          ) : (
+                            <span className="text-[#cbbba0] whitespace-nowrap">
+                              <span className="hidden sm:inline">Prese: </span>
+                              {opp.tricksWon}/{opp.declaration ?? '—'}
+                            </span>
+                          )}
                         </div>
                       </div>
 
                       {canManageOppBot && (
                         <div
                           onClick={(e) => e.stopPropagation()}
-                          className={`absolute left-1/2 -translate-x-1/2 top-full pt-1 z-30 ${
+                          className={`absolute ${mobilePopoverAlignClass} top-full pt-1 z-30 ${
                             isBotMenuVisible ? 'flex' : 'hidden sm:group-hover/opp:flex'
                           }`}
                         >
                           <div
-                            className={`rounded-lg bg-[#19120d]/95 border px-2.5 py-1 shadow-2xl whitespace-nowrap ${
+                            className={`rounded-lg bg-[#19120d]/95 border px-2.5 py-1.5 sm:py-1 shadow-2xl whitespace-nowrap ${
                               isBotMenuVisible || !isOppOnline
                                 ? 'border-[#d4a74a]/75'
                                 : 'border-white/20'
                             }`}
                           >
                             {confirmBotId === opp.id ? (
-                              <div className="flex items-center gap-2 text-[10px]">
+                              <div className="flex items-center gap-2.5 sm:gap-2 text-[11px] sm:text-[10px]">
                                 <button
                                   type="button"
                                   onClick={() => {
@@ -1869,7 +1883,7 @@ export const GameTable: React.FC<GameTableProps> = ({
                                     setBotMenuOppId(null);
                                     onConvertPlayerToBot?.(opp.id);
                                   }}
-                                  className="font-semibold text-[#f5d078] hover:underline cursor-pointer"
+                                  className="py-0.5 font-semibold text-[#f5d078] hover:underline cursor-pointer"
                                 >
                                   Conferma Bot
                                 </button>
@@ -1879,7 +1893,7 @@ export const GameTable: React.FC<GameTableProps> = ({
                                     setConfirmBotId(null);
                                     setBotMenuOppId(null);
                                   }}
-                                  className="text-[#9e8d73] hover:text-white cursor-pointer"
+                                  className="py-0.5 text-[#9e8d73] hover:text-white cursor-pointer"
                                 >
                                   Annulla
                                 </button>
@@ -1891,13 +1905,13 @@ export const GameTable: React.FC<GameTableProps> = ({
                                   setBotMenuOppId(opp.id);
                                   setConfirmBotId(opp.id);
                                 }}
-                                className={`inline-flex items-center gap-1 text-[10px] cursor-pointer transition-colors ${
+                                className={`inline-flex items-center gap-1 py-0.5 text-[11px] sm:text-[10px] cursor-pointer transition-colors ${
                                   isOppOnline
                                     ? 'text-[#e6dac3] hover:text-[#f5d078]'
                                     : 'text-[#f87171] font-semibold hover:text-[#fca5a5]'
                                 }`}
                               >
-                                <Bot className="w-2.5 h-2.5" />
+                                <Bot className="w-3 h-3 sm:w-2.5 sm:h-2.5 shrink-0" />
                                 {isOppOnline ? 'Passa a Bot' : 'Offline · Passa a Bot'}
                               </button>
                             )}
@@ -1949,7 +1963,7 @@ export const GameTable: React.FC<GameTableProps> = ({
                       <div
                         data-testid={`premove-table-card-${opp.id}`}
                         title="Carta pronta (premove)"
-                        className="animate-card-enter inline-flex items-center gap-1 text-[10px] sm:text-[11px] font-mono-num font-semibold text-[#f5d078] drop-shadow-[0_1px_2px_rgba(0,0,0,0.85)]"
+                        className="animate-card-enter inline-flex items-center gap-1 text-[9.5px] sm:text-[11px] tracking-tight sm:tracking-normal whitespace-nowrap font-mono-num font-semibold text-[#f5d078] drop-shadow-[0_1px_2px_rgba(0,0,0,0.85)]"
                       >
                         <Lock className="w-2.5 h-2.5 shrink-0" />
                         <span>Premove pronta</span>
@@ -2299,7 +2313,7 @@ export const GameTable: React.FC<GameTableProps> = ({
                     )}
                   </div>
                   {humanPlayer.eliminated && (
-                    <div className="text-[11px] text-[#f87171]">Eliminato dalla ciurma</div>
+                    <div className="text-[11px] text-[#f87171]">Affondato</div>
                   )}
                 </div>
                 <div className="flex items-center gap-2.5 sm:gap-3 font-mono-num shrink-0">
@@ -2411,7 +2425,7 @@ export const GameTable: React.FC<GameTableProps> = ({
                   <button
                     type="button"
                     onClick={cancelLockedPremove}
-                    className="text-[11px] font-semibold text-[#f87171] hover:text-white underline underline-offset-2 cursor-pointer"
+                    className="py-1 px-1.5 -my-1 text-[11px] font-semibold text-[#f87171] hover:text-white underline underline-offset-2 cursor-pointer"
                   >
                     Annulla premove
                   </button>
@@ -2725,7 +2739,7 @@ export const GameTable: React.FC<GameTableProps> = ({
                       )}
                       {r.eliminatedNow && (
                         <span className="text-xs font-medium text-[#f87171] whitespace-nowrap">
-                          Eliminato
+                          Affondato
                         </span>
                       )}
                     </div>

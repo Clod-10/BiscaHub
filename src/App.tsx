@@ -45,6 +45,7 @@ import {
   leaveOnlineRoom,
   LOBBY_HEARTBEAT_INTERVAL_MS,
   markRoomMemberOffline,
+  mergeEffectiveOfflineUids,
   NETWORK_OFFLINE_DEBOUNCE_MS,
   normalizePlayerNameKey,
   pingRoomPresence,
@@ -466,6 +467,11 @@ export default function App() {
         return;
       }
       const isMarkedOffline = Boolean(onlineRoomRef.current?.offlineUids?.includes(authUser.uid));
+      const hasMatchOfflineMarker = Boolean(
+        onlineRoomRef.current?.match?.awardEvents?.some(
+          (ev) => ev.kind === 'offline' && ev.playerId === authUser.uid
+        )
+      );
       const shouldClearOffline = isMarkedOffline || (forceClearOffline && isMarkedOffline);
       void pingRoomPresence(onlineRoomCode, authUser.uid, isHost, shouldClearOffline).then(
         (result) => {
@@ -488,7 +494,7 @@ export default function App() {
               networkMonitorRef.current?.handleOnlineSignal();
             }
             if (result === 'permission-denied') {
-              triggerMatchPingFallback(forceClearOffline);
+              triggerMatchPingFallback(forceClearOffline || hasMatchOfflineMarker);
               void checkOnlineRoomMembership(onlineRoomCode, authUser.uid).then((status) => {
                 if (status === 'member') {
                   networkMonitorRef.current?.handleOnlineSignal();
@@ -502,6 +508,9 @@ export default function App() {
           } else if (result === 'ok') {
             setPlayingPingBlocked(false);
             networkMonitorRef.current?.handleOnlineSignal();
+            if (hasMatchOfflineMarker) {
+              triggerMatchPingFallback(true);
+            }
           }
         }
       );
@@ -1508,7 +1517,10 @@ export default function App() {
           hostUid={onlineRoom?.hostUid}
           hostPingAt={onlineRoom?.hostPingAt}
           playerPings={onlineRoom?.playerPings}
-          offlineUids={onlineRoom?.offlineUids}
+          offlineUids={mergeEffectiveOfflineUids(
+            onlineRoom?.offlineUids,
+            onlineRoom?.match?.awardEvents
+          )}
           playingPingBlocked={playingPingBlocked}
           serverClockOffsetMs={serverClockOffsetMs}
           roomError={roomError}

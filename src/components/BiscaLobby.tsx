@@ -351,7 +351,7 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
                   data-testid="one-life-ivan-disclaimer"
                   className="text-[11px] text-[#e7c97f] mt-1.5"
                 >
-                  Con una sola vita a testa la Legge Ivan non vale: chi sbaglia viene subito eliminato.
+                  Con una sola vita a testa la Legge Ivan non vale: chi sbaglia viene subito affondato.
                 </p>
               )}
             </div>

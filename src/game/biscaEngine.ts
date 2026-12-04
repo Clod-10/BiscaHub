@@ -80,7 +80,8 @@ export interface MatchAwardEvent {
     | 'armadio'
     | 'armadio_a_parete'
     | 'emote'
-    | 'ping';
+    | 'ping'
+    | 'offline';
   playerId: string;
   roundNumber: number;
   emoji?: string;
@@ -883,6 +884,9 @@ export function convertPlayerToBot(
         : p
     ),
     premoves: (state.premoves ?? []).filter((pm) => pm.playerId !== playerId),
+    awardEvents: (state.awardEvents ?? []).filter(
+      (ev) => !(ev.kind === 'offline' && ev.playerId === playerId)
+    ),
   };
 }
 
@@ -960,7 +964,7 @@ export const PIRATE_AWARD_DEFINITIONS: PirateAward[] = [
   {
     id: 'ivano',
     label: 'Ivano',
-    description: 'Primo eliminato in assoluto dopo aver usato la Legge Ivan.',
+    description: 'Primo affondato in assoluto dopo aver usato la Legge Ivan.',
   },
 ];
 
@@ -1197,7 +1201,7 @@ export function computeMatchStandings(state: BiscaMatchState): PlayerStanding[] 
       awards.push({
         id: 'ivano',
         label: 'Ivano',
-        description: 'Primo eliminato in assoluto dopo aver usato la Legge Ivan',
+        description: 'Primo affondato in assoluto dopo aver usato la Legge Ivan',
       });
     }
 

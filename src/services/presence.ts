@@ -354,6 +354,38 @@ export function resolveOnlinePlayerStatus(params: {
   return isPlayerPingRecent(playerPing, serverNowMs, presenceTimeoutMs);
 }
 
+export function mergeEffectiveOfflineUids(
+  offlineUids?: readonly string[],
+  awardEvents?: readonly { kind: string; playerId: string; roundNumber: number }[]
+): string[] {
+  const result = new Set<string>(offlineUids ?? []);
+  if (!awardEvents || awardEvents.length === 0) {
+    return Array.from(result);
+  }
+  const latestPingByPlayer = new Map<string, number>();
+  const latestOfflineByPlayer = new Map<string, number>();
+  for (const ev of awardEvents) {
+    if (ev.kind === 'ping') {
+      latestPingByPlayer.set(
+        ev.playerId,
+        Math.max(latestPingByPlayer.get(ev.playerId) ?? 0, ev.roundNumber)
+      );
+    } else if (ev.kind === 'offline') {
+      latestOfflineByPlayer.set(
+        ev.playerId,
+        Math.max(latestOfflineByPlayer.get(ev.playerId) ?? 0, ev.roundNumber)
+      );
+    }
+  }
+  for (const [pid, offlineSeq] of latestOfflineByPlayer.entries()) {
+    const pingSeq = latestPingByPlayer.get(pid) ?? 0;
+    if (offlineSeq > pingSeq) {
+      result.add(pid);
+    }
+  }
+  return Array.from(result);
+}
+
 export const HOST_BACKUP_TIMEOUT_GRACE_MS = 1500;
 export const GUEST_SELF_TIMEOUT_DELAY_MS = 3500;
 
