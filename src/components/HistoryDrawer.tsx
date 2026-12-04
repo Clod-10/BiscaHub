@@ -85,8 +85,8 @@ export const HistoryDrawer: React.FC<HistoryDrawerProps> = ({ isOpen, onClose, h
                         </span>
                         <span
                           className={
-                            r.livesDelta > 0
-                              ? 'text-[#34d399] font-semibold'
+                            r.livesDelta > 0 || r.bonusLifeByBlindWin
+                              ? 'text-[#f87171] font-semibold'
                               : r.livesDelta < 0
                                 ? 'text-[#f87171]'
                                 : 'text-[#a6957a]'

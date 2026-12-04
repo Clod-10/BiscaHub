@@ -43,7 +43,7 @@ import {
   type PlayedCard,
 } from '../game/biscaEngine';
 import { buildCardDef } from '../data/deck';
-import { PirateCard, PirateCardBack } from './PirateCard';
+import { PirateCard } from './PirateCard';
 import { PirateCompassIcon } from './PirateCompassIcon';
 import { HistoryDrawer } from './HistoryDrawer';
 import { PokemonWatermark } from './PokemonWatermark';
@@ -160,6 +160,7 @@ export const GameTable: React.FC<GameTableProps> = ({
   const [visibleReactions, setVisibleReactions] = useState<Record<string, VisibleReactionBubble>>({});
   const [lastSentTrickKey, setLastSentTrickKey] = useState<string | null>(null);
   const [confirmBotId, setConfirmBotId] = useState<string | null>(null);
+  const [botMenuOppId, setBotMenuOppId] = useState<string | null>(null);
   const [confirmLeaveOpen, setConfirmLeaveOpen] = useState(false);
   const [timedOutPlayerIds, setTimedOutPlayerIds] = useState<Set<string>>(() => new Set());
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -596,6 +597,8 @@ export const GameTable: React.FC<GameTableProps> = ({
         setThemeMenuOpen(false);
         setShowLastTrick(false);
         setConfirmLeaveOpen(false);
+        setConfirmBotId(null);
+        setBotMenuOppId(null);
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -1492,6 +1495,8 @@ export const GameTable: React.FC<GameTableProps> = ({
       onClick={() => {
         if (selectedCardId) setSelectedCardId(null);
         if (themeMenuOpen) setThemeMenuOpen(false);
+        if (botMenuOppId) setBotMenuOppId(null);
+        if (confirmBotId) setConfirmBotId(null);
       }}
     >
       {/* Compact Game HUD Header */}
@@ -1736,9 +1741,12 @@ export const GameTable: React.FC<GameTableProps> = ({
                   match.phase === 'PLAYING' &&
                   (match.premoves ?? []).some((pm) => pm.playerId === opp.id) &&
                   !match.tableTrick.some((t) => t.playerId === opp.id);
-                const oppVisibleHand = oppHasPremove
-                  ? opp.hand.slice(0, Math.max(0, opp.hand.length - 1))
-                  : opp.hand;
+                const oppVisibleHand = opp.hand;
+                const canManageOppBot = Boolean(
+                  isOnline && isHost && !opp.isBot && !opp.eliminated && onConvertPlayerToBot
+                );
+                const isBotMenuVisible =
+                  canManageOppBot && (confirmBotId === opp.id || botMenuOppId === opp.id);
                 return (
                   <div
                     key={opp.id}
@@ -1754,106 +1762,146 @@ export const GameTable: React.FC<GameTableProps> = ({
                       </div>
                     )}
 
-                    <div
-                      className={`rounded-xl px-2 py-1.5 sm:px-3.5 sm:py-2 border text-[11px] sm:text-xs w-full sm:w-auto sm:min-w-[156px] transition-opacity ${
-                        opp.eliminated ? 'opacity-40' : ''
-                      } ${
-                        isTurn
-                          ? 'bg-[#1a130d]/95 border-[#d4a74a] shadow-[0_0_18px_rgba(212,167,74,0.3)]'
-                          : 'bg-[#120d0a]/85 border-white/10'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-1.5">
-                        <div className="flex items-center gap-1.5 min-w-0">
-                          {isOnline && !opp.isBot && (
-                            <span
-                              className={`inline-block w-1.5 h-1.5 sm:w-2 sm:h-2 rounded-full shrink-0 ${
-                                isOppOnline ? 'bg-[#34d399]' : 'bg-[#ef4444]'
-                              }`}
-                              title={isOppOnline ? 'Online' : 'Offline'}
-                            />
-                          )}
-                          {opp.isBot && isOnline && (
-                            <Bot className="w-3 h-3 text-[#d4a74a] shrink-0" aria-hidden="true" />
-                          )}
-                          <span className="font-semibold text-[#fdf8ec] truncate">{opp.name}</span>
-                        </div>
-                        {isDealer && (
-                          <span
-                            title="Mazziere di questo round"
-                            aria-label="Mazziere di questo round"
-                            data-testid="dealer-compass-icon"
-                            className="inline-flex items-center justify-center shrink-0"
-                          >
-                            <PirateCompassIcon className="w-3.5 h-3.5" />
-                          </span>
-                        )}
-                      </div>
-
-                      <div className="flex items-center justify-between gap-2 mt-0.5 sm:mt-1 text-[10px] sm:text-[11px] font-mono-num">
-                        {(() => {
-                          const isIvanOne =
-                            !opp.eliminated && opp.lives === 1 && ivanPlayerIds.has(opp.id);
-                          return (
-                            <span
-                              className={`inline-flex items-center gap-0.5 sm:gap-1 ${
-                                isIvanOne ? 'text-[#6ee7b7]' : 'text-[#fca5a5]'
-                              }`}
-                              title={isIvanOne ? 'Rientrato con Legge Ivan' : undefined}
-                            >
-                              <Heart
-                                className={`w-2.5 h-2.5 sm:w-3 sm:h-3 ${
-                                  isIvanOne
-                                    ? 'fill-[#34d399] text-[#34d399]'
-                                    : 'fill-[#dc2626] text-[#dc2626]'
+                    <div className="relative group/opp w-full sm:w-auto">
+                      <div
+                        onClick={
+                          canManageOppBot
+                            ? (e) => {
+                                e.stopPropagation();
+                                setConfirmBotId(null);
+                                setBotMenuOppId((prev) => (prev === opp.id ? null : opp.id));
+                              }
+                            : undefined
+                        }
+                        title={
+                          canManageOppBot
+                            ? isOppOnline
+                              ? 'Passa sopra o clicca per passare a Bot'
+                              : 'Giocatore offline · clicca per passare a Bot'
+                            : undefined
+                        }
+                        className={`rounded-xl px-2 py-1.5 sm:px-3.5 sm:py-2 border text-[11px] sm:text-xs w-full sm:w-auto sm:min-w-[156px] transition-opacity ${
+                          opp.eliminated ? 'opacity-40' : ''
+                        } ${canManageOppBot ? 'cursor-pointer' : ''} ${
+                          isTurn
+                            ? 'bg-[#1a130d]/95 border-[#d4a74a] shadow-[0_0_18px_rgba(212,167,74,0.3)]'
+                            : isOnline && !opp.isBot && !isOppOnline && !opp.eliminated
+                              ? 'bg-[#1b0e0e]/90 border-[#f87171]/65'
+                              : 'bg-[#120d0a]/85 border-white/10'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-1.5">
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            {isOnline && !opp.isBot && (
+                              <span
+                                className={`inline-block w-1.5 h-1.5 sm:w-2 sm:h-2 rounded-full shrink-0 ${
+                                  isOppOnline ? 'bg-[#34d399]' : 'bg-[#ef4444]'
                                 }`}
+                                title={isOppOnline ? 'Online' : 'Offline'}
                               />
-                              {opp.lives}
+                            )}
+                            {opp.isBot && isOnline && (
+                              <Bot className="w-3 h-3 text-[#d4a74a] shrink-0" aria-hidden="true" />
+                            )}
+                            <span className="font-semibold text-[#fdf8ec] truncate">{opp.name}</span>
+                          </div>
+                          {isDealer && (
+                            <span
+                              title="Mazziere di questo round"
+                              aria-label="Mazziere di questo round"
+                              data-testid="dealer-compass-icon"
+                              className="inline-flex items-center justify-center shrink-0"
+                            >
+                              <PirateCompassIcon className="w-3.5 h-3.5" />
                             </span>
-                          );
-                        })()}
-                        <span className="text-[#cbbba0]">
-                          <span className="hidden sm:inline">Prese: </span>
-                          {opp.tricksWon}/{opp.declaration ?? '—'}
-                        </span>
+                          )}
+                        </div>
+
+                        <div className="flex items-center justify-between gap-2 mt-0.5 sm:mt-1 text-[10px] sm:text-[11px] font-mono-num">
+                          {(() => {
+                            const isIvanOne =
+                              !opp.eliminated && opp.lives === 1 && ivanPlayerIds.has(opp.id);
+                            return (
+                              <span
+                                className={`inline-flex items-center gap-0.5 sm:gap-1 ${
+                                  isIvanOne ? 'text-[#6ee7b7]' : 'text-[#fca5a5]'
+                                }`}
+                                title={isIvanOne ? 'Rientrato con Legge Ivan' : undefined}
+                              >
+                                <Heart
+                                  className={`w-2.5 h-2.5 sm:w-3 sm:h-3 ${
+                                    isIvanOne
+                                      ? 'fill-[#34d399] text-[#34d399]'
+                                      : 'fill-[#dc2626] text-[#dc2626]'
+                                  }`}
+                                />
+                                {opp.lives}
+                              </span>
+                            );
+                          })()}
+                          <span className="text-[#cbbba0]">
+                            <span className="hidden sm:inline">Prese: </span>
+                            {opp.tricksWon}/{opp.declaration ?? '—'}
+                          </span>
+                        </div>
                       </div>
 
-                      {isOnline && isHost && !opp.isBot && !opp.eliminated && onConvertPlayerToBot && (
-                        <div className="mt-1 pt-1 border-t border-white/10 flex justify-end">
-                          {confirmBotId === opp.id ? (
-                            <div className="flex items-center gap-1.5">
+                      {canManageOppBot && (
+                        <div
+                          onClick={(e) => e.stopPropagation()}
+                          className={`absolute left-1/2 -translate-x-1/2 top-full pt-1 z-30 ${
+                            isBotMenuVisible ? 'flex' : 'hidden sm:group-hover/opp:flex'
+                          }`}
+                        >
+                          <div
+                            className={`rounded-lg bg-[#19120d]/95 border px-2.5 py-1 shadow-2xl whitespace-nowrap ${
+                              isBotMenuVisible || !isOppOnline
+                                ? 'border-[#d4a74a]/75'
+                                : 'border-white/20'
+                            }`}
+                          >
+                            {confirmBotId === opp.id ? (
+                              <div className="flex items-center gap-2 text-[10px]">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setConfirmBotId(null);
+                                    setBotMenuOppId(null);
+                                    onConvertPlayerToBot?.(opp.id);
+                                  }}
+                                  className="font-semibold text-[#f5d078] hover:underline cursor-pointer"
+                                >
+                                  Conferma Bot
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setConfirmBotId(null);
+                                    setBotMenuOppId(null);
+                                  }}
+                                  className="text-[#9e8d73] hover:text-white cursor-pointer"
+                                >
+                                  Annulla
+                                </button>
+                              </div>
+                            ) : (
                               <button
                                 type="button"
                                 onClick={() => {
-                                  setConfirmBotId(null);
-                                  onConvertPlayerToBot(opp.id);
+                                  setBotMenuOppId(opp.id);
+                                  setConfirmBotId(opp.id);
                                 }}
-                                className="text-[10px] font-semibold text-[#f5d078] hover:underline cursor-pointer"
+                                className={`inline-flex items-center gap-1 text-[10px] cursor-pointer transition-colors ${
+                                  isOppOnline
+                                    ? 'text-[#e6dac3] hover:text-[#f5d078]'
+                                    : 'text-[#f87171] font-semibold hover:text-[#fca5a5]'
+                                }`}
                               >
-                                Conferma Bot
+                                <Bot className="w-2.5 h-2.5" />
+                                {isOppOnline ? 'Passa a Bot' : 'Offline · Passa a Bot'}
                               </button>
-                              <button
-                                type="button"
-                                onClick={() => setConfirmBotId(null)}
-                                className="text-[10px] text-[#9e8d73] hover:text-white cursor-pointer"
-                              >
-                                Annulla
-                              </button>
-                            </div>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={() => setConfirmBotId(opp.id)}
-                              className={`inline-flex items-center gap-1 text-[10px] cursor-pointer transition-colors ${
-                                isOppOnline
-                                  ? 'text-[#9e8d73] hover:text-[#f5d078]'
-                                  : 'text-[#f87171] font-semibold hover:text-[#fca5a5]'
-                              }`}
-                            >
-                              <Bot className="w-2.5 h-2.5" />
-                              {isOppOnline ? 'Passa a Bot' : 'Offline · Passa a Bot'}
-                            </button>
-                          )}
+                            )}
+                          </div>
                         </div>
                       )}
                     </div>
@@ -1896,17 +1944,15 @@ export const GameTable: React.FC<GameTableProps> = ({
                       </>
                     )}
 
-                    {/* Locked premove card placed face-down on table in front of this opponent */}
+                    {/* Lightweight text indicator under opponent when premove is ready */}
                     {oppHasPremove && (
                       <div
                         data-testid={`premove-table-card-${opp.id}`}
-                        title="Carta bloccata sul tavolo (premove)"
-                        className="animate-card-enter flex flex-col items-center gap-0.5 mt-0.5"
+                        title="Carta pronta (premove)"
+                        className="animate-card-enter inline-flex items-center gap-1 text-[10px] sm:text-[11px] font-mono-num font-semibold text-[#f5d078] drop-shadow-[0_1px_2px_rgba(0,0,0,0.85)]"
                       >
-                        <PirateCardBack
-                          size="xs"
-                          className="ring-1 ring-[#d4a74a]/75 shadow-[0_6px_14px_rgba(0,0,0,0.65)]"
-                        />
+                        <Lock className="w-2.5 h-2.5 shrink-0" />
+                        <span>Premove pronta</span>
                       </div>
                     )}
                   </div>
@@ -2112,48 +2158,6 @@ export const GameTable: React.FC<GameTableProps> = ({
                   </div>
                 )}
 
-              {/* Human's own locked premove card resting face-down in front of them on the felt */}
-              {humanLockedPremove && match.phase === 'PLAYING' && !isBlindRound && (() => {
-                const lockedCard = humanPlayer.hand.find(
-                  (c) => c.id === humanLockedPremove.cardId
-                );
-                const lockedLabel = lockedCard
-                  ? buildCardDef(lockedCard.suit, lockedCard.rank).label
-                  : '';
-                return (
-                  <div
-                    data-testid="human-premove-slot"
-                    className="animate-card-enter mt-1 inline-flex items-center gap-2.5 rounded-xl bg-[#140e0a]/92 border border-[#d4a74a]/70 px-2.5 py-1.5 shadow-xl"
-                    onClick={(e) => e.stopPropagation()}
-                  >
-                    <PirateCardBack
-                      size="xs"
-                      className="ring-1 ring-[#d4a74a]/75 shrink-0"
-                    />
-                    <div className="text-left min-w-0">
-                      <div className="text-[10px] font-mono-num uppercase tracking-wider text-[#f5d078] flex items-center gap-1">
-                        <Lock className="w-3 h-3 shrink-0" />
-                        Premove pronta
-                      </div>
-                      {lockedLabel && (
-                        <div className="text-[11px] font-semibold text-[#fdf8ec] truncate max-w-[165px]">
-                          {lockedLabel}
-                          {humanLockedPremove.aceChoice
-                            ? ` (${humanLockedPremove.aceChoice === 'max' ? 'MAX' : 'MIN'})`
-                            : ''}
-                        </div>
-                      )}
-                      <button
-                        type="button"
-                        onClick={cancelLockedPremove}
-                        className="mt-0.5 text-[10px] font-semibold text-[#fca5a5] hover:text-white underline underline-offset-2 cursor-pointer"
-                      >
-                        Annulla premove
-                      </button>
-                    </div>
-                  </div>
-                );
-              })()}
             </div>
           </div>
         </div>
@@ -2261,7 +2265,8 @@ export const GameTable: React.FC<GameTableProps> = ({
 
           {/* Player Info + Cards */}
           <div className="flex flex-col md:flex-row items-center justify-between gap-2.5 sm:gap-4">
-            <div className="flex items-center gap-2 w-full md:w-auto justify-between md:justify-start">
+            <div className="flex flex-col gap-1.5 w-full md:w-auto">
+              <div className="flex items-center gap-2 w-full md:w-auto justify-between md:justify-start">
               <div
                 className={`flex-1 md:flex-initial rounded-xl px-3 py-2 sm:px-4 sm:py-3 border flex items-center justify-between md:justify-start gap-3 sm:gap-4 text-xs ${
                   isHumanTurnToBid || canHumanPlayNow
@@ -2378,6 +2383,43 @@ export const GameTable: React.FC<GameTableProps> = ({
               </button>
             </div>
 
+            {humanLockedPremove && match.phase === 'PLAYING' && !isBlindRound && (() => {
+              const lockedCard = humanPlayer.hand.find(
+                (c) => c.id === humanLockedPremove.cardId
+              );
+              const lockedLabel = lockedCard
+                ? buildCardDef(lockedCard.suit, lockedCard.rank).label
+                : '';
+              return (
+                <div
+                  data-testid="human-premove-slot"
+                  className="flex flex-wrap items-center gap-x-2 gap-y-0.5 px-1 text-[11px] text-[#f5d078]"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <span className="inline-flex items-center gap-1 font-mono-num font-semibold">
+                    <Lock className="w-3 h-3 shrink-0" />
+                    Premove pronta{lockedLabel ? ':' : ''}
+                  </span>
+                  {lockedLabel && (
+                    <span className="font-semibold text-[#fdf8ec]">
+                      {lockedLabel}
+                      {humanLockedPremove.aceChoice
+                        ? ` (${humanLockedPremove.aceChoice === 'max' ? 'MAX' : 'MIN'})`
+                        : ''}
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    onClick={cancelLockedPremove}
+                    className="text-[11px] font-semibold text-[#f87171] hover:text-white underline underline-offset-2 cursor-pointer"
+                  >
+                    Annulla premove
+                  </button>
+                </div>
+              );
+            })()}
+            </div>
+
             {/* Player Hand (compact fan on mobile, full row on desktop) */}
             <div className="flex flex-col items-center gap-2.5 sm:gap-3 w-full md:w-auto">
               {(canHumanPlayNow || canHumanPremoveNow) && displayedHand.length > 0 && (
@@ -2388,7 +2430,7 @@ export const GameTable: React.FC<GameTableProps> = ({
                       : 'Doppio clic o trascina su una carta per giocarla'
                     : selectedCardId
                       ? 'Carta selezionata per premove: clicca di nuovo o trascina su per confermare'
-                      : 'Premove: doppio clic o trascina su una carta per bloccarla sul tavolo'}
+                      : 'Premove: doppio clic o trascina su una carta per prepararla'}
                 </div>
               )}
 
@@ -2546,8 +2588,8 @@ export const GameTable: React.FC<GameTableProps> = ({
                 <PirateCard suit={pendingCard.suit} rank={pendingCard.rank} size="sm" />
                 <p className="text-xs sm:text-sm text-[#cbbba0] leading-relaxed">
                   {isPendingAce
-                    ? 'Vuoi bloccare l’Asso di Denari sul tavolo e giocarlo appena tocca a te?'
-                    : `Vuoi bloccare ${cardDef.label} sul tavolo? Verrà scoperta automaticamente al tuo turno.`}
+                    ? 'Vuoi preparare l’Asso di Denari in premove e giocarlo appena tocca a te?'
+                    : `Vuoi preparare ${cardDef.label} in premove? Verrà giocata automaticamente al tuo turno.`}
                 </p>
               </div>
               {isPendingAce ? (
@@ -2609,7 +2651,7 @@ export const GameTable: React.FC<GameTableProps> = ({
           <div
             className={`w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-xl bg-[#19120d] border p-4 sm:p-6 space-y-4 ${
               isRoundSummaryBlindBonus
-                ? 'border-[#ef4444]/65 animate-blind-bonus-flash'
+                ? 'border-[#f87171]/80 animate-blind-bonus-flash'
                 : isRoundSummaryIvan
                   ? 'border-[#34d399]/65 animate-ivan-flash'
                   : 'border-[#d4a74a]/40'
@@ -2646,7 +2688,7 @@ export const GameTable: React.FC<GameTableProps> = ({
               return (
                 <div
                   data-testid="blind-bonus-summary-banner"
-                  className="rounded-lg bg-[#2a1114] border border-[#ef4444]/45 px-3.5 py-2.5 text-xs text-[#fca5a5]"
+                  className="rounded-lg bg-[#3f161a] border border-[#f87171]/70 px-3.5 py-2.5 text-xs text-[#fecaca] animate-blind-bonus-flash"
                 >
                   <strong>Bonus alla cieca attivato:</strong>{' '}
                   {winners.map((r) => r.name).join(', ')}{' '}
@@ -2693,8 +2735,8 @@ export const GameTable: React.FC<GameTableProps> = ({
                       </span>
                       <span
                         className={
-                          r.livesDelta > 0
-                            ? 'text-[#34d399] font-semibold'
+                          r.livesDelta > 0 || r.bonusLifeByBlindWin
+                            ? 'text-[#f87171] font-semibold'
                             : r.livesDelta < 0
                               ? 'text-[#f87171]'
                               : 'text-[#a6957a]'
@@ -2711,7 +2753,7 @@ export const GameTable: React.FC<GameTableProps> = ({
                       <span
                         className={
                           r.bonusLifeByBlindWin
-                            ? 'text-[#fca5a5] font-semibold'
+                            ? 'text-[#f87171] font-semibold'
                             : r.livesAfter === 1 && ivanPlayerIds.has(r.playerId)
                               ? 'text-[#6ee7b7]'
                               : 'text-[#f5d078]'
