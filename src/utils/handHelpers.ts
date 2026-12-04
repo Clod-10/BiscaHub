@@ -218,7 +218,7 @@ export interface PirateQuickReaction {
 }
 
 export const AUTO_BID_REACTIONS: Readonly<Record<number, PirateQuickReaction>> = {
-  0: { emoji: '👌👀👌', text: 'Tarallo' },
+  0: { emoji: '🧐', text: 'Tarallo' },
   1: { emoji: '🫥', text: 'Mezzo Soldato' },
   2: { emoji: '🫡', text: 'Soldato Desmond' },
   3: { emoji: '🫡🫡🫡', text: 'Famiglia Desmond' },

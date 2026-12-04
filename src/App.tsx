@@ -456,7 +456,7 @@ export default function App() {
       if (onlineRoomRef.current?.status !== 'PLAYING') return;
       if (onlineRoomRef.current?.match?.phase === 'GAME_OVER') return;
       const now = Date.now();
-      if (!force && now - lastMatchFallbackPingAt < 22_000) return;
+      if (!force && now - lastMatchFallbackPingAt < 12_000) return;
       lastMatchFallbackPingAt = now;
       void sendMatchPingFallback(onlineRoomCode, authUser.uid);
     };

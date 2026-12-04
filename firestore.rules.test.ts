@@ -13,6 +13,7 @@ import {
   GUEST_SELF_TIMEOUT_DELAY_MS,
   hasDuplicatePlayerName,
   HOST_BACKUP_TIMEOUT_GRACE_MS,
+  HOST_FAILOVER_TIMEOUT_MS,
   isSavedRoomSessionFresh,
   isUserStillRoomMember,
   LOBBY_HOST_FAILOVER_TIMEOUT_MS,
@@ -64,7 +65,7 @@ test('firestore.rules enforces trusted auth (anonymous or verified email), bound
   assert.match(rulesText, /isReactionAction\(\)/);
   assert.match(rulesText, /isBotReactionAction\(\)/);
   assert.match(rulesText, /duration\.value\(8, 's'\)/);
-  assert.match(rulesText, /duration\.value\(45, 's'\)/);
+  assert.match(rulesText, /duration\.value\(25, 's'\)/);
 });
 
 test('serialized match payload contains zero undefined properties for Firestore compatibility', () => {
@@ -268,7 +269,12 @@ test('collectIncomingReactions delivers other players phrases regardless of cloc
 test('Lobby uses 20s presence / 24s host takeover window while PLAYING keeps longer window, prioritizing first active human in join order', () => {
   const t0 = 1_700_000_000_000;
   assert.equal(getPresenceTimeoutMs('LOBBY'), 20_000);
+  assert.equal(LOBBY_PRESENCE_TIMEOUT_MS, 20_000);
   assert.equal(getHostFailoverTimeoutMs('LOBBY'), 24_000);
+  assert.equal(getPresenceTimeoutMs('PLAYING'), 30_000);
+  assert.equal(ONLINE_PRESENCE_TIMEOUT_MS, 30_000);
+  assert.equal(getHostFailoverTimeoutMs('PLAYING'), 30_000);
+  assert.equal(HOST_FAILOVER_TIMEOUT_MS, 30_000);
   assert.ok(getPresenceTimeoutMs('PLAYING') > LOBBY_PRESENCE_TIMEOUT_MS);
   assert.ok(getHostFailoverTimeoutMs('PLAYING') > LOBBY_HOST_FAILOVER_TIMEOUT_MS);
 

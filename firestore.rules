@@ -401,7 +401,7 @@ service cloud.firestore {
         && incoming().hostUid == request.auth.uid
         && (!('hostPingAt' in existing())
             || (existing().status == 'LOBBY' && request.time >= existing().hostPingAt + duration.value(8, 's'))
-            || (existing().status == 'PLAYING' && request.time >= existing().hostPingAt + duration.value(45, 's')))
+            || (existing().status == 'PLAYING' && request.time >= existing().hostPingAt + duration.value(25, 's')))
         && incoming().hostPingAt == request.time
         && isTakeoverHostBody(incoming().diff(existing()).affectedKeys());
     }

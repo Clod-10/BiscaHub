@@ -300,3 +300,45 @@ export function chooseImpatientBotReaction(params: {
     reaction: getReactionByText(phrase),
   };
 }
+
+export function chooseAnytimeBeersBotReaction(params: {
+  players: readonly PlayerState[];
+  roundIndex: number;
+  lastManualRoundByBot: Readonly<Record<string, number>>;
+  rng?: () => number;
+}): { botId: string; reaction: PirateQuickReaction } | null {
+  const { players, roundIndex, lastManualRoundByBot, rng = Math.random } = params;
+  const aliveBots = players.filter((p) => p.isBot && !p.eliminated);
+  if (aliveBots.length === 0) return null;
+
+  const spokeThisRoundCount = aliveBots.filter(
+    (b) => lastManualRoundByBot[b.id] === roundIndex
+  ).length;
+
+  const maxSpeakersThisRound = Math.max(1, Math.ceil(aliveBots.length / 2));
+  if (spokeThisRoundCount >= maxSpeakersThisRound) {
+    return null;
+  }
+
+  // Alternate hands: bots that spoke a manual phrase in roundIndex - 1 rest this hand.
+  // Automatic bid phrases (0..3) do NOT update lastManualRoundByBot and therefore never block this.
+  const restedBots = aliveBots.filter((b) => {
+    const lastRound = lastManualRoundByBot[b.id];
+    if (lastRound === undefined) return true;
+    return lastRound < roundIndex - 1;
+  });
+
+  if (restedBots.length === 0) {
+    return null;
+  }
+
+  if (spokeThisRoundCount > 0 && rng() >= 0.55) {
+    return null;
+  }
+
+  const speaker = pickRandom(restedBots, rng);
+  return {
+    botId: speaker.id,
+    reaction: getReactionByText('Beers?'),
+  };
+}

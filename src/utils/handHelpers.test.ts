@@ -133,7 +133,7 @@ test('PIRATE_QUICK_REACTIONS excludes automatic bid phrases and AUTO_BID_REACTIO
     assert.ok(!manualTexts.includes(excludedAuto), `automatic bid phrase ${excludedAuto} should not be in manual list`);
   }
 
-  assert.deepEqual(AUTO_BID_REACTIONS[0], { emoji: '👌👀👌', text: 'Tarallo' });
+  assert.deepEqual(AUTO_BID_REACTIONS[0], { emoji: '🧐', text: 'Tarallo' });
   assert.deepEqual(AUTO_BID_REACTIONS[1], { emoji: '🫥', text: 'Mezzo Soldato' });
   assert.deepEqual(AUTO_BID_REACTIONS[2], { emoji: '🫡', text: 'Soldato Desmond' });
   assert.deepEqual(AUTO_BID_REACTIONS[3], { emoji: '🫡🫡🫡', text: 'Famiglia Desmond' });

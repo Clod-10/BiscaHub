@@ -5,6 +5,7 @@ import {
   BOT_ATTONNATO_ATTACKER_PHRASES,
   BOT_ATTONNATO_VICTIM_PHRASES,
   BOT_IMPATIENT_PHRASES,
+  chooseAnytimeBeersBotReaction,
   chooseImpatientBotReaction,
   collectAutoBidReactions,
   evaluateBotTrickReaction,
@@ -61,7 +62,7 @@ test('getAutoBidReaction always maps 0..3 to Tarallo, Mezzo Soldato, Soldato Des
   ];
 
   const zero = getAutoBidReaction(0);
-  assert.deepEqual(zero, { emoji: '👌👀👌', text: 'Tarallo' });
+  assert.deepEqual(zero, { emoji: '🧐', text: 'Tarallo' });
   assert.deepEqual(evaluateConfidentBidPhrase({ hand: strongHand, declaredBid: 0, cardsCount: 4 }), zero);
 
   const one = getAutoBidReaction(1);
@@ -154,7 +155,7 @@ test('collectAutoBidReactions fires for both bots and humans on null -> 0..3 tra
     nextRound.events.map((e) => [e.playerId, e.reaction.text, e.reaction.emoji]),
     [
       ['human-1', 'Famiglia Desmond', '🫡🫡🫡'],
-      ['bot-1', 'Tarallo', '👌👀👌'],
+      ['bot-1', 'Tarallo', '🧐'],
     ]
   );
 });
@@ -257,4 +258,53 @@ test('chooseImpatientBotReaction picks JAMOOOO or Lo zì... from a non-eliminate
     }),
     null
   );
+});
+
+test('chooseAnytimeBeersBotReaction alternates hands (~1 every 2 hands per bot) and keeps at least one bot talking across hands', () => {
+  const players = makePlayers();
+  const lastManualRoundByBot: Record<string, number> = {};
+
+  // Round 0: first bot speaks Beers?, second bot rests after cap(ceil(2/2) = 1)
+  const round0First = chooseAnytimeBeersBotReaction({
+    players,
+    roundIndex: 0,
+    lastManualRoundByBot,
+    rng: () => 0.1, // picks bot-1
+  });
+  assert.ok(round0First);
+  assert.equal(round0First.reaction.text, 'Beers?');
+  assert.equal(round0First.botId, 'bot-1');
+  lastManualRoundByBot[round0First.botId] = 0;
+
+  assert.equal(
+    chooseAnytimeBeersBotReaction({
+      players,
+      roundIndex: 0,
+      lastManualRoundByBot,
+      rng: () => 0.9,
+    }),
+    null
+  );
+
+  // Round 1: bot-1 spoke in Round 0 so it rests; bot-2 speaks in Round 1!
+  const round1 = chooseAnytimeBeersBotReaction({
+    players,
+    roundIndex: 1,
+    lastManualRoundByBot,
+    rng: () => 0.0,
+  });
+  assert.ok(round1);
+  assert.equal(round1.botId, 'bot-2');
+  assert.equal(round1.reaction.text, 'Beers?');
+  lastManualRoundByBot[round1.botId] = 1;
+
+  // Round 2: bot-2 spoke in Round 1 so it rests; bot-1 is rested again and speaks!
+  const round2 = chooseAnytimeBeersBotReaction({
+    players,
+    roundIndex: 2,
+    lastManualRoundByBot,
+    rng: () => 0.9,
+  });
+  assert.ok(round2);
+  assert.equal(round2.botId, 'bot-1');
 });

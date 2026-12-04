@@ -78,6 +78,7 @@ import {
   type RoomReaction,
 } from '../services/roomService';
 import {
+  chooseAnytimeBeersBotReaction,
   chooseImpatientBotReaction,
   collectAutoBidReactions,
   evaluateBotTrickReaction,
@@ -161,6 +162,7 @@ export const GameTable: React.FC<GameTableProps> = ({
   const [pendingPremoveCardId, setPendingPremoveCardId] = useState<string | null>(null);
   const [pendingBid, setPendingBid] = useState<{ turnKey: string; value: number } | null>(null);
   const [driverRetryTick, setDriverRetryTick] = useState(0);
+  const [beersCycleTick, setBeersCycleTick] = useState(0);
   const [selectedCardId, setSelectedCardId] = useState<string | null>(null);
   const [sortMode, setSortMode] = useState<HandSortMode>('deal');
   const [reactionsOpen, setReactionsOpen] = useState(false);
@@ -201,7 +203,7 @@ export const GameTable: React.FC<GameTableProps> = ({
   const spokenBidKeysRef = useRef<Set<string>>(new Set());
   const lastBotImpatientTurnKeyRef = useRef<string>('');
   const lastBotTrickReactionKeyRef = useRef<string>('');
-  const lastCasualBeersAtRef = useRef<number>(0);
+  const lastManualRoundByBotRef = useRef<Record<string, number>>({});
   const pendingBotTimersRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
   const unmountedRef = useRef<boolean>(false);
   const latestPlayersRef = useRef(match.players);
@@ -356,7 +358,7 @@ export const GameTable: React.FC<GameTableProps> = ({
         spokenBidKeysRef.current = new Set();
         lastBotImpatientTurnKeyRef.current = '';
         lastBotTrickReactionKeyRef.current = '';
-        lastCasualBeersAtRef.current = 0;
+        lastManualRoundByBotRef.current = {};
         prevBidDeclsRef.current = {};
         prevBidRoundRef.current = null;
       }
@@ -879,6 +881,7 @@ export const GameTable: React.FC<GameTableProps> = ({
       });
       if (!picked) return;
       lastBotImpatientTurnKeyRef.current = expectedTurnKey;
+      lastManualRoundByBotRef.current[picked.botId] = match.roundIndex;
       scheduleBotReaction(picked.botId, picked.reaction.emoji, picked.reaction.text, 0);
     }, delayMs);
 
@@ -888,13 +891,39 @@ export const GameTable: React.FC<GameTableProps> = ({
     isHost,
     turnKey,
     match.phase,
+    match.roundIndex,
     match.rules.turnTimerSeconds,
     isBidPauseActive,
     activePlayerId,
     activePlayerIsBot,
   ]);
 
-  // Bot trick reactions: Attonnato/Piccionato/Serpiente context phrases + occasional casual Beers?
+  // Bot anytime casual "Beers?" reactions at random moments during BIDDING/PLAYING
+  // (approx 1 manual phrase every 2 hands per bot, alternating across hands; independent of auto-bid phrases)
+  useEffect(() => {
+    if (isOnline && !isHost) return;
+    if (match.phase !== 'BIDDING' && match.phase !== 'PLAYING') return;
+
+    const delayMs = 2400 + Math.round(Math.random() * 9100);
+    const expectedRound = match.roundIndex;
+
+    const timer = setTimeout(() => {
+      if (unmountedRef.current) return;
+      const decision = chooseAnytimeBeersBotReaction({
+        players: latestPlayersRef.current,
+        roundIndex: expectedRound,
+        lastManualRoundByBot: lastManualRoundByBotRef.current,
+      });
+      if (!decision) return;
+      lastManualRoundByBotRef.current[decision.botId] = expectedRound;
+      scheduleBotReaction(decision.botId, decision.reaction.emoji, decision.reaction.text, 0);
+      setBeersCycleTick((t) => t + 1);
+    }, delayMs);
+
+    return () => clearTimeout(timer);
+  }, [isOnline, isHost, match.phase, match.roundIndex, beersCycleTick]);
+
+  // Bot trick reactions: Attonnato/Piccionato/Serpiente context phrases
   useEffect(() => {
     if (isOnline && !isHost) return;
     if (match.phase !== 'TRICK_COMPLETE') return;
@@ -904,14 +933,12 @@ export const GameTable: React.FC<GameTableProps> = ({
     const decision = evaluateBotTrickReaction({
       trickAwards: trickAddedAwards,
       players: match.players,
-      allowRandomBeers: Date.now() - lastCasualBeersAtRef.current > 20_000,
+      allowRandomBeers: false,
     });
     if (!decision) return;
-    if (decision.reason === 'random_beers') {
-      lastCasualBeersAtRef.current = Date.now();
-    }
+    lastManualRoundByBotRef.current[decision.botId] = match.roundIndex;
     scheduleBotReaction(decision.botId, decision.reaction.emoji, decision.reaction.text, 320);
-  }, [isOnline, isHost, match.phase, match.players, trickAddedAwards, currentTrickKey]);
+  }, [isOnline, isHost, match.phase, match.roundIndex, match.players, trickAddedAwards, currentTrickKey]);
 
   // Turn timer countdown (starts AFTER the 5s post-dealer bid balance banner; skipped during automatic 1-card blind play)
   useEffect(() => {
