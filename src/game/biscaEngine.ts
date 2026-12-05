@@ -86,6 +86,8 @@ export interface MatchAwardEvent {
   roundNumber: number;
   emoji?: string;
   text?: string;
+  direction?: 'up' | 'down';
+  targetPlayerId?: string;
 }
 
 export interface MatchPremove {
@@ -522,23 +524,25 @@ export function setMatchPremove(
   cardId: string,
   aceChoice?: AceDenariChoice
 ): BiscaMatchState {
-  if (state.phase !== 'PLAYING') {
-    throw new Error('Premoves are only allowed during PLAYING phase');
+  if (state.phase !== 'PLAYING' && state.phase !== 'TRICK_COMPLETE') {
+    throw new Error('Premoves are only allowed during PLAYING or TRICK_COMPLETE phase');
   }
   const cardsCount = getCardsForRound(state.roundIndex, state.roundSequence);
   if (cardsCount <= 1) {
     throw new Error('Premoves are disabled in 1-card blind rounds');
   }
-  const currentActor = state.players[state.turnIndex];
-  if (currentActor?.id === playerId) {
-    throw new Error('Cannot set premove when it is already your turn');
+  if (state.phase === 'PLAYING') {
+    const currentActor = state.players[state.turnIndex];
+    if (currentActor?.id === playerId) {
+      throw new Error('Cannot set premove when it is already your turn');
+    }
   }
   const player = state.players.find((p) => p.id === playerId);
   if (!player || player.eliminated) {
     throw new Error('Player cannot set premove');
   }
-  if (state.tableTrick.some((t) => t.playerId === playerId)) {
-    throw new Error('Player already played in current trick');
+  if (player.hand.length <= 1) {
+    throw new Error('Premoves are disabled when only 1 card remains in hand');
   }
   const card = player.hand.find((c) => c.id === cardId);
   if (!card) {
@@ -629,50 +633,117 @@ export function playCard(
   const winnerPlayer = players[winnerIdx];
   const winnerPlayed = winningPlay;
   const winnerHierIdx = getCardHierarchyIndex(winnerPlayed);
+  const winnerIdxInTrick = tableTrick.findIndex((t) => t.playerId === winningPlay.playerId);
 
-  for (const play of tableTrick) {
+  for (let playIdx = 0; playIdx < tableTrick.length; playIdx++) {
+    const play = tableTrick[playIdx];
     const actor = players.find((p) => p.id === play.playerId);
     if (!actor) continue;
-    const neededBeforeTrick = actor.tricksWon < (actor.declaration ?? 0);
+    const declared = actor.declaration ?? 0;
+    const neededBeforeTrick = actor.tricksWon < declared;
+    const tricksRemainingIncludingThis = actor.hand.length + 1;
+    const canStillHitBidBeforeTrick =
+      actor.tricksWon <= declared && declared - actor.tricksWon <= tricksRemainingIncludingThis;
     const actorHierIdx = getCardHierarchyIndex(play);
 
-    // Case 1: Needed tricks and got beaten by the immediately higher card
-    if (neededBeforeTrick && play.playerId !== winningPlay.playerId) {
+    const hasOtherCardsAfterPlay = actor.hand.length > 0;
+
+    // Case 1: Needed tricks, could still finish round without losing lives,
+    // either played before the winning card (or had only 1 card left),
+    // and got beaten by the immediately higher card
+    if (
+      neededBeforeTrick &&
+      canStillHitBidBeforeTrick &&
+      play.playerId !== winningPlay.playerId &&
+      (winnerIdxInTrick > playIdx || !hasOtherCardsAfterPlay)
+    ) {
       if (
         play.card.suit === 'denari' &&
         play.card.rank === 10 &&
         isAceOfDenari(winnerPlayed.card)
       ) {
-        newAwardEvents.push({ kind: 'piccionato', playerId: actor.id, roundNumber });
-        newAwardEvents.push({ kind: 'serpente', playerId: winningPlay.playerId, roundNumber });
+        newAwardEvents.push({
+          kind: 'piccionato',
+          playerId: actor.id,
+          roundNumber,
+          direction: 'up',
+        });
+        newAwardEvents.push({
+          kind: 'serpente',
+          playerId: winningPlay.playerId,
+          roundNumber,
+          direction: 'up',
+          targetPlayerId: actor.id,
+        });
       } else if (winnerHierIdx === actorHierIdx + 1) {
-        newAwardEvents.push({ kind: 'attonnato', playerId: actor.id, roundNumber });
-        newAwardEvents.push({ kind: 'serpente', playerId: winningPlay.playerId, roundNumber });
+        newAwardEvents.push({
+          kind: 'attonnato',
+          playerId: actor.id,
+          roundNumber,
+          direction: 'up',
+        });
+        newAwardEvents.push({
+          kind: 'serpente',
+          playerId: winningPlay.playerId,
+          roundNumber,
+          direction: 'up',
+          targetPlayerId: actor.id,
+        });
       }
     }
 
-    // Case 2: Did NOT want tricks and got forced to win by the card immediately below theirs
-    if (!neededBeforeTrick && play.playerId === winnerPlayer?.id) {
+    // Case 2: Had exact declared tricks so far (tricksWon === declared),
+    // and got forced to exceed declaration by the card immediately below theirs
+    // played after theirs (or in a 1-card trick where victim had no choice)
+    if (
+      !neededBeforeTrick &&
+      canStillHitBidBeforeTrick &&
+      play.playerId === winnerPlayer?.id
+    ) {
       if (play.card.suit === 'bastoni' && play.card.rank === 1) {
         const minAcePlay = tableTrick.find(
-          (other) =>
+          (other, otherIdx) =>
             other.playerId !== play.playerId &&
+            (otherIdx > playIdx || !hasOtherCardsAfterPlay) &&
             isAceOfDenari(other.card) &&
             other.aceChoice === 'min'
         );
         if (minAcePlay) {
-          newAwardEvents.push({ kind: 'piccionato', playerId: actor.id, roundNumber });
-          newAwardEvents.push({ kind: 'serpente', playerId: minAcePlay.playerId, roundNumber });
+          newAwardEvents.push({
+            kind: 'piccionato',
+            playerId: actor.id,
+            roundNumber,
+            direction: 'down',
+          });
+          newAwardEvents.push({
+            kind: 'serpente',
+            playerId: minAcePlay.playerId,
+            roundNumber,
+            direction: 'down',
+            targetPlayerId: actor.id,
+          });
         }
       } else {
         const immediatelyLowerPlay = tableTrick.find(
-          (other) =>
+          (other, otherIdx) =>
             other.playerId !== play.playerId &&
+            (otherIdx > playIdx || !hasOtherCardsAfterPlay) &&
             getCardHierarchyIndex(other) === actorHierIdx - 1
         );
         if (immediatelyLowerPlay) {
-          newAwardEvents.push({ kind: 'attonnato', playerId: actor.id, roundNumber });
-          newAwardEvents.push({ kind: 'serpente', playerId: immediatelyLowerPlay.playerId, roundNumber });
+          newAwardEvents.push({
+            kind: 'attonnato',
+            playerId: actor.id,
+            roundNumber,
+            direction: 'down',
+          });
+          newAwardEvents.push({
+            kind: 'serpente',
+            playerId: immediatelyLowerPlay.playerId,
+            roundNumber,
+            direction: 'down',
+            targetPlayerId: actor.id,
+          });
         }
       }
     }
@@ -702,9 +773,19 @@ export function advanceAfterTrick(state: BiscaMatchState): BiscaMatchState {
       (state.tableTrick.length > 0 ? resolveTrickWinner(state.tableTrick).playerId : null);
     const winnerIdx = state.players.findIndex((p) => p.id === resolvedWinnerId);
     const nextLead = winnerIdx >= 0 ? winnerIdx : state.leadPlayerIndex;
+    const validPremoves = (state.premoves ?? []).filter((pm) => {
+      const owner = state.players.find((p) => p.id === pm.playerId);
+      return Boolean(
+        owner &&
+          !owner.eliminated &&
+          owner.hand.length > 1 &&
+          owner.hand.some((c) => c.id === pm.cardId)
+      );
+    });
     return {
       ...state,
       tableTrick: [],
+      premoves: validPremoves,
       phase: 'PLAYING',
       turnIndex: nextLead,
       leadPlayerIndex: nextLead,
@@ -804,36 +885,74 @@ export function advanceAfterTrick(state: BiscaMatchState): BiscaMatchState {
     results: roundResults,
   };
 
-  // Attonnato only counts if the victim actually lost at least one life in that round
-  const losersThisRound = new Set(
-    roundResults.filter((r) => r.livesDelta < 0).map((r) => r.playerId)
-  );
+  // Attonnato / Piccionato (and their paired Serpiente) only count if the victim actually lost lives
+  // in the corresponding direction (short of bid for 'up', over bid for 'down')
+  const resultByPlayer = new Map(roundResults.map((r) => [r.playerId, r]));
   const currentRoundNum = historyEntry.roundNumber;
-  let removedAttonnato = false;
-  let filteredAwards = (state.awardEvents ?? []).filter((ev) => {
+  const allAwards = state.awardEvents ?? [];
+  const removedPairIndices = new Set<number>();
+
+  for (let i = 0; i < allAwards.length; i++) {
+    const ev = allAwards[i];
+    if (
+      ev.roundNumber !== currentRoundNum ||
+      (ev.kind !== 'attonnato' && ev.kind !== 'piccionato')
+    ) {
+      continue;
+    }
+    const victimRes = resultByPlayer.get(ev.playerId);
+    const validTrap = Boolean(
+      victimRes &&
+        victimRes.livesDelta < 0 &&
+        (ev.direction === 'up'
+          ? victimRes.won < victimRes.declared
+          : ev.direction === 'down'
+            ? victimRes.won > victimRes.declared
+            : true)
+    );
+    if (!validTrap) {
+      removedPairIndices.add(i);
+      const nextEv = allAwards[i + 1];
+      if (
+        nextEv &&
+        nextEv.roundNumber === currentRoundNum &&
+        nextEv.kind === 'serpente' &&
+        (!nextEv.targetPlayerId || nextEv.targetPlayerId === ev.playerId)
+      ) {
+        removedPairIndices.add(i + 1);
+      }
+    }
+  }
+
+  const survivingTargetsInRound = new Set<string>();
+  for (let i = 0; i < allAwards.length; i++) {
+    if (removedPairIndices.has(i)) continue;
+    const ev = allAwards[i];
+    if (
+      ev.roundNumber === currentRoundNum &&
+      (ev.kind === 'attonnato' || ev.kind === 'piccionato')
+    ) {
+      survivingTargetsInRound.add(ev.playerId);
+    }
+  }
+
+  const filteredAwards = allAwards.filter((ev, idx) => {
     if (ev.kind === 'emote' || ev.kind === 'ping') {
       return false;
     }
-    if (ev.roundNumber === currentRoundNum && ev.kind === 'attonnato') {
-      if (!losersThisRound.has(ev.playerId)) {
-        removedAttonnato = true;
+    if (removedPairIndices.has(idx)) {
+      return false;
+    }
+    if (ev.roundNumber === currentRoundNum && ev.kind === 'serpente') {
+      if (ev.targetPlayerId && !survivingTargetsInRound.has(ev.targetPlayerId)) {
+        return false;
+      }
+      if (!ev.targetPlayerId && survivingTargetsInRound.size === 0) {
         return false;
       }
     }
     return true;
   });
-  if (removedAttonnato) {
-    const hasRemainingTrap = filteredAwards.some(
-      (ev) =>
-        ev.roundNumber === currentRoundNum &&
-        (ev.kind === 'attonnato' || ev.kind === 'piccionato')
-    );
-    if (!hasRemainingTrap) {
-      filteredAwards = filteredAwards.filter(
-        (ev) => !(ev.roundNumber === currentRoundNum && ev.kind === 'serpente')
-      );
-    }
-  }
 
   const alivePlayers = updatedPlayers.filter((p) => !p.eliminated);
   if (alivePlayers.length <= 1) {
@@ -1106,22 +1225,51 @@ export function computeMatchStandings(state: BiscaMatchState): PlayerStanding[] 
   }
 
   const historyByRound = new Map(state.history.map((h) => [h.roundNumber, h]));
+  const isTrapValidForRound = (ev: MatchAwardEvent): boolean => {
+    const roundEntry = historyByRound.get(ev.roundNumber);
+    if (!roundEntry) return true;
+    const victimId = ev.kind === 'serpente' ? ev.targetPlayerId : ev.playerId;
+    if (!victimId) return true;
+    const victimResult = roundEntry.results.find((r) => r.playerId === victimId);
+    if (!victimResult || victimResult.livesDelta >= 0) return false;
+    if (ev.direction === 'up') return victimResult.won < victimResult.declared;
+    if (ev.direction === 'down') return victimResult.won > victimResult.declared;
+    return true;
+  };
+
+  const validTrapsByRound = new Map<number, Set<string>>();
+  for (const ev of state.awardEvents ?? []) {
+    if ((ev.kind === 'piccionato' || ev.kind === 'attonnato') && isTrapValidForRound(ev)) {
+      let set = validTrapsByRound.get(ev.roundNumber);
+      if (!set) {
+        set = new Set<string>();
+        validTrapsByRound.set(ev.roundNumber, set);
+      }
+      set.add(ev.playerId);
+    }
+  }
 
   for (const ev of state.awardEvents ?? []) {
     const s = stats.get(ev.playerId);
     if (!s) continue;
     if (ev.kind === 'attonnato') {
-      const roundEntry = historyByRound.get(ev.roundNumber);
-      if (roundEntry) {
-        const victimResult = roundEntry.results.find((r) => r.playerId === ev.playerId);
-        if (!victimResult || victimResult.livesDelta >= 0) {
-          continue;
-        }
+      if (!isTrapValidForRound(ev)) {
+        continue;
       }
       s.attonnatoCount += 1;
     } else if (ev.kind === 'piccionato') {
+      if (!isTrapValidForRound(ev)) {
+        continue;
+      }
       s.piccionatoCount += 1;
     } else if (ev.kind === 'serpente') {
+      const roundEntry = historyByRound.get(ev.roundNumber);
+      if (roundEntry) {
+        const targets = validTrapsByRound.get(ev.roundNumber);
+        if (!targets || targets.size === 0) continue;
+        if (ev.targetPlayerId && !targets.has(ev.targetPlayerId)) continue;
+        if (ev.direction && !isTrapValidForRound(ev)) continue;
+      }
       s.serpenteCount += 1;
     } else if (ev.kind === 'armadio') {
       s.armadioCount += 1;

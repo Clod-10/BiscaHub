@@ -230,21 +230,32 @@ export function sanitizeMatchForFirestore(match: BiscaMatchState): BiscaMatchSta
       })),
     })),
     winnerIds: [...match.winnerIds],
-    awardEvents: boundMatchAwardEventsForFirestore(match.awardEvents ?? []).map((ev) =>
-      ev.kind === 'emote'
-        ? {
-            kind: ev.kind,
-            playerId: ev.playerId,
-            roundNumber: ev.roundNumber,
-            emoji: (ev.emoji ?? '').slice(0, 8),
-            text: (ev.text ?? '').slice(0, 40),
-          }
-        : {
-            kind: ev.kind,
-            playerId: ev.playerId,
-            roundNumber: ev.roundNumber,
-          }
-    ),
+    awardEvents: boundMatchAwardEventsForFirestore(match.awardEvents ?? []).map((ev) => {
+      const base: {
+        kind: typeof ev.kind;
+        playerId: string;
+        roundNumber: number;
+        emoji?: string;
+        text?: string;
+        direction?: 'up' | 'down';
+        targetPlayerId?: string;
+      } = {
+        kind: ev.kind,
+        playerId: ev.playerId,
+        roundNumber: ev.roundNumber,
+      };
+      if (ev.kind === 'emote') {
+        base.emoji = (ev.emoji ?? '').slice(0, 8);
+        base.text = (ev.text ?? '').slice(0, 40);
+      }
+      if (ev.direction === 'up' || ev.direction === 'down') {
+        base.direction = ev.direction;
+      }
+      if (typeof ev.targetPlayerId === 'string' && ev.targetPlayerId.length > 0) {
+        base.targetPlayerId = ev.targetPlayerId.slice(0, 128);
+      }
+      return base;
+    }),
     premoves: (match.premoves ?? []).map((pm) =>
       pm.aceChoice
         ? { playerId: pm.playerId, cardId: pm.cardId, aceChoice: pm.aceChoice }

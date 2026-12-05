@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   AUTO_BID_REACTIONS,
   BID_BALANCE_BANNER_DURATION_MS,
+  getCounterClockwiseOpponentLayout,
   getMobileFanMetrics,
   getSwipeTowardCenterOffset,
   getTrickCompleteTimings,
@@ -146,4 +147,32 @@ test('PIRATE_QUICK_REACTIONS excludes automatic bid phrases and AUTO_BID_REACTIO
     assert.ok(r.text.length >= 1 && r.text.length <= 40, `text length out of bounds for ${r.text}`);
   }
 });
+
+test('getCounterClockwiseOpponentLayout preserves counter-clockwise horseshoe order for 2-8 players', () => {
+  for (let oppCount = 1; oppCount <= 7; oppCount++) {
+    const layout = getCounterClockwiseOpponentLayout(oppCount);
+    assert.equal(layout.slots.length, oppCount);
+    assert.equal(layout.desktopSingleRow, true);
+    assert.equal(layout.compactDesktop, oppCount >= 5);
+
+    // opp_{k-1} is always next counter-clockwise after bottom human (ringOrder 0 on right),
+    // decreasing monotonically around the top back to opp_0 (ringOrder k-1 on left)
+    assert.deepEqual(
+      layout.slots.map((s) => s.ringOrder),
+      Array.from({ length: oppCount }, (_, idx) => oppCount - 1 - idx)
+    );
+    if (oppCount >= 2) {
+      assert.equal(layout.slots[0].popoverAlign, 'left');
+      assert.equal(layout.slots[oppCount - 1].popoverAlign, 'right');
+    }
+  }
+
+  // Specifically verify 5 players (4 opponents) puts opp_0 bottom-left and opp_3 bottom-right (never wrapping right-to-left)
+  const fivePlayers = getCounterClockwiseOpponentLayout(4);
+  assert.equal(fivePlayers.slots[0].gridClass, 'col-start-1 row-start-2 col-span-2');
+  assert.equal(fivePlayers.slots[1].gridClass, 'col-start-2 row-start-1 col-span-2');
+  assert.equal(fivePlayers.slots[2].gridClass, 'col-start-4 row-start-1 col-span-2');
+  assert.equal(fivePlayers.slots[3].gridClass, 'col-start-5 row-start-2 col-span-2');
+});
+
 

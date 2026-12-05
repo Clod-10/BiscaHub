@@ -233,3 +233,121 @@ export const PIRATE_QUICK_REACTIONS: readonly PirateQuickReaction[] = [
   { emoji: '🐍', text: 'Serpiente!' },
   { emoji: '😢', text: 'Gni gni gni' },
 ];
+
+export interface OpponentGridSlot {
+  gridClass: string;
+  popoverAlign: 'left' | 'center' | 'right';
+  ringOrder: number;
+}
+
+export interface CounterClockwiseOpponentLayout {
+  gridColsClass: string;
+  desktopSingleRow: boolean;
+  compactDesktop: boolean;
+  slots: OpponentGridSlot[];
+}
+
+/**
+ * Computes responsive grid placement for opponents [opp_0 .. opp_{k-1}] where
+ * counter-clockwise turn order from the bottom human seat proceeds:
+ * Human (bottom) -> opp_{k-1} (right) -> ... -> opp_0 (left) -> Human (bottom).
+ */
+export function getCounterClockwiseOpponentLayout(
+  opponentCount: number
+): CounterClockwiseOpponentLayout {
+  if (opponentCount <= 1) {
+    return {
+      gridColsClass: 'grid-cols-1 max-w-[180px] mx-auto w-full',
+      desktopSingleRow: true,
+      compactDesktop: false,
+      slots: Array.from({ length: opponentCount }, () => ({
+        gridClass: '',
+        popoverAlign: 'center',
+        ringOrder: 0,
+      })),
+    };
+  }
+  if (opponentCount === 2) {
+    return {
+      gridColsClass: 'grid-cols-2',
+      desktopSingleRow: true,
+      compactDesktop: false,
+      slots: [
+        { gridClass: '', popoverAlign: 'left', ringOrder: 1 },
+        { gridClass: '', popoverAlign: 'right', ringOrder: 0 },
+      ],
+    };
+  }
+  if (opponentCount === 3) {
+    return {
+      gridColsClass: 'grid-cols-3',
+      desktopSingleRow: true,
+      compactDesktop: false,
+      slots: [
+        { gridClass: '', popoverAlign: 'left', ringOrder: 2 },
+        { gridClass: '', popoverAlign: 'center', ringOrder: 1 },
+        { gridClass: '', popoverAlign: 'right', ringOrder: 0 },
+      ],
+    };
+  }
+  if (opponentCount === 4) {
+    // 5 players: top center [opp_1, opp_2], lower flanks [opp_0 left, opp_3 right]
+    return {
+      gridColsClass: 'grid-cols-6',
+      desktopSingleRow: true,
+      compactDesktop: false,
+      slots: [
+        { gridClass: 'col-start-1 row-start-2 col-span-2', popoverAlign: 'left', ringOrder: 3 },
+        { gridClass: 'col-start-2 row-start-1 col-span-2', popoverAlign: 'left', ringOrder: 2 },
+        { gridClass: 'col-start-4 row-start-1 col-span-2', popoverAlign: 'right', ringOrder: 1 },
+        { gridClass: 'col-start-5 row-start-2 col-span-2', popoverAlign: 'right', ringOrder: 0 },
+      ],
+    };
+  }
+  if (opponentCount === 5) {
+    // 6 players: top row [opp_1, opp_2, opp_3], lower flanks [opp_0 left, opp_4 right]
+    return {
+      gridColsClass: 'grid-cols-6',
+      desktopSingleRow: true,
+      compactDesktop: true,
+      slots: [
+        { gridClass: 'col-start-1 row-start-2 col-span-2', popoverAlign: 'left', ringOrder: 4 },
+        { gridClass: 'col-start-1 row-start-1 col-span-2', popoverAlign: 'left', ringOrder: 3 },
+        { gridClass: 'col-start-3 row-start-1 col-span-2', popoverAlign: 'center', ringOrder: 2 },
+        { gridClass: 'col-start-5 row-start-1 col-span-2', popoverAlign: 'right', ringOrder: 1 },
+        { gridClass: 'col-start-5 row-start-2 col-span-2', popoverAlign: 'right', ringOrder: 0 },
+      ],
+    };
+  }
+  if (opponentCount === 6) {
+    // 7 players: top row [opp_1, opp_2, opp_3, opp_4], lower flanks [opp_0 left, opp_5 right]
+    return {
+      gridColsClass: 'grid-cols-4',
+      desktopSingleRow: true,
+      compactDesktop: true,
+      slots: [
+        { gridClass: 'col-start-1 row-start-2', popoverAlign: 'left', ringOrder: 5 },
+        { gridClass: 'col-start-1 row-start-1', popoverAlign: 'left', ringOrder: 4 },
+        { gridClass: 'col-start-2 row-start-1', popoverAlign: 'center', ringOrder: 3 },
+        { gridClass: 'col-start-3 row-start-1', popoverAlign: 'center', ringOrder: 2 },
+        { gridClass: 'col-start-4 row-start-1', popoverAlign: 'right', ringOrder: 1 },
+        { gridClass: 'col-start-4 row-start-2', popoverAlign: 'right', ringOrder: 0 },
+      ],
+    };
+  }
+  // 8 players (7 opponents): top [opp_2, opp_3, opp_4], mid flanks [opp_1, opp_5], lower flanks [opp_0, opp_6]
+  return {
+    gridColsClass: 'grid-cols-6',
+    desktopSingleRow: true,
+    compactDesktop: true,
+    slots: [
+      { gridClass: 'col-start-1 row-start-3 col-span-2', popoverAlign: 'left', ringOrder: 6 },
+      { gridClass: 'col-start-1 row-start-2 col-span-2', popoverAlign: 'left', ringOrder: 5 },
+      { gridClass: 'col-start-1 row-start-1 col-span-2', popoverAlign: 'left', ringOrder: 4 },
+      { gridClass: 'col-start-3 row-start-1 col-span-2', popoverAlign: 'center', ringOrder: 3 },
+      { gridClass: 'col-start-5 row-start-1 col-span-2', popoverAlign: 'right', ringOrder: 2 },
+      { gridClass: 'col-start-5 row-start-2 col-span-2', popoverAlign: 'right', ringOrder: 1 },
+      { gridClass: 'col-start-5 row-start-3 col-span-2', popoverAlign: 'right', ringOrder: 0 },
+    ],
+  };
+}

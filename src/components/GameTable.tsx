@@ -40,6 +40,7 @@ import {
   type AceDenariChoice,
   type BidBalanceInfo,
   type BiscaMatchState,
+  type MatchPremove,
   type PlayedCard,
 } from '../game/biscaEngine';
 import { buildCardDef } from '../data/deck';
@@ -50,6 +51,7 @@ import { PokemonWatermark } from './PokemonWatermark';
 import { soundFx } from '../utils/sound';
 import {
   BID_BALANCE_BANNER_DURATION_MS,
+  getCounterClockwiseOpponentLayout,
   getMobileFanMetrics,
   getSavedVibrationEnabled,
   getTrickCompleteTimings,
@@ -163,6 +165,14 @@ export const GameTable: React.FC<GameTableProps> = ({
   pendingAceCardIdRef.current = pendingAceCardId;
   const timeoutInFlightTurnKeyRef = useRef<string | null>(null);
   const [pendingPremoveCardId, setPendingPremoveCardId] = useState<string | null>(null);
+  const [optimisticPremove, setOptimisticPremove] = useState<{
+    opId: number;
+    roundIndex: number;
+    action: 'set' | 'clear';
+    premove: MatchPremove | null;
+  } | null>(null);
+  const premoveOpSeqRef = useRef(0);
+  const cancelingPremoveRef = useRef(false);
   const [pendingBid, setPendingBid] = useState<{ turnKey: string; value: number } | null>(null);
   const [driverRetryTick, setDriverRetryTick] = useState(0);
   const [beersCycleTick, setBeersCycleTick] = useState(0);
@@ -291,29 +301,69 @@ export const GameTable: React.FC<GameTableProps> = ({
     .filter((p) => !p.eliminated)
     .reduce((acc, p) => acc + (p.declaration ?? 0), 0);
 
+  const isActiveSingleCardHand =
+    match.phase === 'PLAYING' && Boolean(activePlayer) && activePlayer.hand.length === 1;
+  const activeSingleCard = isActiveSingleCardHand ? activePlayer!.hand[0] : null;
+  const isActiveHumanSingleAceChoice = Boolean(
+    isActiveSingleCardHand &&
+      !activePlayerIsBot &&
+      activeSingleCard &&
+      isAceOfDenari(activeSingleCard)
+  );
+  const isAutoLastCardTurn = Boolean(isActiveSingleCardHand && !isActiveHumanSingleAceChoice);
+
   const isBidPauseActive = Boolean(bidBalanceBanner) && match.phase === 'PLAYING';
-  const humanLockedPremove = useMemo(
+  const serverHumanPremove = useMemo(
     () => (match.premoves ?? []).find((pm) => pm.playerId === humanPlayer.id) ?? null,
     [match.premoves, humanPlayer.id]
   );
-  const hasHumanPlayedInCurrentTrick = match.tableTrick.some(
-    (t) => t.playerId === humanPlayer.id
-  );
+  const serverHumanPremoveRef = useRef(serverHumanPremove);
+  serverHumanPremoveRef.current = serverHumanPremove;
+  const humanLockedPremove = useMemo(() => {
+    if (
+      humanPlayer.eliminated ||
+      humanPlayer.hand.length <= 1 ||
+      isBlindRound ||
+      (match.phase !== 'PLAYING' && match.phase !== 'TRICK_COMPLETE')
+    ) {
+      return null;
+    }
+    if (optimisticPremove && optimisticPremove.roundIndex === match.roundIndex) {
+      if (optimisticPremove.action === 'clear') {
+        return null;
+      }
+      if (
+        optimisticPremove.action === 'set' &&
+        optimisticPremove.premove &&
+        humanPlayer.hand.some((c) => c.id === optimisticPremove.premove!.cardId)
+      ) {
+        return optimisticPremove.premove;
+      }
+    }
+    return serverHumanPremove;
+  }, [
+    humanPlayer.eliminated,
+    humanPlayer.hand,
+    isBlindRound,
+    match.phase,
+    match.roundIndex,
+    optimisticPremove,
+    serverHumanPremove,
+  ]);
   const canHumanPlayNow =
     !isMissingOnlineSeat &&
-    !isBlindRound &&
     match.phase === 'PLAYING' &&
     activePlayer?.id === humanPlayer.id &&
-    !isBidPauseActive;
+    !isBidPauseActive &&
+    (!isActiveSingleCardHand || isActiveHumanSingleAceChoice);
 
   const canHumanPremoveNow =
     !isMissingOnlineSeat &&
     !isBlindRound &&
-    match.phase === 'PLAYING' &&
+    (match.phase === 'PLAYING' || match.phase === 'TRICK_COMPLETE') &&
     !humanPlayer.eliminated &&
-    activePlayer?.id !== humanPlayer.id &&
-    !hasHumanPlayedInCurrentTrick &&
-    humanPlayer.hand.length > 0 &&
+    (match.phase === 'TRICK_COMPLETE' || activePlayer?.id !== humanPlayer.id) &&
+    humanPlayer.hand.length > 1 &&
     !humanLockedPremove;
 
   const legalHumanCards = useMemo(() => {
@@ -591,22 +641,88 @@ export const GameTable: React.FC<GameTableProps> = ({
   }, [canHumanPlayNow, canHumanPremoveNow, match.roundIndex, match.turnIndex]);
 
   useEffect(() => {
+    if (
+      canHumanPlayNow &&
+      isActiveHumanSingleAceChoice &&
+      activeSingleCard &&
+      pendingAceCardIdRef.current !== activeSingleCard.id
+    ) {
+      setPendingAceCardId(activeSingleCard.id);
+    }
+  }, [canHumanPlayNow, isActiveHumanSingleAceChoice, activeSingleCard]);
+
+  useEffect(() => {
+    if (!optimisticPremove) return;
+    if (
+      optimisticPremove.roundIndex !== match.roundIndex ||
+      (match.phase !== 'PLAYING' && match.phase !== 'TRICK_COMPLETE') ||
+      humanPlayer.eliminated ||
+      humanPlayer.hand.length <= 1
+    ) {
+      setOptimisticPremove(null);
+      return;
+    }
+    if (optimisticPremove.action === 'set') {
+      const target = optimisticPremove.premove;
+      if (!target || !humanPlayer.hand.some((c) => c.id === target.cardId)) {
+        setOptimisticPremove(null);
+        return;
+      }
+      if (
+        serverHumanPremove &&
+        serverHumanPremove.cardId === target.cardId &&
+        serverHumanPremove.aceChoice === target.aceChoice
+      ) {
+        setOptimisticPremove(null);
+      }
+      return;
+    }
+    if (optimisticPremove.action === 'clear' && !serverHumanPremove && !cancelingPremoveRef.current) {
+      setOptimisticPremove(null);
+    }
+  }, [
+    optimisticPremove,
+    serverHumanPremove,
+    match.roundIndex,
+    match.phase,
+    humanPlayer.eliminated,
+    humanPlayer.hand,
+  ]);
+
+  useEffect(() => {
     if (!canHumanPlayNow) {
       setPendingAceCardId(null);
     }
   }, [canHumanPlayNow]);
 
   useEffect(() => {
-    if (!canHumanPremoveNow) {
+    if (
+      (!canHumanPremoveNow && !canHumanPlayNow) ||
+      isBlindRound ||
+      humanPlayer.eliminated ||
+      humanPlayer.hand.length <= 1
+    ) {
       setPendingPremoveCardId(null);
+      return;
     }
-  }, [canHumanPremoveNow]);
+    setPendingPremoveCardId((prev) =>
+      prev && !humanPlayer.hand.some((c) => c.id === prev) ? null : prev
+    );
+  }, [
+    canHumanPremoveNow,
+    canHumanPlayNow,
+    isBlindRound,
+    humanPlayer.eliminated,
+    humanPlayer.hand,
+  ]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setSelectedCardId(null);
-        setPendingAceCardId(null);
+        if (!isActiveHumanSingleAceChoice) {
+          setPendingAceCardId(null);
+        }
         setPendingPremoveCardId(null);
         setThemeMenuOpen(false);
         setShowLastTrick(false);
@@ -617,7 +733,7 @@ export const GameTable: React.FC<GameTableProps> = ({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, []);
+  }, [isActiveHumanSingleAceChoice]);
 
   // Show +X/-X bid balance banner for 5s right after the dealer finishes bidding (skipped in 1-card blind rounds)
   useEffect(() => {
@@ -943,13 +1059,13 @@ export const GameTable: React.FC<GameTableProps> = ({
     scheduleBotReaction(decision.botId, decision.reaction.emoji, decision.reaction.text, 320);
   }, [isOnline, isHost, match.phase, match.roundIndex, match.players, trickAddedAwards, currentTrickKey]);
 
-  // Turn timer countdown (starts AFTER the 5s post-dealer bid balance banner; skipped during automatic 1-card blind play)
+  // Turn timer countdown (starts AFTER the 5s post-dealer bid balance banner; skipped during automatic 1-card play)
   useEffect(() => {
     setTimerState({ key: turnKey, remaining: match.rules.turnTimerSeconds });
     if (
       match.rules.turnTimerSeconds <= 0 ||
       isBidPauseActive ||
-      (match.phase === 'PLAYING' && isBlindRound) ||
+      isAutoLastCardTurn ||
       (match.phase !== 'BIDDING' && match.phase !== 'PLAYING')
     ) {
       return;
@@ -961,11 +1077,12 @@ export const GameTable: React.FC<GameTableProps> = ({
       });
     }, 1000);
     return () => clearInterval(interval);
-  }, [turnKey, match.phase, match.rules.turnTimerSeconds, isBidPauseActive, isBlindRound]);
+  }, [turnKey, match.phase, match.rules.turnTimerSeconds, isBidPauseActive, isAutoLastCardTurn]);
 
   const activePlayerHasPremove =
     match.phase === 'PLAYING' &&
     !isBlindRound &&
+    !isActiveSingleCardHand &&
     Boolean(activePlayerId && (match.premoves ?? []).some((pm) => pm.playerId === activePlayerId));
 
   const isBidSubmitting =
@@ -974,7 +1091,7 @@ export const GameTable: React.FC<GameTableProps> = ({
   const isTimerExpired =
     !isBidPauseActive &&
     !isBidSubmitting &&
-    !(match.phase === 'PLAYING' && isBlindRound) &&
+    !isAutoLastCardTurn &&
     !activePlayerHasPremove &&
     match.rules.turnTimerSeconds > 0 &&
     timerState.key === turnKey &&
@@ -1167,7 +1284,7 @@ export const GameTable: React.FC<GameTableProps> = ({
       !isBidPauseActive &&
       Boolean(activePlayerId) &&
       ((match.phase === 'BIDDING' && activePlayerIsBot) ||
-        (match.phase === 'PLAYING' && (activePlayerIsBot || isBlindRound)));
+        (match.phase === 'PLAYING' && (activePlayerIsBot || isAutoLastCardTurn)));
 
     if (shouldDriverAct && activePlayerId) {
       const expectedRound = match.roundIndex;
@@ -1177,7 +1294,6 @@ export const GameTable: React.FC<GameTableProps> = ({
       const actorId = activePlayerId;
 
       const timer = setTimeout(() => {
-        soundFx.playCardSnap();
         void Promise.resolve(
           onMatchTransition((current) => {
             if (
@@ -1191,24 +1307,29 @@ export const GameTable: React.FC<GameTableProps> = ({
             }
             if (current.phase === 'BIDDING') {
               const bid = chooseBotDeclaration(current, actorId);
+              soundFx.playCardSnap();
               return submitDeclaration(current, actorId, bid);
             }
             const currentActor = current.players[current.turnIndex];
-            const currentCardsCount = getCardsForRound(current.roundIndex, current.roundSequence);
-            if (currentCardsCount === 1 && currentActor.hand.length === 1) {
-              const blindCard = currentActor.hand[0];
-              const aceChoice: AceDenariChoice | undefined = isAceOfDenari(blindCard)
+            if (currentActor.hand.length === 1) {
+              const lastCard = currentActor.hand[0];
+              if (!currentActor.isBot && isAceOfDenari(lastCard)) {
+                return null;
+              }
+              const aceChoice: AceDenariChoice | undefined = isAceOfDenari(lastCard)
                 ? (currentActor.declaration ?? 0) > currentActor.tricksWon
                   ? 'max'
                   : 'min'
                 : undefined;
-              const next = playCard(current, actorId, blindCard.id, aceChoice);
+              soundFx.playCardSnap();
+              const next = playCard(current, actorId, lastCard.id, aceChoice);
               if (next.phase === 'TRICK_COMPLETE') {
                 soundFx.playTrickWin();
               }
               return next;
             }
             const move = chooseBotPlay(current, actorId);
+            soundFx.playCardSnap();
             const next = playCard(current, actorId, move.cardId, move.aceChoice);
             if (next.phase === 'TRICK_COMPLETE') {
               soundFx.playTrickWin();
@@ -1225,7 +1346,7 @@ export const GameTable: React.FC<GameTableProps> = ({
     isOnline,
     isHost,
     isBidPauseActive,
-    isBlindRound,
+    isAutoLastCardTurn,
     match.phase,
     match.roundIndex,
     match.turnIndex,
@@ -1238,7 +1359,7 @@ export const GameTable: React.FC<GameTableProps> = ({
     driverRetryTick,
   ]);
 
-  // Execute locked premove immediately when that player's turn arrives
+  // Execute locked premove immediately when that player's turn arrives (disabled on 1-card hands)
   useEffect(() => {
     if (
       match.phase !== 'PLAYING' ||
@@ -1249,23 +1370,27 @@ export const GameTable: React.FC<GameTableProps> = ({
     ) {
       return;
     }
+    if (activePlayerId === humanPlayer.id && cancelingPremoveRef.current) {
+      return;
+    }
     const pm = (match.premoves ?? []).find((entry) => entry.playerId === activePlayerId);
     if (!pm) return;
 
     const actor = match.players[match.turnIndex];
-    if (!actor || !actor.hand.some((c) => c.id === pm.cardId)) return;
+    if (!actor || actor.hand.length <= 1 || !actor.hand.some((c) => c.id === pm.cardId)) return;
 
     const isSelf = activePlayerId === humanPlayer.id;
     const shouldDispatch = !isOnline || isSelf || isHost;
     if (!shouldDispatch) return;
 
-    const dispatchDelayMs = !isOnline || isSelf ? 120 : 550;
+    const dispatchDelayMs = !isOnline || isSelf ? 25 : 550;
     const expectedRound = match.roundIndex;
     const expectedTurn = match.turnIndex;
     const expectedTrickLen = match.tableTrick.length;
     const actorId = activePlayerId;
 
     const timer = setTimeout(() => {
+      if (isSelf && cancelingPremoveRef.current) return;
       soundFx.playCardSnap();
       void Promise.resolve(
         onMatchTransition((current) => {
@@ -1276,6 +1401,10 @@ export const GameTable: React.FC<GameTableProps> = ({
             current.tableTrick.length !== expectedTrickLen ||
             current.players[current.turnIndex]?.id !== actorId
           ) {
+            return null;
+          }
+          const currentActor = current.players[current.turnIndex];
+          if (!currentActor || currentActor.hand.length <= 1) {
             return null;
           }
           const livePremove = (current.premoves ?? []).find((entry) => entry.playerId === actorId);
@@ -1311,7 +1440,7 @@ export const GameTable: React.FC<GameTableProps> = ({
   ]);
 
   const handleHumanPlayCard = (cardId: string) => {
-    if (isBidPauseActive || isBlindRound || match.phase !== 'PLAYING' || activePlayer?.id !== humanPlayer.id) return;
+    if (!canHumanPlayNow) return;
     if (!legalHumanCards.has(cardId)) return;
     const card = humanPlayer.hand.find((c) => c.id === cardId);
     if (!card) return;
@@ -1363,20 +1492,80 @@ export const GameTable: React.FC<GameTableProps> = ({
   };
 
   const confirmPremove = (aceChoice?: AceDenariChoice) => {
-    if (!pendingPremoveCardId) return;
+    if (!pendingPremoveCardId || humanPlayer.hand.length <= 1) return;
     const id = pendingPremoveCardId;
     const actorId = humanPlayer.id;
     const expectedRound = match.roundIndex;
+
+    if (
+      canHumanPlayNow &&
+      match.phase === 'PLAYING' &&
+      activePlayer?.id === actorId
+    ) {
+      const expectedTurn = match.turnIndex;
+      setPendingPremoveCardId(null);
+      setSelectedCardId(null);
+      soundFx.playCardSnap();
+      onMatchTransition((current) => {
+        if (
+          current.phase !== 'PLAYING' ||
+          current.roundIndex !== expectedRound ||
+          current.turnIndex !== expectedTurn ||
+          current.players[current.turnIndex]?.id !== actorId
+        ) {
+          return null;
+        }
+        const next = playCard(current, actorId, id, aceChoice);
+        if (next.phase === 'TRICK_COMPLETE') soundFx.playTrickWin();
+        return next;
+      });
+      return;
+    }
+
+    const opId = ++premoveOpSeqRef.current;
+    cancelingPremoveRef.current = false;
     setPendingPremoveCardId(null);
+    setOptimisticPremove({
+      opId,
+      roundIndex: expectedRound,
+      action: 'set',
+      premove: aceChoice ? { playerId: actorId, cardId: id, aceChoice } : { playerId: actorId, cardId: id },
+    });
     soundFx.playCardSelect();
-    onMatchTransition((current) => {
-      if (current.phase !== 'PLAYING' || current.roundIndex !== expectedRound) {
-        return null;
-      }
-      try {
-        return setMatchPremove(current, actorId, id, aceChoice);
-      } catch {
-        return null;
+    void Promise.resolve(
+      onMatchTransition((current) => {
+        if (premoveOpSeqRef.current !== opId) {
+          return null;
+        }
+        if (
+          (current.phase !== 'PLAYING' && current.phase !== 'TRICK_COMPLETE') ||
+          current.roundIndex !== expectedRound
+        ) {
+          return null;
+        }
+        const actor = current.players.find((p) => p.id === actorId);
+        if (!actor || actor.hand.length <= 1) {
+          return null;
+        }
+        // If our turn arrived while confirming, play directly unless a cancel superseded this click
+        if (
+          current.phase === 'PLAYING' &&
+          current.players[current.turnIndex]?.id === actorId &&
+          !cancelingPremoveRef.current
+        ) {
+          const next = playCard(current, actorId, id, aceChoice);
+          if (next.phase === 'TRICK_COMPLETE') soundFx.playTrickWin();
+          return next;
+        }
+        try {
+          return setMatchPremove(current, actorId, id, aceChoice);
+        } catch {
+          return null;
+        }
+      })
+    ).then((ok) => {
+      if (ok === false && !unmountedRef.current) {
+        setOptimisticPremove((prev) => (prev?.opId === opId ? null : prev));
       }
     });
   };
@@ -1384,12 +1573,33 @@ export const GameTable: React.FC<GameTableProps> = ({
   const cancelLockedPremove = () => {
     const actorId = humanPlayer.id;
     const expectedRound = match.roundIndex;
-    onMatchTransition((current) => {
-      if (current.phase !== 'PLAYING' || current.roundIndex !== expectedRound) {
-        return null;
+    const opId = ++premoveOpSeqRef.current;
+    cancelingPremoveRef.current = true;
+    setOptimisticPremove({
+      opId,
+      roundIndex: expectedRound,
+      action: 'clear',
+      premove: null,
+    });
+    soundFx.playCardSelect();
+    void Promise.resolve(
+      onMatchTransition((current) => {
+        if (
+          (current.phase !== 'PLAYING' && current.phase !== 'TRICK_COMPLETE') ||
+          current.roundIndex !== expectedRound
+        ) {
+          return null;
+        }
+        const next = clearMatchPremove(current, actorId);
+        return next === current ? null : next;
+      })
+    ).finally(() => {
+      cancelingPremoveRef.current = false;
+      if (!unmountedRef.current) {
+        setOptimisticPremove((prev) =>
+          prev?.opId === opId && !serverHumanPremoveRef.current ? null : prev
+        );
       }
-      const next = clearMatchPremove(current, actorId);
-      return next === current ? null : next;
     });
   };
 
@@ -1502,11 +1712,14 @@ export const GameTable: React.FC<GameTableProps> = ({
   const bidPauseSecondsLeft = bidBalanceBanner
     ? Math.max(1, Math.min(5, Math.ceil((bidBalanceBanner.expiresAt - nowMs) / 1000)))
     : 0;
-  const mobileOppColsClass = opponents.length <= 2 ? 'grid-cols-2' : 'grid-cols-3';
+  const oppLayout = useMemo(
+    () => getCounterClockwiseOpponentLayout(opponents.length),
+    [opponents.length]
+  );
   const activeTableTheme = getTableThemeConfig(tableThemeId);
   const displayedHand = useMemo(() => {
     const filtered =
-      humanLockedPremove && match.phase === 'PLAYING'
+      humanLockedPremove && (match.phase === 'PLAYING' || match.phase === 'TRICK_COMPLETE')
         ? humanPlayer.hand.filter((c) => c.id !== humanLockedPremove.cardId)
         : humanPlayer.hand;
     return sortHandCards(filtered, sortMode);
@@ -1761,16 +1974,24 @@ export const GameTable: React.FC<GameTableProps> = ({
               )}
             </div>
 
-            {/* Opponents Row (compact 2/3-col grid on smartphone, classic centered flex row on desktop) */}
-            <div className={`relative z-10 grid ${mobileOppColsClass} sm:flex sm:flex-wrap items-start justify-center gap-1.5 sm:gap-8`}>
+            {/* Opponents Row (counter-clockwise perimeter horseshoe on mobile/tablet, single row on desktop) */}
+            <div
+              data-testid="opponents-grid"
+              className={`relative z-10 grid ${oppLayout.gridColsClass} lg:max-w-none lg:flex lg:flex-nowrap items-start justify-center gap-1.5 ${
+                oppLayout.compactDesktop ? 'lg:gap-3 xl:gap-5' : 'lg:gap-8'
+              }`}
+            >
               {opponents.map((opp, oppIdx) => {
-                const oppCols = opponents.length <= 2 ? 2 : 3;
-                const oppColPos = oppIdx % oppCols;
+                const slot = oppLayout.slots[oppIdx] ?? {
+                  gridClass: '',
+                  popoverAlign: 'center' as const,
+                  ringOrder: oppIdx,
+                };
                 const mobilePopoverAlignClass =
-                  oppColPos === 0
-                    ? 'left-0 sm:left-1/2 sm:-translate-x-1/2'
-                    : oppColPos === oppCols - 1
-                      ? 'right-0 sm:right-auto sm:left-1/2 sm:-translate-x-1/2'
+                  slot.popoverAlign === 'left'
+                    ? 'left-0 lg:left-1/2 lg:-translate-x-1/2'
+                    : slot.popoverAlign === 'right'
+                      ? 'right-0 lg:right-auto lg:left-1/2 lg:-translate-x-1/2'
                       : 'left-1/2 -translate-x-1/2';
                 const isTurn =
                   (match.phase === 'BIDDING' || match.phase === 'PLAYING') &&
@@ -1793,9 +2014,9 @@ export const GameTable: React.FC<GameTableProps> = ({
                 const activeBubble = getActiveReaction(opp.id);
                 const oppHasPremove =
                   !isBlindRound &&
-                  match.phase === 'PLAYING' &&
-                  (match.premoves ?? []).some((pm) => pm.playerId === opp.id) &&
-                  !match.tableTrick.some((t) => t.playerId === opp.id);
+                  (match.phase === 'PLAYING' || match.phase === 'TRICK_COMPLETE') &&
+                  opp.hand.length > 1 &&
+                  (match.premoves ?? []).some((pm) => pm.playerId === opp.id);
                 const oppVisibleHand = opp.hand;
                 const canManageOppBot = Boolean(
                   isOnline && isHost && !opp.isBot && !opp.eliminated && onConvertPlayerToBot
@@ -1805,19 +2026,21 @@ export const GameTable: React.FC<GameTableProps> = ({
                 return (
                   <div
                     key={opp.id}
-                    className="relative flex flex-col items-center gap-1 sm:gap-2 min-w-0"
+                    data-opponent-slot={oppIdx}
+                    className={`relative flex flex-col items-center gap-1 sm:gap-2 min-w-0 ${slot.gridClass}`}
                   >
                     {activeBubble && (
                       <div
                         key={activeBubble.key}
-                        className={`animate-emote-pop absolute -top-6 sm:-top-7 ${mobilePopoverAlignClass} z-30 pointer-events-none rounded-full bg-[#19120d]/95 border border-[#d4a74a] px-2.5 py-0.5 text-[11px] font-semibold text-[#fdf8ec] shadow-xl whitespace-nowrap max-w-[calc(100vw-2rem)] truncate`}
+                        data-testid={`opponent-bubble-${opp.id}`}
+                        className="animate-emote-pop absolute bottom-full mb-1 left-1/2 -translate-x-1/2 z-30 pointer-events-none w-max max-w-full rounded-xl bg-[#19120d]/95 border border-[#d4a74a] px-2 py-0.5 text-[10px] sm:text-[11px] font-semibold text-[#fdf8ec] shadow-xl text-center leading-tight break-words"
                       >
                         <span className="mr-1">{activeBubble.emoji}</span>
                         {activeBubble.text}
                       </div>
                     )}
 
-                    <div className="relative group/opp w-full min-w-0 sm:w-auto">
+                    <div className="relative group/opp w-full min-w-0 lg:w-auto">
                       <div
                         onClick={
                           canManageOppBot
@@ -1835,7 +2058,11 @@ export const GameTable: React.FC<GameTableProps> = ({
                               : 'Giocatore offline · clicca per passare a Bot'
                             : undefined
                         }
-                        className={`rounded-xl px-2 py-1.5 sm:px-3.5 sm:py-2 border text-[11px] sm:text-xs w-full min-w-0 sm:w-auto sm:min-w-[156px] transition-opacity ${
+                        className={`rounded-xl px-2 py-1.5 sm:px-3.5 sm:py-2 border text-[11px] sm:text-xs w-full min-w-0 lg:w-auto ${
+                          oppLayout.compactDesktop
+                            ? 'lg:min-w-[116px] xl:min-w-[144px]'
+                            : 'lg:min-w-[156px]'
+                        } transition-opacity ${
                           opp.eliminated ? 'opacity-40' : ''
                         } ${canManageOppBot ? 'cursor-pointer' : ''} ${
                           isTurn
@@ -1965,7 +2192,9 @@ export const GameTable: React.FC<GameTableProps> = ({
                     {!opp.eliminated && oppVisibleHand.length > 0 && (
                       <>
                         <div
-                          className={`flex sm:hidden items-center justify-center max-w-full overflow-hidden ${
+                          className={`${
+                            oppLayout.compactDesktop ? 'flex lg:hidden' : 'flex sm:hidden'
+                          } items-center justify-center max-w-full overflow-hidden ${
                             oppVisibleHand.length >= 8
                               ? '-space-x-[41px]'
                               : oppVisibleHand.length >= 6
@@ -1985,7 +2214,11 @@ export const GameTable: React.FC<GameTableProps> = ({
                             />
                           ))}
                         </div>
-                        <div className="hidden sm:flex items-center justify-center -space-x-4">
+                        <div
+                          className={`${
+                            oppLayout.compactDesktop ? 'hidden lg:flex' : 'hidden sm:flex'
+                          } items-center justify-center -space-x-4 max-w-full`}
+                        >
                           {oppVisibleHand.map((card) => (
                             <PirateCard
                               key={card.id}
@@ -2041,11 +2274,15 @@ export const GameTable: React.FC<GameTableProps> = ({
                     <div className="text-xs sm:text-base font-semibold text-[#fdf8ec] drop-shadow-[0_1px_3px_rgba(0,0,0,0.8)]">
                       {isBidPauseActive
                         ? `Attendi ${bidPauseSecondsLeft}s · inizierà ${activePlayer?.name}`
-                        : isBlindRound
+                        : isAutoLastCardTurn
                           ? `Giocata automatica di ${activePlayer?.name}...`
-                          : canHumanPlayNow
-                            ? 'Tocca a te giocare una carta'
-                            : `Turno di ${activePlayer?.name}...`}
+                          : isActiveHumanSingleAceChoice
+                            ? activePlayer?.id === humanPlayer.id
+                              ? 'Scegli il valore dell’Asso di Denari'
+                              : `${activePlayer?.name} sta scegliendo l’Asso di Denari...`
+                            : canHumanPlayNow
+                              ? 'Tocca a te giocare una carta'
+                              : `Turno di ${activePlayer?.name}...`}
                     </div>
                     {bidBalanceBanner && (
                       <div
@@ -2438,7 +2675,9 @@ export const GameTable: React.FC<GameTableProps> = ({
               </button>
             </div>
 
-            {humanLockedPremove && match.phase === 'PLAYING' && !isBlindRound && (() => {
+            {humanLockedPremove &&
+              (match.phase === 'PLAYING' || match.phase === 'TRICK_COMPLETE') &&
+              !isBlindRound && (() => {
               const lockedCard = humanPlayer.hand.find(
                 (c) => c.id === humanLockedPremove.cardId
               );
@@ -2595,7 +2834,11 @@ export const GameTable: React.FC<GameTableProps> = ({
               Asso di Denari — Scelta Strategica
             </h3>
             <p className="text-sm text-[#cbbba0]">
-              {isBlindRound ? 'Carta scoperta: hai pescato l’Asso di Denari! ' : ''}
+              {isBlindRound
+                ? 'Carta scoperta: hai pescato l’Asso di Denari! '
+                : isActiveSingleCardHand
+                  ? 'Ultima carta in mano: '
+                  : ''}
               Vuoi che l’Asso di Denari valga come carta più forte o più debole della presa?
             </p>
             <div className="grid grid-cols-2 gap-3 pt-2">
@@ -2624,6 +2867,8 @@ export const GameTable: React.FC<GameTableProps> = ({
         if (!pendingCard) return null;
         const cardDef = buildCardDef(pendingCard.suit, pendingCard.rank);
         const isPendingAce = isAceOfDenari(pendingCard);
+        const isTurnAlreadyMine =
+          canHumanPlayNow && match.phase === 'PLAYING' && activePlayer?.id === humanPlayer.id;
         return (
           <div
             className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
@@ -2638,13 +2883,17 @@ export const GameTable: React.FC<GameTableProps> = ({
             >
               <div className="flex flex-col items-center gap-2">
                 <h3 className="font-display text-xl font-bold text-[#fdf8ec]">
-                  Conferma Premove
+                  {isTurnAlreadyMine ? 'Tocca già a te!' : 'Conferma Premove'}
                 </h3>
                 <PirateCard suit={pendingCard.suit} rank={pendingCard.rank} size="sm" />
                 <p className="text-xs sm:text-sm text-[#cbbba0] leading-relaxed">
-                  {isPendingAce
-                    ? 'Vuoi preparare l’Asso di Denari in premove e giocarlo appena tocca a te?'
-                    : `Vuoi preparare ${cardDef.label} in premove? Verrà giocata automaticamente al tuo turno.`}
+                  {isTurnAlreadyMine
+                    ? isPendingAce
+                      ? 'È arrivato il tuo turno: scegli se l’Asso di Denari deve prendere tutto o non prendere e verrà giocato subito.'
+                      : `È arrivato il tuo turno: vuoi giocare subito ${cardDef.label}?`
+                    : isPendingAce
+                      ? 'Scegli subito se l’Asso di Denari in premove dovrà prendere tutto o non prendere al tuo turno.'
+                      : `Vuoi preparare ${cardDef.label} in premove? Verrà giocata automaticamente al tuo turno.`}
                 </p>
               </div>
               {isPendingAce ? (
@@ -2687,7 +2936,7 @@ export const GameTable: React.FC<GameTableProps> = ({
                     onClick={() => confirmPremove()}
                     className="py-2.5 px-3 rounded-lg bg-[#d4a74a] text-[#140e09] font-semibold text-xs sm:text-sm hover:bg-[#e5b95f] cursor-pointer"
                   >
-                    Conferma Premove
+                    {isTurnAlreadyMine ? 'Gioca Subito' : 'Conferma Premove'}
                   </button>
                 </div>
               )}

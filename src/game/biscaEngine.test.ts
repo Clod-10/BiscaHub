@@ -1572,3 +1572,222 @@ test('boundMatchAwardEventsForFirestore preserves real badges over transient pin
   assert.equal(bounded.filter((ev) => ev.kind === 'ping').length, 3);
   assert.equal(bounded.filter((ev) => ev.kind === 'emote').length, 0);
 });
+
+test('premoves work after playing in current trick and during TRICK_COMPLETE, allow cancelling, and disable at 1 card remaining', () => {
+  let state = createMatch(
+    [
+      { id: 'p0', name: 'Uno', isBot: false },
+      { id: 'p1', name: 'Due', isBot: false },
+      { id: 'p2', name: 'Tre', isBot: false },
+    ],
+    { ...DEFAULT_BISCA_RULES, initialCards: 3 }
+  );
+  for (let i = 0; i < 3; i++) {
+    state = submitDeclaration(state, state.players[state.turnIndex].id, 0);
+  }
+  assert.equal(state.phase, 'PLAYING');
+
+  // First player plays Trick 1 card (2 cards remain -> can immediately premove next trick!)
+  const firstActor = state.players[state.turnIndex];
+  state = playCard(state, firstActor.id, firstActor.hand[0].id);
+  assert.equal(firstActor.hand.length - 1, 2);
+  assert.equal(state.tableTrick.some((t) => t.playerId === firstActor.id), true);
+
+  const firstActorAfterPlay = state.players.find((p) => p.id === firstActor.id)!;
+  const nextTrickCard = firstActorAfterPlay.hand[0];
+  state = setMatchPremove(state, firstActor.id, nextTrickCard.id, 'min');
+  assert.equal(state.premoves?.some((pm) => pm.playerId === firstActor.id && pm.cardId === nextTrickCard.id), true);
+
+  // Finish Trick 1 -> TRICK_COMPLETE; premove can be cancelled & reset even during TRICK_COMPLETE
+  while (state.phase === 'PLAYING') {
+    const actor = state.players[state.turnIndex];
+    state = playCard(state, actor.id, actor.hand[0].id);
+  }
+  assert.equal(state.phase, 'TRICK_COMPLETE');
+  state = clearMatchPremove(state, firstActor.id);
+  assert.equal(state.premoves?.length, 0);
+
+  const altNextTrickCard = state.players.find((p) => p.id === firstActor.id)!.hand[1];
+  state = setMatchPremove(state, firstActor.id, altNextTrickCard.id);
+  assert.equal(state.premoves?.length, 1);
+
+  // Advance to Trick 2: locked premove stays intact for 2-card hand
+  state = advanceAfterTrick(state);
+  assert.equal(state.phase, 'PLAYING');
+  assert.equal(state.premoves?.some((pm) => pm.playerId === firstActor.id && pm.cardId === altNextTrickCard.id), true);
+
+  // Play Trick 2 down to 1 card left in hand -> premove is forbidden on 1-card hands
+  while (state.phase === 'PLAYING') {
+    const actor = state.players[state.turnIndex];
+    const locked = state.premoves?.find((pm) => pm.playerId === actor.id);
+    const chosenId = locked ? locked.cardId : actor.hand[0].id;
+    state = playCard(state, actor.id, chosenId, locked?.aceChoice);
+  }
+  assert.equal(state.phase, 'TRICK_COMPLETE');
+  assert.ok(state.players.every((p) => p.hand.length === 1));
+  assert.throws(() => setMatchPremove(state, 'p0', state.players[0].hand[0].id));
+  state = advanceAfterTrick(state);
+  assert.equal(state.phase, 'PLAYING');
+  assert.throws(() => setMatchPremove(state, 'p1', state.players[1].hand[0].id));
+});
+
+test('attonnato, piccionato, and serpiente ignore play-order non-traps, doomed/wrong-direction bids, and isolate multi-victim recovery', () => {
+  const base = createMatch(
+    [
+      { id: 'p0', name: 'A', isBot: false },
+      { id: 'p1', name: 'B', isBot: false },
+      { id: 'p2', name: 'C', isBot: false },
+      { id: 'p3', name: 'D', isBot: false },
+    ],
+    { ...DEFAULT_BISCA_RULES, initialLives: 3, initialCards: 3 }
+  );
+
+  // 1) Upward multi-card trick: playing 8 Denari AFTER 9 Denari is already on table while holding other cards is NOT Attonnato/Serpiente
+  const upLateState = {
+    ...base,
+    phase: 'PLAYING' as const,
+    turnIndex: 0,
+    players: [
+      { ...base.players[0], declaration: 1, tricksWon: 0, hand: [{ id: 'denari-9', suit: 'denari' as const, rank: 9 as const }, { id: 'bastoni-4', suit: 'bastoni' as const, rank: 4 as const }] },
+      { ...base.players[1], declaration: 0, tricksWon: 0, hand: [{ id: 'bastoni-2', suit: 'bastoni' as const, rank: 2 as const }, { id: 'bastoni-5', suit: 'bastoni' as const, rank: 5 as const }] },
+      { ...base.players[2], declaration: 0, tricksWon: 0, hand: [{ id: 'bastoni-3', suit: 'bastoni' as const, rank: 3 as const }, { id: 'bastoni-6', suit: 'bastoni' as const, rank: 6 as const }] },
+      { ...base.players[3], declaration: 1, tricksWon: 0, hand: [{ id: 'denari-8', suit: 'denari' as const, rank: 8 as const }, { id: 'bastoni-7', suit: 'bastoni' as const, rank: 7 as const }] },
+    ],
+  };
+  let lateUp = playCard(upLateState, 'p0', 'denari-9');
+  lateUp = playCard(lateUp, 'p3', 'denari-8');
+  lateUp = playCard(lateUp, 'p2', 'bastoni-3');
+  lateUp = playCard(lateUp, 'p1', 'bastoni-2');
+  assert.equal((lateUp.awardEvents ?? []).length, 0);
+
+  // 2) Downward multi-card trick: playing 3 Bastoni AFTER 2 Bastoni is already on table while holding other cards is NOT Attonnato/Serpiente
+  const downLateWinner = {
+    ...base,
+    phase: 'PLAYING' as const,
+    turnIndex: 0,
+    players: [
+      { ...base.players[0], declaration: 0, tricksWon: 0, hand: [{ id: 'bastoni-2', suit: 'bastoni' as const, rank: 2 as const }, { id: 'coppe-4', suit: 'coppe' as const, rank: 4 as const }] },
+      { ...base.players[1], declaration: 0, tricksWon: 0, hand: [{ id: 'denari-1', suit: 'denari' as const, rank: 1 as const }, { id: 'coppe-5', suit: 'coppe' as const, rank: 5 as const }] },
+      { ...base.players[2], declaration: 0, tricksWon: 0, hand: [{ id: 'bastoni-1', suit: 'bastoni' as const, rank: 1 as const }, { id: 'coppe-6', suit: 'coppe' as const, rank: 6 as const }] },
+      { ...base.players[3], declaration: 0, tricksWon: 0, hand: [{ id: 'bastoni-3', suit: 'bastoni' as const, rank: 3 as const }, { id: 'coppe-2', suit: 'coppe' as const, rank: 2 as const }] },
+    ],
+  };
+  let lateDownWin = playCard(downLateWinner, 'p0', 'bastoni-2');
+  lateDownWin = playCard(lateDownWin, 'p3', 'bastoni-3');
+  lateDownWin = playCard(lateDownWin, 'p2', 'bastoni-1'); // 1 Bastoni AFTER 3 Bastoni is -2, not -1
+  lateDownWin = playCard(lateDownWin, 'p1', 'denari-1', 'min');
+  assert.equal(lateDownWin.lastTrickWinnerId, 'p3');
+  assert.equal((lateDownWin.awardEvents ?? []).length, 0);
+
+  // 2b) On a 1-card trick (no other card choice), killer playing first still triggers Piccionato/Attonnato + Serpiente
+  const singleCardLeadTrap = {
+    ...base,
+    roundSequence: [1, 1, 1],
+    phase: 'PLAYING' as const,
+    turnIndex: 0,
+    players: [
+      { ...base.players[0], declaration: 1, tricksWon: 0, hand: [{ id: 'denari-1', suit: 'denari' as const, rank: 1 as const }] },
+      { ...base.players[1], declaration: 0, tricksWon: 0, hand: [{ id: 'bastoni-2', suit: 'bastoni' as const, rank: 2 as const }] },
+      { ...base.players[2], declaration: 0, tricksWon: 0, hand: [{ id: 'bastoni-3', suit: 'bastoni' as const, rank: 3 as const }] },
+      { ...base.players[3], declaration: 1, tricksWon: 0, hand: [{ id: 'denari-10', suit: 'denari' as const, rank: 10 as const }] },
+    ],
+  };
+  let scTrap = playCard(singleCardLeadTrap, 'p0', 'denari-1', 'max');
+  scTrap = playCard(scTrap, 'p3', 'denari-10');
+  scTrap = playCard(scTrap, 'p2', 'bastoni-3');
+  scTrap = playCard(scTrap, 'p1', 'bastoni-2');
+  assert.ok(scTrap.awardEvents?.some((e) => e.kind === 'piccionato' && e.playerId === 'p3'));
+  assert.ok(scTrap.awardEvents?.some((e) => e.kind === 'serpente' && e.playerId === 'p0'));
+
+  // 3) Upward trap in Trick 1, then victim over-wins (2/1 -> won > declared, livesDelta = -1):
+  // neither upward Attonnato nor Serpiente survives round end
+  const wrongDirClean = {
+    ...base,
+    phase: 'PLAYING' as const,
+    turnIndex: 3,
+    players: [
+      {
+        ...base.players[0],
+        declaration: 1,
+        tricksWon: 0,
+        hand: [
+          { id: 'coppe-7', suit: 'coppe' as const, rank: 7 as const },
+          { id: 'bastoni-2', suit: 'bastoni' as const, rank: 2 as const },
+          { id: 'bastoni-3', suit: 'bastoni' as const, rank: 3 as const },
+        ],
+      },
+      {
+        ...base.players[1],
+        declaration: 0,
+        tricksWon: 0,
+        hand: [
+          { id: 'spade-2', suit: 'spade' as const, rank: 2 as const },
+          { id: 'bastoni-4', suit: 'bastoni' as const, rank: 4 as const },
+          { id: 'bastoni-5', suit: 'bastoni' as const, rank: 5 as const },
+        ],
+      },
+      {
+        ...base.players[2],
+        declaration: 0,
+        tricksWon: 0,
+        hand: [
+          { id: 'spade-3', suit: 'spade' as const, rank: 3 as const },
+          { id: 'bastoni-6', suit: 'bastoni' as const, rank: 6 as const },
+          { id: 'bastoni-7', suit: 'bastoni' as const, rank: 7 as const },
+        ],
+      },
+      {
+        ...base.players[3],
+        declaration: 1,
+        tricksWon: 0,
+        hand: [
+          { id: 'coppe-6', suit: 'coppe' as const, rank: 6 as const },
+          { id: 'denari-9', suit: 'denari' as const, rank: 9 as const },
+          { id: 'denari-8', suit: 'denari' as const, rank: 8 as const },
+        ],
+      },
+    ],
+  };
+  let wdc = playCard(wrongDirClean, 'p3', 'coppe-6');
+  wdc = playCard(wdc, 'p2', 'spade-3');
+  wdc = playCard(wdc, 'p1', 'spade-2');
+  wdc = playCard(wdc, 'p0', 'coppe-7'); // +1 above p3's 6 Coppe
+  assert.ok(wdc.awardEvents?.some((e) => e.kind === 'attonnato' && e.playerId === 'p3'));
+  wdc = advanceAfterTrick(wdc);
+  // Trick 2 & 3: p3 wins BOTH remaining tricks -> finishes 2/1
+  wdc = playCard(wdc, 'p0', 'bastoni-2');
+  wdc = playCard(wdc, 'p3', 'denari-9');
+  wdc = playCard(wdc, 'p2', 'bastoni-6');
+  wdc = playCard(wdc, 'p1', 'bastoni-4');
+  wdc = advanceAfterTrick(wdc);
+  wdc = playCard(wdc, 'p3', 'denari-8');
+  wdc = playCard(wdc, 'p2', 'bastoni-7');
+  wdc = playCard(wdc, 'p1', 'bastoni-5');
+  wdc = playCard(wdc, 'p0', 'bastoni-3');
+  wdc = advanceAfterTrick(wdc);
+  assert.equal((wdc.awardEvents ?? []).length, 0);
+
+  // 4) Two victims trapped in the same round: p3 recovers (Salvo), p2 loses -> only p0 loses serpente, p1 keeps serpente!
+  const multiVictimEnd = {
+    ...base,
+    phase: 'TRICK_COMPLETE' as const,
+    players: [
+      { ...base.players[0], declaration: 1, tricksWon: 1, hand: [] },
+      { ...base.players[1], declaration: 1, tricksWon: 1, hand: [] },
+      { ...base.players[2], declaration: 1, tricksWon: 0, hand: [] },
+      { ...base.players[3], declaration: 1, tricksWon: 1, hand: [] },
+    ],
+    awardEvents: [
+      { kind: 'attonnato' as const, playerId: 'p3', roundNumber: 1, direction: 'up' as const },
+      { kind: 'serpente' as const, playerId: 'p0', roundNumber: 1, direction: 'up' as const, targetPlayerId: 'p3' },
+      { kind: 'piccionato' as const, playerId: 'p2', roundNumber: 1, direction: 'up' as const },
+      { kind: 'serpente' as const, playerId: 'p1', roundNumber: 1, direction: 'up' as const, targetPlayerId: 'p2' },
+    ],
+  };
+  const multiAfter = advanceAfterTrick(multiVictimEnd);
+  assert.equal(multiAfter.awardEvents?.some((e) => e.playerId === 'p0' && e.kind === 'serpente'), false);
+  assert.equal(multiAfter.awardEvents?.some((e) => e.playerId === 'p3' && e.kind === 'attonnato'), false);
+  assert.equal(multiAfter.awardEvents?.some((e) => e.playerId === 'p1' && e.kind === 'serpente'), true);
+  assert.equal(multiAfter.awardEvents?.some((e) => e.playerId === 'p2' && e.kind === 'piccionato'), true);
+});
+
