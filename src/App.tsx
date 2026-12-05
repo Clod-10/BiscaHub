@@ -1234,7 +1234,7 @@ export default function App() {
                 aria-label={homepageMusicOn ? 'Disattiva musica homepage' : 'Attiva musica homepage'}
                 title={homepageMusicOn ? 'Tema pirata attivo (clicca per spegnere)' : 'Attiva tema pirata'}
                 data-testid="homepage-music-toggle"
-                className={`inline-flex items-center justify-center p-2 rounded-lg border transition-colors cursor-pointer shrink-0 ${
+                className={`inline-flex items-center justify-center w-8 h-8 sm:w-9 sm:h-9 rounded-lg border transition-colors cursor-pointer shrink-0 ${
                   homepageMusicOn
                     ? 'border-[#d4a74a]/60 bg-[#231910] text-[#f5d078] hover:bg-[#2d2115]'
                     : 'border-white/15 bg-[#18110c]/85 text-[#d6cbb8] hover:text-white hover:bg-white/10'
@@ -1242,7 +1242,7 @@ export default function App() {
               >
                 <svg
                   viewBox="0 0 24 24"
-                  className={`w-[18px] h-[18px] transition-opacity ${homepageMusicOn ? 'opacity-100' : 'opacity-65'}`}
+                  className={`w-4 h-4 sm:w-[18px] sm:h-[18px] transition-opacity ${homepageMusicOn ? 'opacity-100' : 'opacity-65'}`}
                   fill="none"
                   aria-hidden="true"
                 >
@@ -1296,7 +1296,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setRulesOpen(true)}
-                className="inline-flex items-center gap-1.5 sm:gap-2 px-2.5 py-1.5 sm:px-3.5 sm:py-2 rounded-lg border border-white/15 bg-[#18110c]/85 text-xs font-medium text-[#d6cbb8] hover:text-white hover:bg-white/10 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                className="inline-flex items-center justify-center gap-1.5 sm:gap-2 h-8 sm:h-9 px-2.5 sm:px-3.5 rounded-lg border border-white/15 bg-[#18110c]/85 text-xs font-medium text-[#d6cbb8] hover:text-white hover:bg-white/10 transition-colors cursor-pointer whitespace-nowrap shrink-0"
               >
                 <BookOpen className="w-4 h-4" />
                 Regole
