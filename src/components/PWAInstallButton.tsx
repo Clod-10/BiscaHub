@@ -15,7 +15,7 @@ export const PWAInstallButton: React.FC = () => {
       <button
         type="button"
         onClick={() => void install()}
-        className="inline-flex items-center justify-center gap-1.5 sm:gap-2 h-8 sm:h-9 px-2.5 sm:px-3 rounded-lg border border-[#d4a74a]/40 bg-[#18110c]/85 text-xs font-medium text-[#f5d078] hover:bg-[#d4a74a]/15 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+        className="inline-flex items-center justify-center gap-1 sm:gap-2 h-8 sm:h-9 px-2 sm:px-3 rounded-lg border border-[#d4a74a]/40 bg-[#18110c]/85 text-[11px] sm:text-xs font-medium text-[#f5d078] hover:bg-[#d4a74a]/15 transition-colors cursor-pointer whitespace-nowrap shrink-0"
       >
         <Download className="w-3.5 h-3.5" />
         <span className="hidden sm:inline">Installa App</span>
@@ -30,7 +30,7 @@ export const PWAInstallButton: React.FC = () => {
         <button
           type="button"
           onClick={() => setShowIOSGuide(true)}
-          className="inline-flex items-center justify-center gap-1.5 sm:gap-2 h-8 sm:h-9 px-2.5 sm:px-3 rounded-lg border border-[#d4a74a]/40 bg-[#18110c]/85 text-xs font-medium text-[#f5d078] hover:bg-[#d4a74a]/15 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+          className="inline-flex items-center justify-center gap-1 sm:gap-2 h-8 sm:h-9 px-2 sm:px-3 rounded-lg border border-[#d4a74a]/40 bg-[#18110c]/85 text-[11px] sm:text-xs font-medium text-[#f5d078] hover:bg-[#d4a74a]/15 transition-colors cursor-pointer whitespace-nowrap shrink-0"
         >
           <Download className="w-3.5 h-3.5" />
           <span className="hidden sm:inline">Aggiungi a Home</span>

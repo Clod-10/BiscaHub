@@ -1217,10 +1217,10 @@ export default function App() {
           />
 
           {/* Top row anchored outside justify-center so the compass logo never jumps after fonts or dynamic controls load */}
-          <header className="relative z-10 max-w-6xl w-full mx-auto px-4 pt-4 pb-1 sm:px-6 sm:pt-6 sm:pb-2 flex items-center justify-between gap-2 sm:gap-4 shrink-0">
-            <div className="flex items-center gap-2 sm:gap-3 min-w-0">
-              <PirateCompassIcon className="w-8 h-8 sm:w-11 sm:h-11 shrink-0" />
-              <span className="text-[10px] sm:text-xs font-mono-num uppercase tracking-[0.06em] sm:tracking-[0.2em] leading-tight text-[#d4a74a] truncate">
+          <header className="relative z-10 max-w-6xl w-full mx-auto px-3 pt-4 pb-1 sm:px-6 sm:pt-6 sm:pb-2 flex items-center justify-between gap-1.5 sm:gap-4 shrink-0">
+            <div className="flex items-center gap-1.5 sm:gap-3 min-w-0">
+              <PirateCompassIcon className="w-7 h-7 sm:w-11 sm:h-11 shrink-0" />
+              <span className="text-[9.5px] min-[380px]:text-[10px] sm:text-xs font-mono-num uppercase tracking-[0.02em] sm:tracking-[0.2em] leading-tight text-[#d4a74a] whitespace-nowrap">
                 Pirates of the Technopole
               </span>
             </div>
@@ -1296,9 +1296,9 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setRulesOpen(true)}
-                className="inline-flex items-center justify-center gap-1.5 sm:gap-2 h-8 sm:h-9 px-2.5 sm:px-3.5 rounded-lg border border-white/15 bg-[#18110c]/85 text-xs font-medium text-[#d6cbb8] hover:text-white hover:bg-white/10 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                className="inline-flex items-center justify-center gap-1 sm:gap-2 h-8 sm:h-9 px-2 sm:px-3.5 rounded-lg border border-white/15 bg-[#18110c]/85 text-[11px] sm:text-xs font-medium text-[#d6cbb8] hover:text-white hover:bg-white/10 transition-colors cursor-pointer whitespace-nowrap shrink-0"
               >
-                <BookOpen className="w-4 h-4" />
+                <BookOpen className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
                 Regole
               </button>
             </div>
