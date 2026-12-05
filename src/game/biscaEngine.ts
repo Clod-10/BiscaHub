@@ -288,6 +288,48 @@ export function getCardHierarchyIndex(played: PlayedCard): number {
   return SUIT_BASE_INDEX[played.card.suit] + played.card.rank;
 }
 
+export function isAceTrapUniqueRemaining(
+  victimHierIdx: number,
+  direction: 'up' | 'down',
+  earlierPlayedHierIndices: ReadonlySet<number>
+): boolean {
+  if (victimHierIdx < 1 || victimHierIdx > 39) return false;
+  if (direction === 'up') {
+    for (let h = victimHierIdx + 1; h <= 39; h++) {
+      if (!earlierPlayedHierIndices.has(h)) return false;
+    }
+    return true;
+  }
+  for (let h = 1; h < victimHierIdx; h++) {
+    if (!earlierPlayedHierIndices.has(h)) return false;
+  }
+  return true;
+}
+
+export function isAttonnatoAdjacentRemaining(
+  victimHierIdx: number,
+  killerHierIdx: number,
+  direction: 'up' | 'down',
+  earlierPlayedHierIndices: ReadonlySet<number>
+): boolean {
+  if (direction === 'up') {
+    if (victimHierIdx < 1 || killerHierIdx > 39 || killerHierIdx <= victimHierIdx) {
+      return false;
+    }
+    for (let h = victimHierIdx + 1; h < killerHierIdx; h++) {
+      if (!earlierPlayedHierIndices.has(h)) return false;
+    }
+    return true;
+  }
+  if (victimHierIdx > 40 || killerHierIdx < 1 || killerHierIdx >= victimHierIdx) {
+    return false;
+  }
+  for (let h = killerHierIdx + 1; h < victimHierIdx; h++) {
+    if (!earlierPlayedHierIndices.has(h)) return false;
+  }
+  return true;
+}
+
 export function resolveTrickWinner(trick: PlayedCard[]): PlayedCard {
   if (trick.length === 0) {
     throw new Error('Cannot resolve an empty trick');
@@ -635,6 +677,16 @@ export function playCard(
   const winnerHierIdx = getCardHierarchyIndex(winnerPlayed);
   const winnerIdxInTrick = tableTrick.findIndex((t) => t.playerId === winningPlay.playerId);
 
+  const currentTrickCardIds = new Set(tableTrick.map((t) => t.card.id));
+  const earlierPlayedHierIndices = new Set<number>();
+  for (const prevCard of playedInRound) {
+    if (!currentTrickCardIds.has(prevCard.id)) {
+      earlierPlayedHierIndices.add(
+        getCardHierarchyIndex({ playerId: '', card: prevCard })
+      );
+    }
+  }
+
   for (let playIdx = 0; playIdx < tableTrick.length; playIdx++) {
     const play = tableTrick[playIdx];
     const actor = players.find((p) => p.id === play.playerId);
@@ -650,7 +702,7 @@ export function playCard(
 
     // Case 1: Needed tricks, could still finish round without losing lives,
     // either played before the winning card (or had only 1 card left),
-    // and got beaten by the immediately higher card
+    // and got beaten by the immediately higher remaining card
     if (
       neededBeforeTrick &&
       canStillHitBidBeforeTrick &&
@@ -658,9 +710,9 @@ export function playCard(
       (winnerIdxInTrick > playIdx || !hasOtherCardsAfterPlay)
     ) {
       if (
-        play.card.suit === 'denari' &&
-        play.card.rank === 10 &&
-        isAceOfDenari(winnerPlayed.card)
+        isAceOfDenari(winnerPlayed.card) &&
+        (winnerPlayed.aceChoice ?? 'max') === 'max' &&
+        isAceTrapUniqueRemaining(actorHierIdx, 'up', earlierPlayedHierIndices)
       ) {
         newAwardEvents.push({
           kind: 'piccionato',
@@ -675,7 +727,10 @@ export function playCard(
           direction: 'up',
           targetPlayerId: actor.id,
         });
-      } else if (winnerHierIdx === actorHierIdx + 1) {
+      } else if (
+        !isAceOfDenari(winnerPlayed.card) &&
+        isAttonnatoAdjacentRemaining(actorHierIdx, winnerHierIdx, 'up', earlierPlayedHierIndices)
+      ) {
         newAwardEvents.push({
           kind: 'attonnato',
           playerId: actor.id,
@@ -693,42 +748,49 @@ export function playCard(
     }
 
     // Case 2: Had exact declared tricks so far (tricksWon === declared),
-    // and got forced to exceed declaration by the card immediately below theirs
+    // and got forced to exceed declaration by the immediately lower remaining card
     // played after theirs (or in a 1-card trick where victim had no choice)
     if (
       !neededBeforeTrick &&
       canStillHitBidBeforeTrick &&
       play.playerId === winnerPlayer?.id
     ) {
-      if (play.card.suit === 'bastoni' && play.card.rank === 1) {
-        const minAcePlay = tableTrick.find(
-          (other, otherIdx) =>
-            other.playerId !== play.playerId &&
-            (otherIdx > playIdx || !hasOtherCardsAfterPlay) &&
-            isAceOfDenari(other.card) &&
-            other.aceChoice === 'min'
-        );
-        if (minAcePlay) {
-          newAwardEvents.push({
-            kind: 'piccionato',
-            playerId: actor.id,
-            roundNumber,
-            direction: 'down',
-          });
-          newAwardEvents.push({
-            kind: 'serpente',
-            playerId: minAcePlay.playerId,
-            roundNumber,
-            direction: 'down',
-            targetPlayerId: actor.id,
-          });
-        }
+      const minAcePlay = tableTrick.find(
+        (other, otherIdx) =>
+          other.playerId !== play.playerId &&
+          (otherIdx > playIdx || !hasOtherCardsAfterPlay) &&
+          isAceOfDenari(other.card) &&
+          other.aceChoice === 'min'
+      );
+      if (
+        minAcePlay &&
+        isAceTrapUniqueRemaining(actorHierIdx, 'down', earlierPlayedHierIndices)
+      ) {
+        newAwardEvents.push({
+          kind: 'piccionato',
+          playerId: actor.id,
+          roundNumber,
+          direction: 'down',
+        });
+        newAwardEvents.push({
+          kind: 'serpente',
+          playerId: minAcePlay.playerId,
+          roundNumber,
+          direction: 'down',
+          targetPlayerId: actor.id,
+        });
       } else {
         const immediatelyLowerPlay = tableTrick.find(
           (other, otherIdx) =>
             other.playerId !== play.playerId &&
             (otherIdx > playIdx || !hasOtherCardsAfterPlay) &&
-            getCardHierarchyIndex(other) === actorHierIdx - 1
+            !isAceOfDenari(other.card) &&
+            isAttonnatoAdjacentRemaining(
+              actorHierIdx,
+              getCardHierarchyIndex(other),
+              'down',
+              earlierPlayedHierIndices
+            )
         );
         if (immediatelyLowerPlay) {
           newAwardEvents.push({
@@ -1085,12 +1147,14 @@ export const PIRATE_AWARD_DEFINITIONS: PirateAward[] = [
   {
     id: 'attonnato',
     label: 'Attonnato',
-    description: 'Beffato di misura.',
+    description:
+      "Beffato dalla carta immediatamente superiore o inferiore oppure da un'altra se tutte le carte intermedie sono già state giocate nel round.",
   },
   {
     id: 'piccionato',
     label: 'Piccionato',
-    description: '10 di Denari o Asso di Bastoni beffati dall’Asso di Denari.',
+    description:
+      "Attonnato rigorosamente dall'Asso di Denari.",
   },
   {
     id: 'serpiente',
@@ -1100,12 +1164,12 @@ export const PIRATE_AWARD_DEFINITIONS: PirateAward[] = [
   {
     id: 'armadio',
     label: 'Armadio',
-    description: 'Tutte e tre le figure (10, 9, 8) dello stesso seme in una mano.',
+    description: 'Tutte e tre le figure dello stesso seme in una mano.',
   },
   {
     id: 'armadio_a_parete',
     label: 'ARMADIO',
-    description: 'Tutte le figure più almeno il 7 in ordine dello stesso seme (10, 9, 8, 7+).',
+    description: 'Tutte le figure più almeno il 7 in ordine dello stesso seme.',
   },
   {
     id: 'kamikaze',
@@ -1126,7 +1190,7 @@ export const PIRATE_AWARD_DEFINITIONS: PirateAward[] = [
   {
     id: 'ivano',
     label: 'Ivano',
-    description: 'Primo eliminato in assoluto dopo aver usato la Legge Ivan.',
+    description: 'Resuscitato dalla Legge Ivan e poi primo eliminato.',
   },
 ];
 

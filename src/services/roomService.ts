@@ -906,6 +906,26 @@ async function sendMatchOfflineFallback(
 
 const lastTransitionPingAt = new Map<string, number>();
 const TRANSITION_PING_THROTTLE_MS = 15_000;
+const roomTransitionChains = new Map<string, Promise<unknown>>();
+
+function enqueueRoomTransition<T>(roomCode: string, task: () => Promise<T>): Promise<T> {
+  const prev = roomTransitionChains.get(roomCode) ?? Promise.resolve();
+  const next = prev.catch(() => undefined).then(task);
+  const cleanup = next.then(
+    () => {
+      if (roomTransitionChains.get(roomCode) === cleanup) {
+        roomTransitionChains.delete(roomCode);
+      }
+    },
+    () => {
+      if (roomTransitionChains.get(roomCode) === cleanup) {
+        roomTransitionChains.delete(roomCode);
+      }
+    }
+  );
+  roomTransitionChains.set(roomCode, cleanup);
+  return next;
+}
 
 export async function submitOnlineMatchTransition(
   roomCode: string,
@@ -916,63 +936,67 @@ export async function submitOnlineMatchTransition(
   const path = `rooms/${cleanCode}`;
   const roomRef = doc(db, 'rooms', cleanCode);
 
-  const maxAttempts = 6;
-  let lastError: unknown = null;
+  return enqueueRoomTransition(cleanCode, async () => {
+    const maxAttempts = 14;
+    let lastError: unknown = null;
 
-  for (let attempt = 0; attempt < maxAttempts; attempt++) {
-    try {
-      let committedAsHost: boolean | null = null;
-      await runTransaction(db, async (tx) => {
-        const snap = await tx.get(roomRef);
-        if (!snap.exists()) return;
-        const data = snap.data() as OnlineRoomDoc;
-        if (data.status !== 'PLAYING' || !data.match) return;
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
+      try {
+        let committedAsHost: boolean | null = null;
+        await runTransaction(db, async (tx) => {
+          const snap = await tx.get(roomRef);
+          if (!snap.exists()) return;
+          const data = snap.data() as OnlineRoomDoc;
+          if (data.status !== 'PLAYING' || !data.match) return;
 
-        const nextMatch = updater(hydrateMatchFromFirestore(data.match));
-        if (!nextMatch) return;
+          const nextMatch = updater(hydrateMatchFromFirestore(data.match));
+          if (!nextMatch) return;
 
-        const stampedMatch =
-          actorUid && nextMatch.phase !== 'GAME_OVER'
-            ? {
-                ...nextMatch,
-                awardEvents: mergeAwardEventsWithPing(
-                  nextMatch.awardEvents ?? [],
-                  actorUid
-                ),
-              }
-            : nextMatch;
+          const stampedMatch =
+            actorUid && nextMatch.phase !== 'GAME_OVER'
+              ? {
+                  ...nextMatch,
+                  awardEvents: mergeAwardEventsWithPing(
+                    nextMatch.awardEvents ?? [],
+                    actorUid
+                  ),
+                }
+              : nextMatch;
 
-        committedAsHost = Boolean(actorUid && actorUid === data.hostUid);
-        tx.update(roomRef, {
-          match: sanitizeMatchForFirestore(stampedMatch),
-          updatedAt: serverTimestamp(),
+          committedAsHost = Boolean(actorUid && actorUid === data.hostUid);
+          tx.update(roomRef, {
+            match: sanitizeMatchForFirestore(stampedMatch),
+            updatedAt: serverTimestamp(),
+          });
         });
-      });
-      if (committedAsHost !== null && actorUid) {
-        const pingKey = `${cleanCode}:${actorUid}`;
-        const now = Date.now();
-        const shouldSkipNonHostBlocked = !committedAsHost && blockedPingRooms.has(cleanCode);
-        const lastPing = lastTransitionPingAt.get(pingKey) ?? 0;
-        if (!shouldSkipNonHostBlocked && now - lastPing >= TRANSITION_PING_THROTTLE_MS) {
-          lastTransitionPingAt.set(pingKey, now);
-          void pingRoomPresence(cleanCode, actorUid, committedAsHost);
+        if (committedAsHost !== null && actorUid) {
+          const pingKey = `${cleanCode}:${actorUid}`;
+          const now = Date.now();
+          const shouldSkipNonHostBlocked = !committedAsHost && blockedPingRooms.has(cleanCode);
+          const lastPing = lastTransitionPingAt.get(pingKey) ?? 0;
+          if (!shouldSkipNonHostBlocked && now - lastPing >= TRANSITION_PING_THROTTLE_MS) {
+            lastTransitionPingAt.set(pingKey, now);
+            void pingRoomPresence(cleanCode, actorUid, committedAsHost);
+          }
         }
+        return;
+      } catch (error) {
+        lastError = error;
+        if (attempt < maxAttempts - 1 && isTransientFirestoreError(error)) {
+          const jitterDelay = Math.round(
+            Math.min(320, (45 + Math.random() * 60) * (attempt + 1))
+          );
+          await new Promise((resolve) => setTimeout(resolve, jitterDelay));
+          continue;
+        }
+        break;
       }
-      return;
-    } catch (error) {
-      lastError = error;
-      if (attempt < maxAttempts - 1 && isTransientFirestoreError(error)) {
-        const jitterDelay = Math.round((65 + Math.random() * 75) * (attempt + 1));
-        await new Promise((resolve) => setTimeout(resolve, jitterDelay));
-        continue;
-      }
-      break;
     }
-  }
 
-  if (lastError) {
-    handleFirestoreError(lastError, OperationType.UPDATE, path);
-  }
+    if (lastError) {
+      handleFirestoreError(lastError, OperationType.UPDATE, path);
+    }
+  });
 }
 
 export type PingPresenceResult = 'ok' | 'host-only' | 'permission-denied' | 'error';

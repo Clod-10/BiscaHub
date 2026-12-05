@@ -101,7 +101,7 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
   };
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#0f0b08] text-[#f5ecd8]">
+    <div className="min-h-[100dvh] flex flex-col bg-[#0f0b08] text-[#f5ecd8]">
       {/* Compact Game Shell Header */}
       <header className="flex items-center justify-between gap-2.5 sm:gap-4 px-3 sm:px-6 py-3 sm:py-3.5 border-b border-white/10 bg-[#140e0a]">
         <div className="flex flex-col sm:flex-row sm:items-center gap-0.5 sm:gap-2.5 min-w-0">

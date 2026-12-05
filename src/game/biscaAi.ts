@@ -1,10 +1,12 @@
-import type {
-  AceDenariChoice,
-  BiscaMatchState,
-  BotDifficulty,
-  CardInstance,
-  EngineRank,
-  EngineSuit,
+import {
+  isAceTrapUniqueRemaining,
+  isAttonnatoAdjacentRemaining,
+  type AceDenariChoice,
+  type BiscaMatchState,
+  type BotDifficulty,
+  type CardInstance,
+  type EngineRank,
+  type EngineSuit,
 } from './biscaEngine';
 import {
   extractBidFeatures,
@@ -1168,6 +1170,196 @@ function evaluateInfoSetTrick2Branches(
   return { wonTrick1, branches };
 }
 
+function getAiCardHierarchyIndex(
+  card: CardInstance,
+  aceChoice?: AceDenariChoice
+): number {
+  if (isAceDenari(card)) {
+    return (aceChoice ?? 'max') === 'max' ? 40 : 0;
+  }
+  if (card.suit === 'denari') {
+    return 30 + (card.rank - 1);
+  }
+  const base =
+    card.suit === 'bastoni' ? 0 : card.suit === 'spade' ? 10 : 20;
+  return base + card.rank;
+}
+
+export interface DifficileTrapEvaluation {
+  immediateBonus: number;
+  aceHoldAdjustment: number;
+  causesPiccionato: boolean;
+  causesAttonnato: boolean;
+}
+
+export function evaluateDifficileTrapOpportunity(
+  state: BiscaMatchState,
+  botIdx: number,
+  cand: { card: CardInstance; aceChoice?: AceDenariChoice },
+  unseenPool?: CardInstance[]
+): DifficileTrapEvaluation {
+  const bot = state.players[botIdx];
+  if (!bot) {
+    return {
+      immediateBonus: 0,
+      aceHoldAdjustment: 0,
+      causesPiccionato: false,
+      causesAttonnato: false,
+    };
+  }
+
+  const unseen = unseenPool ?? getUnseenCards(state, bot.hand);
+  const unseenIds = new Set(unseen.map((c) => c.id));
+  const declared = bot.declaration ?? 0;
+  const needsTricks = bot.tricksWon < declared;
+
+  const effScore = cardScore(cand.card, cand.aceChoice ?? 'max');
+  const candHier = getAiCardHierarchyIndex(cand.card, cand.aceChoice);
+
+  const eliminated = state.players.map((p) => p.eliminated);
+  const activeCount = eliminated.filter((e) => !e).length;
+  const remainingOppsToAct = Math.max(0, activeCount - 1 - state.tableTrick.length);
+  const botIsLastInTrick = remainingOppsToAct === 0;
+
+  let anyBehindNeeds = false;
+  let cursor = botIdx;
+  for (let step = 0; step < remainingOppsToAct; step++) {
+    cursor = getNextAliveIdx(eliminated, cursor);
+    const opp = state.players[cursor];
+    if (opp && !opp.eliminated && opp.declaration !== null && opp.tricksWon < opp.declaration) {
+      anyBehindNeeds = true;
+    }
+  }
+
+  let higherUnseenCount = 0;
+  for (let i = 0; i < unseen.length; i++) {
+    if (cardScore(unseen[i], 'max') > effScore) {
+      higherUnseenCount++;
+    }
+  }
+
+  let immediateBonus = 0;
+  let causesPiccionato = false;
+  let causesAttonnato = false;
+
+  if (state.tableTrick.length > 0) {
+    const currentTrickCardIds = new Set(state.tableTrick.map((t) => t.card.id));
+    const earlierPlayedHierIndices = new Set<number>();
+    for (const prevCard of state.playedInRound ?? []) {
+      if (!currentTrickCardIds.has(prevCard.id)) {
+        earlierPlayedHierIndices.add(getAiCardHierarchyIndex(prevCard));
+      }
+    }
+
+    let currentBestPlay = state.tableTrick[0];
+    let currentBestScore = cardScore(currentBestPlay.card, currentBestPlay.aceChoice ?? 'max');
+    for (let i = 1; i < state.tableTrick.length; i++) {
+      const play = state.tableTrick[i];
+      const sc = cardScore(play.card, play.aceChoice ?? 'max');
+      if (sc > currentBestScore) {
+        currentBestScore = sc;
+        currentBestPlay = play;
+      }
+    }
+
+    if (effScore > currentBestScore) {
+      const winCertainty =
+        botIsLastInTrick || higherUnseenCount === 0
+          ? 1
+          : higherUnseenCount <= 2
+            ? 0.78
+            : higherUnseenCount <= 5
+              ? 0.55
+              : 0.3;
+
+      for (const play of state.tableTrick) {
+        const victim = state.players.find((p) => p.id === play.playerId);
+        if (!victim || victim.id === bot.id || victim.eliminated || victim.declaration === null) {
+          continue;
+        }
+        const neededBefore = victim.declaration - victim.tricksWon;
+        const tricksRemIncludingThis = victim.hand.length + 1;
+        if (neededBefore <= 0 || neededBefore > tricksRemIncludingThis) {
+          continue;
+        }
+        const urgency = neededBefore === tricksRemIncludingThis ? 1.25 : 1;
+        const oppHier = getAiCardHierarchyIndex(play.card, play.aceChoice);
+
+        if (
+          isAceDenari(cand.card) &&
+          (cand.aceChoice ?? 'max') === 'max' &&
+          isAceTrapUniqueRemaining(oppHier, 'up', earlierPlayedHierIndices)
+        ) {
+          causesPiccionato = true;
+          immediateBonus += 2.6 * winCertainty * urgency;
+        } else if (
+          !isAceDenari(cand.card) &&
+          isAttonnatoAdjacentRemaining(oppHier, candHier, 'up', earlierPlayedHierIndices)
+        ) {
+          causesAttonnato = true;
+          immediateBonus += 1.65 * winCertainty * urgency;
+        }
+      }
+    } else {
+      const winVictim = state.players.find((p) => p.id === currentBestPlay.playerId);
+      if (
+        winVictim &&
+        winVictim.id !== bot.id &&
+        !winVictim.eliminated &&
+        winVictim.declaration !== null &&
+        winVictim.tricksWon === winVictim.declaration
+      ) {
+        let higherThanWinnerUnseen = 0;
+        for (let i = 0; i < unseen.length; i++) {
+          if (cardScore(unseen[i], 'max') > currentBestScore) {
+            higherThanWinnerUnseen++;
+          }
+        }
+        const holdCertainty = botIsLastInTrick
+          ? 1
+          : !anyBehindNeeds
+            ? 0.9
+            : higherThanWinnerUnseen === 0
+              ? 0.95
+              : higherThanWinnerUnseen <= 4
+                ? 0.72
+                : 0.35;
+        const winnerHier = getAiCardHierarchyIndex(currentBestPlay.card, currentBestPlay.aceChoice);
+
+        if (
+          isAceDenari(cand.card) &&
+          cand.aceChoice === 'min' &&
+          isAceTrapUniqueRemaining(winnerHier, 'down', earlierPlayedHierIndices)
+        ) {
+          causesPiccionato = true;
+          immediateBonus += 2.6 * holdCertainty;
+        } else if (
+          !isAceDenari(cand.card) &&
+          isAttonnatoAdjacentRemaining(winnerHier, candHier, 'down', earlierPlayedHierIndices)
+        ) {
+          causesAttonnato = true;
+          immediateBonus += 1.65 * holdCertainty;
+        }
+      }
+    }
+  }
+
+  let aceHoldAdjustment = 0;
+  if (isAceDenari(cand.card) && !causesPiccionato) {
+    const canWaitForPiccionato =
+      (needsTricks && unseenIds.has('denari-10')) ||
+      (!needsTricks && unseenIds.has('bastoni-1'));
+    aceHoldAdjustment = canWaitForPiccionato ? -0.35 : -0.04;
+  }
+
+  return {
+    immediateBonus,
+    aceHoldAdjustment,
+    causesPiccionato,
+    causesAttonnato,
+  };
+}
+
 export function chooseSmartBotPlay(
   state: BiscaMatchState,
   botId: string
@@ -1279,14 +1471,16 @@ export function chooseSmartBotPlay(
     }
   }
 
-  let bestCandidate = candidates[0];
-  let bestCombined = -Infinity;
   const rlPlayBonusScale = isDifficile ? 0.65 : isIntermedio ? 1.4 : 1.8;
   const dmcQScale = isDifficile ? 0.28 : 0;
   const denom = Math.max(1e-6, totalWorldWeight);
 
+  const avgRollouts = new Array<number>(candidates.length);
+  const baseScores = new Array<number>(candidates.length);
+  let maxRollout = -Infinity;
+  let maxBaseScore = -Infinity;
+
   for (let i = 0; i < candidates.length; i++) {
-    const cand = candidates[i];
     let avgRollout: number;
     if (useInfoSet2Ply) {
       let bestWon = 0;
@@ -1310,26 +1504,56 @@ export function chooseSmartBotPlay(
 
     const avgRlLeaf = rlPlayCounts[i] > 0 ? rlPlayTotals[i] / rlPlayCounts[i] : 0;
     const dmcQ = isDifficile ? dmcQValues[i] : 0;
+    const baseScore = avgRollout + avgRlLeaf * rlPlayBonusScale + dmcQ * dmcQScale;
 
+    avgRollouts[i] = avgRollout;
+    baseScores[i] = baseScore;
+    if (avgRollout > maxRollout) maxRollout = avgRollout;
+    if (baseScore > maxBaseScore) maxBaseScore = baseScore;
+  }
+
+  let bestCandidate = candidates[0];
+  let bestCombined = -Infinity;
+
+  for (let i = 0; i < candidates.length; i++) {
+    const cand = candidates[i];
     const score = cardScore(cand.card, cand.aceChoice ?? 'max');
     let tie = 0;
-    if (isAceDenari(cand.card)) {
-      tie -= 0.04;
-    } else if (needsTricks) {
-      if (state.tableTrick.length > 0 && score > currentBestScore) {
-        tie += (500 - score) * 0.0002;
-      } else {
-        tie += (500 - score) * 0.0001;
+    let trapBonus = 0;
+
+    if (isDifficile) {
+      const trapEval = evaluateDifficileTrapOpportunity(state, botIdx, cand, unseen);
+      const rolloutGap = maxRollout - avgRollouts[i];
+      const baseGap = maxBaseScore - baseScores[i];
+      const isSimpleAndSafe =
+        maxRollout < 0
+          ? rolloutGap <= 1.5
+          : rolloutGap <= 1.25 && baseGap <= 1.55;
+      if (isSimpleAndSafe) {
+        trapBonus += trapEval.immediateBonus;
       }
-    } else {
-      if (state.tableTrick.length > 0 && score < currentBestScore) {
-        tie += score * 0.0002;
+      tie += trapEval.aceHoldAdjustment;
+    } else if (isAceDenari(cand.card)) {
+      tie -= 0.04;
+    }
+
+    if (!isAceDenari(cand.card)) {
+      if (needsTricks) {
+        if (state.tableTrick.length > 0 && score > currentBestScore) {
+          tie += (500 - score) * 0.0002;
+        } else {
+          tie += (500 - score) * 0.0001;
+        }
       } else {
-        tie -= score * 0.0001;
+        if (state.tableTrick.length > 0 && score < currentBestScore) {
+          tie += score * 0.0002;
+        } else {
+          tie -= score * 0.0001;
+        }
       }
     }
 
-    const totalScore = avgRollout + avgRlLeaf * rlPlayBonusScale + dmcQ * dmcQScale + tie;
+    const totalScore = baseScores[i] + trapBonus + tie;
     if (totalScore > bestCombined) {
       bestCombined = totalScore;
       bestCandidate = cand;

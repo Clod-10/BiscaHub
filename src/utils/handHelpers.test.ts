@@ -308,4 +308,123 @@ test('shouldAceDenariShowParrotFled keeps parrot perched while PLAYING and trigg
   );
 });
 
+test('resolvePremoveConfirmationTransition handles concurrent turn arrival, TRICK_COMPLETE premoves, Asso di Denari choice, and stale/canceled guards', async () => {
+  const { resolvePremoveConfirmationTransition } = await import('./handHelpers');
+  const { createMatch, DEFAULT_BISCA_RULES } = await import('../game/biscaEngine');
+
+  const base = createMatch(
+    [
+      { id: 'p1', name: 'P1', isBot: false },
+      { id: 'p2', name: 'P2', isBot: true },
+      { id: 'p3', name: 'P3', isBot: true },
+    ],
+    DEFAULT_BISCA_RULES
+  );
+
+  const setupMatch = {
+    ...base,
+    phase: 'PLAYING' as const,
+    turnIndex: 1,
+    leadPlayerIndex: 1,
+    players: [
+      {
+        ...base.players[0],
+        hand: [
+          { id: 'denari-1', suit: 'denari' as const, rank: 1 as const },
+          { id: 'coppe-5', suit: 'coppe' as const, rank: 5 as const },
+        ],
+        declaration: 1,
+      },
+      {
+        ...base.players[1],
+        hand: [{ id: 'spade-4', suit: 'spade' as const, rank: 4 as const }],
+        declaration: 0,
+      },
+      {
+        ...base.players[2],
+        hand: [{ id: 'bastoni-2', suit: 'bastoni' as const, rank: 2 as const }],
+        declaration: 1,
+      },
+    ],
+  };
+
+  // Non-turn PLAYING sets premove cleanly (including aceChoice)
+  const premovedAce = resolvePremoveConfirmationTransition({
+    current: setupMatch,
+    actorId: 'p1',
+    cardId: 'denari-1',
+    expectedRound: setupMatch.roundIndex,
+    aceChoice: 'min',
+  });
+  assert.ok(premovedAce);
+  assert.equal(premovedAce.mode, 'premoved');
+  assert.deepEqual(premovedAce.nextState.premoves, [
+    { playerId: 'p1', cardId: 'denari-1', aceChoice: 'min' },
+  ]);
+
+  // Works during TRICK_COMPLETE while other players' tricks resolve
+  const trickComplete = { ...setupMatch, phase: 'TRICK_COMPLETE' as const };
+  const premovedDuringTrickComplete = resolvePremoveConfirmationTransition({
+    current: trickComplete,
+    actorId: 'p1',
+    cardId: 'coppe-5',
+    expectedRound: trickComplete.roundIndex,
+  });
+  assert.ok(premovedDuringTrickComplete);
+  assert.equal(premovedDuringTrickComplete.mode, 'premoved');
+  assert.deepEqual(premovedDuringTrickComplete.nextState.premoves, [
+    { playerId: 'p1', cardId: 'coppe-5' },
+  ]);
+
+  // When turn arrives right as user confirms, plays card directly instead of locking stale premove
+  const myTurnNow = { ...setupMatch, turnIndex: 0 };
+  const playedDirect = resolvePremoveConfirmationTransition({
+    current: myTurnNow,
+    actorId: 'p1',
+    cardId: 'coppe-5',
+    expectedRound: myTurnNow.roundIndex,
+  });
+  assert.ok(playedDirect);
+  assert.equal(playedDirect.mode, 'played');
+  assert.equal(playedDirect.nextState.tableTrick[0]?.card.id, 'coppe-5');
+
+  // Canceled, wrong round, or 1-card non-turn premove cleanly return null
+  assert.equal(
+    resolvePremoveConfirmationTransition({
+      current: setupMatch,
+      actorId: 'p1',
+      cardId: 'coppe-5',
+      expectedRound: setupMatch.roundIndex,
+      canceled: true,
+    }),
+    null
+  );
+  assert.equal(
+    resolvePremoveConfirmationTransition({
+      current: setupMatch,
+      actorId: 'p1',
+      cardId: 'coppe-5',
+      expectedRound: setupMatch.roundIndex + 1,
+    }),
+    null
+  );
+  const oneCardLeft = {
+    ...setupMatch,
+    players: [
+      { ...setupMatch.players[0], hand: [{ id: 'coppe-5', suit: 'coppe' as const, rank: 5 as const }] },
+      setupMatch.players[1],
+      setupMatch.players[2],
+    ],
+  };
+  assert.equal(
+    resolvePremoveConfirmationTransition({
+      current: oneCardLeft,
+      actorId: 'p1',
+      cardId: 'coppe-5',
+      expectedRound: oneCardLeft.roundIndex,
+    }),
+    null
+  );
+});
+
 

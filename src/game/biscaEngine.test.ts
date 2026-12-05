@@ -665,7 +665,7 @@ test('convertPlayerToBot transfers human seat cleanly and computeMatchStandings 
   }
   assert.equal(
     PIRATE_AWARD_DEFINITIONS.find((d) => d.id === 'attonnato')?.description,
-    'Beffato di misura.'
+    "Beffa dalla carta immediatamente superiore o inferiore oppure da un'altra se tutte le carte intermedie sono già state giocate nel round."
   );
 });
 
@@ -1789,5 +1789,229 @@ test('attonnato, piccionato, and serpiente ignore play-order non-traps, doomed/w
   assert.equal(multiAfter.awardEvents?.some((e) => e.playerId === 'p3' && e.kind === 'attonnato'), false);
   assert.equal(multiAfter.awardEvents?.some((e) => e.playerId === 'p1' && e.kind === 'serpente'), true);
   assert.equal(multiAfter.awardEvents?.some((e) => e.playerId === 'p2' && e.kind === 'piccionato'), true);
+});
+
+test('generalized Piccionato awards badge when Asso di Denari traps another card as sole unplayed card left in round', () => {
+  const base = createMatch(
+    [
+      { id: 'p0', name: 'A', isBot: false },
+      { id: 'p1', name: 'B', isBot: false },
+      { id: 'p2', name: 'C', isBot: false },
+    ],
+    DEFAULT_BISCA_RULES
+  );
+
+  // 1) Upward: 9 di Denari beaten by Asso di Denari MAX when 10 di Denari was ALREADY played earlier in the round -> Piccionato!
+  // Note: turns advance counterclockwise: p0 -> p2 -> p1
+  const upGenWithTenSpent = {
+    ...base,
+    phase: 'PLAYING' as const,
+    turnIndex: 0,
+    leadPlayerIndex: 0,
+    tableTrick: [],
+    playedInRound: [
+      { id: 'denari-10', suit: 'denari' as const, rank: 10 as const },
+      { id: 'bastoni-4', suit: 'bastoni' as const, rank: 4 as const },
+      { id: 'coppe-4', suit: 'coppe' as const, rank: 4 as const },
+    ],
+    players: [
+      { ...base.players[0], declaration: 0, tricksWon: 0, hand: [{ id: 'bastoni-5', suit: 'bastoni' as const, rank: 5 as const }] },
+      { ...base.players[1], declaration: 1, tricksWon: 0, hand: [{ id: 'denari-1', suit: 'denari' as const, rank: 1 as const }] },
+      { ...base.players[2], declaration: 1, tricksWon: 0, hand: [{ id: 'denari-9', suit: 'denari' as const, rank: 9 as const }] },
+    ],
+  };
+  let u1 = playCard(upGenWithTenSpent, 'p0', 'bastoni-5');
+  u1 = playCard(u1, 'p2', 'denari-9');
+  u1 = playCard(u1, 'p1', 'denari-1', 'max');
+  assert.ok(u1.awardEvents?.some((e) => e.kind === 'piccionato' && e.playerId === 'p2' && e.direction === 'up'));
+  assert.ok(u1.awardEvents?.some((e) => e.kind === 'serpente' && e.playerId === 'p1' && e.targetPlayerId === 'p2'));
+
+  // 2) Upward negative: 9 di Denari beaten by Asso di Denari MAX when 10 di Denari was NOT played earlier in the round -> NO Piccionato!
+  const upGenTenUnplayed = {
+    ...upGenWithTenSpent,
+    playedInRound: [
+      { id: 'bastoni-4', suit: 'bastoni' as const, rank: 4 as const },
+      { id: 'coppe-4', suit: 'coppe' as const, rank: 4 as const },
+    ],
+  };
+  let u2 = playCard(upGenTenUnplayed, 'p0', 'bastoni-5');
+  u2 = playCard(u2, 'p2', 'denari-9');
+  u2 = playCard(u2, 'p1', 'denari-1', 'max');
+  assert.equal((u2.awardEvents ?? []).some((e) => e.kind === 'piccionato'), false);
+
+  // 3) Upward same-trick negative: if p0 plays 9 di Denari, p2 plays 10 di Denari, p1 plays Asso di Denari MAX
+  //    in the SAME trick (10 not played earlier), ONLY p2 gets Piccionato, NOT p0!
+  const upSameTrick = {
+    ...base,
+    phase: 'PLAYING' as const,
+    turnIndex: 0,
+    leadPlayerIndex: 0,
+    tableTrick: [],
+    playedInRound: [],
+    players: [
+      { ...base.players[0], declaration: 1, tricksWon: 0, hand: [{ id: 'denari-9', suit: 'denari' as const, rank: 9 as const }] },
+      { ...base.players[1], declaration: 1, tricksWon: 0, hand: [{ id: 'denari-1', suit: 'denari' as const, rank: 1 as const }] },
+      { ...base.players[2], declaration: 1, tricksWon: 0, hand: [{ id: 'denari-10', suit: 'denari' as const, rank: 10 as const }] },
+    ],
+  };
+  let u3 = playCard(upSameTrick, 'p0', 'denari-9');
+  u3 = playCard(u3, 'p2', 'denari-10');
+  u3 = playCard(u3, 'p1', 'denari-1', 'max');
+  assert.equal(u3.awardEvents?.some((e) => e.kind === 'piccionato' && e.playerId === 'p2'), true);
+  assert.equal(u3.awardEvents?.some((e) => e.kind === 'piccionato' && e.playerId === 'p0'), false);
+
+  // 4) Downward generalized: 2 di Bastoni forced to win by Asso di Denari MIN when Asso di Bastoni WAS already played earlier -> Piccionato!
+  const downGenWithAceSpent = {
+    ...base,
+    phase: 'PLAYING' as const,
+    turnIndex: 2,
+    leadPlayerIndex: 2,
+    tableTrick: [],
+    playedInRound: [
+      { id: 'bastoni-1', suit: 'bastoni' as const, rank: 1 as const },
+      { id: 'coppe-2', suit: 'coppe' as const, rank: 2 as const },
+    ],
+    players: [
+      { ...base.players[0], eliminated: true, lives: 0, declaration: 0, tricksWon: 0, hand: [] },
+      { ...base.players[1], declaration: 1, tricksWon: 1, hand: [{ id: 'denari-1', suit: 'denari' as const, rank: 1 as const }] },
+      { ...base.players[2], declaration: 0, tricksWon: 0, hand: [{ id: 'bastoni-2', suit: 'bastoni' as const, rank: 2 as const }] },
+    ],
+  };
+  let d1 = playCard(downGenWithAceSpent, 'p2', 'bastoni-2');
+  d1 = playCard(d1, 'p1', 'denari-1', 'min');
+  assert.ok(d1.awardEvents?.some((e) => e.kind === 'piccionato' && e.playerId === 'p2' && e.direction === 'down'));
+  assert.ok(d1.awardEvents?.some((e) => e.kind === 'serpente' && e.playerId === 'p1' && e.targetPlayerId === 'p2'));
+
+  // 5) Downward negative: Asso di Bastoni NOT yet played -> NO Piccionato!
+  const downGenUnspent = { ...downGenWithAceSpent, playedInRound: [] };
+  let d2 = playCard(downGenUnspent, 'p2', 'bastoni-2');
+  d2 = playCard(d2, 'p1', 'denari-1', 'min');
+  assert.equal((d2.awardEvents ?? []).some((e) => e.kind === 'piccionato'), false);
+
+  // 6) Rules legend reflects updated Piccionato definition
+  const picDef = PIRATE_AWARD_DEFINITIONS.find((d) => d.id === 'piccionato');
+  assert.ok(picDef?.description.includes('intermedie sono già state giocate nel round'));
+});
+
+test('generalized Attonnato awards badge when intermediate cards were already played earlier in round', () => {
+  const base = createMatch(
+    [
+      { id: 'p0', name: 'A', isBot: false },
+      { id: 'p1', name: 'B', isBot: false },
+      { id: 'p2', name: 'C', isBot: false },
+    ],
+    DEFAULT_BISCA_RULES
+  );
+
+  // 1) Upward generalized: 6 di Coppe beaten by 9 di Coppe when 7 and 8 di Coppe were already played earlier -> Attonnato + Serpiente
+  // Turns advance counterclockwise: p0 -> p2 -> p1
+  const upGen = {
+    ...base,
+    phase: 'PLAYING' as const,
+    turnIndex: 0,
+    leadPlayerIndex: 0,
+    tableTrick: [],
+    playedInRound: [
+      { id: 'coppe-7', suit: 'coppe' as const, rank: 7 as const },
+      { id: 'coppe-8', suit: 'coppe' as const, rank: 8 as const },
+      { id: 'bastoni-2', suit: 'bastoni' as const, rank: 2 as const },
+    ],
+    players: [
+      { ...base.players[0], declaration: 0, tricksWon: 0, hand: [{ id: 'bastoni-3', suit: 'bastoni' as const, rank: 3 as const }] },
+      { ...base.players[1], declaration: 1, tricksWon: 0, hand: [{ id: 'coppe-9', suit: 'coppe' as const, rank: 9 as const }] },
+      { ...base.players[2], declaration: 1, tricksWon: 0, hand: [{ id: 'coppe-6', suit: 'coppe' as const, rank: 6 as const }] },
+    ],
+  };
+  let u1 = playCard(upGen, 'p0', 'bastoni-3');
+  u1 = playCard(u1, 'p2', 'coppe-6');
+  u1 = playCard(u1, 'p1', 'coppe-9');
+  assert.ok(u1.awardEvents?.some((e) => e.kind === 'attonnato' && e.playerId === 'p2' && e.direction === 'up'));
+  assert.ok(u1.awardEvents?.some((e) => e.kind === 'serpente' && e.playerId === 'p1' && e.targetPlayerId === 'p2'));
+
+  // 2) Upward negative: if 8 di Coppe was NOT played earlier -> NO Attonnato
+  const upMissingGap = {
+    ...upGen,
+    playedInRound: [
+      { id: 'coppe-7', suit: 'coppe' as const, rank: 7 as const },
+      { id: 'bastoni-2', suit: 'bastoni' as const, rank: 2 as const },
+    ],
+  };
+  let u2 = playCard(upMissingGap, 'p0', 'bastoni-3');
+  u2 = playCard(u2, 'p2', 'coppe-6');
+  u2 = playCard(u2, 'p1', 'coppe-9');
+  assert.equal((u2.awardEvents ?? []).some((e) => e.kind === 'attonnato'), false);
+
+  // 3) Upward same-trick negative: p0 plays 7 di Coppe, p2 plays 8 di Coppe, p1 plays 9 di Coppe in SAME trick -> ONLY p2 gets Attonnato, NOT p0!
+  const upSameTrick = {
+    ...base,
+    phase: 'PLAYING' as const,
+    turnIndex: 0,
+    leadPlayerIndex: 0,
+    tableTrick: [],
+    playedInRound: [],
+    players: [
+      { ...base.players[0], declaration: 1, tricksWon: 0, hand: [{ id: 'coppe-7', suit: 'coppe' as const, rank: 7 as const }] },
+      { ...base.players[1], declaration: 1, tricksWon: 0, hand: [{ id: 'coppe-9', suit: 'coppe' as const, rank: 9 as const }] },
+      { ...base.players[2], declaration: 1, tricksWon: 0, hand: [{ id: 'coppe-8', suit: 'coppe' as const, rank: 8 as const }] },
+    ],
+  };
+  let u3 = playCard(upSameTrick, 'p0', 'coppe-7');
+  u3 = playCard(u3, 'p2', 'coppe-8');
+  u3 = playCard(u3, 'p1', 'coppe-9');
+  assert.equal(u3.awardEvents?.some((e) => e.kind === 'attonnato' && e.playerId === 'p2'), true);
+  assert.equal(u3.awardEvents?.some((e) => e.kind === 'attonnato' && e.playerId === 'p0'), false);
+
+  // 4) Downward generalized: 5 di Bastoni forced to win by 2 di Bastoni when 3 and 4 di Bastoni were already played earlier -> Attonnato + Serpiente
+  const downGen = {
+    ...base,
+    phase: 'PLAYING' as const,
+    turnIndex: 2,
+    leadPlayerIndex: 2,
+    tableTrick: [],
+    playedInRound: [
+      { id: 'bastoni-3', suit: 'bastoni' as const, rank: 3 as const },
+      { id: 'bastoni-4', suit: 'bastoni' as const, rank: 4 as const },
+    ],
+    players: [
+      { ...base.players[0], eliminated: true, lives: 0, declaration: 0, tricksWon: 0, hand: [] },
+      { ...base.players[1], declaration: 1, tricksWon: 1, hand: [{ id: 'bastoni-2', suit: 'bastoni' as const, rank: 2 as const }] },
+      { ...base.players[2], declaration: 0, tricksWon: 0, hand: [{ id: 'bastoni-5', suit: 'bastoni' as const, rank: 5 as const }] },
+    ],
+  };
+  let d1 = playCard(downGen, 'p2', 'bastoni-5');
+  d1 = playCard(d1, 'p1', 'bastoni-2');
+  assert.ok(d1.awardEvents?.some((e) => e.kind === 'attonnato' && e.playerId === 'p2' && e.direction === 'down'));
+  assert.ok(d1.awardEvents?.some((e) => e.kind === 'serpente' && e.playerId === 'p1' && e.targetPlayerId === 'p2'));
+
+  // 5) Downward negative: 4 di Bastoni NOT played earlier -> NO Attonnato
+  const downMissingGap = {
+    ...downGen,
+    playedInRound: [{ id: 'bastoni-3', suit: 'bastoni' as const, rank: 3 as const }],
+  };
+  let d2 = playCard(downMissingGap, 'p2', 'bastoni-5');
+  d2 = playCard(d2, 'p1', 'bastoni-2');
+  assert.equal((d2.awardEvents ?? []).some((e) => e.kind === 'attonnato'), false);
+
+  // 6) Asso di Denari never triggers Attonnato (even if intermediate cards unplayed or played -> Piccionato or nothing)
+  const aceNotAttonnato = {
+    ...upGen,
+    playedInRound: [],
+    players: [
+      { ...base.players[0], declaration: 0, tricksWon: 0, hand: [{ id: 'bastoni-3', suit: 'bastoni' as const, rank: 3 as const }] },
+      { ...base.players[1], declaration: 1, tricksWon: 0, hand: [{ id: 'denari-1', suit: 'denari' as const, rank: 1 as const }] },
+      { ...base.players[2], declaration: 1, tricksWon: 0, hand: [{ id: 'denari-9', suit: 'denari' as const, rank: 9 as const }] },
+    ],
+  };
+  let a1 = playCard(aceNotAttonnato, 'p0', 'bastoni-3');
+  a1 = playCard(a1, 'p2', 'denari-9');
+  a1 = playCard(a1, 'p1', 'denari-1', 'max');
+  assert.equal((a1.awardEvents ?? []).length, 0);
+
+  // 7) Rules legend reflects generalized Attonnato description
+  const attDef = PIRATE_AWARD_DEFINITIONS.find((d) => d.id === 'attonnato');
+  assert.equal(
+    attDef?.description,
+    "Beffa dalla carta immediatamente superiore o inferiore oppure da un'altra se tutte le carte intermedie sono già state giocate nel round."
+  );
 });
 

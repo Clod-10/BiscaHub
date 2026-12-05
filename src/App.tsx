@@ -1206,7 +1206,7 @@ export default function App() {
   return (
     <>
       {screen === 'TITLE' && (
-        <div className="min-h-screen flex flex-col justify-between bg-[#0f0b08] text-[#f5ecd8] relative overflow-hidden">
+        <div className="min-h-[100dvh] flex flex-col justify-between bg-[#0f0b08] text-[#f5ecd8] relative overflow-x-hidden">
           {/* Subtle atmospheric mahogany & felt vignette */}
           <div
             className="pointer-events-none absolute inset-0"
@@ -1216,96 +1216,96 @@ export default function App() {
             }}
           />
 
-          <main className="relative z-10 flex-1 max-w-6xl w-full mx-auto px-4 py-5 sm:px-6 sm:py-8 flex flex-col justify-center gap-5 sm:gap-8">
-            {/* Top row: Sparrow Compass + Pirates of the Technopole aligned horizontally with App/Regole */}
-            <div className="flex items-center justify-between gap-2 sm:gap-4">
-              <div className="flex items-center gap-2 sm:gap-3 min-w-0">
-                <PirateCompassIcon className="w-8 h-8 sm:w-11 sm:h-11 shrink-0" />
-                <span className="text-[10px] sm:text-xs font-mono-num uppercase tracking-[0.06em] sm:tracking-[0.2em] leading-tight text-[#d4a74a] sm:truncate">
-                  Pirates of the Technopole
-                </span>
-              </div>
-
-              <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-                <PWAInstallButton />
-                <button
-                  type="button"
-                  onClick={handleToggleHomepageMusic}
-                  aria-pressed={homepageMusicOn}
-                  aria-label={homepageMusicOn ? 'Disattiva musica homepage' : 'Attiva musica homepage'}
-                  title={homepageMusicOn ? 'Tema pirata attivo (clicca per spegnere)' : 'Attiva tema pirata'}
-                  data-testid="homepage-music-toggle"
-                  className={`inline-flex items-center justify-center p-2 rounded-lg border transition-colors cursor-pointer shrink-0 ${
-                    homepageMusicOn
-                      ? 'border-[#d4a74a]/60 bg-[#231910] text-[#f5d078] hover:bg-[#2d2115]'
-                      : 'border-white/15 bg-[#18110c]/85 text-[#d6cbb8] hover:text-white hover:bg-white/10'
-                  }`}
-                >
-                  <svg
-                    viewBox="0 0 24 24"
-                    className={`w-[18px] h-[18px] transition-opacity ${homepageMusicOn ? 'opacity-100' : 'opacity-65'}`}
-                    fill="none"
-                    aria-hidden="true"
-                  >
-                    {/* Cork stopper */}
-                    <rect
-                      x="9.5"
-                      y="2"
-                      width="5"
-                      height="3"
-                      rx="0.8"
-                      fill={homepageMusicOn ? '#c07a38' : '#78716c'}
-                      stroke="currentColor"
-                      strokeWidth="1.2"
-                    />
-                    {/* Rum bottle neck & rounded pirate flask body */}
-                    <path
-                      d="M10 5h4v2.7c0 .6.3 1.1.8 1.5l1.6 1.2c1 .8 1.6 2 1.6 3.3V19a2.5 2.5 0 0 1-2.5 2.5h-7A2.5 2.5 0 0 1 6 19v-5.3c0-1.3.6-2.5 1.6-3.3l1.6-1.2c.5-.4.8-.9.8-1.5V5z"
-                      fill={homepageMusicOn ? '#4a2511' : '#1f1814'}
-                      stroke="currentColor"
-                      strokeWidth="1.5"
-                      strokeLinejoin="round"
-                    />
-                    {/* Bottle rim */}
-                    <line x1="9" y1="5.2" x2="15" y2="5.2" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
-                    {/* Parchment label */}
-                    <rect
-                      x="8.2"
-                      y="13"
-                      width="7.6"
-                      height="5.2"
-                      rx="0.8"
-                      fill={homepageMusicOn ? '#f5d078' : '#a8a29e'}
-                      fillOpacity={homepageMusicOn ? '0.92' : '0.45'}
-                    />
-                    {/* Pirate 'X' rum mark on label */}
-                    <path
-                      d="M10.6 14.3l2.8 2.6m0-2.6l-2.8 2.6"
-                      stroke={homepageMusicOn ? '#3b1d0a' : '#1c1917'}
-                      strokeWidth="1.3"
-                      strokeLinecap="round"
-                    />
-                    {/* Mute diagonal slash when turned off */}
-                    {!homepageMusicOn && (
-                      <>
-                        <line x1="4" y1="20" x2="20" y2="4" stroke="#18110c" strokeWidth="3.2" strokeLinecap="round" />
-                        <line x1="4" y1="20" x2="20" y2="4" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
-                      </>
-                    )}
-                  </svg>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setRulesOpen(true)}
-                  className="inline-flex items-center gap-1.5 sm:gap-2 px-2.5 py-1.5 sm:px-3.5 sm:py-2 rounded-lg border border-white/15 bg-[#18110c]/85 text-xs font-medium text-[#d6cbb8] hover:text-white hover:bg-white/10 transition-colors cursor-pointer whitespace-nowrap shrink-0"
-                >
-                  <BookOpen className="w-4 h-4" />
-                  Regole
-                </button>
-              </div>
+          {/* Top row anchored outside justify-center so the compass logo never jumps after fonts or dynamic controls load */}
+          <header className="relative z-10 max-w-6xl w-full mx-auto px-4 pt-4 pb-1 sm:px-6 sm:pt-6 sm:pb-2 flex items-center justify-between gap-2 sm:gap-4 shrink-0">
+            <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+              <PirateCompassIcon className="w-8 h-8 sm:w-11 sm:h-11 shrink-0" />
+              <span className="text-[10px] sm:text-xs font-mono-num uppercase tracking-[0.06em] sm:tracking-[0.2em] leading-tight text-[#d4a74a] truncate">
+                Pirates of the Technopole
+              </span>
             </div>
 
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-10 items-center">
+            <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+              <PWAInstallButton />
+              <button
+                type="button"
+                onClick={handleToggleHomepageMusic}
+                aria-pressed={homepageMusicOn}
+                aria-label={homepageMusicOn ? 'Disattiva musica homepage' : 'Attiva musica homepage'}
+                title={homepageMusicOn ? 'Tema pirata attivo (clicca per spegnere)' : 'Attiva tema pirata'}
+                data-testid="homepage-music-toggle"
+                className={`inline-flex items-center justify-center p-2 rounded-lg border transition-colors cursor-pointer shrink-0 ${
+                  homepageMusicOn
+                    ? 'border-[#d4a74a]/60 bg-[#231910] text-[#f5d078] hover:bg-[#2d2115]'
+                    : 'border-white/15 bg-[#18110c]/85 text-[#d6cbb8] hover:text-white hover:bg-white/10'
+                }`}
+              >
+                <svg
+                  viewBox="0 0 24 24"
+                  className={`w-[18px] h-[18px] transition-opacity ${homepageMusicOn ? 'opacity-100' : 'opacity-65'}`}
+                  fill="none"
+                  aria-hidden="true"
+                >
+                  {/* Cork stopper */}
+                  <rect
+                    x="9.5"
+                    y="2"
+                    width="5"
+                    height="3"
+                    rx="0.8"
+                    fill={homepageMusicOn ? '#c07a38' : '#78716c'}
+                    stroke="currentColor"
+                    strokeWidth="1.2"
+                  />
+                  {/* Rum bottle neck & rounded pirate flask body */}
+                  <path
+                    d="M10 5h4v2.7c0 .6.3 1.1.8 1.5l1.6 1.2c1 .8 1.6 2 1.6 3.3V19a2.5 2.5 0 0 1-2.5 2.5h-7A2.5 2.5 0 0 1 6 19v-5.3c0-1.3.6-2.5 1.6-3.3l1.6-1.2c.5-.4.8-.9.8-1.5V5z"
+                    fill={homepageMusicOn ? '#4a2511' : '#1f1814'}
+                    stroke="currentColor"
+                    strokeWidth="1.5"
+                    strokeLinejoin="round"
+                  />
+                  {/* Bottle rim */}
+                  <line x1="9" y1="5.2" x2="15" y2="5.2" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+                  {/* Parchment label */}
+                  <rect
+                    x="8.2"
+                    y="13"
+                    width="7.6"
+                    height="5.2"
+                    rx="0.8"
+                    fill={homepageMusicOn ? '#f5d078' : '#a8a29e'}
+                    fillOpacity={homepageMusicOn ? '0.92' : '0.45'}
+                  />
+                  {/* Pirate 'X' rum mark on label */}
+                  <path
+                    d="M10.6 14.3l2.8 2.6m0-2.6l-2.8 2.6"
+                    stroke={homepageMusicOn ? '#3b1d0a' : '#1c1917'}
+                    strokeWidth="1.3"
+                    strokeLinecap="round"
+                  />
+                  {/* Mute diagonal slash when turned off */}
+                  {!homepageMusicOn && (
+                    <>
+                      <line x1="4" y1="20" x2="20" y2="4" stroke="#18110c" strokeWidth="3.2" strokeLinecap="round" />
+                      <line x1="4" y1="20" x2="20" y2="4" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+                    </>
+                  )}
+                </svg>
+              </button>
+              <button
+                type="button"
+                onClick={() => setRulesOpen(true)}
+                className="inline-flex items-center gap-1.5 sm:gap-2 px-2.5 py-1.5 sm:px-3.5 sm:py-2 rounded-lg border border-white/15 bg-[#18110c]/85 text-xs font-medium text-[#d6cbb8] hover:text-white hover:bg-white/10 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <BookOpen className="w-4 h-4" />
+                Regole
+              </button>
+            </div>
+          </header>
+
+          <main className="relative z-10 flex-1 max-w-6xl w-full mx-auto px-4 py-3 sm:px-6 sm:py-6 flex items-center justify-center">
+            <div className="w-full grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-10 items-center">
               {/* Left column: Title lockup + Entry Controls */}
               <div className="lg:col-span-6 lg:pr-6 space-y-6">
                 <div className="space-y-3">

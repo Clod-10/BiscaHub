@@ -64,6 +64,7 @@ import {
   isMobileVibrationSupported,
   PARROT_FLIGHT_DURATION_MS,
   PIRATE_QUICK_REACTIONS,
+  resolvePremoveConfirmationTransition,
   saveVibrationEnabled,
   shouldAceDenariShowParrotFled,
   shouldShowBidBalanceBanner,
@@ -174,6 +175,9 @@ export const GameTable: React.FC<GameTableProps> = ({
   pendingAceCardIdRef.current = pendingAceCardId;
   const timeoutInFlightTurnKeyRef = useRef<string | null>(null);
   const [pendingPremoveCardId, setPendingPremoveCardId] = useState<string | null>(null);
+  const pendingPremoveCardIdRef = useRef<string | null>(pendingPremoveCardId);
+  pendingPremoveCardIdRef.current = pendingPremoveCardId;
+  const premoveModalOpenedAtRef = useRef(0);
   const [optimisticPremove, setOptimisticPremove] = useState<{
     opId: number;
     roundIndex: number;
@@ -390,6 +394,15 @@ export const GameTable: React.FC<GameTableProps> = ({
     }
     return new Set(getLegalCardsForPlay(humanPlayer.hand).map((c) => c.id));
   }, [canHumanPlayNow, humanPlayer.hand]);
+
+  const matchRef = useRef(match);
+  matchRef.current = match;
+  const humanPlayerRef = useRef(humanPlayer);
+  humanPlayerRef.current = humanPlayer;
+  const activePlayerRef = useRef(activePlayer);
+  activePlayerRef.current = activePlayer;
+  const canHumanPlayNowRef = useRef(canHumanPlayNow);
+  canHumanPlayNowRef.current = canHumanPlayNow;
 
   const completedTricksInRound = match.players.reduce((acc, p) => acc + p.tricksWon, 0);
   const currentTrickKey = `${match.roundIndex}-${completedTricksInRound}`;
@@ -1584,45 +1597,143 @@ export const GameTable: React.FC<GameTableProps> = ({
     });
   };
 
-  const confirmPremove = (aceChoice?: AceDenariChoice) => {
-    if (!pendingPremoveCardId || humanPlayer.hand.length <= 1) return;
-    const id = pendingPremoveCardId;
-    const actorId = humanPlayer.id;
-    const expectedRound = match.roundIndex;
+  const openPremoveConfirmModal = (cardId: string) => {
+    premoveModalOpenedAtRef.current = Date.now();
+    pendingPremoveCardIdRef.current = cardId;
+    setPendingPremoveCardId(cardId);
+  };
 
+  const confirmPremove = (aceChoice?: AceDenariChoice) => {
+    const id = pendingPremoveCardIdRef.current;
+    const actorSnapshot = humanPlayerRef.current;
+    const matchSnapshot = matchRef.current;
+    if (!id || !actorSnapshot || !matchSnapshot) return;
     if (
-      canHumanPlayNow &&
-      match.phase === 'PLAYING' &&
-      activePlayer?.id === actorId
+      matchSnapshot.phase !== 'PLAYING' &&
+      matchSnapshot.phase !== 'TRICK_COMPLETE'
     ) {
-      const expectedTurn = match.turnIndex;
+      return;
+    }
+    if (!actorSnapshot.hand.some((c) => c.id === id)) {
+      pendingPremoveCardIdRef.current = null;
       setPendingPremoveCardId(null);
-      setSelectedCardId(null);
-      soundFx.playCardSnap();
-      onMatchTransition((current) => {
-        if (
-          current.phase !== 'PLAYING' ||
-          current.roundIndex !== expectedRound ||
-          current.turnIndex !== expectedTurn ||
-          current.players[current.turnIndex]?.id !== actorId
-        ) {
-          return null;
-        }
-        const next = playCard(current, actorId, id, aceChoice);
-        if (next.phase === 'TRICK_COMPLETE') soundFx.playTrickWin();
-        return next;
-      });
       return;
     }
 
+    const turnIsMineNow =
+      canHumanPlayNowRef.current &&
+      matchSnapshot.phase === 'PLAYING' &&
+      activePlayerRef.current?.id === actorSnapshot.id;
+    if (!turnIsMineNow && actorSnapshot.hand.length <= 1) {
+      pendingPremoveCardIdRef.current = null;
+      setPendingPremoveCardId(null);
+      return;
+    }
+
+    const actorId = actorSnapshot.id;
+    const expectedRound = matchSnapshot.roundIndex;
     const opId = ++premoveOpSeqRef.current;
     cancelingPremoveRef.current = false;
+    pendingPremoveCardIdRef.current = null;
     setPendingPremoveCardId(null);
+    setSelectedCardId(null);
+
+    if (turnIsMineNow) {
+      soundFx.playCardSnap();
+    } else {
+      setOptimisticPremove({
+        opId,
+        roundIndex: expectedRound,
+        action: 'set',
+        premove: aceChoice ? { playerId: actorId, cardId: id, aceChoice } : { playerId: actorId, cardId: id },
+      });
+      soundFx.playCardSelect();
+    }
+
+    const runAttempt = async (attempt: number): Promise<void> => {
+      if (
+        unmountedRef.current ||
+        premoveOpSeqRef.current !== opId ||
+        cancelingPremoveRef.current
+      ) {
+        return;
+      }
+
+      let transitionMode: 'played' | 'premoved' | null = null;
+      let transitionNextPhase: BiscaMatchState['phase'] | null = null;
+
+      const ok = await Promise.resolve(
+        onMatchTransition((current) => {
+          transitionMode = null;
+          transitionNextPhase = null;
+          if (
+            unmountedRef.current ||
+            premoveOpSeqRef.current !== opId ||
+            cancelingPremoveRef.current
+          ) {
+            return null;
+          }
+          const resolved = resolvePremoveConfirmationTransition({
+            current,
+            actorId,
+            cardId: id,
+            expectedRound,
+            aceChoice,
+            canceled: cancelingPremoveRef.current,
+            playDirectlyIfMyTurn: true,
+          });
+          if (!resolved) {
+            return null;
+          }
+          transitionMode = resolved.mode;
+          transitionNextPhase = resolved.nextState.phase;
+          return resolved.nextState;
+        })
+      );
+
+      if (
+        unmountedRef.current ||
+        premoveOpSeqRef.current !== opId ||
+        cancelingPremoveRef.current
+      ) {
+        return;
+      }
+
+      if (ok === false) {
+        if (attempt < 2) {
+          await new Promise((resolve) => setTimeout(resolve, 110 * (attempt + 1)));
+          return runAttempt(attempt + 1);
+        }
+        setOptimisticPremove((prev) => (prev?.opId === opId ? null : prev));
+        return;
+      }
+
+      if (transitionMode === 'played') {
+        if (!turnIsMineNow) {
+          soundFx.playCardSnap();
+        }
+        if (transitionNextPhase === 'TRICK_COMPLETE') {
+          soundFx.playTrickWin();
+        }
+        setOptimisticPremove((prev) => (prev?.opId === opId ? null : prev));
+      } else if (transitionMode === null) {
+        setOptimisticPremove((prev) => (prev?.opId === opId ? null : prev));
+      }
+    };
+
+    void runAttempt(0);
+  };
+
+  const cancelLockedPremove = () => {
+    const actorId = humanPlayerRef.current.id;
+    const expectedRound = matchRef.current.roundIndex;
+    const opId = ++premoveOpSeqRef.current;
+    cancelingPremoveRef.current = true;
     setOptimisticPremove({
       opId,
       roundIndex: expectedRound,
-      action: 'set',
-      premove: aceChoice ? { playerId: actorId, cardId: id, aceChoice } : { playerId: actorId, cardId: id },
+      action: 'clear',
+      premove: null,
     });
     soundFx.playCardSelect();
     void Promise.resolve(
@@ -1636,58 +1747,13 @@ export const GameTable: React.FC<GameTableProps> = ({
         ) {
           return null;
         }
-        const actor = current.players.find((p) => p.id === actorId);
-        if (!actor || actor.hand.length <= 1) {
-          return null;
-        }
-        // If our turn arrived while confirming, play directly unless a cancel superseded this click
-        if (
-          current.phase === 'PLAYING' &&
-          current.players[current.turnIndex]?.id === actorId &&
-          !cancelingPremoveRef.current
-        ) {
-          const next = playCard(current, actorId, id, aceChoice);
-          if (next.phase === 'TRICK_COMPLETE') soundFx.playTrickWin();
-          return next;
-        }
-        try {
-          return setMatchPremove(current, actorId, id, aceChoice);
-        } catch {
-          return null;
-        }
-      })
-    ).then((ok) => {
-      if (ok === false && !unmountedRef.current) {
-        setOptimisticPremove((prev) => (prev?.opId === opId ? null : prev));
-      }
-    });
-  };
-
-  const cancelLockedPremove = () => {
-    const actorId = humanPlayer.id;
-    const expectedRound = match.roundIndex;
-    const opId = ++premoveOpSeqRef.current;
-    cancelingPremoveRef.current = true;
-    setOptimisticPremove({
-      opId,
-      roundIndex: expectedRound,
-      action: 'clear',
-      premove: null,
-    });
-    soundFx.playCardSelect();
-    void Promise.resolve(
-      onMatchTransition((current) => {
-        if (
-          (current.phase !== 'PLAYING' && current.phase !== 'TRICK_COMPLETE') ||
-          current.roundIndex !== expectedRound
-        ) {
-          return null;
-        }
         const next = clearMatchPremove(current, actorId);
         return next === current ? null : next;
       })
     ).finally(() => {
-      cancelingPremoveRef.current = false;
+      if (premoveOpSeqRef.current === opId) {
+        cancelingPremoveRef.current = false;
+      }
       if (!unmountedRef.current) {
         setOptimisticPremove((prev) =>
           prev?.opId === opId && !serverHumanPremoveRef.current ? null : prev
@@ -1715,7 +1781,7 @@ export const GameTable: React.FC<GameTableProps> = ({
     if (canHumanPremoveNow) {
       if (selectedCardId === cardId) {
         setSelectedCardId(null);
-        setPendingPremoveCardId(cardId);
+        openPremoveConfirmModal(cardId);
         return;
       }
       setSelectedCardId(cardId);
@@ -1735,7 +1801,7 @@ export const GameTable: React.FC<GameTableProps> = ({
     }
     if (canHumanPremoveNow) {
       setSelectedCardId(null);
-      setPendingPremoveCardId(cardId);
+      openPremoveConfirmModal(cardId);
     }
   };
 
@@ -1844,7 +1910,7 @@ export const GameTable: React.FC<GameTableProps> = ({
 
   return (
     <div
-      className="min-h-screen flex flex-col bg-[#0d0907] text-[#f5ecd8]"
+      className="min-h-[100dvh] flex flex-col bg-[#0d0907] text-[#f5ecd8]"
       onClick={() => {
         if (selectedCardId) setSelectedCardId(null);
         if (themeMenuOpen) setThemeMenuOpen(false);
@@ -2825,8 +2891,8 @@ export const GameTable: React.FC<GameTableProps> = ({
 
             {/* Player Hand (compact fan on mobile, full row on desktop) */}
             <div className="flex flex-col items-center gap-2.5 sm:gap-3 w-full md:w-auto">
-              {(canHumanPlayNow || canHumanPremoveNow) && displayedHand.length > 0 && (
-                <div className="relative z-50 text-[10px] sm:text-[11px] text-[#e7c97f]/95 font-medium text-center px-2">
+              {(canHumanPlayNow || canHumanPremoveNow) && !humanLockedPremove && displayedHand.length > 0 && (
+                <div className="relative z-10 text-[10px] sm:text-[11px] text-[#e7c97f]/95 font-medium text-center px-2">
                   {canHumanPlayNow
                     ? selectedCardId
                       ? 'Carta selezionata: clicca di nuovo o trascina su per giocare'
@@ -2984,7 +3050,11 @@ export const GameTable: React.FC<GameTableProps> = ({
             role="dialog"
             aria-modal="true"
             data-testid="premove-confirm-modal"
-            onClick={() => setPendingPremoveCardId(null)}
+            onClick={() => {
+              if (Date.now() - premoveModalOpenedAtRef.current < 260) return;
+              pendingPremoveCardIdRef.current = null;
+              setPendingPremoveCardId(null);
+            }}
           >
             <div
               className="w-full max-w-sm rounded-xl bg-[#19120d] border border-[#d4a74a]/55 p-5 text-center space-y-4 shadow-2xl"
@@ -3010,14 +3080,20 @@ export const GameTable: React.FC<GameTableProps> = ({
                   <div className="grid grid-cols-2 gap-2.5">
                     <button
                       type="button"
-                      onClick={() => confirmPremove('max')}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        confirmPremove('max');
+                      }}
                       className="py-2.5 px-3 rounded-lg bg-[#d4a74a] text-[#140e09] font-semibold text-xs sm:text-sm hover:bg-[#e5b95f] cursor-pointer"
                     >
                       Massimo (Prende)
                     </button>
                     <button
                       type="button"
-                      onClick={() => confirmPremove('min')}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        confirmPremove('min');
+                      }}
                       className="py-2.5 px-3 rounded-lg bg-[#271c15] border border-[#d4a74a]/40 text-[#fdf8ec] font-semibold text-xs sm:text-sm hover:bg-[#33241b] cursor-pointer"
                     >
                       Minimo (Lascia)
@@ -3025,7 +3101,11 @@ export const GameTable: React.FC<GameTableProps> = ({
                   </div>
                   <button
                     type="button"
-                    onClick={() => setPendingPremoveCardId(null)}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      pendingPremoveCardIdRef.current = null;
+                      setPendingPremoveCardId(null);
+                    }}
                     className="w-full py-2 rounded-lg border border-white/15 text-xs text-[#cbbba0] hover:text-white hover:bg-white/10 cursor-pointer"
                   >
                     Annulla
@@ -3035,14 +3115,21 @@ export const GameTable: React.FC<GameTableProps> = ({
                 <div className="grid grid-cols-2 gap-2.5 pt-1">
                   <button
                     type="button"
-                    onClick={() => setPendingPremoveCardId(null)}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      pendingPremoveCardIdRef.current = null;
+                      setPendingPremoveCardId(null);
+                    }}
                     className="py-2.5 px-3 rounded-lg border border-white/15 text-xs sm:text-sm font-medium text-[#e6dac3] hover:bg-white/10 cursor-pointer"
                   >
                     Annulla
                   </button>
                   <button
                     type="button"
-                    onClick={() => confirmPremove()}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      confirmPremove();
+                    }}
                     className="py-2.5 px-3 rounded-lg bg-[#d4a74a] text-[#140e09] font-semibold text-xs sm:text-sm hover:bg-[#e5b95f] cursor-pointer"
                   >
                     {isTurnAlreadyMine ? 'Gioca Subito' : 'Conferma Premove'}

@@ -1,4 +1,11 @@
-import type { CardInstance, EngineSuit } from '../game/biscaEngine';
+import {
+  playCard,
+  setMatchPremove,
+  type AceDenariChoice,
+  type BiscaMatchState,
+  type CardInstance,
+  type EngineSuit,
+} from '../game/biscaEngine';
 
 export type HandSortMode = 'deal' | 'strength';
 
@@ -468,3 +475,50 @@ export function getCounterClockwiseOpponentLayout(
     ],
   };
 }
+
+export function resolvePremoveConfirmationTransition(params: {
+  current: BiscaMatchState;
+  actorId: string;
+  cardId: string;
+  expectedRound: number;
+  aceChoice?: AceDenariChoice;
+  canceled?: boolean;
+  playDirectlyIfMyTurn?: boolean;
+}): { nextState: BiscaMatchState; mode: 'played' | 'premoved' } | null {
+  const {
+    current,
+    actorId,
+    cardId,
+    expectedRound,
+    aceChoice,
+    canceled = false,
+    playDirectlyIfMyTurn = true,
+  } = params;
+
+  if (canceled) return null;
+  if (current.roundIndex !== expectedRound) return null;
+  if (current.phase !== 'PLAYING' && current.phase !== 'TRICK_COMPLETE') return null;
+
+  const actor = current.players.find((p) => p.id === actorId);
+  if (!actor || actor.eliminated) return null;
+  if (!actor.hand.some((c) => c.id === cardId)) return null;
+
+  if (
+    playDirectlyIfMyTurn &&
+    current.phase === 'PLAYING' &&
+    current.players[current.turnIndex]?.id === actorId
+  ) {
+    return {
+      nextState: playCard(current, actorId, cardId, aceChoice),
+      mode: 'played',
+    };
+  }
+
+  if (actor.hand.length <= 1) return null;
+
+  return {
+    nextState: setMatchPremove(current, actorId, cardId, aceChoice),
+    mode: 'premoved',
+  };
+}
+

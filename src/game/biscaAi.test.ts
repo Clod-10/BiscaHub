@@ -1,0 +1,439 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createMatch, DEFAULT_BISCA_RULES, type BiscaMatchState } from './biscaEngine';
+import { chooseSmartBotPlay, evaluateDifficileTrapOpportunity } from './biscaAi';
+
+function buildDifficileMatch(overrides: Partial<BiscaMatchState>): BiscaMatchState {
+  const base = createMatch(
+    [
+      { id: 'bot-1', name: 'Bot1', isBot: true },
+      { id: 'p2', name: 'Opp2', isBot: false },
+      { id: 'p3', name: 'Opp3', isBot: true },
+    ],
+    {
+      ...DEFAULT_BISCA_RULES,
+      botDifficulty: 'difficile',
+      initialCards: 3,
+      initialLives: 3,
+    }
+  );
+  return {
+    ...base,
+    phase: 'PLAYING',
+    roundSequence: [3, 2, 1],
+    roundIndex: 0,
+    ...overrides,
+  };
+}
+
+test('difficile bot executes upward Piccionato with Asso di Denari MAX over needy opponent Re di Denari when safe', () => {
+  const match = buildDifficileMatch({
+    turnIndex: 0,
+    leadPlayerIndex: 1,
+    playedInRound: [
+      { id: 'coppe-2', suit: 'coppe', rank: 2 },
+      { id: 'coppe-3', suit: 'coppe', rank: 3 },
+      { id: 'spade-2', suit: 'spade', rank: 2 },
+    ],
+    tableTrick: [
+      { playerId: 'p2', card: { id: 'denari-10', suit: 'denari', rank: 10 } },
+      { playerId: 'p3', card: { id: 'bastoni-5', suit: 'bastoni', rank: 5 } },
+    ],
+    players: [
+      {
+        id: 'bot-1',
+        name: 'Bot1',
+        isBot: true,
+        lives: 3,
+        eliminated: false,
+        declaration: 1,
+        tricksWon: 0,
+        hand: [
+          { id: 'denari-1', suit: 'denari', rank: 1 },
+          { id: 'spade-3', suit: 'spade', rank: 3 },
+        ],
+      },
+      {
+        id: 'p2',
+        name: 'Opp2',
+        isBot: false,
+        lives: 3,
+        eliminated: false,
+        declaration: 2,
+        tricksWon: 0,
+        hand: [{ id: 'bastoni-3', suit: 'bastoni', rank: 3 }],
+      },
+      {
+        id: 'p3',
+        name: 'Opp3',
+        isBot: true,
+        lives: 3,
+        eliminated: false,
+        declaration: 0,
+        tricksWon: 0,
+        hand: [{ id: 'coppe-4', suit: 'coppe', rank: 4 }],
+      },
+    ],
+  });
+
+  const trapMax = evaluateDifficileTrapOpportunity(
+    match,
+    0,
+    { card: { id: 'denari-1', suit: 'denari', rank: 1 }, aceChoice: 'max' },
+    [{ id: 'bastoni-3', suit: 'bastoni', rank: 3 }, { id: 'coppe-4', suit: 'coppe', rank: 4 }]
+  );
+  assert.equal(trapMax.causesPiccionato, true);
+  assert.ok(trapMax.immediateBonus >= 2.6);
+
+  const play = chooseSmartBotPlay(match, 'bot-1');
+  assert.equal(play.cardId, 'denari-1');
+  assert.equal(play.aceChoice, 'max');
+});
+
+test('difficile bot executes downward Piccionato with Asso di Denari MIN under satisfied Asso di Bastoni when safe', () => {
+  // 2 active players left (p3 eliminated): p2 has 1/1 tricks and led bastoni-1 (lowest card above Ace MIN).
+  // Bot needs 0 tricks with [denari-1, denari-9] -> denari-1 'min' ducks safely AND triggers downward Piccionato!
+  const match = buildDifficileMatch({
+    turnIndex: 0,
+    leadPlayerIndex: 1,
+    playedInRound: [
+      { id: 'coppe-2', suit: 'coppe', rank: 2 },
+      { id: 'spade-2', suit: 'spade', rank: 2 },
+      { id: 'denari-8', suit: 'denari', rank: 8 },
+    ],
+    tableTrick: [
+      { playerId: 'p2', card: { id: 'bastoni-1', suit: 'bastoni', rank: 1 } },
+    ],
+    players: [
+      {
+        id: 'bot-1',
+        name: 'Bot1',
+        isBot: true,
+        lives: 3,
+        eliminated: false,
+        declaration: 0,
+        tricksWon: 0,
+        hand: [
+          { id: 'denari-1', suit: 'denari', rank: 1 },
+          { id: 'denari-9', suit: 'denari', rank: 9 },
+        ],
+      },
+      {
+        id: 'p2',
+        name: 'Opp2',
+        isBot: false,
+        lives: 3,
+        eliminated: false,
+        declaration: 1,
+        tricksWon: 1,
+        hand: [{ id: 'coppe-3', suit: 'coppe', rank: 3 }],
+      },
+      {
+        id: 'p3',
+        name: 'Opp3',
+        isBot: true,
+        lives: 0,
+        eliminated: true,
+        declaration: 0,
+        tricksWon: 0,
+        hand: [],
+      },
+    ],
+  });
+
+  const trapMin = evaluateDifficileTrapOpportunity(
+    match,
+    0,
+    { card: { id: 'denari-1', suit: 'denari', rank: 1 }, aceChoice: 'min' },
+    [{ id: 'coppe-3', suit: 'coppe', rank: 3 }]
+  );
+  assert.equal(trapMin.causesPiccionato, true);
+  assert.ok(trapMin.immediateBonus >= 2.6);
+
+  const play = chooseSmartBotPlay(match, 'bot-1');
+  assert.equal(play.cardId, 'denari-1');
+  assert.equal(play.aceChoice, 'min');
+});
+
+test('difficile bot prefers immediate Attonnato (H+1 or H-1) when safe and refuses traps that sabotage its own bid', () => {
+  // Bot needs 1 trick, holds [coppe-9, coppe-10] against tableTrick [p2: coppe-8, p3: bastoni-2].
+  // Unseen cards are high denari (denari-9, denari-10), so both coppe-9 and coppe-10 lose Trick 2 identically,
+  // making immediate H+1 Attonnato (coppe-9 over p2's coppe-8) completely safe and strictly preferred!
+  const safeAttonnatoMatch = buildDifficileMatch({
+    turnIndex: 0,
+    leadPlayerIndex: 1,
+    playedInRound: [
+      { id: 'denari-2', suit: 'denari', rank: 2 },
+      { id: 'denari-3', suit: 'denari', rank: 3 },
+      { id: 'denari-4', suit: 'denari', rank: 4 },
+      { id: 'denari-5', suit: 'denari', rank: 5 },
+      { id: 'denari-6', suit: 'denari', rank: 6 },
+      { id: 'denari-7', suit: 'denari', rank: 7 },
+      { id: 'denari-8', suit: 'denari', rank: 8 },
+      { id: 'bastoni-3', suit: 'bastoni', rank: 3 },
+      { id: 'bastoni-4', suit: 'bastoni', rank: 4 },
+      { id: 'bastoni-5', suit: 'bastoni', rank: 5 },
+      { id: 'bastoni-6', suit: 'bastoni', rank: 6 },
+      { id: 'bastoni-7', suit: 'bastoni', rank: 7 },
+      { id: 'bastoni-8', suit: 'bastoni', rank: 8 },
+      { id: 'bastoni-9', suit: 'bastoni', rank: 9 },
+      { id: 'bastoni-10', suit: 'bastoni', rank: 10 },
+      { id: 'bastoni-1', suit: 'bastoni', rank: 1 },
+      { id: 'spade-1', suit: 'spade', rank: 1 },
+      { id: 'spade-2', suit: 'spade', rank: 2 },
+      { id: 'spade-3', suit: 'spade', rank: 3 },
+      { id: 'spade-4', suit: 'spade', rank: 4 },
+      { id: 'spade-5', suit: 'spade', rank: 5 },
+      { id: 'spade-6', suit: 'spade', rank: 6 },
+      { id: 'spade-7', suit: 'spade', rank: 7 },
+      { id: 'spade-8', suit: 'spade', rank: 8 },
+      { id: 'spade-9', suit: 'spade', rank: 9 },
+      { id: 'spade-10', suit: 'spade', rank: 10 },
+      { id: 'coppe-1', suit: 'coppe', rank: 1 },
+      { id: 'coppe-2', suit: 'coppe', rank: 2 },
+      { id: 'coppe-3', suit: 'coppe', rank: 3 },
+      { id: 'coppe-4', suit: 'coppe', rank: 4 },
+      { id: 'coppe-5', suit: 'coppe', rank: 5 },
+      { id: 'coppe-6', suit: 'coppe', rank: 6 },
+      { id: 'coppe-7', suit: 'coppe', rank: 7 },
+    ],
+    tableTrick: [
+      { playerId: 'p2', card: { id: 'coppe-8', suit: 'coppe', rank: 8 } },
+      { playerId: 'p3', card: { id: 'bastoni-2', suit: 'bastoni', rank: 2 } },
+    ],
+    players: [
+      {
+        id: 'bot-1',
+        name: 'Bot1',
+        isBot: true,
+        lives: 3,
+        eliminated: false,
+        declaration: 1,
+        tricksWon: 0,
+        hand: [
+          { id: 'coppe-9', suit: 'coppe', rank: 9 },
+          { id: 'coppe-10', suit: 'coppe', rank: 10 },
+        ],
+      },
+      {
+        id: 'p2',
+        name: 'Opp2',
+        isBot: false,
+        lives: 3,
+        eliminated: false,
+        declaration: 2,
+        tricksWon: 0,
+        hand: [{ id: 'denari-9', suit: 'denari', rank: 9 }],
+      },
+      {
+        id: 'p3',
+        name: 'Opp3',
+        isBot: true,
+        lives: 3,
+        eliminated: false,
+        declaration: 0,
+        tricksWon: 0,
+        hand: [{ id: 'denari-10', suit: 'denari', rank: 10 }],
+      },
+    ],
+  });
+
+  const safeTrap = evaluateDifficileTrapOpportunity(
+    safeAttonnatoMatch,
+    0,
+    { card: { id: 'coppe-9', suit: 'coppe', rank: 9 } },
+    [{ id: 'denari-9', suit: 'denari', rank: 9 }, { id: 'denari-10', suit: 'denari', rank: 10 }]
+  );
+  assert.equal(safeTrap.causesAttonnato, true);
+  assert.ok(safeTrap.immediateBonus >= 1.6);
+
+  const safePlay = chooseSmartBotPlay(safeAttonnatoMatch, 'bot-1');
+  assert.equal(safePlay.cardId, 'coppe-9');
+
+  // Self-preservation check: bot has already made its bid (0/0) and holds [denari-1, bastoni-2]
+  // while needy Opp2 played denari-10. Bot MUST NOT overshoot its own bid just to Piccionato Opp2!
+  const selfPreserveMatch = buildDifficileMatch({
+    turnIndex: 0,
+    leadPlayerIndex: 1,
+    tableTrick: [
+      { playerId: 'p2', card: { id: 'denari-10', suit: 'denari', rank: 10 } },
+      { playerId: 'p3', card: { id: 'bastoni-3', suit: 'bastoni', rank: 3 } },
+    ],
+    players: [
+      {
+        id: 'bot-1',
+        name: 'Bot1',
+        isBot: true,
+        lives: 3,
+        eliminated: false,
+        declaration: 0,
+        tricksWon: 0,
+        hand: [
+          { id: 'denari-1', suit: 'denari', rank: 1 },
+          { id: 'bastoni-2', suit: 'bastoni', rank: 2 },
+        ],
+      },
+      {
+        id: 'p2',
+        name: 'Opp2',
+        isBot: false,
+        lives: 3,
+        eliminated: false,
+        declaration: 2,
+        tricksWon: 0,
+        hand: [{ id: 'bastoni-4', suit: 'bastoni', rank: 4 }],
+      },
+      {
+        id: 'p3',
+        name: 'Opp3',
+        isBot: true,
+        lives: 3,
+        eliminated: false,
+        declaration: 0,
+        tricksWon: 0,
+        hand: [{ id: 'spade-4', suit: 'spade', rank: 4 }],
+      },
+    ],
+  });
+
+  const preservePlay = chooseSmartBotPlay(selfPreserveMatch, 'bot-1');
+  assert.notEqual(
+    `${preservePlay.cardId}:${preservePlay.aceChoice ?? ''}`,
+    'denari-1:max',
+    'difficile bot must not sacrifice its own exact bid just for Piccionato'
+  );
+});
+
+test('difficile AI detects generalized Piccionato when denari-10 was already played earlier in round', () => {
+  const match = buildDifficileMatch({
+    turnIndex: 0,
+    leadPlayerIndex: 1,
+    playedInRound: [
+      { id: 'denari-10', suit: 'denari', rank: 10 },
+      { id: 'coppe-2', suit: 'coppe', rank: 2 },
+      { id: 'spade-2', suit: 'spade', rank: 2 },
+    ],
+    tableTrick: [
+      { playerId: 'p2', card: { id: 'denari-9', suit: 'denari', rank: 9 } },
+      { playerId: 'p3', card: { id: 'bastoni-5', suit: 'bastoni', rank: 5 } },
+    ],
+    players: [
+      {
+        id: 'bot-1',
+        name: 'Bot1',
+        isBot: true,
+        lives: 3,
+        eliminated: false,
+        declaration: 1,
+        tricksWon: 0,
+        hand: [
+          { id: 'denari-1', suit: 'denari', rank: 1 },
+          { id: 'spade-3', suit: 'spade', rank: 3 },
+        ],
+      },
+      {
+        id: 'p2',
+        name: 'Opp2',
+        isBot: false,
+        lives: 3,
+        eliminated: false,
+        declaration: 2,
+        tricksWon: 0,
+        hand: [{ id: 'bastoni-3', suit: 'bastoni', rank: 3 }],
+      },
+      {
+        id: 'p3',
+        name: 'Opp3',
+        isBot: true,
+        lives: 3,
+        eliminated: false,
+        declaration: 0,
+        tricksWon: 0,
+        hand: [{ id: 'coppe-4', suit: 'coppe', rank: 4 }],
+      },
+    ],
+  });
+
+  const evalTrap = evaluateDifficileTrapOpportunity(
+    match,
+    0,
+    { card: { id: 'denari-1', suit: 'denari', rank: 1 }, aceChoice: 'max' },
+    [{ id: 'bastoni-3', suit: 'bastoni', rank: 3 }, { id: 'coppe-4', suit: 'coppe', rank: 4 }]
+  );
+  assert.equal(evalTrap.causesPiccionato, true);
+  assert.ok(evalTrap.immediateBonus >= 2.6);
+
+  const play = chooseSmartBotPlay(match, 'bot-1');
+  assert.equal(play.cardId, 'denari-1');
+  assert.equal(play.aceChoice, 'max');
+});
+
+test('difficile AI detects generalized Attonnato when intermediate cards were already played earlier in round', () => {
+  const match = buildDifficileMatch({
+    turnIndex: 0,
+    leadPlayerIndex: 1,
+    playedInRound: [
+      { id: 'coppe-8', suit: 'coppe', rank: 8 },
+      { id: 'coppe-9', suit: 'coppe', rank: 9 },
+      { id: 'denari-2', suit: 'denari', rank: 2 },
+      { id: 'denari-3', suit: 'denari', rank: 3 },
+      { id: 'denari-4', suit: 'denari', rank: 4 },
+      { id: 'denari-5', suit: 'denari', rank: 5 },
+      { id: 'denari-6', suit: 'denari', rank: 6 },
+      { id: 'denari-7', suit: 'denari', rank: 7 },
+      { id: 'denari-8', suit: 'denari', rank: 8 },
+    ],
+    tableTrick: [
+      { playerId: 'p2', card: { id: 'coppe-7', suit: 'coppe', rank: 7 } },
+      { playerId: 'p3', card: { id: 'bastoni-2', suit: 'bastoni', rank: 2 } },
+    ],
+    players: [
+      {
+        id: 'bot-1',
+        name: 'Bot1',
+        isBot: true,
+        lives: 3,
+        eliminated: false,
+        declaration: 1,
+        tricksWon: 0,
+        hand: [
+          { id: 'coppe-10', suit: 'coppe', rank: 10 },
+          { id: 'spade-10', suit: 'spade', rank: 10 },
+        ],
+      },
+      {
+        id: 'p2',
+        name: 'Opp2',
+        isBot: false,
+        lives: 3,
+        eliminated: false,
+        declaration: 2,
+        tricksWon: 0,
+        hand: [{ id: 'denari-9', suit: 'denari', rank: 9 }],
+      },
+      {
+        id: 'p3',
+        name: 'Opp3',
+        isBot: true,
+        lives: 3,
+        eliminated: false,
+        declaration: 0,
+        tricksWon: 0,
+        hand: [{ id: 'denari-10', suit: 'denari', rank: 10 }],
+      },
+    ],
+  });
+
+  const evalTrap = evaluateDifficileTrapOpportunity(
+    match,
+    0,
+    { card: { id: 'coppe-10', suit: 'coppe', rank: 10 } },
+    [{ id: 'denari-9', suit: 'denari', rank: 9 }, { id: 'denari-10', suit: 'denari', rank: 10 }]
+  );
+  assert.equal(evalTrap.causesAttonnato, true);
+  assert.ok(evalTrap.immediateBonus >= 1.6);
+
+  const play = chooseSmartBotPlay(match, 'bot-1');
+  assert.equal(play.cardId, 'coppe-10');
+});
+
