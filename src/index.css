@@ -23,6 +23,25 @@
   }
 }
 
+.mobile-brand-container {
+  container-type: inline-size;
+}
+
+.mobile-brand-text {
+  font-size: clamp(9.5px, 6cqi, 16px);
+}
+
+@media (min-width: 640px) {
+  .mobile-brand-container {
+    container-type: normal;
+  }
+
+  .mobile-brand-text {
+    font-size: 0.75rem;
+    line-height: 1rem;
+  }
+}
+
 .felt-surface {
   background:
     radial-gradient(ellipse at 50% 42%, rgba(20, 92, 58, 0.96) 0%, rgba(10, 52, 33, 0.98) 58%, rgba(6, 30, 19, 1) 100%);

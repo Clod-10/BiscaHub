@@ -1217,12 +1217,14 @@ export default function App() {
           />
 
           {/* Top row anchored outside justify-center so the compass logo never jumps after fonts or dynamic controls load */}
-          <header className="relative z-10 max-w-6xl w-full mx-auto px-3 pt-4 pb-1 sm:px-6 sm:pt-6 sm:pb-2 flex items-center justify-between gap-1.5 sm:gap-4 shrink-0">
-            <div className="flex items-center gap-1.5 sm:gap-3 min-w-0">
-              <PirateCompassIcon className="w-7 h-7 sm:w-11 sm:h-11 shrink-0" />
-              <span className="text-[9.5px] min-[380px]:text-[10px] sm:text-xs font-mono-num uppercase tracking-[0.02em] sm:tracking-[0.2em] leading-tight text-[#d4a74a] whitespace-nowrap">
-                Pirates of the Technopole
-              </span>
+          <header className="relative z-10 max-w-6xl w-full mx-auto px-3 pt-4 pb-1 sm:px-6 sm:pt-6 sm:pb-2 flex items-center justify-between gap-2 sm:gap-4 shrink-0">
+            <div className="flex flex-1 items-center gap-2 sm:flex-initial sm:gap-3 min-w-0">
+              <PirateCompassIcon className="w-8 h-8 sm:w-11 sm:h-11 shrink-0" />
+              <div className="mobile-brand-container flex-1 min-w-0 pr-1 sm:flex-initial sm:pr-0">
+                <span className="mobile-brand-text block font-mono-num uppercase tracking-[0.02em] sm:tracking-[0.2em] leading-tight text-[#d4a74a] whitespace-nowrap">
+                  Pirates of the Technopole
+                </span>
+              </div>
             </div>
 
             <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
