@@ -8,6 +8,8 @@ import '@fontsource/plus-jakarta-sans/latin-400.css';
 import '@fontsource/plus-jakarta-sans/latin-500.css';
 import '@fontsource/plus-jakarta-sans/latin-600.css';
 import '@fontsource/plus-jakarta-sans/latin-700.css';
+import '@fontsource/jetbrains-mono/latin-500.css';
+import '@fontsource/jetbrains-mono/latin-600.css';
 import './index.css';
 
 if (typeof window !== 'undefined' && 'caches' in window) {
@@ -53,8 +55,33 @@ if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
   });
 }
 
-createRoot(document.getElementById('root')!).render(
-  <ErrorBoundary>
-    <App />
-  </ErrorBoundary>
-);
+async function waitForAppFonts(): Promise<void> {
+  if (typeof document === 'undefined' || !('fonts' in document)) return;
+  try {
+    const fontLoads = Promise.allSettled([
+      document.fonts.load('600 16px "Cinzel"'),
+      document.fonts.load('700 36px "Cinzel"'),
+      document.fonts.load('400 16px "Plus Jakarta Sans"'),
+      document.fonts.load('500 16px "Plus Jakarta Sans"'),
+      document.fonts.load('600 16px "Plus Jakarta Sans"'),
+      document.fonts.load('700 16px "Plus Jakarta Sans"'),
+      document.fonts.load('500 12px "JetBrains Mono"'),
+      document.fonts.load('600 12px "JetBrains Mono"'),
+      document.fonts.ready,
+    ]);
+    const timeout = new Promise<void>((resolve) => {
+      window.setTimeout(resolve, 600);
+    });
+    await Promise.race([fontLoads, timeout]);
+  } catch {
+    // Fallback to immediate mount if FontFaceSet API throws
+  }
+}
+
+void waitForAppFonts().finally(() => {
+  createRoot(document.getElementById('root')!).render(
+    <ErrorBoundary>
+      <App />
+    </ErrorBoundary>
+  );
+});
