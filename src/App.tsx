@@ -390,8 +390,7 @@ export default function App() {
         }
         const mySeatName =
           room.lobbyPlayers.find((p) => p.id === authUser.uid)?.name ??
-          playerNameRef.current.trim() ??
-          'Pirata';
+          (playerNameRef.current.trim() || 'Pirata');
         if (mySeatName) {
           setSavedSession(saveRoomSession(room.roomCode, mySeatName));
         }
@@ -472,7 +471,7 @@ export default function App() {
           (ev) => ev.kind === 'offline' && ev.playerId === authUser.uid
         )
       );
-      const shouldClearOffline = isMarkedOffline || (forceClearOffline && isMarkedOffline);
+      const shouldClearOffline = isMarkedOffline;
       void pingRoomPresence(onlineRoomCode, authUser.uid, isHost, shouldClearOffline).then(
         (result) => {
           if (result === 'error') {
@@ -551,13 +550,13 @@ export default function App() {
     if (!isOnline || !onlineRoom || !authUser) return;
     const activeCode = onlineRoom.roomCode;
     const activeUid = authUser.uid;
+    let lastUnloadOfflineAt = 0;
     const touchSavedSession = () => {
       const currentRoom = onlineRoomRef.current;
       if (!currentRoom) return;
       const mySeatName =
         currentRoom.lobbyPlayers.find((p) => p.id === activeUid)?.name ??
-        playerNameRef.current.trim() ??
-        'Pirata';
+        (playerNameRef.current.trim() || 'Pirata');
       saveRoomSession(currentRoom.roomCode, mySeatName);
     };
     const refreshInterval = setInterval(touchSavedSession, 15_000);
@@ -566,24 +565,32 @@ export default function App() {
         touchSavedSession();
       }
     };
+    const onPageShowReset = () => {
+      lastUnloadOfflineAt = 0;
+    };
     const onPageHide = () => {
       touchSavedSession();
+      const now = Date.now();
+      if (now - lastUnloadOfflineAt < 2_000) return;
+      lastUnloadOfflineAt = now;
       if (typeof navigator === 'undefined' || navigator.onLine) {
         void markRoomMemberOffline(activeCode, activeUid);
       }
     };
     window.addEventListener('pagehide', onPageHide);
     window.addEventListener('beforeunload', onPageHide);
+    window.addEventListener('pageshow', onPageShowReset);
     document.addEventListener('visibilitychange', onHide);
     return () => {
       clearInterval(refreshInterval);
       window.removeEventListener('pagehide', onPageHide);
       window.removeEventListener('beforeunload', onPageHide);
+      window.removeEventListener('pageshow', onPageShowReset);
       document.removeEventListener('visibilitychange', onHide);
     };
   }, [isOnline, onlineRoom?.roomCode, authUser]);
 
-  // Automatic Host failover (<10s in Lobby, 60s in Game) prioritized by active human join order
+  // Automatic Host failover (24s in Lobby, 30s in Game) prioritized by active human join order
   const onlineHostUid = onlineRoom?.hostUid;
   const onlineHostPingMs = firestoreTimestampToMillis(onlineRoom?.hostPingAt);
   useEffect(() => {
@@ -989,6 +996,32 @@ export default function App() {
     });
   };
 
+  // Normalize 6-card lobby rule to 8 if a 6th guest leaves cleanly on their own in an online lobby
+  useEffect(() => {
+    if (
+      !isOnline ||
+      !isHost ||
+      !onlineRoomCode ||
+      !onlineRoom ||
+      onlineRoom.status !== 'LOBBY' ||
+      optimisticOnlineRules
+    ) {
+      return;
+    }
+    if (onlineRoom.lobbyPlayers.length <= 5 && onlineRoom.rules.initialCards === 6) {
+      void handleUpdateRules({ ...onlineRoom.rules, initialCards: 8 });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    isOnline,
+    isHost,
+    onlineRoomCode,
+    onlineRoom?.status,
+    onlineRoom?.lobbyPlayers.length,
+    onlineRoom?.rules.initialCards,
+    optimisticOnlineRules,
+  ]);
+
   const handleStartFromLobby = async () => {
     if (activeLobbyPlayers.length < 3 || roomBusy) return;
     if (isOnline) {
@@ -1075,29 +1108,39 @@ export default function App() {
         onlineRoomCode,
         (current) => convertPlayerToBot(current, targetPlayerId),
         authUser.uid
-      );
+      ).catch(() => {
+        setRoomError('Impossibile affidare il posto al bot in questo momento. Riprova.');
+      });
     },
     [isOnline, isHost, onlineRoomCode, authUser]
   );
 
   const handleRestartMatch = async () => {
     if (isOnline) {
-      if (!isHost || !onlineRoomCode) return;
-      await rulesWriteQueueRef.current.catch(() => {});
-      const latestRoom = onlineRoomRef.current;
-      const pendingRules = optimisticOnlineRulesRef.current;
-      const resolvedRules =
-        pendingRules && pendingRules.roomCode === onlineRoomCode
-          ? pendingRules.rules
-          : latestRoom?.rules ?? activeRules;
-      const freshMatch = createMatch(latestRoom?.lobbyPlayers ?? activeLobbyPlayers, resolvedRules, Math.random, {
-        randomizeSeating: true,
-        randomizeDealer: true,
-      });
-      void hostUpdateOnlineRoom(onlineRoomCode, {
-        status: 'PLAYING',
-        match: freshMatch,
-      });
+      if (!isHost || !onlineRoomCode || roomBusy) return;
+      setRoomError(null);
+      setRoomBusy(true);
+      try {
+        await rulesWriteQueueRef.current.catch(() => {});
+        const latestRoom = onlineRoomRef.current;
+        const pendingRules = optimisticOnlineRulesRef.current;
+        const resolvedRules =
+          pendingRules && pendingRules.roomCode === onlineRoomCode
+            ? pendingRules.rules
+            : latestRoom?.rules ?? activeRules;
+        const freshMatch = createMatch(latestRoom?.lobbyPlayers ?? activeLobbyPlayers, resolvedRules, Math.random, {
+          randomizeSeating: true,
+          randomizeDealer: true,
+        });
+        await hostUpdateOnlineRoom(onlineRoomCode, {
+          status: 'PLAYING',
+          match: freshMatch,
+        });
+      } catch {
+        setRoomError('Impossibile avviare una nuova partita online. Riprova tra un attimo.');
+      } finally {
+        setRoomBusy(false);
+      }
       return;
     }
     setMatch(
@@ -1110,7 +1153,7 @@ export default function App() {
 
   const handleLeaveLobby = () => {
     if (isOnline && onlineRoomCode && authUser) {
-      void leaveOnlineRoom(onlineRoomCode, authUser.uid);
+      void leaveOnlineRoom(onlineRoomCode, authUser.uid).catch(() => {});
       clearRoomSession();
       setSavedSession(null);
       setVerifiedRejoin(null);
@@ -1120,14 +1163,23 @@ export default function App() {
     setScreen('TITLE');
   };
 
-  const handleLeaveGame = () => {
+  const handleLeaveGame = async () => {
     if (isOnline && onlineRoomCode) {
       if (isHost) {
-        void hostUpdateOnlineRoom(onlineRoomCode, {
-          status: 'LOBBY',
-          match: null,
-          offlineUids: [],
-        });
+        if (roomBusy) return;
+        setRoomError(null);
+        setRoomBusy(true);
+        try {
+          await hostUpdateOnlineRoom(onlineRoomCode, {
+            status: 'LOBBY',
+            match: null,
+            offlineUids: [],
+          });
+        } catch {
+          setRoomError('Impossibile tornare in lobby in questo momento. Riprova tra un attimo.');
+        } finally {
+          setRoomBusy(false);
+        }
       } else {
         const codeToLeave = onlineRoomCode;
         const uidToLeave = authUser?.uid;
@@ -1138,7 +1190,7 @@ export default function App() {
         setOnlineRoom(null);
         setScreen('TITLE');
         if (uidToLeave) {
-          void leaveOnlineGame(codeToLeave, uidToLeave);
+          void leaveOnlineGame(codeToLeave, uidToLeave).catch(() => {});
         }
       }
       return;

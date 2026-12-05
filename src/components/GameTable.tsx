@@ -159,6 +159,9 @@ export const GameTable: React.FC<GameTableProps> = ({
   }, []);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [pendingAceCardId, setPendingAceCardId] = useState<string | null>(null);
+  const pendingAceCardIdRef = useRef<string | null>(pendingAceCardId);
+  pendingAceCardIdRef.current = pendingAceCardId;
+  const timeoutInFlightTurnKeyRef = useRef<string | null>(null);
   const [pendingPremoveCardId, setPendingPremoveCardId] = useState<string | null>(null);
   const [pendingBid, setPendingBid] = useState<{ turnKey: string; value: number } | null>(null);
   const [driverRetryTick, setDriverRetryTick] = useState(0);
@@ -1005,7 +1008,13 @@ export const GameTable: React.FC<GameTableProps> = ({
     const expectedPhase = match.phase;
     const targetId = activePlayerId;
 
+    const dispatchedTurnKey = turnKey;
     const dispatchTimeoutMove = () => {
+      if (timeoutInFlightTurnKeyRef.current === dispatchedTurnKey) {
+        return;
+      }
+      timeoutInFlightTurnKeyRef.current = dispatchedTurnKey;
+
       if (expectedPhase === 'BIDDING') {
         soundFx.playCardSnap();
         void Promise.resolve(
@@ -1022,11 +1031,16 @@ export const GameTable: React.FC<GameTableProps> = ({
             return submitDeclaration(current, targetId, autoBid);
           })
         ).then((ok) => {
-          if (ok === false) scheduleDriverRetry();
+          if (ok === false) {
+            if (timeoutInFlightTurnKeyRef.current === dispatchedTurnKey) {
+              timeoutInFlightTurnKeyRef.current = null;
+            }
+            scheduleDriverRetry();
+          }
         });
       } else if (expectedPhase === 'PLAYING') {
-        if (isMyTurn && pendingAceCardId) {
-          const id = pendingAceCardId;
+        const openAceId = pendingAceCardIdRef.current;
+        if (isMyTurn && openAceId) {
           setPendingAceCardId(null);
           soundFx.playCardSnap();
           void Promise.resolve(
@@ -1040,10 +1054,15 @@ export const GameTable: React.FC<GameTableProps> = ({
               ) {
                 return null;
               }
-              return playCard(current, targetId, id, 'max');
+              return playCard(current, targetId, openAceId, 'max');
             })
           ).then((ok) => {
-            if (ok === false) scheduleDriverRetry();
+            if (ok === false) {
+              if (timeoutInFlightTurnKeyRef.current === dispatchedTurnKey) {
+                timeoutInFlightTurnKeyRef.current = null;
+              }
+              scheduleDriverRetry();
+            }
           });
           return;
         }
@@ -1063,7 +1082,12 @@ export const GameTable: React.FC<GameTableProps> = ({
             return playCard(current, targetId, move.cardId, move.aceChoice);
           })
         ).then((ok) => {
-          if (ok === false) scheduleDriverRetry();
+          if (ok === false) {
+            if (timeoutInFlightTurnKeyRef.current === dispatchedTurnKey) {
+              timeoutInFlightTurnKeyRef.current = null;
+            }
+            scheduleDriverRetry();
+          }
         });
       }
     };
@@ -1097,7 +1121,6 @@ export const GameTable: React.FC<GameTableProps> = ({
     humanPlayer.id,
     isOnline,
     isHost,
-    pendingAceCardId,
     onMatchTransition,
     driverRetryTick,
   ]);

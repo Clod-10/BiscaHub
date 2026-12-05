@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   advanceAfterTrick,
+  boundMatchAwardEventsForFirestore,
   buildRoundSequence,
   chooseBotDeclaration,
   chooseBotPlay,
@@ -1531,6 +1532,43 @@ test('setMatchPremove, clearMatchPremove, and playCard enforce premove rules cle
   assert.throws(() => setMatchPremove(blindState, waitingBlind.id, waitingBlind.hand[0].id));
 });
 
+test('boundMatchAwardEventsForFirestore preserves real badges over transient pings/emotes within 100-item limit', () => {
+  const realBadges = Array.from({ length: 95 }, (_, idx) => ({
+    kind: (idx % 2 === 0 ? 'attonnato' : 'serpente') as 'attonnato' | 'serpente',
+    playerId: `p-${idx % 4}`,
+    roundNumber: idx + 1,
+  }));
+  const offlines = [
+    { kind: 'offline' as const, playerId: 'p-1', roundNumber: 1001 },
+    { kind: 'offline' as const, playerId: 'p-2', roundNumber: 1002 },
+  ];
+  const pings = Array.from({ length: 6 }, (_, idx) => ({
+    kind: 'ping' as const,
+    playerId: `p-${idx}`,
+    roundNumber: 2000 + idx,
+  }));
+  const emotes = Array.from({ length: 6 }, (_, idx) => ({
+    kind: 'emote' as const,
+    playerId: `p-${idx}`,
+    roundNumber: 3000 + idx,
+    emoji: '🍺',
+    text: 'Beers?',
+  }));
 
-
-
+  const bounded = boundMatchAwardEventsForFirestore([
+    ...realBadges,
+    ...offlines,
+    ...pings,
+    ...emotes,
+  ]);
+  assert.equal(bounded.length, 100);
+  const keptReal = bounded.filter(
+    (ev) => ev.kind === 'attonnato' || ev.kind === 'serpente'
+  );
+  assert.equal(keptReal.length, 95);
+  assert.equal(keptReal[0].roundNumber, 1);
+  // Offline markers prioritized in remaining 5 slots
+  assert.equal(bounded.filter((ev) => ev.kind === 'offline').length, 2);
+  assert.equal(bounded.filter((ev) => ev.kind === 'ping').length, 3);
+  assert.equal(bounded.filter((ev) => ev.kind === 'emote').length, 0);
+});

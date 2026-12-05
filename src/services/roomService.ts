@@ -11,7 +11,11 @@ import {
   updateDoc,
   type Unsubscribe,
 } from 'firebase/firestore';
-import type { BiscaMatchState, BiscaRules } from '../game/biscaEngine';
+import {
+  boundMatchAwardEventsForFirestore,
+  type BiscaMatchState,
+  type BiscaRules,
+} from '../game/biscaEngine';
 import type { LobbyPlayer } from '../components/BiscaLobby';
 import { db, handleFirestoreError, OperationType } from '../firebase';
 
@@ -226,7 +230,7 @@ export function sanitizeMatchForFirestore(match: BiscaMatchState): BiscaMatchSta
       })),
     })),
     winnerIds: [...match.winnerIds],
-    awardEvents: (match.awardEvents ?? []).map((ev) =>
+    awardEvents: boundMatchAwardEventsForFirestore(match.awardEvents ?? []).map((ev) =>
       ev.kind === 'emote'
         ? {
             kind: ev.kind,
@@ -796,7 +800,7 @@ function mergeAwardEventsWithPing(
         : max,
     0
   );
-  return [
+  return boundMatchAwardEventsForFirestore([
     ...realAwards,
     ...emotes,
     ...otherOfflines,
@@ -806,7 +810,7 @@ function mergeAwardEventsWithPing(
       playerId: actorId.slice(0, 128),
       roundNumber: Math.max(Date.now(), maxSeq + 1),
     },
-  ].slice(-100);
+  ]);
 }
 
 function mergeAwardEventsWithOffline(
@@ -832,7 +836,7 @@ function mergeAwardEventsWithOffline(
         : max,
     0
   );
-  return [
+  return boundMatchAwardEventsForFirestore([
     ...realAwards,
     ...emotes,
     ...otherPings,
@@ -842,7 +846,7 @@ function mergeAwardEventsWithOffline(
       playerId: actorId.slice(0, 128),
       roundNumber: Math.max(Date.now(), maxSeq + 1),
     },
-  ].slice(-100);
+  ]);
 }
 
 async function sendMatchOfflineFallback(
@@ -1183,8 +1187,11 @@ async function sendMatchEmoteFallback(
         const hydratedMatch = hydrateMatchFromFirestore(data.match);
         const existingAwards = hydratedMatch.awardEvents ?? [];
         const realAwards = existingAwards.filter(
-          (ev) => ev.kind !== 'emote' && ev.kind !== 'ping'
+          (ev) => ev.kind !== 'emote' && ev.kind !== 'ping' && ev.kind !== 'offline'
         );
+        const offlines = existingAwards
+          .filter((ev) => ev.kind === 'offline')
+          .slice(-8);
         const pings = existingAwards
           .filter((ev) => ev.kind === 'ping')
           .slice(-8);
@@ -1195,8 +1202,9 @@ async function sendMatchEmoteFallback(
           (max, ev) => (ev.kind === 'emote' && ev.roundNumber > max ? ev.roundNumber : max),
           0
         );
-        const nextAwards = [
+        const nextAwards = boundMatchAwardEventsForFirestore([
           ...realAwards,
+          ...offlines,
           ...pings,
           ...otherEmotes,
           {
@@ -1206,7 +1214,7 @@ async function sendMatchEmoteFallback(
             emoji: cleanEmoji,
             text: cleanText,
           },
-        ].slice(-100);
+        ]);
 
         tx.update(roomRef, {
           match: sanitizeMatchForFirestore({

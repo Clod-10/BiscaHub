@@ -242,6 +242,15 @@ export const PirateCard: React.FC<PirateCardProps> = ({
     };
   }, []);
 
+  useEffect(() => {
+    if (disabled) {
+      cleanupWindowListenersRef.current?.();
+      pointerStartRef.current = null;
+      swipedRef.current = false;
+      setDragOffset({ x: 0, y: 0, rot: 0 });
+    }
+  }, [disabled]);
+
   const handlePointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
     if (disabled || (!onClick && !onSwipePlay)) return;
     cleanupWindowListenersRef.current?.();

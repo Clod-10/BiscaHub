@@ -94,6 +94,49 @@ export interface MatchPremove {
   aceChoice?: AceDenariChoice;
 }
 
+export const MAX_FIRESTORE_AWARD_EVENTS = 100;
+
+export function boundMatchAwardEventsForFirestore(
+  events: readonly MatchAwardEvent[] | undefined,
+  maxLen: number = MAX_FIRESTORE_AWARD_EVENTS
+): MatchAwardEvent[] {
+  if (!events || events.length === 0 || maxLen <= 0) return [];
+
+  const realAwards: MatchAwardEvent[] = [];
+  const offlines: MatchAwardEvent[] = [];
+  const pings: MatchAwardEvent[] = [];
+  const emotes: MatchAwardEvent[] = [];
+
+  for (const ev of events) {
+    if (ev.kind === 'offline') {
+      offlines.push(ev);
+    } else if (ev.kind === 'ping') {
+      pings.push(ev);
+    } else if (ev.kind === 'emote') {
+      emotes.push(ev);
+    } else {
+      realAwards.push(ev);
+    }
+  }
+
+  const keptReal = realAwards.slice(-maxLen);
+  let remaining = Math.max(0, maxLen - keptReal.length);
+
+  const takeLatest = (list: MatchAwardEvent[], cap: number): MatchAwardEvent[] => {
+    if (remaining <= 0 || list.length === 0) return [];
+    const allowed = Math.min(cap, remaining, list.length);
+    remaining -= allowed;
+    return list.slice(-allowed);
+  };
+
+  // Prioritize offline status markers, then live pings, then emotes in remaining slots
+  const keptOfflines = takeLatest(offlines, 8);
+  const keptPings = takeLatest(pings, 8);
+  const keptEmotes = takeLatest(emotes, 8);
+
+  return [...keptReal, ...keptOfflines, ...keptPings, ...keptEmotes];
+}
+
 export interface BiscaMatchState {
   rules: BiscaRules;
   players: PlayerState[];
