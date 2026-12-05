@@ -665,7 +665,7 @@ test('convertPlayerToBot transfers human seat cleanly and computeMatchStandings 
   }
   assert.equal(
     PIRATE_AWARD_DEFINITIONS.find((d) => d.id === 'attonnato')?.description,
-    "Beffa dalla carta immediatamente superiore o inferiore oppure da un'altra se tutte le carte intermedie sono già state giocate nel round."
+    "Beffato dalla carta immediatamente superiore o inferiore oppure da un'altra se tutte le carte intermedie sono già state giocate nel round."
   );
 });
 
@@ -1890,7 +1890,7 @@ test('generalized Piccionato awards badge when Asso di Denari traps another card
 
   // 6) Rules legend reflects updated Piccionato definition
   const picDef = PIRATE_AWARD_DEFINITIONS.find((d) => d.id === 'piccionato');
-  assert.ok(picDef?.description.includes('intermedie sono già state giocate nel round'));
+  assert.equal(picDef?.description, "Attonnato rigorosamente dall'Asso di Denari.");
 });
 
 test('generalized Attonnato awards badge when intermediate cards were already played earlier in round', () => {
@@ -2011,7 +2011,7 @@ test('generalized Attonnato awards badge when intermediate cards were already pl
   const attDef = PIRATE_AWARD_DEFINITIONS.find((d) => d.id === 'attonnato');
   assert.equal(
     attDef?.description,
-    "Beffa dalla carta immediatamente superiore o inferiore oppure da un'altra se tutte le carte intermedie sono già state giocate nel round."
+    "Beffato dalla carta immediatamente superiore o inferiore oppure da un'altra se tutte le carte intermedie sono già state giocate nel round."
   );
 });
 

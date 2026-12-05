@@ -19,6 +19,7 @@ export default defineConfig(() => {
           name: 'BiscaHub',
           short_name: 'BiscaHub',
           description: 'Benvenuto nel primo spazio virtuale al mondo per attonnare serpienti',
+          lang: 'it',
           theme_color: '#0f0b08',
           background_color: '#0f0b08',
           display: 'standalone',
