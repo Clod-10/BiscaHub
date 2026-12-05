@@ -23,7 +23,10 @@ import { PrivacyModal } from './components/PrivacyModal';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
 import { auth } from './firebase';
 import { soundFx } from './utils/sound';
-import { shouldToggleMusicOnKeydown } from './utils/handHelpers';
+import {
+  applyTempPiccionatoDealForRound,
+  shouldToggleMusicOnKeydown,
+} from './utils/handHelpers';
 import {
   checkOnlineRoomMembership,
   checkQuickRejoinStatus,
@@ -751,10 +754,12 @@ export default function App() {
       setOnlineRoom(null);
       setLobbyPlayers(crew);
       setMatch(
-        createMatch(crew, rules, Math.random, {
-          randomizeSeating: true,
-          randomizeDealer: true,
-        })
+        applyTempPiccionatoDealForRound(
+          createMatch(crew, rules, Math.random, {
+            randomizeSeating: true,
+            randomizeDealer: true,
+          })
+        )
       );
       setScreen('PLAYING');
     },
@@ -1037,10 +1042,12 @@ export default function App() {
           pendingRules && pendingRules.roomCode === onlineRoomCode
             ? pendingRules.rules
             : latestRoom?.rules ?? activeRules;
-        const freshMatch = createMatch(latestPlayers, resolvedRules, Math.random, {
-          randomizeSeating: true,
-          randomizeDealer: true,
-        });
+        const freshMatch = applyTempPiccionatoDealForRound(
+          createMatch(latestPlayers, resolvedRules, Math.random, {
+            randomizeSeating: true,
+            randomizeDealer: true,
+          })
+        );
         await hostUpdateOnlineRoom(onlineRoomCode, {
           status: 'PLAYING',
           match: freshMatch,
@@ -1053,10 +1060,12 @@ export default function App() {
       return;
     }
     setMatch(
-      createMatch(lobbyPlayers, rules, Math.random, {
-        randomizeSeating: true,
-        randomizeDealer: true,
-      })
+      applyTempPiccionatoDealForRound(
+        createMatch(lobbyPlayers, rules, Math.random, {
+          randomizeSeating: true,
+          randomizeDealer: true,
+        })
+      )
     );
     setScreen('PLAYING');
   };
@@ -1128,10 +1137,12 @@ export default function App() {
           pendingRules && pendingRules.roomCode === onlineRoomCode
             ? pendingRules.rules
             : latestRoom?.rules ?? activeRules;
-        const freshMatch = createMatch(latestRoom?.lobbyPlayers ?? activeLobbyPlayers, resolvedRules, Math.random, {
-          randomizeSeating: true,
-          randomizeDealer: true,
-        });
+        const freshMatch = applyTempPiccionatoDealForRound(
+          createMatch(latestRoom?.lobbyPlayers ?? activeLobbyPlayers, resolvedRules, Math.random, {
+            randomizeSeating: true,
+            randomizeDealer: true,
+          })
+        );
         await hostUpdateOnlineRoom(onlineRoomCode, {
           status: 'PLAYING',
           match: freshMatch,
@@ -1144,10 +1155,12 @@ export default function App() {
       return;
     }
     setMatch(
-      createMatch(lobbyPlayers, rules, Math.random, {
-        randomizeSeating: true,
-        randomizeDealer: true,
-      })
+      applyTempPiccionatoDealForRound(
+        createMatch(lobbyPlayers, rules, Math.random, {
+          randomizeSeating: true,
+          randomizeDealer: true,
+        })
+      )
     );
   };
 

@@ -1,4 +1,13 @@
-import type { CardInstance, EngineSuit } from '../game/biscaEngine';
+import {
+  detectHandArmadioKinds,
+  getCardsForRound,
+  getForbiddenDeclaration,
+  type AceDenariChoice,
+  type BiscaMatchState,
+  type CardInstance,
+  type EngineSuit,
+  type PlayerState,
+} from '../game/biscaEngine';
 
 export type HandSortMode = 'deal' | 'strength';
 
@@ -136,6 +145,16 @@ export function getTrickCompleteTimings(hasLiveStamps: boolean): {
     collectDelayMs: 800 + extraPauseMs,
     advanceDelayMs: 1150 + extraPauseMs,
   };
+}
+
+export function shouldTriggerPiccionatoParrotFlight(
+  phase: string,
+  trickAwards: readonly { kind: string }[],
+  tableTrick: readonly { card: { suit: string; rank: number } }[]
+): boolean {
+  if (phase !== 'TRICK_COMPLETE') return false;
+  if (!trickAwards.some((ev) => ev.kind === 'piccionato')) return false;
+  return tableTrick.some((play) => play.card.suit === 'denari' && play.card.rank === 1);
 }
 
 const VIBRATION_STORAGE_KEY = 'biscahub_vibrate_v1';
@@ -351,3 +370,167 @@ export function getCounterClockwiseOpponentLayout(
     ],
   };
 }
+
+// TEMP_TEST_PICCIONATO: Temporary override to guarantee one genuine piccionato per round
+// so the flying parrot animation can be tested on every round without waiting.
+// Remove this block and its call sites to restore standard deals/bot behavior.
+export const TEMP_FORCE_PICCIONATO_EVERY_ROUND = true;
+
+const TEMP_DENARI_10_CARD: CardInstance = { id: 'denari-10', suit: 'denari', rank: 10 };
+const TEMP_DENARI_1_CARD: CardInstance = { id: 'denari-1', suit: 'denari', rank: 1 };
+
+function ensureCardInHand(
+  players: PlayerState[],
+  targetPlayerId: string,
+  desiredCard: CardInstance,
+  protectedCardIds: ReadonlySet<string>
+): PlayerState[] {
+  const targetIdx = players.findIndex((p) => p.id === targetPlayerId);
+  if (targetIdx < 0) return players;
+  const targetPlayer = players[targetIdx];
+  if (targetPlayer.hand.some((c) => c.id === desiredCard.id)) {
+    return players;
+  }
+  const replaceIdx = targetPlayer.hand.findIndex((c) => !protectedCardIds.has(c.id));
+  if (replaceIdx < 0) return players;
+
+  const swappedOut = targetPlayer.hand[replaceIdx];
+  let holderIdx = -1;
+  let holderCardIdx = -1;
+  for (let i = 0; i < players.length; i++) {
+    const cIdx = players[i].hand.findIndex((c) => c.id === desiredCard.id);
+    if (cIdx >= 0) {
+      holderIdx = i;
+      holderCardIdx = cIdx;
+      break;
+    }
+  }
+
+  return players.map((p, idx) => {
+    if (idx === targetIdx) {
+      const nextHand = [...p.hand];
+      nextHand[replaceIdx] = desiredCard;
+      return { ...p, hand: nextHand };
+    }
+    if (idx === holderIdx && holderCardIdx >= 0) {
+      const nextHand = [...p.hand];
+      nextHand[holderCardIdx] = swappedOut;
+      return { ...p, hand: nextHand };
+    }
+    return p;
+  });
+}
+
+function getActivePlayersInLeadOrder(state: BiscaMatchState): PlayerState[] {
+  const total = state.players.length;
+  const ordered: PlayerState[] = [];
+  for (let offset = 0; offset < total; offset++) {
+    const p = state.players[(state.leadPlayerIndex + offset) % total];
+    if (p && !p.eliminated) {
+      ordered.push(p);
+    }
+  }
+  return ordered;
+}
+
+export function applyTempPiccionatoDealForRound(state: BiscaMatchState): BiscaMatchState {
+  if (!TEMP_FORCE_PICCIONATO_EVERY_ROUND || state.phase !== 'BIDDING') {
+    return state;
+  }
+  const orderedActive = getActivePlayersInLeadOrder(state);
+  if (orderedActive.length < 2) {
+    return state;
+  }
+
+  const botsInOrder = orderedActive.filter((p) => p.isBot);
+  const victim = botsInOrder.length >= 1 ? botsInOrder[0] : orderedActive[0];
+  const aceHolder =
+    botsInOrder.length >= 2
+      ? botsInOrder[botsInOrder.length - 1]
+      : orderedActive.find((p) => p.id !== victim.id);
+  if (!victim || !aceHolder || victim.id === aceHolder.id) {
+    return state;
+  }
+
+  let nextPlayers = ensureCardInHand(state.players, victim.id, TEMP_DENARI_10_CARD, new Set());
+  nextPlayers = ensureCardInHand(
+    nextPlayers,
+    aceHolder.id,
+    TEMP_DENARI_1_CARD,
+    new Set([TEMP_DENARI_10_CARD.id])
+  );
+
+  const roundNumber = state.roundIndex + 1;
+  const preservedAwards = (state.awardEvents ?? []).filter(
+    (ev) =>
+      !(
+        ev.roundNumber === roundNumber &&
+        (ev.kind === 'armadio' || ev.kind === 'armadio_a_parete')
+      )
+  );
+  const recomputedArmadioAwards = nextPlayers.flatMap((p) =>
+    p.eliminated
+      ? []
+      : detectHandArmadioKinds(p.hand).map((kind) => ({
+          kind,
+          playerId: p.id,
+          roundNumber,
+        }))
+  );
+
+  return {
+    ...state,
+    players: nextPlayers,
+    awardEvents: [...preservedAwards, ...recomputedArmadioAwards],
+  };
+}
+
+export function getTempPiccionatoBotBid(
+  state: BiscaMatchState,
+  botId: string
+): number | null {
+  if (!TEMP_FORCE_PICCIONATO_EVERY_ROUND || state.phase !== 'BIDDING') {
+    return null;
+  }
+  const botIdx = state.players.findIndex((p) => p.id === botId);
+  const bot = state.players[botIdx];
+  if (!bot || !bot.isBot) return null;
+
+  const cardsCount = getCardsForRound(state.roundIndex, state.roundSequence);
+  const hasDenari10 = bot.hand.some((c) => c.id === TEMP_DENARI_10_CARD.id);
+  const hasDenari1 = bot.hand.some((c) => c.id === TEMP_DENARI_1_CARD.id);
+  if (!hasDenari10 && !(cardsCount === 1 && hasDenari1)) {
+    return null;
+  }
+
+  const forbidden = getForbiddenDeclaration(state, botIdx);
+  if (cardsCount === 1) {
+    return forbidden === 1 ? 0 : 1;
+  }
+  return forbidden === 1 ? 2 : 1;
+}
+
+export function getTempPiccionatoBotPlay(
+  state: BiscaMatchState,
+  botId: string
+): { cardId: string; aceChoice?: AceDenariChoice } | null {
+  if (!TEMP_FORCE_PICCIONATO_EVERY_ROUND || state.phase !== 'PLAYING') {
+    return null;
+  }
+  const activeCount = state.players.filter((p) => !p.eliminated).length;
+  // Trigger on the very first trick of each round
+  if (state.playedInRound.length >= activeCount) {
+    return null;
+  }
+  const bot = state.players.find((p) => p.id === botId);
+  if (!bot || !bot.isBot) return null;
+
+  if (bot.hand.some((c) => c.id === TEMP_DENARI_10_CARD.id)) {
+    return { cardId: TEMP_DENARI_10_CARD.id };
+  }
+  if (bot.hand.some((c) => c.id === TEMP_DENARI_1_CARD.id)) {
+    return { cardId: TEMP_DENARI_1_CARD.id, aceChoice: 'max' };
+  }
+  return null;
+}
+

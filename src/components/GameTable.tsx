@@ -43,22 +43,26 @@ import {
   type MatchPremove,
   type PlayedCard,
 } from '../game/biscaEngine';
-import { buildCardDef } from '../data/deck';
+import { ACE_DENARI_NO_PARROT_ARTWORK, buildCardDef, COTTON_PARROT_FLYING_SPRITE } from '../data/deck';
 import { PirateCard } from './PirateCard';
 import { PirateCompassIcon } from './PirateCompassIcon';
 import { HistoryDrawer } from './HistoryDrawer';
 import { PokemonWatermark } from './PokemonWatermark';
 import { soundFx } from '../utils/sound';
 import {
+  applyTempPiccionatoDealForRound,
   BID_BALANCE_BANNER_DURATION_MS,
   getCounterClockwiseOpponentLayout,
   getMobileFanMetrics,
   getSavedVibrationEnabled,
+  getTempPiccionatoBotBid,
+  getTempPiccionatoBotPlay,
   getTrickCompleteTimings,
   isMobileVibrationSupported,
   PIRATE_QUICK_REACTIONS,
   saveVibrationEnabled,
   shouldShowBidBalanceBanner,
+  shouldTriggerPiccionatoParrotFlight,
   sortHandCards,
   type HandSortMode,
 } from '../utils/handHelpers';
@@ -197,6 +201,15 @@ export const GameTable: React.FC<GameTableProps> = ({
   const [trickEvents, setTrickEvents] = useState<
     { kind: 'attonnato' | 'piccionato' | 'serpente'; playerName: string }[]
   >([]);
+  const [piccionatoParrotFlight, setPiccionatoParrotFlight] = useState<{
+    key: string;
+    trickSig: string;
+    startX: number;
+    startY: number;
+    startScale: number;
+  } | null>(null);
+  const piccionatoAceCardRef = useRef<HTMLDivElement | null>(null);
+  const piccionatoFlightSigRef = useRef<string | null>(null);
   const [bidBalanceBanner, setBidBalanceBanner] = useState<
     (BidBalanceInfo & { roundIndex: number; expiresAt: number }) | null
   >(null);
@@ -414,6 +427,8 @@ export const GameTable: React.FC<GameTableProps> = ({
         lastManualRoundByBotRef.current = {};
         prevBidDeclsRef.current = {};
         prevBidRoundRef.current = null;
+        piccionatoFlightSigRef.current = null;
+        setPiccionatoParrotFlight(null);
       }
     } else {
       initializedFreshMatchRef.current = false;
@@ -844,6 +859,66 @@ export const GameTable: React.FC<GameTableProps> = ({
     hasLiveTrickStamps,
   ]);
 
+  const currentTrickCompleteSig = `${match.roundIndex}-${completedTricksInRound}-${match.tableTrick
+    .map((t) => t.card.id)
+    .join(',')}`;
+  const isPiccionatoTrickActive = shouldTriggerPiccionatoParrotFlight(
+    match.phase,
+    trickAddedAwards,
+    match.tableTrick
+  );
+
+  // Preload parrot flight assets once so the takeoff renders instantaneously
+  useEffect(() => {
+    if (typeof Image === 'undefined') return;
+    const baseImg = new Image();
+    baseImg.src = ACE_DENARI_NO_PARROT_ARTWORK;
+    const parrotImg = new Image();
+    parrotImg.src = COTTON_PARROT_FLYING_SPRITE;
+  }, []);
+
+  useEffect(() => {
+    if (!isPiccionatoTrickActive) return;
+    if (piccionatoFlightSigRef.current === currentTrickCompleteSig) return;
+    piccionatoFlightSigRef.current = currentTrickCompleteSig;
+
+    const rect = piccionatoAceCardRef.current?.getBoundingClientRect();
+    const isDesktop = typeof window !== 'undefined' && window.innerWidth >= 640;
+    const targetSpriteHeight = isDesktop ? 208 : 161;
+    const startX =
+      rect && rect.width > 0
+        ? rect.left + rect.width * 0.44
+        : typeof window !== 'undefined'
+          ? window.innerWidth * 0.5
+          : 200;
+    const startY =
+      rect && rect.height > 0
+        ? rect.top + rect.height * 0.45
+        : typeof window !== 'undefined'
+          ? window.innerHeight * 0.42
+          : 260;
+    const startScale =
+      rect && rect.height > 0
+        ? Math.max(0.32, Math.min(0.68, (rect.height * 0.62) / targetSpriteHeight))
+        : 0.44;
+
+    setPiccionatoParrotFlight({
+      key: `${currentTrickCompleteSig}-${Date.now()}`,
+      trickSig: currentTrickCompleteSig,
+      startX,
+      startY,
+      startScale: Number(startScale.toFixed(3)),
+    });
+  }, [isPiccionatoTrickActive, currentTrickCompleteSig]);
+
+  useEffect(() => {
+    if (!piccionatoParrotFlight) return;
+    const timer = setTimeout(() => {
+      setPiccionatoParrotFlight(null);
+    }, 3050);
+    return () => clearTimeout(timer);
+  }, [piccionatoParrotFlight?.key]);
+
   // Universal online reaction listener (immune to device clock skew)
   useEffect(() => {
     const isInitialSync = !reactionsInitializedRef.current;
@@ -1144,7 +1219,9 @@ export const GameTable: React.FC<GameTableProps> = ({
             ) {
               return null;
             }
-            const autoBid = chooseBotDeclaration(current, targetId);
+            const autoBid =
+              getTempPiccionatoBotBid(current, targetId) ??
+              chooseBotDeclaration(current, targetId);
             return submitDeclaration(current, targetId, autoBid);
           })
         ).then((ok) => {
@@ -1195,7 +1272,9 @@ export const GameTable: React.FC<GameTableProps> = ({
             ) {
               return null;
             }
-            const move = chooseBotPlay(current, targetId);
+            const move =
+              getTempPiccionatoBotPlay(current, targetId) ??
+              chooseBotPlay(current, targetId);
             return playCard(current, targetId, move.cardId, move.aceChoice);
           })
         ).then((ok) => {
@@ -1306,7 +1385,9 @@ export const GameTable: React.FC<GameTableProps> = ({
               return null;
             }
             if (current.phase === 'BIDDING') {
-              const bid = chooseBotDeclaration(current, actorId);
+              const bid =
+                getTempPiccionatoBotBid(current, actorId) ??
+                chooseBotDeclaration(current, actorId);
               soundFx.playCardSnap();
               return submitDeclaration(current, actorId, bid);
             }
@@ -1328,7 +1409,9 @@ export const GameTable: React.FC<GameTableProps> = ({
               }
               return next;
             }
-            const move = chooseBotPlay(current, actorId);
+            const move =
+              getTempPiccionatoBotPlay(current, actorId) ??
+              chooseBotPlay(current, actorId);
             soundFx.playCardSnap();
             const next = playCard(current, actorId, move.cardId, move.aceChoice);
             if (next.phase === 'TRICK_COMPLETE') {
@@ -2361,6 +2444,12 @@ export const GameTable: React.FC<GameTableProps> = ({
                     const isWinner =
                       match.phase === 'TRICK_COMPLETE' &&
                       resolvedTrickWinnerId === play.playerId;
+                    const isAceDenariCard = isAceOfDenari(play.card);
+                    const isParrotFledOnCard =
+                      isAceDenariCard &&
+                      (isPiccionatoTrickActive ||
+                        (match.phase === 'TRICK_COMPLETE' &&
+                          piccionatoParrotFlight?.trickSig === currentTrickCompleteSig));
                     const badge = play.aceChoice
                       ? play.aceChoice === 'max'
                         ? 'MAX'
@@ -2373,23 +2462,30 @@ export const GameTable: React.FC<GameTableProps> = ({
                           isWinner ? 'animate-winner-pulse' : ''
                         }`}
                       >
-                        <div className="sm:hidden">
-                          <PirateCard
-                            suit={play.card.suit}
-                            rank={play.card.rank}
-                            size="sm"
-                            highlight={isWinner ? 'winner' : 'none'}
-                            badgeText={badge}
-                          />
-                        </div>
-                        <div className="hidden sm:block">
-                          <PirateCard
-                            suit={play.card.suit}
-                            rank={play.card.rank}
-                            size="md"
-                            highlight={isWinner ? 'winner' : 'none'}
-                            badgeText={badge}
-                          />
+                        <div
+                          ref={isAceDenariCard ? piccionatoAceCardRef : undefined}
+                          className="relative inline-block"
+                        >
+                          <div className="sm:hidden">
+                            <PirateCard
+                              suit={play.card.suit}
+                              rank={play.card.rank}
+                              size="sm"
+                              parrotFled={isParrotFledOnCard}
+                              highlight={isWinner ? 'winner' : 'none'}
+                              badgeText={badge}
+                            />
+                          </div>
+                          <div className="hidden sm:block">
+                            <PirateCard
+                              suit={play.card.suit}
+                              rank={play.card.rank}
+                              size="md"
+                              parrotFled={isParrotFledOnCard}
+                              highlight={isWinner ? 'winner' : 'none'}
+                              badgeText={badge}
+                            />
+                          </div>
                         </div>
                         <span
                           className={`text-[10px] sm:text-[11px] font-medium max-w-[76px] sm:max-w-[104px] truncate text-center ${
@@ -3083,7 +3179,7 @@ export const GameTable: React.FC<GameTableProps> = ({
                     ) {
                       return null;
                     }
-                    return startNextRound(current);
+                    return applyTempPiccionatoDealForRound(startNextRound(current));
                   });
                 }}
                 className="w-full py-3 rounded-lg bg-[#d4a74a] text-[#140e09] font-semibold text-sm hover:bg-[#e5b95f] cursor-pointer"
@@ -3308,6 +3404,37 @@ export const GameTable: React.FC<GameTableProps> = ({
         onClose={() => setHistoryOpen(false)}
         history={match.history}
       />
+
+      {piccionatoParrotFlight && (
+        <div
+          key={piccionatoParrotFlight.key}
+          data-testid="piccionato-parrot-flight"
+          aria-hidden="true"
+          className="fixed z-[70] pointer-events-none select-none"
+          style={{
+            left: `${piccionatoParrotFlight.startX}px`,
+            top: `${piccionatoParrotFlight.startY}px`,
+            transform: 'translate(-50%, -50%)',
+          }}
+        >
+          <div
+            className="animate-parrot-flight"
+            style={
+              {
+                '--parrot-start-scale': piccionatoParrotFlight.startScale,
+              } as React.CSSProperties
+            }
+          >
+            <img
+              src={COTTON_PARROT_FLYING_SPRITE}
+              alt=""
+              referrerPolicy="no-referrer"
+              draggable={false}
+              className="w-28 sm:w-36 h-auto animate-parrot-flap drop-shadow-[0_10px_18px_rgba(0,0,0,0.65)]"
+            />
+          </div>
+        </div>
+      )}
     </div>
   );
 };

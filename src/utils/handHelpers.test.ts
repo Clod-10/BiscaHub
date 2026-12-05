@@ -1,18 +1,30 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  applyTempPiccionatoDealForRound,
   AUTO_BID_REACTIONS,
   BID_BALANCE_BANNER_DURATION_MS,
   getCounterClockwiseOpponentLayout,
   getMobileFanMetrics,
   getSwipeTowardCenterOffset,
+  getTempPiccionatoBotBid,
+  getTempPiccionatoBotPlay,
   getTrickCompleteTimings,
   PIRATE_QUICK_REACTIONS,
   shouldShowBidBalanceBanner,
   shouldToggleMusicOnKeydown,
+  shouldTriggerPiccionatoParrotFlight,
   sortHandCards,
 } from './handHelpers';
-import type { CardInstance } from '../game/biscaEngine';
+import {
+  chooseBotDeclaration,
+  chooseBotPlay,
+  createMatch,
+  getForbiddenDeclaration,
+  playCard,
+  submitDeclaration,
+  type CardInstance,
+} from '../game/biscaEngine';
 
 test('sortHandCards preserves order in deal mode and puts Asso di Denari first then Denari>Coppe>Spade>Bastoni descending in strength mode', () => {
   const hand: CardInstance[] = [
@@ -173,6 +185,103 @@ test('getCounterClockwiseOpponentLayout preserves counter-clockwise horseshoe or
   assert.equal(fivePlayers.slots[1].gridClass, 'col-start-2 row-start-1 col-span-2');
   assert.equal(fivePlayers.slots[2].gridClass, 'col-start-4 row-start-1 col-span-2');
   assert.equal(fivePlayers.slots[3].gridClass, 'col-start-5 row-start-2 col-span-2');
+});
+
+test('shouldTriggerPiccionatoParrotFlight triggers only on TRICK_COMPLETE with piccionato and Asso di Denari on table', () => {
+  const tableWithAceDenari = [
+    { card: { suit: 'denari', rank: 10 } },
+    { card: { suit: 'denari', rank: 1 } },
+  ];
+  const tableWithoutAceDenari = [
+    { card: { suit: 'denari', rank: 9 } },
+    { card: { suit: 'denari', rank: 10 } },
+  ];
+
+  assert.equal(
+    shouldTriggerPiccionatoParrotFlight(
+      'TRICK_COMPLETE',
+      [{ kind: 'piccionato' }, { kind: 'serpente' }],
+      tableWithAceDenari
+    ),
+    true
+  );
+  assert.equal(
+    shouldTriggerPiccionatoParrotFlight(
+      'PLAYING',
+      [{ kind: 'piccionato' }],
+      tableWithAceDenari
+    ),
+    false
+  );
+  assert.equal(
+    shouldTriggerPiccionatoParrotFlight(
+      'TRICK_COMPLETE',
+      [{ kind: 'attonnato' }, { kind: 'serpente' }],
+      tableWithAceDenari
+    ),
+    false
+  );
+  assert.equal(
+    shouldTriggerPiccionatoParrotFlight(
+      'TRICK_COMPLETE',
+      [{ kind: 'piccionato' }],
+      tableWithoutAceDenari
+    ),
+    false
+  );
+});
+
+test('temporary per-round piccionato helper guarantees a piccionato + Asso di Denari on Trick 1 for multi-card and 1-card rounds', () => {
+  for (const initialCards of [3, 1]) {
+    let state = applyTempPiccionatoDealForRound(
+      createMatch(
+        [
+          { id: 'h1', name: 'Tu', isBot: false },
+          { id: 'b1', name: 'Gibbs', isBot: true },
+          { id: 'b2', name: 'Pintel', isBot: true },
+          { id: 'b3', name: 'Ragetti', isBot: true },
+        ],
+        {
+          initialLives: 3,
+          initialCards,
+          turnTimerSeconds: 0,
+          botDifficulty: 'intermedio',
+          bonusLifeOnBlindWin: false,
+        }
+      )
+    );
+
+    while (state.phase === 'BIDDING') {
+      const actor = state.players[state.turnIndex];
+      if (actor.isBot) {
+        const bid =
+          getTempPiccionatoBotBid(state, actor.id) ?? chooseBotDeclaration(state, actor.id);
+        state = submitDeclaration(state, actor.id, bid);
+      } else {
+        const forbidden = getForbiddenDeclaration(state, state.turnIndex);
+        state = submitDeclaration(state, actor.id, forbidden === 0 ? 1 : 0);
+      }
+    }
+
+    while (state.phase === 'PLAYING') {
+      const actor = state.players[state.turnIndex];
+      if (actor.isBot) {
+        const move = getTempPiccionatoBotPlay(state, actor.id) ?? chooseBotPlay(state, actor.id);
+        state = playCard(state, actor.id, move.cardId, move.aceChoice);
+      } else {
+        const card = actor.hand[0];
+        const aceChoice = card.id === 'denari-1' ? 'max' : undefined;
+        state = playCard(state, actor.id, card.id, aceChoice);
+      }
+    }
+
+    assert.equal(state.phase, 'TRICK_COMPLETE');
+    const roundAwards = (state.awardEvents ?? []).filter((e) => e.roundNumber === 1);
+    assert.equal(
+      shouldTriggerPiccionatoParrotFlight(state.phase, roundAwards, state.tableTrick),
+      true
+    );
+  }
 });
 
 

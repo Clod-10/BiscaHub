@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   ACE_ARTWORKS,
+  ACE_DENARI_NO_PARROT_ARTWORK,
   buildCardDef,
   CARD_BACK_EMBLEM_PATH,
   SUIT_SPRITE_PATHS,
@@ -198,6 +199,7 @@ interface PirateCardProps {
   rank: Rank;
   size?: CardSize;
   faceDown?: boolean;
+  parrotFled?: boolean;
   highlight?: 'playable' | 'winner' | 'selected' | 'dimmed' | 'none';
   badgeText?: string;
   onClick?: () => void;
@@ -211,6 +213,7 @@ export const PirateCard: React.FC<PirateCardProps> = ({
   rank,
   size = 'md',
   faceDown = false,
+  parrotFled = false,
   highlight = 'none',
   badgeText,
   onClick,
@@ -485,7 +488,11 @@ export const PirateCard: React.FC<PirateCardProps> = ({
         <div className="absolute inset-[5px] rounded-[7px] overflow-hidden pointer-events-none">
           {!aceImgError ? (
             <img
-              src={ACE_ARTWORKS[suit]}
+              src={
+                suit === 'denari' && rank === 1 && parrotFled
+                  ? ACE_DENARI_NO_PARROT_ARTWORK
+                  : ACE_ARTWORKS[suit]
+              }
               alt={def.label}
               referrerPolicy="no-referrer"
               draggable={false}

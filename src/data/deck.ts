@@ -76,6 +76,9 @@ export const ACE_ARTWORKS: Record<Suit, string> = {
   bastoni: '/src/assets/images/ace_bastoni_single_club_1795959766740.jpg',
 };
 
+export const ACE_DENARI_NO_PARROT_ARTWORK = '/src/assets/images/ace_denari_no_parrot_1796478095202.jpg';
+export const COTTON_PARROT_FLYING_SPRITE = '/src/assets/images/cotton_parrot_flying.png';
+
 export const FIGURE_CHARACTERS: Record<string, CardCharacter> = {
   'denari-8': {
     name: 'Joshamee Gibbs',
