@@ -24,7 +24,7 @@ import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButto
 import { auth } from './firebase';
 import { soundFx } from './utils/sound';
 import {
-  applyTempPiccionatoDealForRound,
+  shouldPlayHomepageThemeMusic,
   shouldToggleMusicOnKeydown,
 } from './utils/handHelpers';
 import {
@@ -687,11 +687,13 @@ export default function App() {
     }
   }, [screen, activeMatch?.phase]);
 
-  // Loop Pirates theme across homepage and lobby, stopping only when the match starts
+  // Loop Pirates theme across homepage, lobby, and final standings (GAME_OVER), stopping when active play resumes
   useEffect(() => {
-    soundFx.setHomepageActive(screen === 'TITLE' || screen === 'LOBBY');
+    soundFx.setHomepageActive(
+      shouldPlayHomepageThemeMusic({ screen, matchPhase: activeMatch?.phase })
+    );
     setHomepageMusicOn(soundFx.homepageMusicEnabled && !soundFx.muted);
-  }, [screen]);
+  }, [screen, activeMatch?.phase]);
 
   useEffect(() => {
     return () => {
@@ -754,12 +756,10 @@ export default function App() {
       setOnlineRoom(null);
       setLobbyPlayers(crew);
       setMatch(
-        applyTempPiccionatoDealForRound(
-          createMatch(crew, rules, Math.random, {
-            randomizeSeating: true,
-            randomizeDealer: true,
-          })
-        )
+        createMatch(crew, rules, Math.random, {
+          randomizeSeating: true,
+          randomizeDealer: true,
+        })
       );
       setScreen('PLAYING');
     },
@@ -1042,12 +1042,10 @@ export default function App() {
           pendingRules && pendingRules.roomCode === onlineRoomCode
             ? pendingRules.rules
             : latestRoom?.rules ?? activeRules;
-        const freshMatch = applyTempPiccionatoDealForRound(
-          createMatch(latestPlayers, resolvedRules, Math.random, {
-            randomizeSeating: true,
-            randomizeDealer: true,
-          })
-        );
+        const freshMatch = createMatch(latestPlayers, resolvedRules, Math.random, {
+          randomizeSeating: true,
+          randomizeDealer: true,
+        });
         await hostUpdateOnlineRoom(onlineRoomCode, {
           status: 'PLAYING',
           match: freshMatch,
@@ -1060,12 +1058,10 @@ export default function App() {
       return;
     }
     setMatch(
-      applyTempPiccionatoDealForRound(
-        createMatch(lobbyPlayers, rules, Math.random, {
-          randomizeSeating: true,
-          randomizeDealer: true,
-        })
-      )
+      createMatch(lobbyPlayers, rules, Math.random, {
+        randomizeSeating: true,
+        randomizeDealer: true,
+      })
     );
     setScreen('PLAYING');
   };
@@ -1137,12 +1133,10 @@ export default function App() {
           pendingRules && pendingRules.roomCode === onlineRoomCode
             ? pendingRules.rules
             : latestRoom?.rules ?? activeRules;
-        const freshMatch = applyTempPiccionatoDealForRound(
-          createMatch(latestRoom?.lobbyPlayers ?? activeLobbyPlayers, resolvedRules, Math.random, {
-            randomizeSeating: true,
-            randomizeDealer: true,
-          })
-        );
+        const freshMatch = createMatch(latestRoom?.lobbyPlayers ?? activeLobbyPlayers, resolvedRules, Math.random, {
+          randomizeSeating: true,
+          randomizeDealer: true,
+        });
         await hostUpdateOnlineRoom(onlineRoomCode, {
           status: 'PLAYING',
           match: freshMatch,
@@ -1155,12 +1149,10 @@ export default function App() {
       return;
     }
     setMatch(
-      applyTempPiccionatoDealForRound(
-        createMatch(lobbyPlayers, rules, Math.random, {
-          randomizeSeating: true,
-          randomizeDealer: true,
-        })
-      )
+      createMatch(lobbyPlayers, rules, Math.random, {
+        randomizeSeating: true,
+        randomizeDealer: true,
+      })
     );
   };
 

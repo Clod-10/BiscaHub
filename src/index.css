@@ -176,53 +176,8 @@
   animation: winner-pulse 800ms ease-in-out infinite;
 }
 
-@keyframes parrot-flight {
-  0% {
-    opacity: 0.96;
-    transform: translate(0px, 0px) scale(var(--parrot-start-scale, 0.46)) rotate(-6deg);
-  }
-  12% {
-    opacity: 1;
-    transform: translate(16px, -32px) scale(0.82) rotate(8deg);
-  }
-  36% {
-    opacity: 1;
-    transform: translate(min(18vw, 130px), -88px) scale(1.06) rotate(-10deg);
-  }
-  62% {
-    opacity: 1;
-    transform: translate(calc(min(12vw, 80px) * -0.45), -148px) scale(1.0) rotate(12deg);
-  }
-  86% {
-    opacity: 0.96;
-    transform: translate(min(32vw, 240px), -218px) scale(0.88) rotate(-14deg);
-  }
-  100% {
-    opacity: 0;
-    transform: translate(min(68vw, 520px), -340px) scale(0.66) rotate(-20deg);
-  }
-}
-
-@keyframes parrot-flap {
-  0% {
-    transform: scaleY(1) scaleX(1) rotate(-4deg) translateY(0px);
-  }
-  100% {
-    transform: scaleY(0.84) scaleX(1.06) rotate(6deg) translateY(3px);
-  }
-}
-
 .animate-emote-pop {
   animation: emote-pop 3.8s ease-out both;
-}
-
-.animate-parrot-flight {
-  animation: parrot-flight 3s cubic-bezier(0.25, 0.46, 0.45, 0.94) forwards;
-}
-
-.animate-parrot-flap {
-  animation: parrot-flap 240ms ease-in-out infinite alternate;
-  transform-origin: 50% 55%;
 }
 
 @media (prefers-reduced-motion: reduce) {

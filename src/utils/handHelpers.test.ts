@@ -1,30 +1,20 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  applyTempPiccionatoDealForRound,
   AUTO_BID_REACTIONS,
   BID_BALANCE_BANNER_DURATION_MS,
   getCounterClockwiseOpponentLayout,
   getMobileFanMetrics,
   getSwipeTowardCenterOffset,
-  getTempPiccionatoBotBid,
-  getTempPiccionatoBotPlay,
   getTrickCompleteTimings,
   PIRATE_QUICK_REACTIONS,
+  shouldPlayHomepageThemeMusic,
   shouldShowBidBalanceBanner,
   shouldToggleMusicOnKeydown,
   shouldTriggerPiccionatoParrotFlight,
   sortHandCards,
 } from './handHelpers';
-import {
-  chooseBotDeclaration,
-  chooseBotPlay,
-  createMatch,
-  getForbiddenDeclaration,
-  playCard,
-  submitDeclaration,
-  type CardInstance,
-} from '../game/biscaEngine';
+import type { CardInstance } from '../game/biscaEngine';
 
 test('sortHandCards preserves order in deal mode and puts Asso di Denari first then Denari>Coppe>Spade>Bastoni descending in strength mode', () => {
   const hand: CardInstance[] = [
@@ -231,57 +221,91 @@ test('shouldTriggerPiccionatoParrotFlight triggers only on TRICK_COMPLETE with p
   );
 });
 
-test('temporary per-round piccionato helper guarantees a piccionato + Asso di Denari on Trick 1 for multi-card and 1-card rounds', () => {
-  for (const initialCards of [3, 1]) {
-    let state = applyTempPiccionatoDealForRound(
-      createMatch(
-        [
-          { id: 'h1', name: 'Tu', isBot: false },
-          { id: 'b1', name: 'Gibbs', isBot: true },
-          { id: 'b2', name: 'Pintel', isBot: true },
-          { id: 'b3', name: 'Ragetti', isBot: true },
-        ],
-        {
-          initialLives: 3,
-          initialCards,
-          turnTimerSeconds: 0,
-          botDifficulty: 'intermedio',
-          bonusLifeOnBlindWin: false,
-        }
-      )
-    );
-
-    while (state.phase === 'BIDDING') {
-      const actor = state.players[state.turnIndex];
-      if (actor.isBot) {
-        const bid =
-          getTempPiccionatoBotBid(state, actor.id) ?? chooseBotDeclaration(state, actor.id);
-        state = submitDeclaration(state, actor.id, bid);
-      } else {
-        const forbidden = getForbiddenDeclaration(state, state.turnIndex);
-        state = submitDeclaration(state, actor.id, forbidden === 0 ? 1 : 0);
-      }
-    }
-
-    while (state.phase === 'PLAYING') {
-      const actor = state.players[state.turnIndex];
-      if (actor.isBot) {
-        const move = getTempPiccionatoBotPlay(state, actor.id) ?? chooseBotPlay(state, actor.id);
-        state = playCard(state, actor.id, move.cardId, move.aceChoice);
-      } else {
-        const card = actor.hand[0];
-        const aceChoice = card.id === 'denari-1' ? 'max' : undefined;
-        state = playCard(state, actor.id, card.id, aceChoice);
-      }
-    }
-
-    assert.equal(state.phase, 'TRICK_COMPLETE');
-    const roundAwards = (state.awardEvents ?? []).filter((e) => e.roundNumber === 1);
-    assert.equal(
-      shouldTriggerPiccionatoParrotFlight(state.phase, roundAwards, state.tableTrick),
-      true
-    );
+test('shouldPlayHomepageThemeMusic plays on TITLE, LOBBY, and GAME_OVER final standings while stopping during active match play', () => {
+  assert.equal(shouldPlayHomepageThemeMusic({ screen: 'TITLE', matchPhase: null }), true);
+  assert.equal(shouldPlayHomepageThemeMusic({ screen: 'LOBBY', matchPhase: null }), true);
+  // Returning from GAME_OVER back to LOBBY keeps music active
+  assert.equal(shouldPlayHomepageThemeMusic({ screen: 'LOBBY', matchPhase: 'GAME_OVER' }), true);
+  // Appearing final standings starts music
+  assert.equal(shouldPlayHomepageThemeMusic({ screen: 'PLAYING', matchPhase: 'GAME_OVER' }), true);
+  // Starting a new match or playing rounds stops music
+  for (const activePhase of ['BIDDING', 'PLAYING', 'TRICK_COMPLETE', 'ROUND_SUMMARY']) {
+    assert.equal(shouldPlayHomepageThemeMusic({ screen: 'PLAYING', matchPhase: activePhase }), false);
   }
+});
+
+test('evaluateParrotFlightFrame produces smooth monotonic forward arc with continuous frame steps', async () => {
+  const { evaluateParrotFlightFrame, PARROT_FLIGHT_DURATION_MS } = await import('./handHelpers');
+  const params = {
+    startX: 720,
+    startY: 420,
+    startScale: 0.45,
+    viewportWidth: 1440,
+    viewportHeight: 900,
+  };
+
+  const first = evaluateParrotFlightFrame(0, params);
+  assert.equal(first.x, 0);
+  assert.equal(first.y, 0);
+  assert.equal(first.scale, 0.45);
+  assert.equal(first.opacity, 1);
+
+  let prev = first;
+  for (let ms = 16; ms <= PARROT_FLIGHT_DURATION_MS; ms += 16) {
+    const cur = evaluateParrotFlightFrame(ms, params);
+    assert.ok(cur.x >= prev.x, `expected smooth monotonic right flight at ${ms}ms (${prev.x} -> ${cur.x})`);
+    assert.ok(cur.y <= 1, `expected ascending trajectory at ${ms}ms (${cur.y})`);
+    assert.ok(Math.abs(cur.x - prev.x) < 20, `x step too large at ${ms}ms`);
+    assert.ok(Math.abs(cur.y - prev.y) < 20, `y step too large at ${ms}ms`);
+    assert.ok(Math.abs(cur.rotateDeg - prev.rotateDeg) < 2.5, `rotation jump at ${ms}ms`);
+    prev = cur;
+  }
+
+  const end = evaluateParrotFlightFrame(PARROT_FLIGHT_DURATION_MS, params);
+  assert.equal(end.progress, 1);
+  assert.equal(end.opacity, 0);
+  assert.ok(end.x > 200);
+  assert.ok(end.y < -200);
+});
+
+test('shouldAceDenariShowParrotFled keeps parrot perched while PLAYING and triggers only alongside Piccionato stamps and active flight', async () => {
+  const { shouldAceDenariShowParrotFled } = await import('./handHelpers');
+  assert.equal(
+    shouldAceDenariShowParrotFled({
+      phase: 'PLAYING',
+      hasPiccionatoStampVisible: true,
+      flightTrickSig: '0-0-denari-10,denari-1',
+      currentTrickSig: '0-0-denari-10,denari-1',
+    }),
+    false
+  );
+  assert.equal(
+    shouldAceDenariShowParrotFled({
+      phase: 'TRICK_COMPLETE',
+      hasPiccionatoStampVisible: false,
+      flightTrickSig: '0-0-denari-10,denari-1',
+      currentTrickSig: '0-0-denari-10,denari-1',
+    }),
+    false
+  );
+  assert.equal(
+    shouldAceDenariShowParrotFled({
+      phase: 'TRICK_COMPLETE',
+      hasPiccionatoStampVisible: true,
+      flightTrickSig: null,
+      currentTrickSig: '0-0-denari-10,denari-1',
+    }),
+    false
+  );
+  assert.equal(
+    shouldAceDenariShowParrotFled({
+      phase: 'TRICK_COMPLETE',
+      hasPiccionatoStampVisible: true,
+      flightTrickSig: '0-0-denari-10,denari-1',
+      currentTrickSig: '0-0-denari-10,denari-1',
+    }),
+    true
+  );
 });
 
 

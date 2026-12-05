@@ -1,13 +1,4 @@
-import {
-  detectHandArmadioKinds,
-  getCardsForRound,
-  getForbiddenDeclaration,
-  type AceDenariChoice,
-  type BiscaMatchState,
-  type CardInstance,
-  type EngineSuit,
-  type PlayerState,
-} from '../game/biscaEngine';
+import type { CardInstance, EngineSuit } from '../game/biscaEngine';
 
 export type HandSortMode = 'deal' | 'strength';
 
@@ -157,6 +148,102 @@ export function shouldTriggerPiccionatoParrotFlight(
   return tableTrick.some((play) => play.card.suit === 'denari' && play.card.rank === 1);
 }
 
+export function shouldAceDenariShowParrotFled(params: {
+  phase: string;
+  hasPiccionatoStampVisible: boolean;
+  flightTrickSig: string | null | undefined;
+  currentTrickSig: string;
+}): boolean {
+  return (
+    params.phase === 'TRICK_COMPLETE' &&
+    params.hasPiccionatoStampVisible &&
+    Boolean(params.flightTrickSig) &&
+    params.flightTrickSig === params.currentTrickSig
+  );
+}
+
+export const PARROT_FLIGHT_DURATION_MS = 2800;
+
+export interface ParrotFlightFrame {
+  progress: number;
+  x: number;
+  y: number;
+  scale: number;
+  rotateDeg: number;
+  opacity: number;
+  flapScaleX: number;
+  flapScaleY: number;
+  flapOffsetY: number;
+  flapTiltDeg: number;
+}
+
+function evalCubicBezier1D(p0: number, p1: number, p2: number, p3: number, t: number): number {
+  const inv = 1 - t;
+  return (
+    inv * inv * inv * p0 +
+    3 * inv * inv * t * p1 +
+    3 * inv * t * t * p2 +
+    t * t * t * p3
+  );
+}
+
+export function evaluateParrotFlightFrame(
+  elapsedMs: number,
+  params: {
+    startX: number;
+    startY: number;
+    startScale: number;
+    viewportWidth: number;
+    viewportHeight: number;
+    durationMs?: number;
+  }
+): ParrotFlightFrame {
+  const durationMs = Math.max(1, params.durationMs ?? PARROT_FLIGHT_DURATION_MS);
+  const t = Math.max(0, Math.min(1, elapsedMs / durationMs));
+
+  // Smooth C^inf time progression: energetic launch off the card easing into a calm glide
+  const u = 0.35 * t + 0.65 * (1 - (1 - t) * (1 - t));
+
+  const dxEnd = Math.min(
+    540,
+    Math.max(240, (params.viewportWidth - params.startX) * 0.72 + 120)
+  );
+  const dyEnd = -Math.max(220, Math.min(340, params.startY * 0.78 + 70));
+
+  // Continuous forward-right ascending arc (matching Cotton's right-facing sprite)
+  const bezierX = evalCubicBezier1D(0, 0.12 * dxEnd, 0.58 * dxEnd, dxEnd, u);
+  const bezierY = evalCubicBezier1D(0, 0.52 * dyEnd, 0.74 * dyEnd, dyEnd, u);
+  const thermalSoarY = -Math.sin(u * Math.PI * 2) * 8 * Math.sin(u * Math.PI);
+
+  const scale = evalCubicBezier1D(params.startScale, 1.28, 1.04, 0.72, t);
+  const rotateDeg = -4 + 14 * Math.sin(t * Math.PI) * (1 - t) - 10 * t * t;
+
+  let opacity = 1;
+  if (t > 0.76) {
+    const fadeT = (t - 0.76) / 0.24;
+    // Smoothstep fade out
+    opacity = Math.max(0, 1 - fadeT * fadeT * (3 - 2 * fadeT));
+  }
+
+  // Integrated dynamic wingbeat frequency: rapid burst at takeoff (6.0Hz) settling to glide (3.2Hz)
+  const durationSec = durationMs / 1000;
+  const flapPhase = 2 * Math.PI * durationSec * (6.0 * t - 1.4 * t * t);
+  const wingBeat = 0.5 * (1 - Math.cos(flapPhase));
+
+  return {
+    progress: t,
+    x: Number(bezierX.toFixed(2)),
+    y: Number((bezierY + thermalSoarY).toFixed(2)),
+    scale: Number(scale.toFixed(4)),
+    rotateDeg: Number(rotateDeg.toFixed(2)),
+    opacity: Number(opacity.toFixed(4)),
+    flapScaleX: Number((1 + 0.055 * wingBeat).toFixed(4)),
+    flapScaleY: Number((1 - 0.135 * wingBeat).toFixed(4)),
+    flapOffsetY: Number((3.4 * wingBeat).toFixed(2)),
+    flapTiltDeg: Number((-3.2 + 6.8 * wingBeat).toFixed(2)),
+  };
+}
+
 const VIBRATION_STORAGE_KEY = 'biscahub_vibrate_v1';
 
 export function getSavedVibrationEnabled(): boolean {
@@ -192,6 +279,17 @@ export const BID_BALANCE_BANNER_DURATION_MS = 5000;
 
 export function shouldShowBidBalanceBanner(cardsCount: number): boolean {
   return cardsCount > 1;
+}
+
+export function shouldPlayHomepageThemeMusic(params: {
+  screen: 'TITLE' | 'LOBBY' | 'PLAYING';
+  matchPhase?: string | null;
+}): boolean {
+  return (
+    params.screen === 'TITLE' ||
+    params.screen === 'LOBBY' ||
+    (params.screen === 'PLAYING' && params.matchPhase === 'GAME_OVER')
+  );
 }
 
 export function shouldToggleMusicOnKeydown(params: {
@@ -370,167 +468,3 @@ export function getCounterClockwiseOpponentLayout(
     ],
   };
 }
-
-// TEMP_TEST_PICCIONATO: Temporary override to guarantee one genuine piccionato per round
-// so the flying parrot animation can be tested on every round without waiting.
-// Remove this block and its call sites to restore standard deals/bot behavior.
-export const TEMP_FORCE_PICCIONATO_EVERY_ROUND = true;
-
-const TEMP_DENARI_10_CARD: CardInstance = { id: 'denari-10', suit: 'denari', rank: 10 };
-const TEMP_DENARI_1_CARD: CardInstance = { id: 'denari-1', suit: 'denari', rank: 1 };
-
-function ensureCardInHand(
-  players: PlayerState[],
-  targetPlayerId: string,
-  desiredCard: CardInstance,
-  protectedCardIds: ReadonlySet<string>
-): PlayerState[] {
-  const targetIdx = players.findIndex((p) => p.id === targetPlayerId);
-  if (targetIdx < 0) return players;
-  const targetPlayer = players[targetIdx];
-  if (targetPlayer.hand.some((c) => c.id === desiredCard.id)) {
-    return players;
-  }
-  const replaceIdx = targetPlayer.hand.findIndex((c) => !protectedCardIds.has(c.id));
-  if (replaceIdx < 0) return players;
-
-  const swappedOut = targetPlayer.hand[replaceIdx];
-  let holderIdx = -1;
-  let holderCardIdx = -1;
-  for (let i = 0; i < players.length; i++) {
-    const cIdx = players[i].hand.findIndex((c) => c.id === desiredCard.id);
-    if (cIdx >= 0) {
-      holderIdx = i;
-      holderCardIdx = cIdx;
-      break;
-    }
-  }
-
-  return players.map((p, idx) => {
-    if (idx === targetIdx) {
-      const nextHand = [...p.hand];
-      nextHand[replaceIdx] = desiredCard;
-      return { ...p, hand: nextHand };
-    }
-    if (idx === holderIdx && holderCardIdx >= 0) {
-      const nextHand = [...p.hand];
-      nextHand[holderCardIdx] = swappedOut;
-      return { ...p, hand: nextHand };
-    }
-    return p;
-  });
-}
-
-function getActivePlayersInLeadOrder(state: BiscaMatchState): PlayerState[] {
-  const total = state.players.length;
-  const ordered: PlayerState[] = [];
-  for (let offset = 0; offset < total; offset++) {
-    const p = state.players[(state.leadPlayerIndex + offset) % total];
-    if (p && !p.eliminated) {
-      ordered.push(p);
-    }
-  }
-  return ordered;
-}
-
-export function applyTempPiccionatoDealForRound(state: BiscaMatchState): BiscaMatchState {
-  if (!TEMP_FORCE_PICCIONATO_EVERY_ROUND || state.phase !== 'BIDDING') {
-    return state;
-  }
-  const orderedActive = getActivePlayersInLeadOrder(state);
-  if (orderedActive.length < 2) {
-    return state;
-  }
-
-  const botsInOrder = orderedActive.filter((p) => p.isBot);
-  const victim = botsInOrder.length >= 1 ? botsInOrder[0] : orderedActive[0];
-  const aceHolder =
-    botsInOrder.length >= 2
-      ? botsInOrder[botsInOrder.length - 1]
-      : orderedActive.find((p) => p.id !== victim.id);
-  if (!victim || !aceHolder || victim.id === aceHolder.id) {
-    return state;
-  }
-
-  let nextPlayers = ensureCardInHand(state.players, victim.id, TEMP_DENARI_10_CARD, new Set());
-  nextPlayers = ensureCardInHand(
-    nextPlayers,
-    aceHolder.id,
-    TEMP_DENARI_1_CARD,
-    new Set([TEMP_DENARI_10_CARD.id])
-  );
-
-  const roundNumber = state.roundIndex + 1;
-  const preservedAwards = (state.awardEvents ?? []).filter(
-    (ev) =>
-      !(
-        ev.roundNumber === roundNumber &&
-        (ev.kind === 'armadio' || ev.kind === 'armadio_a_parete')
-      )
-  );
-  const recomputedArmadioAwards = nextPlayers.flatMap((p) =>
-    p.eliminated
-      ? []
-      : detectHandArmadioKinds(p.hand).map((kind) => ({
-          kind,
-          playerId: p.id,
-          roundNumber,
-        }))
-  );
-
-  return {
-    ...state,
-    players: nextPlayers,
-    awardEvents: [...preservedAwards, ...recomputedArmadioAwards],
-  };
-}
-
-export function getTempPiccionatoBotBid(
-  state: BiscaMatchState,
-  botId: string
-): number | null {
-  if (!TEMP_FORCE_PICCIONATO_EVERY_ROUND || state.phase !== 'BIDDING') {
-    return null;
-  }
-  const botIdx = state.players.findIndex((p) => p.id === botId);
-  const bot = state.players[botIdx];
-  if (!bot || !bot.isBot) return null;
-
-  const cardsCount = getCardsForRound(state.roundIndex, state.roundSequence);
-  const hasDenari10 = bot.hand.some((c) => c.id === TEMP_DENARI_10_CARD.id);
-  const hasDenari1 = bot.hand.some((c) => c.id === TEMP_DENARI_1_CARD.id);
-  if (!hasDenari10 && !(cardsCount === 1 && hasDenari1)) {
-    return null;
-  }
-
-  const forbidden = getForbiddenDeclaration(state, botIdx);
-  if (cardsCount === 1) {
-    return forbidden === 1 ? 0 : 1;
-  }
-  return forbidden === 1 ? 2 : 1;
-}
-
-export function getTempPiccionatoBotPlay(
-  state: BiscaMatchState,
-  botId: string
-): { cardId: string; aceChoice?: AceDenariChoice } | null {
-  if (!TEMP_FORCE_PICCIONATO_EVERY_ROUND || state.phase !== 'PLAYING') {
-    return null;
-  }
-  const activeCount = state.players.filter((p) => !p.eliminated).length;
-  // Trigger on the very first trick of each round
-  if (state.playedInRound.length >= activeCount) {
-    return null;
-  }
-  const bot = state.players.find((p) => p.id === botId);
-  if (!bot || !bot.isBot) return null;
-
-  if (bot.hand.some((c) => c.id === TEMP_DENARI_10_CARD.id)) {
-    return { cardId: TEMP_DENARI_10_CARD.id };
-  }
-  if (bot.hand.some((c) => c.id === TEMP_DENARI_1_CARD.id)) {
-    return { cardId: TEMP_DENARI_1_CARD.id, aceChoice: 'max' };
-  }
-  return null;
-}
-

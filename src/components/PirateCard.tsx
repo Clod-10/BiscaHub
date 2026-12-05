@@ -487,18 +487,40 @@ export const PirateCard: React.FC<PirateCardProps> = ({
       ) : rank === 1 ? (
         <div className="absolute inset-[5px] rounded-[7px] overflow-hidden pointer-events-none">
           {!aceImgError ? (
-            <img
-              src={
-                suit === 'denari' && rank === 1 && parrotFled
-                  ? ACE_DENARI_NO_PARROT_ARTWORK
-                  : ACE_ARTWORKS[suit]
-              }
-              alt={def.label}
-              referrerPolicy="no-referrer"
-              draggable={false}
-              onError={() => setAceImgError(true)}
-              className="w-full h-full object-cover object-center scale-[1.06] mix-blend-multiply pointer-events-none select-none"
-            />
+            suit === 'denari' ? (
+              <>
+                <img
+                  src={ACE_ARTWORKS.denari}
+                  alt={def.label}
+                  referrerPolicy="no-referrer"
+                  draggable={false}
+                  onError={() => setAceImgError(true)}
+                  className={`w-full h-full object-cover object-center scale-[1.06] mix-blend-multiply pointer-events-none select-none ${
+                    parrotFled ? 'opacity-0' : 'opacity-100'
+                  }`}
+                />
+                <img
+                  src={ACE_DENARI_NO_PARROT_ARTWORK}
+                  alt=""
+                  aria-hidden="true"
+                  referrerPolicy="no-referrer"
+                  draggable={false}
+                  onError={() => setAceImgError(true)}
+                  className={`absolute inset-0 w-full h-full object-cover object-center scale-[1.06] mix-blend-multiply pointer-events-none select-none ${
+                    parrotFled ? 'opacity-100' : 'opacity-0'
+                  }`}
+                />
+              </>
+            ) : (
+              <img
+                src={ACE_ARTWORKS[suit]}
+                alt={def.label}
+                referrerPolicy="no-referrer"
+                draggable={false}
+                onError={() => setAceImgError(true)}
+                className="w-full h-full object-cover object-center scale-[1.06] mix-blend-multiply pointer-events-none select-none"
+              />
+            )
           ) : (
             <div className="w-full h-full flex items-center justify-center">
               <SuitEmblem suit={suit} className={pipSizeClass} />
