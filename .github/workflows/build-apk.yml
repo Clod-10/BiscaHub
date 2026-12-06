@@ -52,7 +52,7 @@ jobs:
 
       - name: Prepare Capacitor Android project
         run: |
-          npm install --legacy-peer-deps @capacitor/core@^7.0.0 @capacitor/cli@^7.0.0 @capacitor/android@^7.0.0 @capacitor/splash-screen@^7.0.0 @capacitor/assets sharp
+          npm install --legacy-peer-deps @capacitor/core@^7.0.0 @capacitor/cli@^7.0.0 @capacitor/android@^7.0.0 @capacitor/app@^7.0.0 @capacitor/splash-screen@^7.0.0 @capacitor/assets sharp
           if [ ! -f capacitor.config.json ] && [ ! -f capacitor.config.ts ]; then
             npx cap init BiscaHub com.biscahub.app --web-dir dist
           fi
@@ -426,6 +426,33 @@ jobs:
             appTag = appTag.replace(/android:isGame="[^"]*"/, 'android:isGame="true"');
           }
           manifest = manifest.replace(appTagMatch[0], appTag);
+
+          // 1b. Register singleTask + deep-link / App Link intent-filters on MainActivity
+          manifest = manifest.replace(
+            /(<activity\b[^>]*android:name="[^"]*MainActivity"[^>]*)/,
+            (match) =>
+              /android:launchMode=/.test(match)
+                ? match.replace(/android:launchMode="[^"]*"/, 'android:launchMode="singleTask"')
+                : `${match}\n            android:launchMode="singleTask"`
+          );
+          if (!manifest.includes('android:scheme="biscahub"')) {
+            const deepLinkFilters = [
+              '            <intent-filter>',
+              '                <action android:name="android.intent.action.VIEW" />',
+              '                <category android:name="android.intent.category.DEFAULT" />',
+              '                <category android:name="android.intent.category.BROWSABLE" />',
+              '                <data android:scheme="biscahub" />',
+              '            </intent-filter>',
+              '            <intent-filter android:autoVerify="true">',
+              '                <action android:name="android.intent.action.VIEW" />',
+              '                <category android:name="android.intent.category.DEFAULT" />',
+              '                <category android:name="android.intent.category.BROWSABLE" />',
+              '                <data android:scheme="https" android:host="ais-pre-dwlakp6znj2gqekb6sm3rq-1029291837060.europe-west2.run.app" />',
+              '                <data android:scheme="https" android:host="ais-dev-dwlakp6znj2gqekb6sm3rq-1029291837060.europe-west2.run.app" />',
+              '            </intent-filter>',
+            ].join('\n');
+            manifest = manifest.replace(/(<\/activity>)/, `${deepLinkFilters}\n        $1`);
+          }
           fs.writeFileSync(manifestPath, manifest);
 
           // 2. Monotonic versionCode & versionName + optional release signingConfig in build.gradle

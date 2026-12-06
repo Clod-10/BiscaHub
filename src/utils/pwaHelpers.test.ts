@@ -1,9 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  buildAndroidAppIntentUrl,
   buildRoomInviteShareData,
+  detectIsAndroidBrowser,
   detectIsIOSPlatform,
+  extractRoomCodeFromUrl,
   getDownloadModalContent,
+  PUBLIC_APP_ORIGIN,
+  resolveShareableOrigin,
 } from './pwaHelpers';
 
 test('detectIsIOSPlatform identifies iPhone, iPad, iPod, and iPadOS desktop UA', () => {
@@ -58,9 +63,30 @@ test('getDownloadModalContent keeps APK copy on non-iOS and swaps to Scarica + P
   assert.match(iosFallbackContent.doneDescription, /Condividi/);
 });
 
-test('buildRoomInviteShareData builds clean invite URL and share text', () => {
+test('buildRoomInviteShareData builds clean invite URL and replaces APK localhost origin with public URL', () => {
   const share = buildRoomInviteShareData('https://biscahub.app/', 'A7K9P2');
   assert.equal(share.url, 'https://biscahub.app/?room=A7K9P2');
   assert.match(share.text, /A7K9P2/);
   assert.match(share.title, /BiscaHub/);
+
+  const apkShare = buildRoomInviteShareData('https://localhost', 'A7K9P2');
+  assert.equal(apkShare.url, `${PUBLIC_APP_ORIGIN}/?room=A7K9P2`);
+  assert.equal(resolveShareableOrigin('capacitor://localhost'), PUBLIC_APP_ORIGIN);
 });
+
+test('extractRoomCodeFromUrl and buildAndroidAppIntentUrl handle web, custom scheme, and Android browser detection', () => {
+  assert.equal(extractRoomCodeFromUrl('https://biscahub.app/?room=a7k9p2'), 'A7K9P2');
+  assert.equal(extractRoomCodeFromUrl('biscahub://join?room=ROOM99'), 'ROOM99');
+  assert.equal(extractRoomCodeFromUrl('biscahub://room/XYZ123'), 'XYZ123');
+  assert.equal(extractRoomCodeFromUrl('https://biscahub.app/'), null);
+
+  const intentUrl = buildAndroidAppIntentUrl('A7K9P2', 'https://biscahub.app/?room=A7K9P2');
+  assert.match(intentUrl, /^intent:\/\/join\?room=A7K9P2#Intent;scheme=biscahub;package=com\.biscahub\.app;/);
+  assert.match(intentUrl, /S\.browser_fallback_url=/);
+
+  assert.equal(detectIsAndroidBrowser('Mozilla/5.0 (Linux; Android 14)', false, false), true);
+  assert.equal(detectIsAndroidBrowser('Mozilla/5.0 (Linux; Android 14)', true, false), false);
+  assert.equal(detectIsAndroidBrowser('Mozilla/5.0 (Linux; Android 14)', false, true), false);
+  assert.equal(detectIsAndroidBrowser('Mozilla/5.0 (iPhone)', false, false), false);
+});
+

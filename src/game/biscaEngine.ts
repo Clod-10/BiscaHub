@@ -687,6 +687,16 @@ export function playCard(
     }
   }
 
+  const canKillerStayCleanAfterTrick = (killerId: string): boolean => {
+    const killer = updatedPlayers.find((p) => p.id === killerId);
+    if (!killer) return false;
+    const killerDeclared = killer.declaration ?? 0;
+    return (
+      killer.tricksWon <= killerDeclared &&
+      killer.tricksWon + killer.hand.length >= killerDeclared
+    );
+  };
+
   for (let playIdx = 0; playIdx < tableTrick.length; playIdx++) {
     const play = tableTrick[playIdx];
     const actor = players.find((p) => p.id === play.playerId);
@@ -720,13 +730,15 @@ export function playCard(
           roundNumber,
           direction: 'up',
         });
-        newAwardEvents.push({
-          kind: 'serpente',
-          playerId: winningPlay.playerId,
-          roundNumber,
-          direction: 'up',
-          targetPlayerId: actor.id,
-        });
+        if (canKillerStayCleanAfterTrick(winningPlay.playerId)) {
+          newAwardEvents.push({
+            kind: 'serpente',
+            playerId: winningPlay.playerId,
+            roundNumber,
+            direction: 'up',
+            targetPlayerId: actor.id,
+          });
+        }
       } else if (
         !isAceOfDenari(winnerPlayed.card) &&
         isAttonnatoAdjacentRemaining(actorHierIdx, winnerHierIdx, 'up', earlierPlayedHierIndices)
@@ -737,13 +749,15 @@ export function playCard(
           roundNumber,
           direction: 'up',
         });
-        newAwardEvents.push({
-          kind: 'serpente',
-          playerId: winningPlay.playerId,
-          roundNumber,
-          direction: 'up',
-          targetPlayerId: actor.id,
-        });
+        if (canKillerStayCleanAfterTrick(winningPlay.playerId)) {
+          newAwardEvents.push({
+            kind: 'serpente',
+            playerId: winningPlay.playerId,
+            roundNumber,
+            direction: 'up',
+            targetPlayerId: actor.id,
+          });
+        }
       }
     }
 
@@ -772,13 +786,15 @@ export function playCard(
           roundNumber,
           direction: 'down',
         });
-        newAwardEvents.push({
-          kind: 'serpente',
-          playerId: minAcePlay.playerId,
-          roundNumber,
-          direction: 'down',
-          targetPlayerId: actor.id,
-        });
+        if (canKillerStayCleanAfterTrick(minAcePlay.playerId)) {
+          newAwardEvents.push({
+            kind: 'serpente',
+            playerId: minAcePlay.playerId,
+            roundNumber,
+            direction: 'down',
+            targetPlayerId: actor.id,
+          });
+        }
       } else {
         const immediatelyLowerPlay = tableTrick.find(
           (other, otherIdx) =>
@@ -799,13 +815,15 @@ export function playCard(
             roundNumber,
             direction: 'down',
           });
-          newAwardEvents.push({
-            kind: 'serpente',
-            playerId: immediatelyLowerPlay.playerId,
-            roundNumber,
-            direction: 'down',
-            targetPlayerId: actor.id,
-          });
+          if (canKillerStayCleanAfterTrick(immediatelyLowerPlay.playerId)) {
+            newAwardEvents.push({
+              kind: 'serpente',
+              playerId: immediatelyLowerPlay.playerId,
+              roundNumber,
+              direction: 'down',
+              targetPlayerId: actor.id,
+            });
+          }
         }
       }
     }

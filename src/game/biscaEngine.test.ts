@@ -2133,4 +2133,83 @@ test('Serpiente badge is NOT awarded if the serpiente player loses lives in that
   );
 });
 
+test('victim receives attonnato when trapped by a killer who already exceeded bid (e.g. 2/1 -> 3/1), while killer gets NO serpiente', () => {
+  const base = createMatch(
+    [
+      { id: 'p0', name: 'A', isBot: false },
+      { id: 'p1', name: 'Killer', isBot: false },
+      { id: 'p2', name: 'Victim', isBot: false },
+    ],
+    { ...DEFAULT_BISCA_RULES, initialCards: 3, initialLives: 3 }
+  );
+
+  // p1 declared 1, already won 2 tricks, and traps p2 (declared 1, won 0) to take 3rd trick
+  const overBidTrapState = {
+    ...base,
+    phase: 'PLAYING' as const,
+    turnIndex: 0,
+    leadPlayerIndex: 0,
+    playedInRound: [],
+    players: [
+      {
+        ...base.players[0],
+        declaration: 0,
+        tricksWon: 0,
+        hand: [{ id: 'bastoni-5', suit: 'bastoni' as const, rank: 5 as const }],
+      },
+      {
+        ...base.players[1],
+        declaration: 1,
+        tricksWon: 2,
+        hand: [{ id: 'denari-9', suit: 'denari' as const, rank: 9 as const }],
+      },
+      {
+        ...base.players[2],
+        declaration: 1,
+        tricksWon: 0,
+        hand: [{ id: 'denari-8', suit: 'denari' as const, rank: 8 as const }],
+      },
+    ],
+  };
+
+  let s = playCard(overBidTrapState, 'p0', 'bastoni-5');
+  s = playCard(s, 'p2', 'denari-8');
+  s = playCard(s, 'p1', 'denari-9');
+
+  // Even live during TRICK_COMPLETE, Victim gets attonnato and Killer does NOT get serpiente
+  assert.equal(
+    s.awardEvents?.some((e) => e.kind === 'attonnato' && e.playerId === 'p2'),
+    true
+  );
+  assert.equal(
+    s.awardEvents?.some((e) => e.kind === 'serpente' && e.playerId === 'p1'),
+    false
+  );
+
+  const endRound = advanceAfterTrick(s);
+  assert.equal(
+    endRound.awardEvents?.some((e) => e.kind === 'attonnato' && e.playerId === 'p2'),
+    true
+  );
+  assert.equal(
+    endRound.awardEvents?.some((e) => e.kind === 'serpente' && e.playerId === 'p1'),
+    false
+  );
+
+  const standings = computeMatchStandings({
+    ...endRound,
+    phase: 'GAME_OVER',
+    winnerIds: ['p0'],
+  });
+  assert.equal(
+    standings.find((st) => st.playerId === 'p2')?.awards.some((a) => a.id === 'attonnato'),
+    true
+  );
+  assert.equal(
+    standings.find((st) => st.playerId === 'p1')?.awards.some((a) => a.id === 'serpiente'),
+    false
+  );
+});
+
+
 

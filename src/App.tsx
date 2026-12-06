@@ -28,6 +28,11 @@ import {
   shouldPlayHomepageThemeMusic,
   shouldToggleMusicOnKeydown,
 } from './utils/handHelpers';
+import {
+  buildAndroidAppIntentUrl,
+  detectIsAndroidBrowser,
+  extractRoomCodeFromUrl,
+} from './utils/pwaHelpers';
 import { installMobileKeyboardAutoScroll } from './utils/mobileKeyboard';
 import {
   checkOnlineRoomMembership,
@@ -165,6 +170,7 @@ export default function App() {
   const [playerName, setPlayerName] = useState('');
   const [joinMode, setJoinMode] = useState<'create' | 'join'>('create');
   const [joinCode, setJoinCode] = useState('');
+  const [invitedRoomCode, setInvitedRoomCode] = useState<string | null>(null);
   const [roomCode, setRoomCode] = useState(() => generateRoomCode());
   const [rules, setRules] = useState<BiscaRules>(DEFAULT_BISCA_RULES);
   const botLobbyQueueRef = useRef<BotCrewMember[]>(buildRandomizedBotRoster());
@@ -770,17 +776,73 @@ export default function App() {
     [playerName, rules]
   );
 
-  // Support ?autostart=1 and ?room=CODE
+  // Support ?autostart=1, ?room=CODE, and Capacitor Android App Links / deep links
   useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    const roomParam = params.get('room');
-    if (roomParam) {
+    const applyDeepLinkUrl = (rawUrl: string) => {
+      const code = extractRoomCodeFromUrl(rawUrl);
+      if (!code) return;
+      const clean = sanitizeRoomCode(code);
+      if (!isValidRoomCode(clean)) return;
       setJoinMode('join');
-      setJoinCode(sanitizeRoomCode(roomParam));
-    }
+      setJoinCode(clean);
+      setInvitedRoomCode(clean);
+    };
+
+    applyDeepLinkUrl(window.location.href);
+    const params = new URLSearchParams(window.location.search);
     if (params.get('autostart') === '1') {
       startQuickMatch('Pirata');
     }
+
+    type CapacitorAppPlugin = {
+      getLaunchUrl?: () => Promise<{ url?: string } | undefined>;
+      addListener?: (
+        event: 'appUrlOpen',
+        cb: (data: { url?: string }) => void
+      ) => Promise<{ remove?: () => Promise<void> }>;
+    };
+    const appPlugin = (
+      window as unknown as {
+        Capacitor?: { Plugins?: { App?: CapacitorAppPlugin } };
+      }
+    ).Capacitor?.Plugins?.App;
+
+    let cancelled = false;
+    let listenerHandle: { remove?: () => Promise<void> } | null = null;
+
+    if (appPlugin?.getLaunchUrl) {
+      void appPlugin
+        .getLaunchUrl()
+        .then((res) => {
+          if (!cancelled && res?.url) {
+            applyDeepLinkUrl(res.url);
+          }
+        })
+        .catch(() => {});
+    }
+
+    if (appPlugin?.addListener) {
+      void Promise.resolve(
+        appPlugin.addListener('appUrlOpen', (data) => {
+          if (!cancelled && data?.url) {
+            applyDeepLinkUrl(data.url);
+          }
+        })
+      )
+        .then((handle) => {
+          if (cancelled) {
+            void handle?.remove?.().catch(() => {});
+          } else {
+            listenerHandle = handle ?? null;
+          }
+        })
+        .catch(() => {});
+    }
+
+    return () => {
+      cancelled = true;
+      void listenerHandle?.remove?.().catch(() => {});
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -1366,6 +1428,46 @@ export default function App() {
                     </div>
                   </div>
                 )}
+
+                {/* Android browser -> installed APK handoff for shared room invite links */}
+                {invitedRoomCode &&
+                  typeof window !== 'undefined' &&
+                  detectIsAndroidBrowser(
+                    window.navigator.userAgent,
+                    Boolean(
+                      (
+                        window as unknown as {
+                          Capacitor?: { isNativePlatform?: () => boolean };
+                        }
+                      ).Capacitor?.isNativePlatform?.()
+                    ),
+                    window.matchMedia('(display-mode: standalone)').matches ||
+                      (window.navigator as unknown as { standalone?: boolean }).standalone ===
+                        true
+                  ) && (
+                    <div
+                      data-testid="open-in-app-banner"
+                      className="rounded-xl bg-[#1a140d] border border-[#d4a74a]/45 px-4 py-3 max-w-md flex items-center justify-between gap-3 shadow-lg"
+                    >
+                      <div className="min-w-0">
+                        <div className="text-[11px] font-mono-num uppercase tracking-wider text-[#f5d078]">
+                          Invito stanza · {invitedRoomCode}
+                        </div>
+                        <div className="text-xs text-[#e6dac3] mt-0.5">
+                          Hai l’app BiscaHub installata sul telefono?
+                        </div>
+                      </div>
+                      <a
+                        href={buildAndroidAppIntentUrl(
+                          invitedRoomCode,
+                          window.location.href
+                        )}
+                        className="shrink-0 inline-flex items-center justify-center px-3 py-2 rounded-lg bg-[#d4a74a] text-[#140e09] text-xs font-semibold hover:bg-[#e5b95f] transition-colors whitespace-nowrap"
+                      >
+                        Apri nell’App
+                      </a>
+                    </div>
+                  )}
 
                 {/* Entry Card */}
                 <div className="rounded-xl bg-[#18110c] border border-[#d4a74a]/30 p-5 space-y-4 max-w-md shadow-2xl">
