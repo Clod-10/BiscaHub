@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import appIconImg from '../assets/images/00_icona_app_biscahub.jpg';
 
 const SPLASH_SESSION_KEY = 'biscahub_launch_splash_seen';
-const SPLASH_HOLD_MS = 1750;
+const SPLASH_HOLD_MS = 2050;
 const SPLASH_FADE_MS = 550;
 
 export const LaunchSplash: React.FC = () => {

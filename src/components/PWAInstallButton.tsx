@@ -1,16 +1,14 @@
-import React, { useEffect, useState } from 'react';
-import { Share, X } from 'lucide-react';
+import React, { useState } from 'react';
+import { Check, Download, Share, Smartphone, X } from 'lucide-react';
 import { useOnlineStatus, usePWAInstall } from '../hooks/usePWAInstall';
 
 const APK_DOWNLOAD_URL =
   'https://github.com/Clod-10/BiscaHub/releases/latest/download/BiscaHub.apk';
 
 export const PWAInstallButton: React.FC = () => {
-  const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
+  const { isInstalled, isIOS } = usePWAInstall();
   const [showIOSGuide, setShowIOSGuide] = useState(false);
-  const [isMobileViewport, setIsMobileViewport] = useState(() =>
-    typeof window !== 'undefined' ? window.innerWidth < 768 : false
-  );
+  const [showApkConfirm, setShowApkConfirm] = useState(false);
   const [apkDownloading, setApkDownloading] = useState(false);
 
   const isNativeCapacitor =
@@ -20,48 +18,14 @@ export const PWAInstallButton: React.FC = () => {
         ?.isNativePlatform?.()
     );
 
-  const isAndroidBrowser =
-    typeof navigator !== 'undefined' && /android/i.test(navigator.userAgent);
-
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
-    const onResize = () => setIsMobileViewport(window.innerWidth < 768);
-    window.addEventListener('resize', onResize);
-    return () => window.removeEventListener('resize', onResize);
-  }, []);
-
   if (isNativeCapacitor || isInstalled) {
     return null;
-  }
-
-  const shouldUseDirectApk = !isIOS && (isAndroidBrowser || isMobileViewport);
-
-  if (shouldUseDirectApk) {
-    return (
-      <>
-        <span aria-hidden="true" className="text-xs text-[#7c6d56]">
-          •
-        </span>
-        <a
-          href={APK_DOWNLOAD_URL}
-          download="BiscaHub.apk"
-          onClick={() => {
-            setApkDownloading(true);
-            window.setTimeout(() => setApkDownloading(false), 2600);
-          }}
-          data-testid="download-apk-btn"
-          className="text-xs text-[#d4a74a] hover:text-[#f5d078] underline underline-offset-4 decoration-[#d4a74a]/45 hover:decoration-[#f5d078]/80 transition-colors cursor-pointer"
-        >
-          {apkDownloading ? 'Download APK avviato...' : 'Scarica APK'}
-        </a>
-      </>
-    );
   }
 
   if (isIOS) {
     return (
       <>
-        <span aria-hidden="true" className="text-xs text-[#7c6d56]">
+        <span aria-hidden="true" className="text-xs text-[#d4a74a]/70">
           •
         </span>
         <button
@@ -118,24 +82,78 @@ export const PWAInstallButton: React.FC = () => {
     );
   }
 
-  if (isInstallable) {
-    return (
-      <>
-        <span aria-hidden="true" className="text-xs text-[#7c6d56]">
-          •
-        </span>
-        <button
-          type="button"
-          onClick={() => void install()}
-          className="text-xs text-[#d4a74a] hover:text-[#f5d078] underline underline-offset-4 decoration-[#d4a74a]/45 hover:decoration-[#f5d078]/80 transition-colors cursor-pointer"
-        >
-          Installa App
-        </button>
-      </>
-    );
-  }
+  return (
+    <>
+      <span aria-hidden="true" className="text-xs text-[#d4a74a]/70">
+        •
+      </span>
+      <button
+        type="button"
+        onClick={() => {
+          setApkDownloading(false);
+          setShowApkConfirm(true);
+        }}
+        data-testid="download-apk-btn"
+        className="text-xs text-[#d4a74a] hover:text-[#f5d078] underline underline-offset-4 decoration-[#d4a74a]/45 hover:decoration-[#f5d078]/80 transition-colors cursor-pointer"
+      >
+        Scarica APK
+      </button>
 
-  return null;
+      {showApkConfirm && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
+          role="dialog"
+          aria-modal="true"
+          data-testid="apk-download-modal"
+          onClick={() => setShowApkConfirm(false)}
+        >
+          <div
+            className="w-full max-w-sm rounded-xl bg-[#19120d] border border-[#d4a74a]/50 p-5 space-y-4 text-center shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="mx-auto w-11 h-11 rounded-full bg-[#241a12] border border-[#d4a74a]/45 flex items-center justify-center text-[#f5d078]">
+              {apkDownloading ? <Check className="w-5 h-5 text-[#34d399]" /> : <Smartphone className="w-5 h-5" />}
+            </div>
+            <div className="space-y-1.5">
+              <h3 className="font-display text-xl font-bold text-[#fdf8ec]">
+                {apkDownloading ? 'Download avviato!' : 'Scaricare BiscApp?'}
+              </h3>
+              <p className="text-xs sm:text-sm text-[#cbbba0] leading-relaxed">
+                {apkDownloading
+                  ? 'Controlla le notifiche del browser per aprire e installare BiscaHub.apk.'
+                  : 'Vuoi scaricare l’ultima versione aggiornata di BiscaHub.apk per Android?'}
+              </p>
+            </div>
+            <div className="grid grid-cols-2 gap-2.5 pt-1">
+              <button
+                type="button"
+                onClick={() => setShowApkConfirm(false)}
+                className="h-11 px-3 rounded-lg border border-white/15 text-xs sm:text-sm font-medium text-[#e6dac3] hover:bg-white/10 transition-colors cursor-pointer"
+              >
+                {apkDownloading ? 'Chiudi' : 'Annulla'}
+              </button>
+              <a
+                href={APK_DOWNLOAD_URL}
+                download="BiscaHub.apk"
+                data-testid="confirm-apk-download-btn"
+                onClick={() => {
+                  setApkDownloading(true);
+                  window.setTimeout(() => {
+                    setShowApkConfirm(false);
+                    setApkDownloading(false);
+                  }, 1500);
+                }}
+                className="h-11 px-3 rounded-lg bg-[#d4a74a] text-[#140e09] text-xs sm:text-sm font-semibold hover:bg-[#e5b95f] transition-colors cursor-pointer inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
+              >
+                <Download className="w-4 h-4 shrink-0" />
+                <span>Scarica ora</span>
+              </a>
+            </div>
+          </div>
+        </div>
+      )}
+    </>
+  );
 };
 
 export const OfflineIndicator: React.FC = () => {

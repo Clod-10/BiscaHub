@@ -1219,7 +1219,7 @@ export default function App() {
           />
 
           {/* Top row anchored outside justify-center so the compass logo never jumps after fonts or dynamic controls load */}
-          <header className="relative z-10 max-w-6xl w-full mx-auto px-3 pt-4 pb-1 sm:px-6 sm:pt-6 sm:pb-2 flex items-center justify-between gap-2 sm:gap-4 shrink-0">
+          <header className="relative z-10 max-w-6xl w-full mx-auto px-3 pt-3 pb-1 sm:px-6 sm:pt-6 sm:pb-2 flex items-center justify-between gap-2 sm:gap-4 shrink-0">
             <div className="flex flex-1 items-center gap-2 sm:flex-initial sm:gap-3 min-w-0">
               <PirateCompassIcon className="w-8 h-8 sm:w-11 sm:h-11 shrink-0" />
               <div className="mobile-brand-container flex-1 min-w-0 pr-1 sm:flex-initial sm:pr-0">
@@ -1307,12 +1307,12 @@ export default function App() {
             </div>
           </header>
 
-          <main className="relative z-10 flex-1 max-w-6xl w-full mx-auto px-4 py-3 sm:px-6 sm:py-6 flex items-center justify-center">
-            <div className="w-full grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-10 items-center">
+          <main className="relative z-10 flex-1 max-w-6xl w-full mx-auto px-4 py-2 sm:px-6 sm:py-6 flex items-center justify-center">
+            <div className="w-full grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-6 lg:gap-10 items-center">
               {/* Left column: Title lockup + Entry Controls */}
-              <div className="lg:col-span-6 lg:pr-6 space-y-6">
-                <div className="space-y-3">
-                  <h1 className="font-display text-4xl sm:text-5xl font-bold tracking-tight text-[#fdf8ec] leading-[1.1] [text-wrap:balance]">
+              <div className="lg:col-span-6 lg:pr-6 space-y-4 sm:space-y-6">
+                <div className="space-y-2 sm:space-y-3">
+                  <h1 className="font-display text-[2rem] sm:text-5xl font-bold tracking-tight text-[#fdf8ec] leading-[1.08] sm:leading-[1.1] [text-wrap:balance]">
                     BiscaHub: la maledizione del piccione fantasma
                   </h1>
                   <p className="text-sm sm:text-base text-[#cbbba0] max-w-md leading-relaxed">
@@ -1485,7 +1485,7 @@ export default function App() {
               {/* Right column: Interactive Centerpiece Showcase of the New Deck */}
               <div className="lg:col-span-6 flex flex-col items-center justify-center">
                 {/* Mobile compact fan so all 4 cards remain completely visible inside narrow viewports */}
-                <div className="relative flex sm:hidden items-center justify-center py-2">
+                <div className="relative flex sm:hidden items-center justify-center py-1">
                   {showcaseCards.map((item, idx) => {
                     const fanClasses = [
                       '-rotate-12 -mr-6 transition-transform duration-200 hover:-translate-y-2',
@@ -1533,7 +1533,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => setPrivacyOpen(true)}
-              className="text-xs text-[#9c8c72] hover:text-[#f5d078] underline underline-offset-4 decoration-[#9c8c72]/40 hover:decoration-[#f5d078]/70 transition-colors cursor-pointer"
+              className="text-xs text-[#d4a74a] hover:text-[#f5d078] underline underline-offset-4 decoration-[#d4a74a]/45 hover:decoration-[#f5d078]/80 transition-colors cursor-pointer"
             >
               Informativa Privacy
             </button>
