@@ -140,3 +140,31 @@ export async function fetchLatestApkRelease(
     return null;
   }
 }
+
+export function formatUpdateBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 MB';
+  const mb = bytes / (1024 * 1024);
+  if (mb >= 10) return `${mb.toFixed(1)} MB`;
+  if (mb >= 0.1) return `${mb.toFixed(1)} MB`;
+  const kb = Math.max(1, Math.round(bytes / 1024));
+  return `${kb} KB`;
+}
+
+export function formatDownloadProgressText(
+  downloadedBytes: number,
+  totalBytes: number,
+  progressPct: number
+): string {
+  const pct =
+    totalBytes > 0
+      ? Math.max(0, Math.min(100, Math.round(progressPct)))
+      : -1;
+  if (totalBytes > 0) {
+    return `${pct}% · ${formatUpdateBytes(downloadedBytes)} / ${formatUpdateBytes(totalBytes)}`;
+  }
+  if (downloadedBytes > 0) {
+    return `${formatUpdateBytes(downloadedBytes)} scaricati`;
+  }
+  return 'Connessione al server...';
+}
+

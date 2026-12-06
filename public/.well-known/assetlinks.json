@@ -4,7 +4,9 @@
     "target": {
       "namespace": "android_app",
       "package_name": "com.biscahub.app",
-      "sha256_cert_fingerprints": []
+      "sha256_cert_fingerprints": [
+        "09:2F:7D:80:BA:59:76:C2:C5:E5:64:A0:4C:1E:CD:C4:03:3E:28:F8:AF:E8:8B:94:2A:F9:29:B0:55:18:FB:9A"
+      ]
     }
   }
 ]

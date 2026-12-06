@@ -12,6 +12,8 @@ import {
 } from './pwaHelpers';
 import {
   compareAppVersions,
+  formatDownloadProgressText,
+  formatUpdateBytes,
   isRemoteReleaseNewer,
   LATEST_APK_DOWNLOAD_URL,
   parseLatestApkReleaseInfo,
@@ -123,5 +125,16 @@ test('appUpdate compares versions, parses GitHub release metadata, and gates new
   assert.equal(isRemoteReleaseNewer('1.0.25', 7771000, parsed), true);
   assert.equal(isRemoteReleaseNewer('1.0.26', 7772000, parsed), false);
   assert.equal(isRemoteReleaseNewer('0.0.0', null, parsed), false);
+
+  assert.equal(formatUpdateBytes(0), '0 MB');
+  assert.equal(formatUpdateBytes(512 * 1024), '0.5 MB');
+  assert.equal(formatUpdateBytes(12 * 1024 * 1024), '12.0 MB');
+  assert.equal(formatDownloadProgressText(0, -1, 0), 'Connessione al server...');
+  assert.equal(formatDownloadProgressText(2 * 1024 * 1024, -1, 0), '2.0 MB scaricati');
+  assert.equal(
+    formatDownloadProgressText(6 * 1024 * 1024, 12 * 1024 * 1024, 50),
+    '50% · 6.0 MB / 12.0 MB'
+  );
 });
+
 

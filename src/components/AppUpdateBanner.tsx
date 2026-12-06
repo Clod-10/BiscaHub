@@ -1,7 +1,8 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Check, Download, Sparkles, X } from 'lucide-react';
+import { Check, Download, RefreshCw, ShieldCheck, Sparkles, X } from 'lucide-react';
 import {
   fetchLatestApkRelease,
+  formatDownloadProgressText,
   isRemoteReleaseNewer,
   type LatestApkReleaseInfo,
 } from '../utils/appUpdate';
@@ -9,6 +10,27 @@ import {
 interface CapacitorAppInfo {
   version?: string;
   build?: string;
+}
+
+interface BiscaUpdaterProgressEvent {
+  stage?: 'downloading' | 'ready';
+  progress?: number;
+  downloadedBytes?: number;
+  totalBytes?: number;
+}
+
+type BiscaUpdaterInstallStatus = 'installer_opened' | 'needs_permission' | 'missing';
+
+interface BiscaUpdaterPlugin {
+  downloadAndInstall: (options: { url: string }) => Promise<{ status?: BiscaUpdaterInstallStatus }>;
+  installDownloadedApk: () => Promise<{ status?: BiscaUpdaterInstallStatus }>;
+  canInstallPackages: () => Promise<{ allowed?: boolean }>;
+  openInstallPermissionSettings: () => Promise<{ opened?: boolean }>;
+  cleanupCachedApks: () => Promise<{ cleaned?: boolean }>;
+  addListener?: (
+    event: 'downloadProgress',
+    cb: (event: BiscaUpdaterProgressEvent) => void
+  ) => Promise<{ remove?: () => Promise<void> }>;
 }
 
 interface CapacitorBridgeWindow {
@@ -22,9 +44,18 @@ interface CapacitorBridgeWindow {
           cb: (state: { isActive: boolean }) => void
         ) => Promise<{ remove?: () => Promise<void> }>;
       };
+      BiscaUpdater?: BiscaUpdaterPlugin;
     };
   };
 }
+
+type UpdateUiPhase =
+  | 'available'
+  | 'downloading'
+  | 'needs_permission'
+  | 'installing'
+  | 'legacy_browser_download'
+  | 'error';
 
 const CHECK_COOLDOWN_MS = 5 * 60 * 1000;
 
@@ -34,16 +65,31 @@ export const AppUpdateBanner: React.FC = () => {
     remote: LatestApkReleaseInfo;
   } | null>(null);
   const [dismissedVersion, setDismissedVersion] = useState<string | null>(null);
-  const [downloadTriggered, setDownloadTriggered] = useState(false);
+  const [phase, setPhase] = useState<UpdateUiPhase>('available');
+  const [progressState, setProgressState] = useState<{
+    progress: number;
+    downloadedBytes: number;
+    totalBytes: number;
+  }>({ progress: 0, downloadedBytes: 0, totalBytes: -1 });
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [downloadNonce, setDownloadNonce] = useState(() => Date.now());
   const lastCheckAtRef = useRef<number>(0);
+  const phaseRef = useRef<UpdateUiPhase>('available');
+  phaseRef.current = phase;
 
-  const isNativeCapacitor =
-    typeof window !== 'undefined' &&
-    Boolean((window as unknown as CapacitorBridgeWindow).Capacitor?.isNativePlatform?.());
+  const bridge =
+    typeof window !== 'undefined'
+      ? (window as unknown as CapacitorBridgeWindow).Capacitor
+      : undefined;
+  const isNativeCapacitor = Boolean(bridge?.isNativePlatform?.());
+  const updaterPlugin = bridge?.Plugins?.BiscaUpdater;
+  const hasNativeUpdater = Boolean(updaterPlugin?.downloadAndInstall);
 
   const runCheck = useCallback(async () => {
     if (!isNativeCapacitor) return;
+    if (phaseRef.current === 'downloading' || phaseRef.current === 'needs_permission' || phaseRef.current === 'installing') {
+      return;
+    }
     if (typeof navigator !== 'undefined' && !navigator.onLine) return;
     const now = Date.now();
     if (now - lastCheckAtRef.current < CHECK_COOLDOWN_MS) return;
@@ -79,6 +125,24 @@ export const AppUpdateBanner: React.FC = () => {
     }
   }, [isNativeCapacitor]);
 
+  const resumeInstallIfPermitted = useCallback(async () => {
+    if (!updaterPlugin || phaseRef.current !== 'needs_permission') return;
+    try {
+      const perm = await updaterPlugin.canInstallPackages();
+      if (!perm?.allowed) return;
+      const result = await updaterPlugin.installDownloadedApk();
+      if (result?.status === 'installer_opened') {
+        setPhase('installing');
+        setErrorMessage(null);
+      } else if (result?.status === 'missing') {
+        setPhase('available');
+      }
+    } catch {
+      setPhase('error');
+      setErrorMessage('Impossibile aprire il programma di installazione Android.');
+    }
+  }, [updaterPlugin]);
+
   useEffect(() => {
     if (!isNativeCapacitor) return;
     void runCheck();
@@ -86,18 +150,20 @@ export const AppUpdateBanner: React.FC = () => {
     const onVisible = () => {
       if (document.visibilityState === 'visible') {
         void runCheck();
+        void resumeInstallIfPermitted();
       }
     };
     document.addEventListener('visibilitychange', onVisible);
 
     const appPlugin = (window as unknown as CapacitorBridgeWindow).Capacitor?.Plugins?.App;
     let cancelled = false;
-    let handle: { remove?: () => Promise<void> } | null = null;
+    let appHandle: { remove?: () => Promise<void> } | null = null;
     if (appPlugin?.addListener) {
       void Promise.resolve(
         appPlugin.addListener('appStateChange', (state) => {
           if (!cancelled && state?.isActive) {
             void runCheck();
+            void resumeInstallIfPermitted();
           }
         })
       )
@@ -105,7 +171,29 @@ export const AppUpdateBanner: React.FC = () => {
           if (cancelled) {
             void res?.remove?.().catch(() => {});
           } else {
-            handle = res ?? null;
+            appHandle = res ?? null;
+          }
+        })
+        .catch(() => {});
+    }
+
+    let progressHandle: { remove?: () => Promise<void> } | null = null;
+    if (updaterPlugin?.addListener) {
+      void Promise.resolve(
+        updaterPlugin.addListener('downloadProgress', (ev) => {
+          if (cancelled) return;
+          setProgressState({
+            progress: typeof ev?.progress === 'number' ? ev.progress : 0,
+            downloadedBytes: typeof ev?.downloadedBytes === 'number' ? ev.downloadedBytes : 0,
+            totalBytes: typeof ev?.totalBytes === 'number' ? ev.totalBytes : -1,
+          });
+        })
+      )
+        .then((res) => {
+          if (cancelled) {
+            void res?.remove?.().catch(() => {});
+          } else {
+            progressHandle = res ?? null;
           }
         })
         .catch(() => {});
@@ -114,9 +202,71 @@ export const AppUpdateBanner: React.FC = () => {
     return () => {
       cancelled = true;
       document.removeEventListener('visibilitychange', onVisible);
-      void handle?.remove?.().catch(() => {});
+      void appHandle?.remove?.().catch(() => {});
+      void progressHandle?.remove?.().catch(() => {});
     };
-  }, [isNativeCapacitor, runCheck]);
+  }, [isNativeCapacitor, resumeInstallIfPermitted, runCheck, updaterPlugin]);
+
+  const handleStartNativeUpdate = async () => {
+    if (!updateInfo || !updaterPlugin) return;
+    setErrorMessage(null);
+    setProgressState({ progress: 0, downloadedBytes: 0, totalBytes: -1 });
+    setPhase('downloading');
+    try {
+      const result = await updaterPlugin.downloadAndInstall({
+        url: updateInfo.remote.downloadUrl,
+      });
+      if (result?.status === 'needs_permission') {
+        setPhase('needs_permission');
+      } else if (result?.status === 'installer_opened') {
+        setPhase('installing');
+      } else {
+        setPhase('error');
+        setErrorMessage('File di aggiornamento non pronto. Riprova.');
+      }
+    } catch (err: unknown) {
+      const msg =
+        err && typeof err === 'object' && 'message' in err && typeof err.message === 'string'
+          ? err.message
+          : 'Scaricamento dell’aggiornamento non riuscito.';
+      setPhase('error');
+      setErrorMessage(msg);
+    }
+  };
+
+  const handleOpenPermissionSettings = async () => {
+    if (!updaterPlugin) return;
+    try {
+      await updaterPlugin.openInstallPermissionSettings();
+    } catch {
+      setPhase('error');
+      setErrorMessage('Apri Impostazioni > App > BiscaHub > Installa app sconosciute.');
+    }
+  };
+
+  const handleReopenInstaller = async () => {
+    if (!updaterPlugin) return;
+    try {
+      const result = await updaterPlugin.installDownloadedApk();
+      if (result?.status === 'needs_permission') {
+        setPhase('needs_permission');
+      } else if (result?.status === 'missing') {
+        await handleStartNativeUpdate();
+      } else {
+        setPhase('installing');
+      }
+    } catch {
+      setPhase('error');
+      setErrorMessage('Impossibile riaprire il programma di installazione.');
+    }
+  };
+
+  const handleDismiss = () => {
+    if (!updateInfo) return;
+    if (phase === 'downloading') return;
+    setDismissedVersion(updateInfo.remote.version);
+    void updaterPlugin?.cleanupCachedApks?.().catch(() => {});
+  };
 
   if (!isNativeCapacitor || !updateInfo) return null;
   if (dismissedVersion === updateInfo.remote.version) return null;
@@ -124,6 +274,11 @@ export const AppUpdateBanner: React.FC = () => {
   const downloadHref = `${updateInfo.remote.downloadUrl}${
     updateInfo.remote.downloadUrl.includes('?') ? '&' : '?'
   }v=${encodeURIComponent(updateInfo.remote.version)}-${downloadNonce}`;
+
+  const pct =
+    progressState.totalBytes > 0
+      ? Math.max(0, Math.min(100, Math.round(progressState.progress)))
+      : null;
 
   return (
     <div
@@ -134,8 +289,10 @@ export const AppUpdateBanner: React.FC = () => {
     >
       <div className="flex items-start gap-3">
         <div className="w-9 h-9 rounded-lg bg-[#261b12] border border-[#d4a74a]/45 flex items-center justify-center text-[#f5d078] shrink-0">
-          {downloadTriggered ? (
+          {phase === 'installing' || phase === 'legacy_browser_download' ? (
             <Check className="w-4 h-4 text-[#34d399]" />
+          ) : phase === 'needs_permission' ? (
+            <ShieldCheck className="w-4 h-4 text-[#f5d078]" />
           ) : (
             <Sparkles className="w-4 h-4" />
           )}
@@ -143,43 +300,129 @@ export const AppUpdateBanner: React.FC = () => {
         <div className="min-w-0 flex-1">
           <div className="flex items-center justify-between gap-2">
             <h3 className="font-display text-sm font-bold text-[#fdf8ec]">
-              {downloadTriggered
-                ? 'Download aggiornamento avviato'
-                : `Nuova versione v${updateInfo.remote.version}`}
+              {phase === 'downloading'
+                ? `Scaricamento v${updateInfo.remote.version}...`
+                : phase === 'needs_permission'
+                  ? 'Permesso installazione richiesto'
+                  : phase === 'installing'
+                    ? 'Aggiornamento pronto'
+                    : phase === 'legacy_browser_download'
+                      ? 'Download aggiornamento avviato'
+                      : phase === 'error'
+                        ? 'Aggiornamento non riuscito'
+                        : `Nuova versione v${updateInfo.remote.version}`}
             </h3>
-            <button
-              type="button"
-              onClick={() => setDismissedVersion(updateInfo.remote.version)}
-              aria-label="Chiudi avviso aggiornamento"
-              className="p-1 -mr-1 -mt-1 rounded-md text-[#cbbba0] hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          </div>
-          <p className="text-xs text-[#cbbba0] leading-relaxed mt-1">
-            {downloadTriggered
-              ? 'Al termine del download tocca la notifica Android (o apri BiscaHub.apk) per completare l’aggiornamento automatico dell’app.'
-              : `È disponibile BiscaHub v${updateInfo.remote.version} (versione attuale v${updateInfo.currentVersion}). Scarica e installa per avere le ultime correzioni.`}
-          </p>
-          <div className="mt-3 flex items-center gap-2">
-            <a
-              href={downloadHref}
-              target="_blank"
-              rel="noopener noreferrer"
-              data-testid="app-update-download-btn"
-              onClick={() => {
-                setDownloadNonce(Date.now());
-                setDownloadTriggered(true);
-              }}
-              className="flex-1 inline-flex items-center justify-center gap-1.5 h-9 px-3 rounded-lg bg-[#d4a74a] text-[#140e09] text-xs font-semibold hover:bg-[#e5b95f] transition-colors cursor-pointer whitespace-nowrap"
-            >
-              <Download className="w-3.5 h-3.5 shrink-0" />
-              <span>{downloadTriggered ? 'Scarica di nuovo' : 'Scarica e aggiorna'}</span>
-            </a>
-            {!downloadTriggered && (
+            {phase !== 'downloading' && (
               <button
                 type="button"
-                onClick={() => setDismissedVersion(updateInfo.remote.version)}
+                onClick={handleDismiss}
+                aria-label="Chiudi avviso aggiornamento"
+                className="p-1 -mr-1 -mt-1 rounded-md text-[#cbbba0] hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            )}
+          </div>
+
+          <p className="text-xs text-[#cbbba0] leading-relaxed mt-1">
+            {phase === 'downloading'
+              ? formatDownloadProgressText(
+                  progressState.downloadedBytes,
+                  progressState.totalBytes,
+                  progressState.progress
+                )
+              : phase === 'needs_permission'
+                ? 'Attiva "Consenti da questa origine" per BiscaHub, poi torna indietro: l’aggiornamento partirà da solo.'
+                : phase === 'installing'
+                  ? 'Conferma "Aggiorna" nella finestra Android. Il file temporaneo verrà eliminato automaticamente al riavvio.'
+                  : phase === 'legacy_browser_download'
+                    ? 'Al termine del download tocca la notifica Android per completare l’aggiornamento dell’app.'
+                    : phase === 'error'
+                      ? errorMessage || 'Controlla la connessione e riprova.'
+                      : `È disponibile BiscaHub v${updateInfo.remote.version} (attuale v${updateInfo.currentVersion}). Aggiorna direttamente dentro l’app.`}
+          </p>
+
+          {phase === 'downloading' && (
+            <div
+              className="mt-2.5 h-2 w-full rounded-full bg-black/45 overflow-hidden border border-white/10"
+              role="progressbar"
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={pct ?? 0}
+            >
+              <div
+                className="h-full bg-[#d4a74a] transition-all duration-150"
+                style={{ width: `${pct !== null ? pct : 35}%` }}
+              />
+            </div>
+          )}
+
+          <div className="mt-3 flex items-center gap-2">
+            {hasNativeUpdater ? (
+              phase === 'downloading' ? (
+                <button
+                  type="button"
+                  disabled
+                  data-testid="app-update-downloading-btn"
+                  className="flex-1 inline-flex items-center justify-center gap-1.5 h-9 px-3 rounded-lg bg-[#d4a74a]/60 text-[#140e09] text-xs font-semibold cursor-wait whitespace-nowrap"
+                >
+                  <RefreshCw className="w-3.5 h-3.5 shrink-0 animate-spin" />
+                  <span>Scaricamento in corso...</span>
+                </button>
+              ) : phase === 'needs_permission' ? (
+                <button
+                  type="button"
+                  onClick={() => void handleOpenPermissionSettings()}
+                  data-testid="app-update-permission-btn"
+                  className="flex-1 inline-flex items-center justify-center gap-1.5 h-9 px-3 rounded-lg bg-[#d4a74a] text-[#140e09] text-xs font-semibold hover:bg-[#e5b95f] transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                  <span>Consenti e installa</span>
+                </button>
+              ) : phase === 'installing' ? (
+                <button
+                  type="button"
+                  onClick={() => void handleReopenInstaller()}
+                  data-testid="app-update-reinstall-btn"
+                  className="flex-1 inline-flex items-center justify-center gap-1.5 h-9 px-3 rounded-lg bg-[#d4a74a] text-[#140e09] text-xs font-semibold hover:bg-[#e5b95f] transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  <Download className="w-3.5 h-3.5 shrink-0" />
+                  <span>Apri installazione</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => void handleStartNativeUpdate()}
+                  data-testid="app-update-download-btn"
+                  className="flex-1 inline-flex items-center justify-center gap-1.5 h-9 px-3 rounded-lg bg-[#d4a74a] text-[#140e09] text-xs font-semibold hover:bg-[#e5b95f] transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  <Download className="w-3.5 h-3.5 shrink-0" />
+                  <span>{phase === 'error' ? 'Riprova' : 'Scarica e aggiorna'}</span>
+                </button>
+              )
+            ) : (
+              <a
+                href={downloadHref}
+                target="_blank"
+                rel="noopener noreferrer"
+                data-testid="app-update-download-btn"
+                onClick={() => {
+                  setDownloadNonce(Date.now());
+                  setPhase('legacy_browser_download');
+                }}
+                className="flex-1 inline-flex items-center justify-center gap-1.5 h-9 px-3 rounded-lg bg-[#d4a74a] text-[#140e09] text-xs font-semibold hover:bg-[#e5b95f] transition-colors cursor-pointer whitespace-nowrap"
+              >
+                <Download className="w-3.5 h-3.5 shrink-0" />
+                <span>
+                  {phase === 'legacy_browser_download' ? 'Scarica di nuovo' : 'Scarica e aggiorna'}
+                </span>
+              </a>
+            )}
+
+            {(phase === 'available' || phase === 'needs_permission' || phase === 'error') && (
+              <button
+                type="button"
+                onClick={handleDismiss}
                 className="h-9 px-3 rounded-lg border border-white/15 text-xs font-medium text-[#e6dac3] hover:bg-white/10 transition-colors cursor-pointer whitespace-nowrap"
               >
                 Più tardi
