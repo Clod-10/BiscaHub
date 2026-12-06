@@ -877,10 +877,12 @@ export function advanceAfterTrick(state: BiscaMatchState): BiscaMatchState {
   // Round finished: score lives and apply Legge Ivan on the very first death(s)
   const cardsCount = getCardsForRound(state.roundIndex, state.roundSequence);
   const isBlind = cardsCount === 1;
+  const alivePlayersBeforeScoring = state.players.filter((p) => !p.eliminated).length;
   const allowBlindBonusLife =
     isBlind &&
     Boolean(state.rules.bonusLifeOnBlindWin) &&
-    state.rules.initialLives > 1;
+    state.rules.initialLives > 1 &&
+    alivePlayersBeforeScoring > 2;
 
   const provisional = state.players.map((p) => {
     if (p.eliminated) {

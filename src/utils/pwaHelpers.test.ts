@@ -10,6 +10,12 @@ import {
   PUBLIC_APP_ORIGIN,
   resolveShareableOrigin,
 } from './pwaHelpers';
+import {
+  compareAppVersions,
+  isRemoteReleaseNewer,
+  LATEST_APK_DOWNLOAD_URL,
+  parseLatestApkReleaseInfo,
+} from './appUpdate';
 
 test('detectIsIOSPlatform identifies iPhone, iPad, iPod, and iPadOS desktop UA', () => {
   assert.equal(
@@ -88,5 +94,34 @@ test('extractRoomCodeFromUrl and buildAndroidAppIntentUrl handle web, custom sch
   assert.equal(detectIsAndroidBrowser('Mozilla/5.0 (Linux; Android 14)', true, false), false);
   assert.equal(detectIsAndroidBrowser('Mozilla/5.0 (Linux; Android 14)', false, true), false);
   assert.equal(detectIsAndroidBrowser('Mozilla/5.0 (iPhone)', false, false), false);
+});
+
+test('appUpdate compares versions, parses GitHub release metadata, and gates newer APK prompts', () => {
+  assert.equal(compareAppVersions('1.0.12', '1.0.9'), 1);
+  assert.equal(compareAppVersions('v1.0.10', '1.0.10'), 0);
+  assert.equal(compareAppVersions('1.0.4', '1.1.0'), -1);
+
+  const parsed = parseLatestApkReleaseInfo({
+    tag_name: 'latest',
+    name: 'BiscaHub APK v1.0.25',
+    body: 'Ultima versione APK Android. [version:1.0.25] [versionCode:7771234]',
+    published_at: '2026-12-06T20:00:00Z',
+    assets: [
+      {
+        name: 'BiscaHub.apk',
+        browser_download_url: LATEST_APK_DOWNLOAD_URL,
+      },
+    ],
+  });
+  assert.ok(parsed);
+  assert.equal(parsed.version, '1.0.25');
+  assert.equal(parsed.buildCode, 7771234);
+  assert.equal(parsed.downloadUrl, LATEST_APK_DOWNLOAD_URL);
+
+  assert.equal(isRemoteReleaseNewer('1.0.24', 7771000, parsed), true);
+  assert.equal(isRemoteReleaseNewer('1.0.25', 7771234, parsed), false);
+  assert.equal(isRemoteReleaseNewer('1.0.25', 7771000, parsed), true);
+  assert.equal(isRemoteReleaseNewer('1.0.26', 7772000, parsed), false);
+  assert.equal(isRemoteReleaseNewer('0.0.0', null, parsed), false);
 });
 

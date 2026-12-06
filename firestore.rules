@@ -395,15 +395,42 @@ service cloud.firestore {
         ]);
     }
 
-    function isTakeoverHostAction() {
+    function isTakeoverHostAction(roomCode) {
       return request.auth.uid != existing().hostUid
         && request.auth.uid in existing().memberUids
         && incoming().hostUid == request.auth.uid
-        && (!('hostPingAt' in existing())
-            || (existing().status == 'LOBBY' && request.time >= existing().hostPingAt + duration.value(8, 's'))
-            || (existing().status == 'PLAYING' && request.time >= existing().hostPingAt + duration.value(25, 's')))
+        && (
+          (existing().status == 'LOBBY'
+            && (!('hostPingAt' in existing()) || request.time >= existing().hostPingAt + duration.value(8, 's'))
+            && (!exists(/databases/$(database)/documents/rooms/$(roomCode)/presence/$(existing().hostUid))
+                || request.time >= get(/databases/$(database)/documents/rooms/$(roomCode)/presence/$(existing().hostUid)).data.lastPingAt + duration.value(8, 's')))
+          || (existing().status == 'PLAYING'
+            && (!('hostPingAt' in existing()) || request.time >= existing().hostPingAt + duration.value(9, 's'))
+            && (!exists(/databases/$(database)/documents/rooms/$(roomCode)/presence/$(existing().hostUid))
+                || request.time >= get(/databases/$(database)/documents/rooms/$(roomCode)/presence/$(existing().hostUid)).data.lastPingAt + duration.value(9, 's')))
+        )
         && incoming().hostPingAt == request.time
         && isTakeoverHostBody(incoming().diff(existing()).affectedKeys());
+    }
+
+    function isValidPresence(data, memberUid) {
+      return data is map
+        && data.keys().hasAll(['uid', 'lastPingAt', 'offline'])
+        && data.keys().hasOnly(['uid', 'lastPingAt', 'offline'])
+        && data.uid == memberUid
+        && isValidId(data.uid)
+        && data.lastPingAt == request.time
+        && data.offline is bool;
+    }
+
+    function isRoomMemberDoc(roomCode) {
+      return exists(/databases/$(database)/documents/rooms/$(roomCode))
+        && request.auth.uid in get(/databases/$(database)/documents/rooms/$(roomCode)).data.memberUids;
+    }
+
+    function isRoomHostDoc(roomCode) {
+      return exists(/databases/$(database)/documents/rooms/$(roomCode))
+        && request.auth.uid == get(/databases/$(database)/documents/rooms/$(roomCode)).data.hostUid;
     }
 
     match /rooms/{roomCode} {
@@ -446,12 +473,47 @@ service cloud.firestore {
           || isPingPresenceAction()
           || isReactionAction()
           || isBotReactionAction()
-          || isTakeoverHostAction()
+          || isTakeoverHostAction(roomCode)
         );
 
       allow delete: if isTrustedPlayerAuth()
         && isValidRoomCode(roomCode)
         && existing().hostUid == request.auth.uid;
+
+      match /presence/{memberUid} {
+        allow get: if isTrustedPlayerAuth()
+          && isValidRoomCode(roomCode)
+          && isValidId(memberUid)
+          && isRoomMemberDoc(roomCode);
+
+        allow list: if isTrustedPlayerAuth()
+          && isValidRoomCode(roomCode)
+          && isRoomMemberDoc(roomCode);
+
+        allow create: if isTrustedPlayerAuth()
+          && isValidRoomCode(roomCode)
+          && isValidId(memberUid)
+          && request.auth.uid == memberUid
+          && isValidPresence(incoming(), memberUid)
+          && isRoomMemberDoc(roomCode);
+
+        allow update: if isTrustedPlayerAuth()
+          && isValidRoomCode(roomCode)
+          && isValidId(memberUid)
+          && request.auth.uid == memberUid
+          && isValidPresence(incoming(), memberUid)
+          && incoming().uid == existing().uid
+          && incoming().diff(existing()).affectedKeys().hasOnly(['lastPingAt', 'offline'])
+          && isRoomMemberDoc(roomCode);
+
+        allow delete: if isTrustedPlayerAuth()
+          && isValidRoomCode(roomCode)
+          && isValidId(memberUid)
+          && (
+            (request.auth.uid == memberUid && isRoomMemberDoc(roomCode))
+            || isRoomHostDoc(roomCode)
+          );
+      }
     }
   }
 }

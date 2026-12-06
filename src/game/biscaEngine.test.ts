@@ -1392,33 +1392,61 @@ test('detectHandArmadioKinds and computeMatchStandings award Armadio and ARMADIO
   }
 });
 
-test('bonusLifeOnBlindWin grants +1 life capped at initialLives when declaring 1 and winning 1 in 1-card blind round', () => {
+test('bonusLifeOnBlindWin grants +1 life capped at initialLives when declaring 1 and winning 1 with 3+ active players, and disables in 1vs1', () => {
   assert.equal(DEFAULT_BISCA_RULES.bonusLifeOnBlindWin, false);
 
   const mkBlindEndState = (
     rulesOverride: Partial<typeof DEFAULT_BISCA_RULES>,
     p1Lives: number,
     p1Declared: number,
-    p1Won: number
+    p1Won: number,
+    options?: { twoPlayersOnly?: boolean; thirdEliminated?: boolean }
   ) => {
-    const base = createMatch(
-      [
-        { id: 'p1', name: 'Jack', isBot: false },
-        { id: 'p2', name: 'Barbossa', isBot: true },
-      ],
-      { ...DEFAULT_BISCA_RULES, initialLives: 3, initialCards: 1, ...rulesOverride }
-    );
+    const roster = options?.twoPlayersOnly
+      ? [
+          { id: 'p1', name: 'Jack', isBot: false },
+          { id: 'p2', name: 'Barbossa', isBot: true },
+        ]
+      : [
+          { id: 'p1', name: 'Jack', isBot: false },
+          { id: 'p2', name: 'Barbossa', isBot: true },
+          { id: 'p3', name: 'Gibbs', isBot: true },
+        ];
+    const base = createMatch(roster, {
+      ...DEFAULT_BISCA_RULES,
+      initialLives: 3,
+      initialCards: 1,
+      ...rulesOverride,
+    });
     return {
       ...base,
       phase: 'TRICK_COMPLETE' as const,
-      players: [
-        { ...base.players[0], lives: p1Lives, hand: [], declaration: p1Declared, tricksWon: p1Won },
-        { ...base.players[1], lives: 3, hand: [], declaration: p1Won === 1 ? 0 : 1, tricksWon: p1Won === 1 ? 0 : 1 },
-      ],
+      players: base.players.map((pl, idx) => {
+        if (idx === 0) {
+          return { ...pl, lives: p1Lives, hand: [], declaration: p1Declared, tricksWon: p1Won };
+        }
+        if (idx === 1) {
+          return {
+            ...pl,
+            lives: 3,
+            hand: [],
+            declaration: p1Won === 1 ? 0 : 1,
+            tricksWon: p1Won === 1 ? 0 : 1,
+          };
+        }
+        return {
+          ...pl,
+          lives: options?.thirdEliminated ? 0 : 3,
+          eliminated: Boolean(options?.thirdEliminated),
+          hand: [],
+          declaration: 0,
+          tricksWon: 0,
+        };
+      }),
     };
   };
 
-  // Enabled, 2/3 lives, declared 1 & won 1 -> gains +1 life (up to 3) and flags history
+  // Enabled with 3 active players, 2/3 lives, declared 1 & won 1 -> gains +1 life (up to 3) and flags history
   const gained = advanceAfterTrick(mkBlindEndState({ bonusLifeOnBlindWin: true }, 2, 1, 1));
   assert.equal(gained.players[0].lives, 3);
   assert.equal(gained.history[0].results[0].livesDelta, 1);
@@ -1455,6 +1483,65 @@ test('bonusLifeOnBlindWin grants +1 life capped at initialLives when declaring 1
   assert.equal(singleLifeMatch.history[0].results[0].livesDelta, 0);
   assert.equal(singleLifeMatch.history[0].blindBonusTriggered, false);
   assert.equal(singleLifeMatch.history[0].results[0].bonusLifeByBlindWin, false);
+
+  // 1vs1 (2-player match from start): Bonus Balù is disabled even when option is true
+  const oneVsOneMatch = advanceAfterTrick(
+    mkBlindEndState({ bonusLifeOnBlindWin: true }, 2, 1, 1, { twoPlayersOnly: true })
+  );
+  assert.equal(oneVsOneMatch.players[0].lives, 2);
+  assert.equal(oneVsOneMatch.history[0].results[0].livesDelta, 0);
+  assert.equal(oneVsOneMatch.history[0].blindBonusTriggered, false);
+  assert.equal(oneVsOneMatch.history[0].results[0].bonusLifeByBlindWin, false);
+
+  // 1vs1 endgame (started with 3 players, 1 eliminated before blind round): Bonus Balù is disabled
+  const oneVsOneEndgame = advanceAfterTrick(
+    mkBlindEndState({ bonusLifeOnBlindWin: true }, 2, 1, 1, { thirdEliminated: true })
+  );
+  assert.equal(oneVsOneEndgame.players[0].lives, 2);
+  assert.equal(oneVsOneEndgame.history[0].results[0].livesDelta, 0);
+  assert.equal(oneVsOneEndgame.history[0].blindBonusTriggered, false);
+  assert.equal(oneVsOneEndgame.history[0].results[0].bonusLifeByBlindWin, false);
+});
+
+test('2-player match plays cleanly through bidding, tricks, and round summary', () => {
+  let match = createMatch(
+    [
+      { id: 'p1', name: 'Jack', isBot: false },
+      { id: 'p2', name: 'Barbossa', isBot: true },
+    ],
+    { ...DEFAULT_BISCA_RULES, initialLives: 2, initialCards: 3, bonusLifeOnBlindWin: true }
+  );
+  assert.equal(match.players.length, 2);
+  assert.equal(match.players[0].hand.length, 3);
+  assert.equal(match.players[1].hand.length, 3);
+
+  // Bid both players
+  const firstBidder = match.players[match.turnIndex].id;
+  match = submitDeclaration(match, firstBidder, 1);
+  const secondBidder = match.players[match.turnIndex].id;
+  const forbidden = getForbiddenDeclaration(match, match.turnIndex);
+  const validSecondBid = forbidden === 1 ? 0 : 1;
+  match = submitDeclaration(match, secondBidder, validSecondBid);
+  assert.equal(match.phase, 'PLAYING');
+
+  // Play all 3 tricks
+  for (let t = 0; t < 3; t++) {
+    for (let turn = 0; turn < 2; turn++) {
+      const actor = match.players[match.turnIndex];
+      const card = actor.hand[0];
+      match = playCard(
+        match,
+        actor.id,
+        card.id,
+        card.suit === 'denari' && card.rank === 1 ? 'max' : undefined
+      );
+    }
+    assert.equal(match.phase, 'TRICK_COMPLETE');
+    match = advanceAfterTrick(match);
+  }
+
+  assert.ok(match.phase === 'ROUND_SUMMARY' || match.phase === 'GAME_OVER');
+  assert.equal(match.history.length, 1);
 });
 
 test('setMatchPremove, clearMatchPremove, and playCard enforce premove rules cleanly', () => {

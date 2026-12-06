@@ -46,9 +46,16 @@ jobs:
           yes | "$SDKMANAGER" --licenses >/dev/null 2>&1 || true
 
       - name: Install dependencies and build web bundle
+        env:
+          GITHUB_RUN_NUMBER: ${{ github.run_number }}
         run: |
+          VERSION_CODE="$(node -e 'console.log(Math.max(2, Math.floor(Date.now() / 1000) - 1700000000))')"
+          VERSION_NAME="1.0.${GITHUB_RUN_NUMBER:-1}"
+          echo "APP_VERSION_CODE=$VERSION_CODE" >> "$GITHUB_ENV"
+          echo "APP_VERSION_NAME=$VERSION_NAME" >> "$GITHUB_ENV"
+          echo "VITE_APP_VERSION=$VERSION_NAME" >> "$GITHUB_ENV"
           npm install --legacy-peer-deps
-          npm run build
+          VITE_APP_VERSION="$VERSION_NAME" npm run build
 
       - name: Prepare Capacitor Android project
         run: |
@@ -447,8 +454,13 @@ jobs:
               '                <action android:name="android.intent.action.VIEW" />',
               '                <category android:name="android.intent.category.DEFAULT" />',
               '                <category android:name="android.intent.category.BROWSABLE" />',
-              '                <data android:scheme="https" android:host="ais-pre-dwlakp6znj2gqekb6sm3rq-1029291837060.europe-west2.run.app" />',
-              '                <data android:scheme="https" android:host="ais-dev-dwlakp6znj2gqekb6sm3rq-1029291837060.europe-west2.run.app" />',
+              '                <data android:scheme="https" android:host="ais-pre-dwlakp6znj2gqekb6sm3rq-1029291837060.europe-west2.run.app" android:pathPrefix="/" />',
+              '            </intent-filter>',
+              '            <intent-filter>',
+              '                <action android:name="android.intent.action.VIEW" />',
+              '                <category android:name="android.intent.category.DEFAULT" />',
+              '                <category android:name="android.intent.category.BROWSABLE" />',
+              '                <data android:scheme="https" android:host="ais-dev-dwlakp6znj2gqekb6sm3rq-1029291837060.europe-west2.run.app" android:pathPrefix="/" />',
               '            </intent-filter>',
             ].join('\n');
             manifest = manifest.replace(/(<\/activity>)/, `${deepLinkFilters}\n        $1`);
@@ -458,9 +470,9 @@ jobs:
           // 2. Monotonic versionCode & versionName + optional release signingConfig in build.gradle
           const gradlePath = 'android/app/build.gradle';
           let gradle = fs.readFileSync(gradlePath, 'utf8');
-          const versionCode = Math.max(2, Math.floor(Date.now() / 1000) - 1700000000);
+          const versionCode = Number(process.env.APP_VERSION_CODE) || Math.max(2, Math.floor(Date.now() / 1000) - 1700000000);
           const runNumber = Number(process.env.GITHUB_RUN_NUMBER || '1') || 1;
-          const versionName = `1.0.${runNumber}`;
+          const versionName = process.env.APP_VERSION_NAME || `1.0.${runNumber}`;
 
           if (!/\bversionCode\s+\d+/.test(gradle)) {
             throw new Error('Could not find versionCode in android/app/build.gradle');
@@ -525,6 +537,18 @@ jobs:
             cp app/build/outputs/apk/debug/app-debug.apk ../BiscaHub.apk
           fi
 
+      - name: Print APK SHA-256 fingerprint for Android App Links
+        run: |
+          SHA256="$(keytool -printcert -jarfile BiscaHub.apk | grep -m1 'SHA256:' | sed 's/.*SHA256:[[:space:]]*//')"
+          echo "BiscaHub APK SHA-256: $SHA256"
+          {
+            echo "### BiscaHub APK Signing SHA-256"
+            echo "\`\`\`"
+            echo "$SHA256"
+            echo "\`\`\`"
+            echo "Add this fingerprint to \`public/.well-known/assetlinks.json\` (under \`sha256_cert_fingerprints\`) for zero-tap Android App Links opening."
+          } >> "$GITHUB_STEP_SUMMARY"
+
       - name: Upload BiscaHub APK artifact
         uses: actions/upload-artifact@v7
         with:
@@ -536,11 +560,13 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          RELEASE_TITLE="BiscaHub APK v${APP_VERSION_NAME}"
+          RELEASE_NOTES="Ultima versione APK Android generata automaticamente. [version:${APP_VERSION_NAME}] [versionCode:${APP_VERSION_CODE}]"
           if gh release view latest >/dev/null 2>&1; then
             gh release upload latest BiscaHub.apk --clobber
-            gh release edit latest --latest --title "BiscaHub APK" --notes "Ultima versione APK Android generata automaticamente."
+            gh release edit latest --latest --title "$RELEASE_TITLE" --notes "$RELEASE_NOTES"
           else
-            gh release create latest BiscaHub.apk --latest --target "${{ github.sha }}" --title "BiscaHub APK" --notes "Ultima versione APK Android generata automaticamente."
+            gh release create latest BiscaHub.apk --latest --target "${{ github.sha }}" --title "$RELEASE_TITLE" --notes "$RELEASE_NOTES"
           fi
 
       - name: Delete previous workflow runs

@@ -84,6 +84,8 @@ import {
 import {
   collectIncomingReactions,
   firestoreTimestampToMillis,
+  getGuestStuckTurnRecoveryDelayMs,
+  getHostTakeoverCandidateRank,
   getTimeoutDispatchDelayMs,
   resolveOnlinePlayerStatus,
   type RoomBotReaction,
@@ -1183,23 +1185,71 @@ export const GameTable: React.FC<GameTableProps> = ({
     scheduleBotReaction(decision.botId, decision.reaction.emoji, decision.reaction.text, 320);
   }, [isOnline, isHost, match.phase, match.roundIndex, match.players, trickAddedAwards, currentTrickKey]);
 
-  // Turn timer countdown (starts AFTER the 5s post-dealer bid balance banner; skipped during automatic 1-card play)
+  const hostPresenceOnline = useMemo(() => {
+    if (!isOnline || !hostUid) return true;
+    return resolveOnlinePlayerStatus({
+      isOnline,
+      isBot: false,
+      playerId: hostUid,
+      hostUid,
+      hostPingAt,
+      playerPings,
+      offlineUids,
+      serverNowMs: nowMs + serverClockOffsetMs,
+      observedActivityMs: observedActivityRef.current[hostUid] ?? null,
+      localNowMs: nowMs,
+      playingPingBlocked,
+      isTimedOut: timedOutPlayerIds.has(hostUid),
+    });
+  }, [
+    isOnline,
+    hostUid,
+    hostPingAt,
+    playerPings,
+    offlineUids,
+    nowMs,
+    serverClockOffsetMs,
+    playingPingBlocked,
+    timedOutPlayerIds,
+  ]);
+  const isHostOffline = isOnline && !hostPresenceOnline;
+  const isTopOnlineGuestRef = useRef(false);
+  isTopOnlineGuestRef.current = (() => {
+    if (!isOnline || isHost || !hostUid) return false;
+    const humanIds = match.players.filter((p) => !p.isBot).map((p) => p.id);
+    return (
+      getHostTakeoverCandidateRank({
+        memberUids: humanIds,
+        hostUid,
+        candidateUid: humanPlayer.id,
+        playerPings,
+        serverNowMs: nowMs + serverClockOffsetMs,
+        status: 'PLAYING',
+      }) === 0
+    );
+  })();
+
+  // Turn timer countdown (wall-clock accurate even when mobile tabs throttle; skipped during 1-card auto-play)
   useEffect(() => {
-    setTimerState({ key: turnKey, remaining: match.rules.turnTimerSeconds });
+    const totalSeconds = match.rules.turnTimerSeconds;
+    setTimerState({ key: turnKey, remaining: totalSeconds });
     if (
-      match.rules.turnTimerSeconds <= 0 ||
+      totalSeconds <= 0 ||
       isBidPauseActive ||
       isAutoLastCardTurn ||
       (match.phase !== 'BIDDING' && match.phase !== 'PLAYING')
     ) {
       return;
     }
-    const interval = setInterval(() => {
+    const deadlineMs = Date.now() + totalSeconds * 1000;
+    const syncRemaining = () => {
+      const nextRemaining = Math.max(0, Math.ceil((deadlineMs - Date.now()) / 1000));
       setTimerState((prev) => {
-        if (prev.key !== turnKey || prev.remaining <= 0) return prev;
-        return { key: prev.key, remaining: prev.remaining - 1 };
+        if (prev.key !== turnKey || prev.remaining === nextRemaining) return prev;
+        return { key: prev.key, remaining: nextRemaining };
       });
-    }, 1000);
+    };
+    const interval = setInterval(syncRemaining, 250);
     return () => clearInterval(interval);
   }, [turnKey, match.phase, match.rules.turnTimerSeconds, isBidPauseActive, isAutoLastCardTurn]);
 
@@ -1221,17 +1271,17 @@ export const GameTable: React.FC<GameTableProps> = ({
     timerState.key === turnKey &&
     timerState.remaining === 0;
 
-  const scheduleDriverRetry = () => {
+  const scheduleDriverRetry = (delayMs: number = 750) => {
     const retryTimer = setTimeout(() => {
       pendingBotTimersRef.current.delete(retryTimer);
       if (!unmountedRef.current) {
         setDriverRetryTick((tick) => tick + 1);
       }
-    }, 750);
+    }, delayMs);
     pendingBotTimersRef.current.add(retryTimer);
   };
 
-  // Enforce automatic fallback when human decision timer hits 0
+  // Enforce automatic fallback when human decision timer hits 0 (with guest backup if host is offline)
   useEffect(() => {
     if (!isTimerExpired) {
       return;
@@ -1239,10 +1289,18 @@ export const GameTable: React.FC<GameTableProps> = ({
     if (!activePlayerId || activePlayerIsBot) return;
 
     const isMyTurn = activePlayerId === humanPlayer.id;
-    const delayMs = getTimeoutDispatchDelayMs({ isOnline, isHost, isMyTurn });
+    const delayMs =
+      getTimeoutDispatchDelayMs({ isOnline, isHost, isMyTurn }) ??
+      getGuestStuckTurnRecoveryDelayMs({
+        isOnline,
+        isHost,
+        isHostOffline,
+        isTopOnlineGuest: isTopOnlineGuestRef.current,
+        isMyTurn,
+      });
     if (delayMs === null) return;
 
-    const isHostBackup = isOnline && isHost && !isMyTurn;
+    const isBackupDispatch = isOnline && !isMyTurn && (isHost || isHostOffline);
     const expectedRound = match.roundIndex;
     const expectedTurn = match.turnIndex;
     const expectedTrickLen = match.tableTrick.length;
@@ -1255,6 +1313,17 @@ export const GameTable: React.FC<GameTableProps> = ({
         return;
       }
       timeoutInFlightTurnKeyRef.current = dispatchedTurnKey;
+
+      const handleTransitionDone = (ok: unknown) => {
+        if (timeoutInFlightTurnKeyRef.current === dispatchedTurnKey) {
+          timeoutInFlightTurnKeyRef.current = null;
+        }
+        if (ok === false) {
+          scheduleDriverRetry(750);
+        } else if (!unmountedRef.current && turnKeyRef.current === dispatchedTurnKey) {
+          scheduleDriverRetry(1200);
+        }
+      };
 
       if (expectedPhase === 'BIDDING') {
         soundFx.playCardSnap();
@@ -1271,14 +1340,7 @@ export const GameTable: React.FC<GameTableProps> = ({
             const autoBid = chooseBotDeclaration(current, targetId);
             return submitDeclaration(current, targetId, autoBid);
           })
-        ).then((ok) => {
-          if (ok === false) {
-            if (timeoutInFlightTurnKeyRef.current === dispatchedTurnKey) {
-              timeoutInFlightTurnKeyRef.current = null;
-            }
-            scheduleDriverRetry();
-          }
-        });
+        ).then(handleTransitionDone, () => handleTransitionDone(false));
       } else if (expectedPhase === 'PLAYING') {
         const openAceId = pendingAceCardIdRef.current;
         if (isMyTurn && openAceId) {
@@ -1297,14 +1359,7 @@ export const GameTable: React.FC<GameTableProps> = ({
               }
               return playCard(current, targetId, openAceId, 'max');
             })
-          ).then((ok) => {
-            if (ok === false) {
-              if (timeoutInFlightTurnKeyRef.current === dispatchedTurnKey) {
-                timeoutInFlightTurnKeyRef.current = null;
-              }
-              scheduleDriverRetry();
-            }
-          });
+          ).then(handleTransitionDone, () => handleTransitionDone(false));
           return;
         }
         soundFx.playCardSnap();
@@ -1322,20 +1377,17 @@ export const GameTable: React.FC<GameTableProps> = ({
             const move = chooseBotPlay(current, targetId);
             return playCard(current, targetId, move.cardId, move.aceChoice);
           })
-        ).then((ok) => {
-          if (ok === false) {
-            if (timeoutInFlightTurnKeyRef.current === dispatchedTurnKey) {
-              timeoutInFlightTurnKeyRef.current = null;
-            }
-            scheduleDriverRetry();
-          }
-        });
+        ).then(handleTransitionDone, () => handleTransitionDone(false));
+      } else {
+        if (timeoutInFlightTurnKeyRef.current === dispatchedTurnKey) {
+          timeoutInFlightTurnKeyRef.current = null;
+        }
       }
     };
 
     if (delayMs > 0) {
       const delayedTimer = setTimeout(() => {
-        if (isHostBackup) {
+        if (isBackupDispatch) {
           autoPlayedTurnKeysRef.current.add(turnKey);
           setTimedOutPlayerIds((prev) => {
             if (prev.has(targetId)) return prev;
@@ -1362,13 +1414,16 @@ export const GameTable: React.FC<GameTableProps> = ({
     humanPlayer.id,
     isOnline,
     isHost,
+    isHostOffline,
     onMatchTransition,
     driverRetryTick,
   ]);
 
-  // Automated Bot Turn Driver, 1-card blind auto-play driver & Trick Clear Driver (only Host or offline mode runs this)
+  // Automated Bot Turn Driver, 1-card auto-play driver & Trick Clear Driver (Host / offline, plus top-guest backup if Host is offline)
   useEffect(() => {
-    if (isOnline && !isHost) return;
+    const canDriveAsGuestBackup = isOnline && !isHost && isHostOffline && isTopOnlineGuestRef.current;
+    if (isOnline && !isHost && !canDriveAsGuestBackup) return;
+    const backupDelayOffsetMs = canDriveAsGuestBackup ? 2_200 : 0;
 
     if (match.phase === 'TRICK_COMPLETE') {
       const expectedRound = match.roundIndex;
@@ -1400,7 +1455,7 @@ export const GameTable: React.FC<GameTableProps> = ({
         ).then((ok) => {
           if (ok === false) scheduleDriverRetry();
         });
-      }, advanceDelayMs);
+      }, advanceDelayMs + backupDelayOffsetMs);
       return () => clearTimeout(timer);
     }
 
@@ -1435,6 +1490,9 @@ export const GameTable: React.FC<GameTableProps> = ({
               return submitDeclaration(current, actorId, bid);
             }
             const currentActor = current.players[current.turnIndex];
+            if (!currentActor || currentActor.hand.length === 0) {
+              return null;
+            }
             if (currentActor.hand.length === 1) {
               const lastCard = currentActor.hand[0];
               if (!currentActor.isBot && isAceOfDenari(lastCard)) {
@@ -1463,12 +1521,13 @@ export const GameTable: React.FC<GameTableProps> = ({
         ).then((ok) => {
           if (ok === false) scheduleDriverRetry();
         });
-      }, 650);
+      }, 650 + backupDelayOffsetMs);
       return () => clearTimeout(timer);
     }
   }, [
     isOnline,
     isHost,
+    isHostOffline,
     isBidPauseActive,
     isAutoLastCardTurn,
     match.phase,

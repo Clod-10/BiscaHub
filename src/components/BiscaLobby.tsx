@@ -110,7 +110,7 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
     }, 1800);
   };
 
-  const canStart = players.length >= 3 && players.length <= 8;
+  const canStart = players.length >= 2 && players.length <= 8;
   const maxForCrew = getMaxCardsForCrew(players.length);
   const cardOptions = getLobbyCardOptions(players.length);
   const effectiveStart = getEffectiveInitialCards(rules.initialCards, players.length);
@@ -186,7 +186,7 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
                 Selezione della Ciurma
               </h1>
               <p className="text-xs text-[#b4a489] mt-0.5 font-mono-num">
-                {players.length} / 8 posti · minimo 3 per salpare
+                {players.length} / 8 posti · minimo 2 per salpare
               </p>
             </div>
             {canEdit && (
@@ -274,7 +274,7 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
 
           {!canStart && (
             <p className="text-xs text-[#e7c97f]">
-              Servono almeno 3 giocatori o bot al tavolo per iniziare una partita di Bisca.
+              Servono almeno 2 giocatori o bot al tavolo per iniziare una partita di Bisca.
             </p>
           )}
         </section>
@@ -476,12 +476,14 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
             {/* Opzione: +1 vita nel round alla cieca */}
             {(() => {
               const isOneLifeMode = rules.initialLives === 1;
-              const bonusActive = !isOneLifeMode && Boolean(rules.bonusLifeOnBlindWin);
-              const canToggleBonus = canEdit && !isOneLifeMode;
+              const isTwoPlayerLobby = players.length <= 2;
+              const isBonusDisabled = isOneLifeMode || isTwoPlayerLobby;
+              const bonusActive = !isBonusDisabled && Boolean(rules.bonusLifeOnBlindWin);
+              const canToggleBonus = canEdit && !isBonusDisabled;
               return (
                 <div
                   className={`rounded-lg bg-[#110c09] border border-white/10 px-3.5 py-2.5 flex items-center justify-between gap-3 ${
-                    isOneLifeMode ? 'opacity-50' : ''
+                    isBonusDisabled ? 'opacity-50' : ''
                   }`}
                 >
                   <div className="min-w-0">
@@ -491,7 +493,9 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
                     <p className="text-[11px] text-[#9e8d73] leading-snug mt-0.5">
                       {isOneLifeMode
                         ? 'Non disponibile con una sola vita iniziale.'
-                        : 'Nel round alla cieca da una carta, chi dichiara 1 e vince recupera una vita (non oltre le vite iniziali).'}
+                        : isTwoPlayerLobby
+                          ? 'Non disponibile con due giocatori.'
+                          : 'Nel round alla cieca da una carta, chi dichiara 1 e vince recupera una vita (non oltre le vite iniziali, né in 1vs1).'}
                     </p>
                   </div>
                   <button

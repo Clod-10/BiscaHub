@@ -1,5 +1,7 @@
 import {
   arrayRemove,
+  collection,
+  deleteDoc,
   deleteField,
   doc,
   getDoc,
@@ -55,21 +57,25 @@ import {
   evaluateQuickRejoinEligibility,
   firestoreTimestampToMillis,
   GAME_HEARTBEAT_INTERVAL_MS,
+  getGuestStuckTurnRecoveryDelayMs,
   getHostFailoverTimeoutMs,
   getHostTakeoverCandidateRank,
   getPresenceTimeoutMs,
   getTimeoutDispatchDelayMs,
+  GUEST_BACKUP_STUCK_TURN_DELAY_MS,
   GUEST_SELF_TIMEOUT_DELAY_MS,
   hasDuplicatePlayerName,
   HOST_BACKUP_TIMEOUT_GRACE_MS,
   HOST_FAILOVER_TIMEOUT_MS,
   isPlayerPingRecent,
+  isQuotaExceededError,
   isSavedRoomSessionFresh,
   isUserStillRoomMember,
   LOBBY_HEARTBEAT_INTERVAL_MS,
   LOBBY_HOST_FAILOVER_TIMEOUT_MS,
   LOBBY_PRESENCE_TIMEOUT_MS,
   mergeEffectiveOfflineUids,
+  mergeRoomPresence,
   NETWORK_OFFLINE_DEBOUNCE_MS,
   normalizePlayerNameKey,
   ONLINE_PRESENCE_TIMEOUT_MS,
@@ -78,6 +84,7 @@ import {
   SAVED_ROOM_TTL_MS,
   type NetworkDebounceController,
   type QuickRejoinEligibility,
+  type RoomPresenceEntry,
 } from './presence';
 
 export {
@@ -87,21 +94,25 @@ export {
   evaluateQuickRejoinEligibility,
   firestoreTimestampToMillis,
   GAME_HEARTBEAT_INTERVAL_MS,
+  getGuestStuckTurnRecoveryDelayMs,
   getHostFailoverTimeoutMs,
   getHostTakeoverCandidateRank,
   getPresenceTimeoutMs,
   getTimeoutDispatchDelayMs,
+  GUEST_BACKUP_STUCK_TURN_DELAY_MS,
   GUEST_SELF_TIMEOUT_DELAY_MS,
   hasDuplicatePlayerName,
   HOST_BACKUP_TIMEOUT_GRACE_MS,
   HOST_FAILOVER_TIMEOUT_MS,
   isPlayerPingRecent,
+  isQuotaExceededError,
   isSavedRoomSessionFresh,
   isUserStillRoomMember,
   LOBBY_HEARTBEAT_INTERVAL_MS,
   LOBBY_HOST_FAILOVER_TIMEOUT_MS,
   LOBBY_PRESENCE_TIMEOUT_MS,
   mergeEffectiveOfflineUids,
+  mergeRoomPresence,
   NETWORK_OFFLINE_DEBOUNCE_MS,
   normalizePlayerNameKey,
   ONLINE_PRESENCE_TIMEOUT_MS,
@@ -110,6 +121,7 @@ export {
   SAVED_ROOM_TTL_MS,
   type NetworkDebounceController,
   type QuickRejoinEligibility,
+  type RoomPresenceEntry,
 };
 
 export type RoomActionErrorCode =
@@ -118,7 +130,8 @@ export type RoomActionErrorCode =
   | 'ALREADY_STARTED'
   | 'ROOM_FULL'
   | 'DUPLICATE_NAME'
-  | 'KICKED';
+  | 'KICKED'
+  | 'QUOTA_EXCEEDED';
 
 export class RoomActionError extends Error {
   code: RoomActionErrorCode;
@@ -126,6 +139,20 @@ export class RoomActionError extends Error {
     super(message);
     this.code = code;
   }
+}
+
+export const FIREBASE_QUOTA_EXHAUSTED_MESSAGE =
+  'Quota gratuita giornaliera di Firebase esaurita (40.000 scritture / 50.000 aggiornamenti). Si resetta automaticamente alle 09:00 ora italiana.';
+
+function handleRoomFirestoreError(
+  error: unknown,
+  operationType: OperationType,
+  path: string
+): never {
+  if (isQuotaExceededError(error)) {
+    throw new RoomActionError('QUOTA_EXCEEDED', FIREBASE_QUOTA_EXHAUSTED_MESSAGE);
+  }
+  handleFirestoreError(error, operationType, path);
 }
 
 export function sanitizeRoomCode(raw: string): string {
@@ -347,9 +374,14 @@ export async function createOnlineRoom(
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
+      await setDoc(doc(db, 'rooms', roomCode, 'presence', hostUid), {
+        uid: hostUid,
+        lastPingAt: serverTimestamp(),
+        offline: false,
+      }).catch(() => {});
       return roomCode;
     } catch (error) {
-      handleFirestoreError(error, OperationType.CREATE, path);
+      handleRoomFirestoreError(error, OperationType.CREATE, path);
     }
   }
 
@@ -372,6 +404,8 @@ export async function joinOnlineRoom(
   const cleanName = sanitizePlayerName(userNameRaw, 'Corsaro');
   const path = `rooms/${roomCode}`;
   const roomRef = doc(db, 'rooms', roomCode);
+  blockedPingRooms.delete(roomCode);
+  blockedPresenceSubcollectionRooms.delete(roomCode);
 
   try {
     const txResult = await runTransaction(db, async (tx) => {
@@ -483,6 +517,8 @@ export async function joinOnlineRoom(
           offlineUids: txResult.room.offlineUids.filter((uid) => uid !== userUid),
         });
       }
+    } else {
+      await pingRoomPresence(roomCode, userUid, false, false).catch(() => 'error');
     }
 
     return hydrateOnlineRoomDoc(txResult.room);
@@ -490,15 +526,19 @@ export async function joinOnlineRoom(
     if (error instanceof RoomActionError) {
       throw error;
     }
-    handleFirestoreError(error, OperationType.UPDATE, path);
+    handleRoomFirestoreError(error, OperationType.UPDATE, path);
   }
 }
 
 export async function leaveOnlineRoom(roomCode: string, userUid: string): Promise<void> {
   const cleanCode = sanitizeRoomCode(roomCode);
   if (!isValidRoomCode(cleanCode)) return;
+  blockedPingRooms.delete(cleanCode);
+  blockedPresenceSubcollectionRooms.delete(cleanCode);
   const path = `rooms/${cleanCode}`;
   const roomRef = doc(db, 'rooms', cleanCode);
+
+  await deleteDoc(doc(db, 'rooms', cleanCode, 'presence', userUid)).catch(() => {});
 
   try {
     await runTransaction(db, async (tx) => {
@@ -565,14 +605,27 @@ export async function leaveOnlineRoom(roomCode: string, userUid: string): Promis
       tx.update(roomRef, patch);
     });
   } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, path);
+    handleRoomFirestoreError(error, OperationType.UPDATE, path);
   }
 }
 
 export async function leaveOnlineGame(roomCode: string, userUid: string): Promise<void> {
   const cleanCode = sanitizeRoomCode(roomCode);
   if (!isValidRoomCode(cleanCode) || !userUid) return;
+  blockedPingRooms.delete(cleanCode);
   const roomRef = doc(db, 'rooms', cleanCode);
+
+  if (!blockedPresenceSubcollectionRooms.has(cleanCode)) {
+    try {
+      await setDoc(doc(db, 'rooms', cleanCode, 'presence', userUid), {
+        uid: userUid,
+        lastPingAt: serverTimestamp(),
+        offline: true,
+      });
+    } catch (error) {
+      if (isQuotaExceededError(error)) return;
+    }
+  }
 
   for (let attempt = 0; attempt < 4; attempt++) {
     try {
@@ -596,6 +649,7 @@ export async function leaveOnlineGame(roomCode: string, userUid: string): Promis
       });
       return;
     } catch (error) {
+      if (isQuotaExceededError(error)) return;
       if (isPermissionDeniedError(error)) {
         await sendMatchOfflineFallback(cleanCode, userUid);
         return;
@@ -613,6 +667,19 @@ export async function markRoomMemberOffline(roomCode: string, userUid: string): 
   const cleanCode = sanitizeRoomCode(roomCode);
   if (!isValidRoomCode(cleanCode) || !userUid) return;
   const roomRef = doc(db, 'rooms', cleanCode);
+
+  if (!blockedPresenceSubcollectionRooms.has(cleanCode)) {
+    try {
+      await setDoc(doc(db, 'rooms', cleanCode, 'presence', userUid), {
+        uid: userUid,
+        lastPingAt: serverTimestamp(),
+        offline: true,
+      });
+      return;
+    } catch (error) {
+      if (isQuotaExceededError(error)) return;
+    }
+  }
 
   try {
     await runTransaction(db, async (tx) => {
@@ -633,6 +700,7 @@ export async function markRoomMemberOffline(roomCode: string, userUid: string): 
       tx.update(roomRef, patch);
     });
   } catch (error) {
+    if (isQuotaExceededError(error)) return;
     if (isPermissionDeniedError(error)) {
       await sendMatchOfflineFallback(cleanCode, userUid);
     }
@@ -694,7 +762,7 @@ export async function hostKickOnlinePlayer(roomCode: string, targetId: string): 
       tx.update(roomRef, payload);
     });
   } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, path);
+    handleRoomFirestoreError(error, OperationType.UPDATE, path);
   }
 }
 
@@ -762,18 +830,18 @@ export async function hostUpdateOnlineRoom(
   try {
     await updateDoc(roomRef, payload);
   } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, path);
+    handleRoomFirestoreError(error, OperationType.UPDATE, path);
   }
 }
 
 export function isTransientFirestoreError(error: unknown): boolean {
   if (!error || typeof error !== 'object') return false;
+  if (isQuotaExceededError(error)) return false;
   const code = (error as { code?: unknown }).code;
   if (
     code === 'aborted' ||
     code === 'unavailable' ||
     code === 'deadline-exceeded' ||
-    code === 'resource-exhausted' ||
     code === 'failed-precondition' ||
     code === 'cancelled'
   ) {
@@ -905,7 +973,7 @@ async function sendMatchOfflineFallback(
 }
 
 const lastTransitionPingAt = new Map<string, number>();
-const TRANSITION_PING_THROTTLE_MS = 15_000;
+const TRANSITION_PING_THROTTLE_MS = 3_000;
 const roomTransitionChains = new Map<string, Promise<unknown>>();
 
 function enqueueRoomTransition<T>(roomCode: string, task: () => Promise<T>): Promise<T> {
@@ -994,14 +1062,20 @@ export async function submitOnlineMatchTransition(
     }
 
     if (lastError) {
-      handleFirestoreError(lastError, OperationType.UPDATE, path);
+      handleRoomFirestoreError(lastError, OperationType.UPDATE, path);
     }
   });
 }
 
-export type PingPresenceResult = 'ok' | 'host-only' | 'permission-denied' | 'error';
+export type PingPresenceResult =
+  | 'ok'
+  | 'host-only'
+  | 'permission-denied'
+  | 'quota-exceeded'
+  | 'error';
 
 const blockedPingRooms = new Set<string>();
+const blockedPresenceSubcollectionRooms = new Set<string>();
 
 export async function pingRoomPresence(
   roomCode: string,
@@ -1013,6 +1087,35 @@ export async function pingRoomPresence(
   if (!isValidRoomCode(cleanCode)) return 'error';
   const roomRef = doc(db, 'rooms', cleanCode);
 
+  // Preferred quota-safe path: write a ~120-byte doc in /rooms/{code}/presence/{uid}
+  // instead of rewriting the full Room/Match document every 3 seconds.
+  if (!blockedPresenceSubcollectionRooms.has(cleanCode)) {
+    try {
+      const presenceRef = doc(db, 'rooms', cleanCode, 'presence', userUid);
+      await setDoc(presenceRef, {
+        uid: userUid,
+        lastPingAt: serverTimestamp(),
+        offline: false,
+      });
+      if (clearOfflineUid) {
+        await updateDoc(roomRef, {
+          offlineUids: arrayRemove(userUid),
+          updatedAt: serverTimestamp(),
+        }).catch(() => {});
+      }
+      blockedPingRooms.delete(cleanCode);
+      return 'ok';
+    } catch (error) {
+      if (isQuotaExceededError(error)) {
+        return 'quota-exceeded';
+      }
+      if (!isPermissionDeniedError(error)) {
+        return 'error';
+      }
+      blockedPresenceSubcollectionRooms.add(cleanCode);
+    }
+  }
+
   if (!clearOfflineUid && blockedPingRooms.has(cleanCode)) {
     if (isHost) {
       try {
@@ -1021,8 +1124,8 @@ export async function pingRoomPresence(
           updatedAt: serverTimestamp(),
         });
         return 'host-only';
-      } catch {
-        return 'error';
+      } catch (error) {
+        return isQuotaExceededError(error) ? 'quota-exceeded' : 'error';
       }
     }
     return 'permission-denied';
@@ -1031,6 +1134,7 @@ export async function pingRoomPresence(
   const basePingPayload: Record<string, unknown> = {
     [`playerPings.${userUid}`]: serverTimestamp(),
     updatedAt: serverTimestamp(),
+    ...(isHost ? { hostPingAt: serverTimestamp() } : {}),
   };
 
   if (clearOfflineUid) {
@@ -1040,23 +1144,14 @@ export async function pingRoomPresence(
         offlineUids: arrayRemove(userUid),
       });
       blockedPingRooms.delete(cleanCode);
-      if (isHost) {
-        try {
-          await updateDoc(roomRef, {
-            hostPingAt: serverTimestamp(),
-            updatedAt: serverTimestamp(),
-          });
-        } catch {
-          // Ignore secondary host ping errors
-        }
-      }
       return 'ok';
     } catch (error) {
+      if (isQuotaExceededError(error)) {
+        return 'quota-exceeded';
+      }
       if (!isPermissionDeniedError(error)) {
         return 'error';
       }
-      // If offlineUids arrayRemove was rejected (e.g., field absent or PLAYING rules),
-      // fall through and try the standard ping payload before marking the room blocked.
     }
   }
 
@@ -1064,6 +1159,9 @@ export async function pingRoomPresence(
     await updateDoc(roomRef, basePingPayload);
     blockedPingRooms.delete(cleanCode);
   } catch (error) {
+    if (isQuotaExceededError(error)) {
+      return 'quota-exceeded';
+    }
     if (isPermissionDeniedError(error)) {
       blockedPingRooms.add(cleanCode);
       if (isHost) {
@@ -1073,24 +1171,15 @@ export async function pingRoomPresence(
             updatedAt: serverTimestamp(),
           });
           return 'host-only';
-        } catch {
-          // Host ping fallback also denied; treat as permission-denied
+        } catch (hostErr) {
+          if (isQuotaExceededError(hostErr)) {
+            return 'quota-exceeded';
+          }
         }
       }
       return 'permission-denied';
     }
     return 'error';
-  }
-
-  if (isHost) {
-    try {
-      await updateDoc(roomRef, {
-        hostPingAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-    } catch {
-      // Host may have just stepped down or left; member ping already succeeded
-    }
   }
 
   return 'ok';
@@ -1366,7 +1455,7 @@ export async function claimHostTakeover(
   const roomRef = doc(db, 'rooms', cleanCode);
 
   try {
-    return await runTransaction(db, async (tx) => {
+    const succeeded = await runTransaction(db, async (tx) => {
       const snap = await tx.get(roomRef);
       if (!snap.exists()) return false;
       const data = snap.data() as OnlineRoomDoc;
@@ -1374,10 +1463,25 @@ export async function claimHostTakeover(
         return false;
       }
 
-      const lastPingMs = firestoreTimestampToMillis(data.hostPingAt);
+      const hostPresenceRef = doc(db, 'rooms', cleanCode, 'presence', data.hostUid);
+      let presencePingMs: number | null = null;
+      try {
+        const presenceSnap = await tx.get(hostPresenceRef);
+        if (presenceSnap.exists()) {
+          presencePingMs = firestoreTimestampToMillis(presenceSnap.data()?.lastPingAt);
+        }
+      } catch {
+        // Presence subcollection may be absent or disallowed on legacy rules
+      }
+
+      const legacyHostPingMs = firestoreTimestampToMillis(data.hostPingAt);
+      const lastPingMs =
+        presencePingMs !== null && legacyHostPingMs !== null
+          ? Math.max(presencePingMs, legacyHostPingMs)
+          : (presencePingMs ?? legacyHostPingMs);
       const serverNowMs = Date.now() + serverClockOffsetMs;
       const baseFailoverMs = getHostFailoverTimeoutMs(data.status);
-      const minElapsedMs = data.status === 'LOBBY' ? baseFailoverMs - 800 : baseFailoverMs - 5_000;
+      const minElapsedMs = Math.max(8_000, baseFailoverMs - 2_500);
       if (lastPingMs !== null && serverNowMs - lastPingMs < minElapsedMs) {
         return false;
       }
@@ -1399,6 +1503,14 @@ export async function claimHostTakeover(
       tx.update(roomRef, takeoverPatch);
       return true;
     });
+    if (succeeded && !blockedPresenceSubcollectionRooms.has(cleanCode)) {
+      await setDoc(doc(db, 'rooms', cleanCode, 'presence', candidateUid), {
+        uid: candidateUid,
+        lastPingAt: serverTimestamp(),
+        offline: false,
+      }).catch(() => {});
+    }
+    return succeeded;
   } catch {
     return false;
   }
@@ -1419,60 +1531,198 @@ export function subscribeToOnlineRoom(
   const path = `rooms/${cleanCode}`;
   const roomRef = doc(db, 'rooms', cleanCode);
   let disposed = false;
+  let currentUnsub: Unsubscribe | null = null;
+  let retryTimer: ReturnType<typeof setTimeout> | null = null;
+  let retryAttempt = 0;
 
-  const unsub = onSnapshot(
-    roomRef,
-    (snap) => {
-      if (disposed) return;
-      if (!snap.exists()) {
-        if (snap.metadata.fromCache) {
-          void getDocFromServer(roomRef)
-            .then((serverSnap) => {
-              if (disposed) return;
-              if (!serverSnap.exists()) {
-                onMissing();
-              } else {
-                onRoom(
-                  hydrateOnlineRoomDoc(
-                    serverSnap.data({ serverTimestamps: 'estimate' }) as OnlineRoomDoc
-                  ),
-                  { hasPendingWrites: false, fromCache: false }
-                );
-              }
-            })
-            .catch((err) => {
-              if (disposed) return;
-              if (onError) {
-                onError(err);
-              }
-            });
+  const clearRetryTimer = () => {
+    if (retryTimer !== null) {
+      clearTimeout(retryTimer);
+      retryTimer = null;
+    }
+  };
+
+  const detachCurrent = () => {
+    if (currentUnsub) {
+      const fn = currentUnsub;
+      currentUnsub = null;
+      fn();
+    }
+  };
+
+  const attachListener = () => {
+    if (disposed) return;
+    clearRetryTimer();
+    detachCurrent();
+
+    currentUnsub = onSnapshot(
+      roomRef,
+      (snap) => {
+        if (disposed) return;
+        if (!snap.metadata.fromCache) {
+          retryAttempt = 0;
+        }
+        if (!snap.exists()) {
+          if (snap.metadata.fromCache) {
+            void getDocFromServer(roomRef)
+              .then((serverSnap) => {
+                if (disposed) return;
+                if (!serverSnap.exists()) {
+                  onMissing();
+                } else {
+                  retryAttempt = 0;
+                  onRoom(
+                    hydrateOnlineRoomDoc(
+                      serverSnap.data({ serverTimestamps: 'estimate' }) as OnlineRoomDoc
+                    ),
+                    { hasPendingWrites: false, fromCache: false }
+                  );
+                }
+              })
+              .catch((err) => {
+                if (disposed) return;
+                onError?.(err);
+              });
+            return;
+          }
+          onMissing();
           return;
         }
-        onMissing();
-        return;
-      }
-      onRoom(
-        hydrateOnlineRoomDoc(
-          snap.data({ serverTimestamps: 'estimate' }) as OnlineRoomDoc
-        ),
-        {
-          hasPendingWrites: snap.metadata.hasPendingWrites,
-          fromCache: snap.metadata.fromCache,
+        onRoom(
+          hydrateOnlineRoomDoc(
+            snap.data({ serverTimestamps: 'estimate' }) as OnlineRoomDoc
+          ),
+          {
+            hasPendingWrites: snap.metadata.hasPendingWrites,
+            fromCache: snap.metadata.fromCache,
+          }
+        );
+      },
+      (error) => {
+        if (disposed) return;
+        detachCurrent();
+        if (onError) {
+          onError(error);
+        } else {
+          try {
+            handleFirestoreError(error, OperationType.GET, path);
+          } catch {
+            // Fall through to self-healing resubscribe
+          }
         }
-      );
-    },
-    (error) => {
-      if (disposed) return;
-      if (onError) {
-        onError(error);
-        return;
+        const delayMs = isQuotaExceededError(error)
+          ? 30_000
+          : Math.min(6_000, Math.round(900 * Math.pow(1.6, retryAttempt)));
+        retryAttempt += 1;
+        clearRetryTimer();
+        retryTimer = setTimeout(() => {
+          retryTimer = null;
+          attachListener();
+        }, delayMs);
       }
-      handleFirestoreError(error, OperationType.GET, path);
-    }
-  );
+    );
+  };
+
+  attachListener();
 
   return () => {
     disposed = true;
-    unsub();
+    clearRetryTimer();
+    detachCurrent();
+  };
+}
+
+export function subscribeToRoomPresence(
+  roomCode: string,
+  onPresence: (
+    presenceDocs: Record<string, RoomPresenceEntry>,
+    meta: OnlineRoomSnapshotMeta
+  ) => void,
+  onError?: (error: unknown) => void
+): Unsubscribe {
+  const cleanCode = sanitizeRoomCode(roomCode);
+  if (!isValidRoomCode(cleanCode) || blockedPresenceSubcollectionRooms.has(cleanCode)) {
+    return () => {};
+  }
+
+  const colRef = collection(db, 'rooms', cleanCode, 'presence');
+  let disposed = false;
+  let currentUnsub: Unsubscribe | null = null;
+  let retryTimer: ReturnType<typeof setTimeout> | null = null;
+  let retryAttempt = 0;
+
+  const clearRetryTimer = () => {
+    if (retryTimer !== null) {
+      clearTimeout(retryTimer);
+      retryTimer = null;
+    }
+  };
+
+  const detachCurrent = () => {
+    if (currentUnsub) {
+      const fn = currentUnsub;
+      currentUnsub = null;
+      fn();
+    }
+  };
+
+  const attachListener = () => {
+    if (disposed || blockedPresenceSubcollectionRooms.has(cleanCode)) return;
+    clearRetryTimer();
+    detachCurrent();
+
+    currentUnsub = onSnapshot(
+      colRef,
+      (querySnap) => {
+        if (disposed) return;
+        if (!querySnap.metadata.fromCache) {
+          retryAttempt = 0;
+        }
+        const docsMap: Record<string, RoomPresenceEntry> = {};
+        for (const docSnap of querySnap.docs) {
+          const data = docSnap.data({ serverTimestamps: 'estimate' }) as {
+            uid?: unknown;
+            lastPingAt?: unknown;
+            offline?: unknown;
+          };
+          const uid = typeof data.uid === 'string' ? data.uid : docSnap.id;
+          docsMap[uid] = {
+            uid,
+            lastPingAt: data.lastPingAt,
+            offline: Boolean(data.offline),
+          };
+        }
+        onPresence(docsMap, {
+          hasPendingWrites: querySnap.metadata.hasPendingWrites,
+          fromCache: querySnap.metadata.fromCache,
+        });
+      },
+      (error) => {
+        if (disposed) return;
+        detachCurrent();
+        if (isPermissionDeniedError(error)) {
+          blockedPresenceSubcollectionRooms.add(cleanCode);
+          return;
+        }
+        onError?.(error);
+        const delayMs = isQuotaExceededError(error)
+          ? 30_000
+          : Math.min(8_000, Math.round(1_200 * Math.pow(1.6, retryAttempt)));
+        retryAttempt += 1;
+        clearRetryTimer();
+        retryTimer = setTimeout(() => {
+          retryTimer = null;
+          attachListener();
+        }, delayMs);
+      }
+    );
+  };
+
+  attachListener();
+
+  return () => {
+    disposed = true;
+    clearRetryTimer();
+    detachCurrent();
   };
 }

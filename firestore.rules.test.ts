@@ -6,19 +6,25 @@ import {
   collectIncomingReactions,
   createDebouncedNetworkMonitor,
   evaluateQuickRejoinEligibility,
+  GAME_HEARTBEAT_INTERVAL_MS,
+  getGuestStuckTurnRecoveryDelayMs,
   getHostFailoverTimeoutMs,
   getHostTakeoverCandidateRank,
   getPresenceTimeoutMs,
   getTimeoutDispatchDelayMs,
+  GUEST_BACKUP_STUCK_TURN_DELAY_MS,
   GUEST_SELF_TIMEOUT_DELAY_MS,
   hasDuplicatePlayerName,
   HOST_BACKUP_TIMEOUT_GRACE_MS,
   HOST_FAILOVER_TIMEOUT_MS,
+  isQuotaExceededError,
   isSavedRoomSessionFresh,
   isUserStillRoomMember,
+  LOBBY_HEARTBEAT_INTERVAL_MS,
   LOBBY_HOST_FAILOVER_TIMEOUT_MS,
   LOBBY_PRESENCE_TIMEOUT_MS,
   mergeEffectiveOfflineUids,
+  mergeRoomPresence,
   NETWORK_OFFLINE_DEBOUNCE_MS,
   normalizePlayerNameKey,
   ONLINE_PRESENCE_TIMEOUT_MS,
@@ -57,7 +63,7 @@ test('firestore.rules enforces trusted auth (anonymous or verified email), bound
   assert.match(rulesText, /existing\(\)\.match\.phase != 'GAME_OVER'/);
   assert.match(rulesText, /existing\(\)\.memberUids\.hasAll\(incoming\(\)\.memberUids\)/);
   assert.match(rulesText, /r\.initialCards in \[3, 4, 5, 6, 8\]/);
-  assert.match(rulesText, /isTakeoverHostAction\(\)/);
+  assert.match(rulesText, /isTakeoverHostAction\(roomCode\)/);
   assert.match(rulesText, /isHostLeaveLobbyAction\(\)/);
   assert.match(rulesText, /isLeaveGameOfflineAction\(\)/);
   assert.match(rulesText, /offlineUids/);
@@ -65,7 +71,7 @@ test('firestore.rules enforces trusted auth (anonymous or verified email), bound
   assert.match(rulesText, /isReactionAction\(\)/);
   assert.match(rulesText, /isBotReactionAction\(\)/);
   assert.match(rulesText, /duration\.value\(8, 's'\)/);
-  assert.match(rulesText, /duration\.value\(25, 's'\)/);
+  assert.match(rulesText, /duration\.value\(9, 's'\)/);
 });
 
 test('serialized match payload contains zero undefined properties for Firestore compatibility', () => {
@@ -138,7 +144,7 @@ test('resolveOnlinePlayerStatus keeps active non-host players green across round
       isBot: false,
       playerId: 'host-1',
       hostUid: 'host-1',
-      hostPingAt: afterRound1 - 10_000,
+      hostPingAt: afterRound1 - 4_000,
       playerPings: { 'host-1': t0 },
       serverNowMs: afterRound1,
       playingPingBlocked: true,
@@ -191,8 +197,50 @@ test('getTimeoutDispatchDelayMs ensures Host marks idle/offline guests before gu
   assert.equal(guestDelay, GUEST_SELF_TIMEOUT_DELAY_MS);
   assert.ok(guestDelay !== null && guestDelay > HOST_BACKUP_TIMEOUT_GRACE_MS);
 
-  // Online Guest never acts as backup for other players
+  // Online Guest never acts as backup for other players while Host is healthy
   assert.equal(getTimeoutDispatchDelayMs({ isOnline: true, isHost: false, isMyTurn: false }), null);
+
+  // When Host goes offline, top online Guest recovers stuck remote turns (and fast-tracks own turn)
+  assert.equal(
+    getGuestStuckTurnRecoveryDelayMs({
+      isOnline: true,
+      isHost: false,
+      isHostOffline: false,
+      isTopOnlineGuest: true,
+      isMyTurn: false,
+    }),
+    null
+  );
+  assert.equal(
+    getGuestStuckTurnRecoveryDelayMs({
+      isOnline: true,
+      isHost: false,
+      isHostOffline: true,
+      isTopOnlineGuest: true,
+      isMyTurn: false,
+    }),
+    GUEST_BACKUP_STUCK_TURN_DELAY_MS
+  );
+  assert.equal(
+    getGuestStuckTurnRecoveryDelayMs({
+      isOnline: true,
+      isHost: false,
+      isHostOffline: true,
+      isTopOnlineGuest: false,
+      isMyTurn: false,
+    }),
+    null
+  );
+  assert.equal(
+    getGuestStuckTurnRecoveryDelayMs({
+      isOnline: true,
+      isHost: false,
+      isHostOffline: true,
+      isTopOnlineGuest: false,
+      isMyTurn: true,
+    }),
+    400
+  );
 });
 
 test('hasDuplicatePlayerName enforces case-insensitive, whitespace-trimmed uniqueness across humans and bots', () => {
@@ -266,19 +314,20 @@ test('collectIncomingReactions delivers other players phrases regardless of cloc
   );
 });
 
-test('Lobby uses 20s presence / 24s host takeover window while PLAYING keeps longer window, prioritizing first active human in join order', () => {
+test('Lobby and Game check presence every 3s with 10s presence timeout and prompt host takeover prioritized by join order', () => {
   const t0 = 1_700_000_000_000;
-  assert.equal(getPresenceTimeoutMs('LOBBY'), 20_000);
-  assert.equal(LOBBY_PRESENCE_TIMEOUT_MS, 20_000);
-  assert.equal(getHostFailoverTimeoutMs('LOBBY'), 24_000);
-  assert.equal(getPresenceTimeoutMs('PLAYING'), 30_000);
-  assert.equal(ONLINE_PRESENCE_TIMEOUT_MS, 30_000);
-  assert.equal(getHostFailoverTimeoutMs('PLAYING'), 30_000);
-  assert.equal(HOST_FAILOVER_TIMEOUT_MS, 30_000);
-  assert.ok(getPresenceTimeoutMs('PLAYING') > LOBBY_PRESENCE_TIMEOUT_MS);
-  assert.ok(getHostFailoverTimeoutMs('PLAYING') > LOBBY_HOST_FAILOVER_TIMEOUT_MS);
+  assert.equal(LOBBY_HEARTBEAT_INTERVAL_MS, 3_000);
+  assert.equal(GAME_HEARTBEAT_INTERVAL_MS, 3_000);
+  assert.equal(getPresenceTimeoutMs('LOBBY'), 10_000);
+  assert.equal(LOBBY_PRESENCE_TIMEOUT_MS, 10_000);
+  assert.equal(getHostFailoverTimeoutMs('LOBBY'), 11_000);
+  assert.equal(LOBBY_HOST_FAILOVER_TIMEOUT_MS, 11_000);
+  assert.equal(getPresenceTimeoutMs('PLAYING'), 10_000);
+  assert.equal(ONLINE_PRESENCE_TIMEOUT_MS, 10_000);
+  assert.equal(getHostFailoverTimeoutMs('PLAYING'), 12_000);
+  assert.equal(HOST_FAILOVER_TIMEOUT_MS, 12_000);
 
-  // At 21s after host's last ping, Lobby flags host offline while PLAYING still treats host as online
+  // At 11s after host's last ping, both Lobby and PLAYING flag host offline
   assert.equal(
     resolveOnlinePlayerStatus({
       isOnline: true,
@@ -287,7 +336,7 @@ test('Lobby uses 20s presence / 24s host takeover window while PLAYING keeps lon
       hostUid: 'host-1',
       hostPingAt: t0,
       playerPings: { 'host-1': t0 },
-      serverNowMs: t0 + 21_000,
+      serverNowMs: t0 + 11_000,
       presenceTimeoutMs: getPresenceTimeoutMs('LOBBY'),
     }),
     false
@@ -751,7 +800,7 @@ test('resolveOnlinePlayerStatus uses observedActivityMs to keep active players o
   const localNow = 1_700_000_200_000;
   const staleLobbyPing = serverNow - 150_000;
 
-  // Fresh observed activity (e.g. manual play or match.awardEvents ping 15s ago) keeps guest green even though playerPings froze
+  // Fresh observed activity (e.g. manual play or match.awardEvents ping 5s ago) keeps guest green even though playerPings froze
   assert.equal(
     resolveOnlinePlayerStatus({
       isOnline: true,
@@ -760,7 +809,7 @@ test('resolveOnlinePlayerStatus uses observedActivityMs to keep active players o
       hostUid: 'host-1',
       playerPings: { 'guest-1': staleLobbyPing },
       serverNowMs: serverNow,
-      observedActivityMs: localNow - 15_000,
+      observedActivityMs: localNow - 5_000,
       localNowMs: localNow,
       playingPingBlocked: true,
       isTimedOut: false,
@@ -777,7 +826,7 @@ test('resolveOnlinePlayerStatus uses observedActivityMs to keep active players o
       hostUid: 'host-1',
       playerPings: { 'guest-1': staleLobbyPing },
       serverNowMs: serverNow,
-      observedActivityMs: localNow - 10_000,
+      observedActivityMs: localNow - 4_000,
       localNowMs: localNow,
       playingPingBlocked: false,
     }),
@@ -940,4 +989,36 @@ test('1-card blind bonus life history and rules serialize cleanly with zero unde
   assert.equal(serialized.history[0].blindBonusTriggered, true);
   assert.equal(serialized.history[0].results[0].bonusLifeByBlindWin, true);
   assert.equal(serialized.history[0].results[1].bonusLifeByBlindWin, false);
+});
+
+test('presence subcollection rules, mergeRoomPresence, and quota-exceeded detection prevent 3s write quota burn', () => {
+  const rulesText = fs.readFileSync('firestore.rules', 'utf8');
+  assert.match(rulesText, /match \/presence\/\{memberUid\}/);
+  assert.match(rulesText, /isValidPresence\(incoming\(\), memberUid\)/);
+  assert.match(rulesText, /isRoomMemberDoc\(roomCode\)/);
+  assert.match(rulesText, /isTakeoverHostAction\(roomCode\)/);
+  assert.match(rulesText, /presence\/\$\(existing\(\)\.hostUid\)/);
+
+  // Quota errors must be detected explicitly and NOT treated as transient retry loops
+  const quotaErr = Object.assign(new Error('Quota exceeded.'), { code: 'resource-exhausted' });
+  assert.equal(isQuotaExceededError(quotaErr), true);
+  assert.equal(isQuotaExceededError(new Error('RESOURCE_EXHAUSTED: daily quota')), true);
+  assert.equal(isQuotaExceededError({ code: 'unavailable' }), false);
+
+  // mergeRoomPresence prioritizes fresher presence/{uid} subcollection pings & offline flags
+  const t0 = 1_700_000_000_000;
+  const merged = mergeRoomPresence({
+    roomPings: { 'host-1': t0, 'guest-1': t0 },
+    hostPingAt: t0,
+    hostUid: 'host-1',
+    offlineUids: [],
+    presenceDocs: {
+      'host-1': { uid: 'host-1', lastPingAt: t0 + 12_000, offline: false },
+      'guest-1': { uid: 'guest-1', lastPingAt: t0 + 9_000, offline: true },
+    },
+  });
+  assert.equal(merged.hostPingAt, t0 + 12_000);
+  assert.equal(merged.playerPings['host-1'], t0 + 12_000);
+  assert.equal(merged.playerPings['guest-1'], t0 + 9_000);
+  assert.deepEqual(merged.offlineUids, ['guest-1']);
 });

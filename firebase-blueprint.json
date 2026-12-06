@@ -49,11 +49,11 @@
         "hostPingAt": {
           "type": "string",
           "format": "date-time",
-          "description": "Server timestamp of latest host heartbeat/activity for automatic failover."
+          "description": "Server timestamp of latest host failover anchor/legacy heartbeat."
         },
         "playerPings": {
           "type": "object",
-          "description": "Map of memberUid to server timestamp tracking online presence in the room."
+          "description": "Legacy/initial map of memberUid to server timestamp for presence fallback."
         },
         "offlineUids": {
           "type": "array",
@@ -97,6 +97,30 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "Presence": {
+      "title": "Presence",
+      "description": "Compact (~120-byte) per-member online heartbeat document stored in a subcollection to avoid rewriting the full Room/Match payload every 3 seconds.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the room member owning this heartbeat document.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "lastPingAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the member's latest 3-second presence ping."
+        },
+        "offline": {
+          "type": "boolean",
+          "description": "True when the member explicitly closed the app or left mid-game."
+        }
+      },
+      "required": ["uid", "lastPingAt", "offline"]
     }
   },
   "firestore": {
@@ -105,6 +129,12 @@
         "$ref": "#/entities/Room"
       },
       "description": "Synchronized Bisca online rooms keyed by uppercase room code."
+    },
+    "/rooms/{roomCode}/presence/{memberUid}": {
+      "schema": {
+        "$ref": "#/entities/Presence"
+      },
+      "description": "Compact per-player 3-second presence heartbeat subcollection under each room."
     }
   }
 }

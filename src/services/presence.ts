@@ -1,9 +1,9 @@
-export const ONLINE_PRESENCE_TIMEOUT_MS = 30_000;
-export const HOST_FAILOVER_TIMEOUT_MS = 30_000;
-export const LOBBY_PRESENCE_TIMEOUT_MS = 20_000;
-export const LOBBY_HOST_FAILOVER_TIMEOUT_MS = 24_000;
+export const ONLINE_PRESENCE_TIMEOUT_MS = 10_000;
+export const HOST_FAILOVER_TIMEOUT_MS = 12_000;
+export const LOBBY_PRESENCE_TIMEOUT_MS = 10_000;
+export const LOBBY_HOST_FAILOVER_TIMEOUT_MS = 11_000;
 export const LOBBY_HEARTBEAT_INTERVAL_MS = 3_000;
-export const GAME_HEARTBEAT_INTERVAL_MS = 10_000;
+export const GAME_HEARTBEAT_INTERVAL_MS = 3_000;
 export const NETWORK_OFFLINE_DEBOUNCE_MS = 2_800;
 
 export interface NetworkDebounceController {
@@ -264,7 +264,7 @@ export function firestoreTimestampToMillis(value: unknown): number | null {
 }
 
 export function estimateServerClockOffsetMs(
-  room: { playerPings?: Record<string, unknown>; updatedAt?: unknown } | null | undefined,
+  room: { playerPings?: Record<string, unknown>; hostPingAt?: unknown; updatedAt?: unknown } | null | undefined,
   myUid: string | null | undefined,
   localNowMs: number = Date.now()
 ): number | null {
@@ -273,11 +273,79 @@ export function estimateServerClockOffsetMs(
   if (myPingMs !== null) {
     return myPingMs - localNowMs;
   }
+  const hostPingMs = firestoreTimestampToMillis(room.hostPingAt);
+  if (hostPingMs !== null) {
+    return hostPingMs - localNowMs;
+  }
   const updatedMs = firestoreTimestampToMillis(room.updatedAt);
   if (updatedMs !== null) {
     return updatedMs - localNowMs;
   }
   return null;
+}
+
+export interface RoomPresenceEntry {
+  uid: string;
+  lastPingAt?: unknown;
+  offline?: boolean;
+}
+
+export function isQuotaExceededError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  const code = (error as { code?: unknown }).code;
+  if (code === 'resource-exhausted') return true;
+  const message =
+    error instanceof Error
+      ? error.message.toLowerCase()
+      : String((error as { message?: unknown }).message ?? '').toLowerCase();
+  return (
+    message.includes('resource-exhausted') ||
+    message.includes('resource_exhausted') ||
+    message.includes('quota exceeded')
+  );
+}
+
+export function mergeRoomPresence(params: {
+  roomPings?: Record<string, unknown>;
+  hostPingAt?: unknown;
+  hostUid?: string;
+  offlineUids?: readonly string[];
+  presenceDocs?: Record<string, RoomPresenceEntry>;
+}): {
+  playerPings: Record<string, unknown>;
+  hostPingAt: unknown;
+  offlineUids: string[];
+} {
+  const { roomPings, hostPingAt, hostUid, offlineUids, presenceDocs } = params;
+  const mergedPings: Record<string, unknown> = { ...(roomPings ?? {}) };
+  const mergedOfflineSet = new Set<string>(offlineUids ?? []);
+  let mergedHostPingAt: unknown = hostPingAt;
+  let mergedHostMs = firestoreTimestampToMillis(hostPingAt);
+
+  if (presenceDocs) {
+    for (const [uid, entry] of Object.entries(presenceDocs)) {
+      const entryMs = firestoreTimestampToMillis(entry.lastPingAt);
+      const existingMs = firestoreTimestampToMillis(mergedPings[uid]);
+      if (entryMs !== null && (existingMs === null || entryMs >= existingMs)) {
+        mergedPings[uid] = entry.lastPingAt;
+      }
+      if (entry.offline === true) {
+        mergedOfflineSet.add(uid);
+      }
+      if (hostUid && uid === hostUid && entryMs !== null) {
+        if (mergedHostMs === null || entryMs >= mergedHostMs) {
+          mergedHostMs = entryMs;
+          mergedHostPingAt = entry.lastPingAt;
+        }
+      }
+    }
+  }
+
+  return {
+    playerPings: mergedPings,
+    hostPingAt: mergedHostPingAt,
+    offlineUids: Array.from(mergedOfflineSet),
+  };
 }
 
 export function isPlayerPingRecent(
@@ -388,6 +456,7 @@ export function mergeEffectiveOfflineUids(
 
 export const HOST_BACKUP_TIMEOUT_GRACE_MS = 1500;
 export const GUEST_SELF_TIMEOUT_DELAY_MS = 3500;
+export const GUEST_BACKUP_STUCK_TURN_DELAY_MS = 2800;
 
 export function getTimeoutDispatchDelayMs(params: {
   isOnline: boolean;
@@ -402,6 +471,19 @@ export function getTimeoutDispatchDelayMs(params: {
     return isHost ? 0 : GUEST_SELF_TIMEOUT_DELAY_MS;
   }
   return isHost ? HOST_BACKUP_TIMEOUT_GRACE_MS : null;
+}
+
+export function getGuestStuckTurnRecoveryDelayMs(params: {
+  isOnline: boolean;
+  isHost: boolean;
+  isHostOffline: boolean;
+  isTopOnlineGuest: boolean;
+  isMyTurn: boolean;
+}): number | null {
+  const { isOnline, isHost, isHostOffline, isTopOnlineGuest, isMyTurn } = params;
+  if (!isOnline || isHost || !isHostOffline) return null;
+  if (isMyTurn) return 400;
+  return isTopOnlineGuest ? GUEST_BACKUP_STUCK_TURN_DELAY_MS : null;
 }
 
 export function normalizePlayerNameKey(name: string): string {

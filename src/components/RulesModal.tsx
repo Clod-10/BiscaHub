@@ -163,7 +163,7 @@ export const RulesModal: React.FC<RulesModalProps> = ({
               7. Bonus Balù
             </h3>
             <p className="text-[#cbbba0]">
-              Se attivato (in partite con almeno due vite iniziali), nella mano ad una carta il giocatore che dichiara di prendere e vince la presa recupera immediatamente una vita, senza mai poter superare il numero di vite iniziali. Tale bonus è valido in ogni mano alla cieca nel corso dell’intera partita.
+              Se attivato (in partite con almeno due vite iniziali e più di due giocatori rimasti al tavolo — non vale in 1vs1), nella mano ad una carta il giocatore che dichiara di prendere e vince la presa recupera immediatamente una vita, senza mai poter superare il numero di vite iniziali. Tale bonus è valido in ogni mano alla cieca nel corso dell’intera partita, finché ci sono almeno tre giocatori in gioco.
             </p>
           </section>
 
