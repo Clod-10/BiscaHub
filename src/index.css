@@ -11,11 +11,12 @@
   body {
     touch-action: manipulation;
     -webkit-tap-highlight-color: transparent;
+    background-color: #0f0b08;
+    color-scheme: dark;
   }
 
   body {
     font-family: var(--font-sans);
-    background-color: #0f0b08;
     color: #f5ecd8;
     padding-top: env(safe-area-inset-top, 0px);
     padding-bottom: max(env(safe-area-inset-bottom, 0px), var(--keyboard-inset, 0px));
