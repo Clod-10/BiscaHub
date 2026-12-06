@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { createDebouncedNetworkMonitor, NETWORK_OFFLINE_DEBOUNCE_MS } from '../services/presence';
+import { detectIsIOSPlatform } from '../utils/pwaHelpers';
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -17,8 +18,9 @@ export function usePWAInstall() {
       (window.navigator as unknown as { standalone?: boolean }).standalone === true;
     setIsInstalled(isStandalone);
 
-    const ua = window.navigator.userAgent.toLowerCase();
-    setIsIOS(/iphone|ipad|ipod/.test(ua));
+    setIsIOS(
+      detectIsIOSPlatform(window.navigator.userAgent, window.navigator.maxTouchPoints ?? 0)
+    );
 
     const onBeforeInstall = (e: Event) => {
       e.preventDefault();

@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from 'react';
-import { BookOpen, Check, Copy, LogOut, Play, Trash2, UserPlus } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { BookOpen, Check, Copy, LogOut, Play, Share2, Trash2, UserPlus } from 'lucide-react';
 import { BOT_CREW_ROSTER } from '../data/deck';
 import {
   getEffectiveInitialCards,
@@ -10,6 +10,7 @@ import {
 } from '../game/biscaEngine';
 
 import { LOBBY_PRESENCE_TIMEOUT_MS, resolveOnlinePlayerStatus } from '../services/roomService';
+import { buildRoomInviteShareData } from '../utils/pwaHelpers';
 
 export interface LobbyPlayer {
   id: string;
@@ -77,7 +78,8 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
   onOpenRules,
   onLeave,
 }) => {
-  const [copied, setCopied] = useState<'code' | 'link' | null>(null);
+  const [inviteFeedback, setInviteFeedback] = useState<'code' | 'shared' | 'link' | null>(null);
+  const feedbackTimerRef = useRef<number | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const canEdit = !isOnline || isHost;
   const hasBots = players.some((p) => p.isBot);
@@ -89,15 +91,50 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
     return () => clearInterval(interval);
   }, [isOnline]);
 
+  useEffect(() => {
+    return () => {
+      if (feedbackTimerRef.current !== null) {
+        window.clearTimeout(feedbackTimerRef.current);
+      }
+    };
+  }, []);
+
+  const showInviteFeedback = (type: 'code' | 'shared' | 'link') => {
+    if (feedbackTimerRef.current !== null) {
+      window.clearTimeout(feedbackTimerRef.current);
+    }
+    setInviteFeedback(type);
+    feedbackTimerRef.current = window.setTimeout(() => {
+      feedbackTimerRef.current = null;
+      setInviteFeedback(null);
+    }, 1800);
+  };
+
   const canStart = players.length >= 3 && players.length <= 8;
   const maxForCrew = getMaxCardsForCrew(players.length);
   const cardOptions = getLobbyCardOptions(players.length);
   const effectiveStart = getEffectiveInitialCards(rules.initialCards, players.length);
 
-  const copyText = (text: string, type: 'code' | 'link') => {
-    navigator.clipboard?.writeText(text).catch(() => {});
-    setCopied(type);
-    setTimeout(() => setCopied(null), 1800);
+  const copyCode = () => {
+    navigator.clipboard?.writeText(roomCode).catch(() => {});
+    showInviteFeedback('code');
+  };
+
+  const shareInviteLink = async () => {
+    const shareData = buildRoomInviteShareData(window.location.origin, roomCode);
+    if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+      try {
+        await navigator.share(shareData);
+        showInviteFeedback('shared');
+        return;
+      } catch (err: unknown) {
+        if ((err as { name?: string } | null)?.name === 'AbortError') {
+          return;
+        }
+      }
+    }
+    navigator.clipboard?.writeText(shareData.url).catch(() => {});
+    showInviteFeedback('link');
   };
 
   return (
@@ -260,19 +297,27 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
                 <div className="grid grid-cols-1 sm:flex sm:flex-wrap gap-2 w-full sm:w-auto">
                   <button
                     type="button"
-                    onClick={() => copyText(roomCode, 'code')}
+                    onClick={copyCode}
                     className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-black/35 border border-white/15 text-xs font-medium text-[#fdf8ec] hover:bg-black/50 cursor-pointer whitespace-nowrap"
                   >
-                    {copied === 'code' ? <Check className="w-3.5 h-3.5 text-[#34d399]" /> : <Copy className="w-3.5 h-3.5" />}
-                    {copied === 'code' ? 'Copiato' : 'Codice'}
+                    {inviteFeedback === 'code' ? <Check className="w-3.5 h-3.5 text-[#34d399]" /> : <Copy className="w-3.5 h-3.5" />}
+                    {inviteFeedback === 'code' ? 'Copiato' : 'Codice'}
                   </button>
                   <button
                     type="button"
-                    onClick={() => copyText(`${window.location.origin}/?room=${roomCode}`, 'link')}
+                    onClick={() => void shareInviteLink()}
                     className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-[#d4a74a] text-[#140e09] text-xs font-semibold hover:bg-[#e5b95f] cursor-pointer whitespace-nowrap"
                   >
-                    {copied === 'link' ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-                    {copied === 'link' ? 'Link copiato' : 'Link invito'}
+                    {inviteFeedback === 'shared' || inviteFeedback === 'link' ? (
+                      <Check className="w-3.5 h-3.5" />
+                    ) : (
+                      <Share2 className="w-3.5 h-3.5" />
+                    )}
+                    {inviteFeedback === 'shared'
+                      ? 'Condiviso'
+                      : inviteFeedback === 'link'
+                        ? 'Link copiato'
+                        : 'Condividi link'}
                   </button>
                 </div>
               </div>

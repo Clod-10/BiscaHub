@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import appIconImg from '../assets/images/00_icona_app_biscahub.jpg';
 
 const SPLASH_SESSION_KEY = 'biscahub_launch_splash_seen';
@@ -21,6 +21,7 @@ export const LaunchSplash: React.FC = () => {
     }
     return 'enter';
   });
+  const clickDoneTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     if (phase === 'done') return;
@@ -32,7 +33,7 @@ export const LaunchSplash: React.FC = () => {
     }
 
     const exitTimer = window.setTimeout(() => {
-      setPhase('exit');
+      setPhase((prev) => (prev === 'enter' ? 'exit' : prev));
     }, SPLASH_HOLD_MS);
 
     const doneTimer = window.setTimeout(() => {
@@ -42,8 +43,14 @@ export const LaunchSplash: React.FC = () => {
     return () => {
       window.clearTimeout(exitTimer);
       window.clearTimeout(doneTimer);
+      if (clickDoneTimerRef.current !== null) {
+        window.clearTimeout(clickDoneTimerRef.current);
+        clickDoneTimerRef.current = null;
+      }
     };
-  }, [phase]);
+    // Run once on mount for the initial splash lifecycle
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   if (phase === 'done') {
     return null;
@@ -56,7 +63,13 @@ export const LaunchSplash: React.FC = () => {
       data-testid="launch-splash"
       onClick={() => {
         setPhase('exit');
-        window.setTimeout(() => setPhase('done'), 260);
+        if (clickDoneTimerRef.current !== null) {
+          window.clearTimeout(clickDoneTimerRef.current);
+        }
+        clickDoneTimerRef.current = window.setTimeout(() => {
+          clickDoneTimerRef.current = null;
+          setPhase('done');
+        }, 260);
       }}
       className={`fixed inset-0 z-[100] flex flex-col items-center justify-center overflow-hidden select-none bg-black transition-all duration-[550ms] ease-out ${
         isExiting

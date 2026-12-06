@@ -1,33 +1,61 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Check, Download, Share, Smartphone, X } from 'lucide-react';
+import { Check, Download, Share, Smartphone } from 'lucide-react';
 import { useOnlineStatus, usePWAInstall } from '../hooks/usePWAInstall';
+import { getDownloadModalContent } from '../utils/pwaHelpers';
 
 const APK_DOWNLOAD_URL =
   'https://github.com/Clod-10/BiscaHub/releases/latest/download/BiscaHub.apk';
 
 export const PWAInstallButton: React.FC = () => {
   const { isInstalled, isIOS } = usePWAInstall();
-  const [showIOSGuide, setShowIOSGuide] = useState(false);
-  const [showApkConfirm, setShowApkConfirm] = useState(false);
-  const [apkDownloading, setApkDownloading] = useState(false);
+  const [showDownloadModal, setShowDownloadModal] = useState(false);
+  const [downloadStarted, setDownloadStarted] = useState(false);
+  const [iosShareTriggered, setIosShareTriggered] = useState(false);
   const [downloadNonce, setDownloadNonce] = useState(() => Date.now());
-  const apkCloseTimerRef = useRef<number | null>(null);
+  const modalCloseTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     return () => {
-      if (apkCloseTimerRef.current !== null) {
-        window.clearTimeout(apkCloseTimerRef.current);
+      if (modalCloseTimerRef.current !== null) {
+        window.clearTimeout(modalCloseTimerRef.current);
       }
     };
   }, []);
 
-  const closeApkModal = () => {
-    if (apkCloseTimerRef.current !== null) {
-      window.clearTimeout(apkCloseTimerRef.current);
-      apkCloseTimerRef.current = null;
+  const closeModal = () => {
+    if (modalCloseTimerRef.current !== null) {
+      window.clearTimeout(modalCloseTimerRef.current);
+      modalCloseTimerRef.current = null;
     }
-    setShowApkConfirm(false);
-    setApkDownloading(false);
+    setShowDownloadModal(false);
+    setDownloadStarted(false);
+    setIosShareTriggered(false);
+  };
+
+  const handleIOSInstall = () => {
+    let shareLaunched = false;
+    if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+      try {
+        shareLaunched = true;
+        void navigator
+          .share({
+            title: 'BiscaHub',
+            text: 'Aggiungi BiscaHub alla schermata Home',
+            url: window.location.origin,
+          })
+          .catch((err: unknown) => {
+            // AbortError means the user closed the iOS share sheet manually.
+            // Any other error (e.g. restricted WebView) falls back to manual Share guidance.
+            if ((err as { name?: string } | null)?.name !== 'AbortError') {
+              setIosShareTriggered(false);
+            }
+          });
+      } catch {
+        shareLaunched = false;
+      }
+    }
+    setIosShareTriggered(shareLaunched);
+    setDownloadStarted(true);
   };
 
   const isNativeCapacitor =
@@ -41,65 +69,7 @@ export const PWAInstallButton: React.FC = () => {
     return null;
   }
 
-  if (isIOS) {
-    return (
-      <>
-        <span aria-hidden="true" className="text-xs text-[#d4a74a]/70">
-          •
-        </span>
-        <button
-          type="button"
-          onClick={() => setShowIOSGuide(true)}
-          className="text-xs text-[#d4a74a] hover:text-[#f5d078] underline underline-offset-4 decoration-[#d4a74a]/45 hover:decoration-[#f5d078]/80 transition-colors cursor-pointer"
-        >
-          Installa App
-        </button>
-
-        {showIOSGuide && (
-          <div
-            className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
-            role="dialog"
-            aria-modal="true"
-          >
-            <div className="w-full max-w-sm rounded-xl bg-[#19120d] border border-[#d4a74a]/45 p-5 space-y-3 text-left shadow-2xl">
-              <div className="flex items-center justify-between gap-2">
-                <h3 className="font-display text-lg font-bold text-[#fdf8ec]">
-                  Installa BiscaHub su iPhone
-                </h3>
-                <button
-                  type="button"
-                  onClick={() => setShowIOSGuide(false)}
-                  aria-label="Chiudi istruzioni installazione"
-                  className="p-1.5 rounded-lg text-[#cbbba0] hover:text-white hover:bg-white/10 cursor-pointer"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-              <ol className="text-sm text-[#cbbba0] space-y-2 list-decimal list-inside">
-                <li>
-                  Tocca il tasto{' '}
-                  <span className="inline-flex items-center gap-1 text-[#f5d078] font-medium">
-                    Condividi <Share className="w-3.5 h-3.5 inline" />
-                  </span>{' '}
-                  nella barra di Safari.
-                </li>
-                <li>
-                  Scorri e tocca <strong className="text-[#fdf8ec]">Aggiungi alla schermata Home</strong>.
-                </li>
-              </ol>
-              <button
-                type="button"
-                onClick={() => setShowIOSGuide(false)}
-                className="w-full mt-2 py-2.5 rounded-lg bg-[#d4a74a] text-[#140e09] text-sm font-semibold hover:bg-[#e5b95f] cursor-pointer"
-              >
-                Ho capito
-              </button>
-            </div>
-          </div>
-        )}
-      </>
-    );
-  }
+  const modalContent = getDownloadModalContent(isIOS, iosShareTriggered);
 
   return (
     <>
@@ -109,76 +79,103 @@ export const PWAInstallButton: React.FC = () => {
       <button
         type="button"
         onClick={() => {
-          if (apkCloseTimerRef.current !== null) {
-            window.clearTimeout(apkCloseTimerRef.current);
-            apkCloseTimerRef.current = null;
+          if (modalCloseTimerRef.current !== null) {
+            window.clearTimeout(modalCloseTimerRef.current);
+            modalCloseTimerRef.current = null;
           }
           setDownloadNonce(Date.now());
-          setApkDownloading(false);
-          setShowApkConfirm(true);
+          setDownloadStarted(false);
+          setIosShareTriggered(false);
+          setShowDownloadModal(true);
         }}
         data-testid="download-apk-btn"
         className="text-xs text-[#d4a74a] hover:text-[#f5d078] underline underline-offset-4 decoration-[#d4a74a]/45 hover:decoration-[#f5d078]/80 transition-colors cursor-pointer"
       >
-        Scarica APK
+        {modalContent.triggerLabel}
       </button>
 
-      {showApkConfirm && (
+      {showDownloadModal && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
           role="dialog"
           aria-modal="true"
           data-testid="apk-download-modal"
-          onClick={closeApkModal}
+          onClick={closeModal}
         >
           <div
             className="w-full max-w-sm rounded-xl bg-[#19120d] border border-[#d4a74a]/50 p-5 space-y-4 text-center shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="mx-auto w-11 h-11 rounded-full bg-[#241a12] border border-[#d4a74a]/45 flex items-center justify-center text-[#f5d078]">
-              {apkDownloading ? <Check className="w-5 h-5 text-[#34d399]" /> : <Smartphone className="w-5 h-5" />}
+              {downloadStarted ? (
+                isIOS && !iosShareTriggered ? (
+                  <Share className="w-5 h-5 text-[#f5d078]" />
+                ) : (
+                  <Check className="w-5 h-5 text-[#34d399]" />
+                )
+              ) : (
+                <Smartphone className="w-5 h-5" />
+              )}
             </div>
             <div className="space-y-1.5">
               <h3 className="font-display text-xl font-bold text-[#fdf8ec]">
-                {apkDownloading ? 'Download avviato!' : 'Scaricare BiscApp?'}
+                {downloadStarted ? modalContent.doneTitle : modalContent.confirmTitle}
               </h3>
               <p className="text-xs sm:text-sm text-[#cbbba0] leading-relaxed">
-                {apkDownloading
-                  ? 'Grazie per aver scaricato BiscaHub! Controlla le notifiche del tuo browser per aprire e installare l’app.'
-                  : 'Vuoi scaricare l’ultima versione aggiornata di BiscaHub.apk per Android?'}
+                {downloadStarted ? modalContent.doneDescription : modalContent.confirmDescription}
               </p>
             </div>
-            {!apkDownloading && (
+            {!downloadStarted ? (
               <div className="grid grid-cols-2 gap-2.5 pt-1">
                 <button
                   type="button"
-                  onClick={closeApkModal}
+                  onClick={closeModal}
                   className="h-11 px-3 rounded-lg border border-white/15 text-xs sm:text-sm font-medium text-[#e6dac3] hover:bg-white/10 transition-colors cursor-pointer"
                 >
                   Annulla
                 </button>
-                <a
-                  href={`${APK_DOWNLOAD_URL}?v=${downloadNonce}`}
-                  download="BiscaHub.apk"
-                  data-testid="confirm-apk-download-btn"
-                  onClick={() => {
-                    setApkDownloading(true);
-                    if (apkCloseTimerRef.current !== null) {
-                      window.clearTimeout(apkCloseTimerRef.current);
-                    }
-                    apkCloseTimerRef.current = window.setTimeout(() => {
-                      apkCloseTimerRef.current = null;
-                      setShowApkConfirm(false);
-                      setApkDownloading(false);
-                    }, 2400);
-                  }}
-                  className="h-11 px-3 rounded-lg bg-[#d4a74a] text-[#140e09] text-xs sm:text-sm font-semibold hover:bg-[#e5b95f] transition-colors cursor-pointer inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
-                >
-                  <Download className="w-4 h-4 shrink-0" />
-                  <span>Scarica ora</span>
-                </a>
+                {isIOS ? (
+                  <button
+                    type="button"
+                    onClick={handleIOSInstall}
+                    data-testid="confirm-apk-download-btn"
+                    className="h-11 px-3 rounded-lg bg-[#d4a74a] text-[#140e09] text-xs sm:text-sm font-semibold hover:bg-[#e5b95f] transition-colors cursor-pointer inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
+                  >
+                    <Download className="w-4 h-4 shrink-0" />
+                    <span>Scarica ora</span>
+                  </button>
+                ) : (
+                  <a
+                    href={`${APK_DOWNLOAD_URL}?v=${downloadNonce}`}
+                    download="BiscaHub.apk"
+                    data-testid="confirm-apk-download-btn"
+                    onClick={() => {
+                      setDownloadStarted(true);
+                      if (modalCloseTimerRef.current !== null) {
+                        window.clearTimeout(modalCloseTimerRef.current);
+                      }
+                      modalCloseTimerRef.current = window.setTimeout(() => {
+                        modalCloseTimerRef.current = null;
+                        setShowDownloadModal(false);
+                        setDownloadStarted(false);
+                      }, 2400);
+                    }}
+                    className="h-11 px-3 rounded-lg bg-[#d4a74a] text-[#140e09] text-xs sm:text-sm font-semibold hover:bg-[#e5b95f] transition-colors cursor-pointer inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
+                  >
+                    <Download className="w-4 h-4 shrink-0" />
+                    <span>Scarica ora</span>
+                  </a>
+                )}
               </div>
-            )}
+            ) : isIOS ? (
+              <button
+                type="button"
+                onClick={closeModal}
+                className="w-full h-11 px-3 rounded-lg bg-[#d4a74a] text-[#140e09] text-xs sm:text-sm font-semibold hover:bg-[#e5b95f] transition-colors cursor-pointer"
+              >
+                Ho capito
+              </button>
+            ) : null}
           </div>
         </div>
       )}
