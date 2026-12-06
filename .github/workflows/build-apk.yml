@@ -382,7 +382,93 @@ jobs:
           fs.writeFileSync('android/app/src/main/res/values-v31/styles.xml', stylesV31Xml);
           EOF
 
-      - name: Verify generated Android icon and splash resources
+      - name: Configure Android game metadata, versioning, and signing
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          GITHUB_RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ] && [ -n "$ANDROID_KEYSTORE_PASSWORD" ] && [ -n "$ANDROID_KEY_ALIAS" ] && [ -n "$ANDROID_KEY_PASSWORD" ]; then
+            KEYSTORE_FILE="$RUNNER_TEMP/biscahub-release.keystore"
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 -d > "$KEYSTORE_FILE"
+            test -s "$KEYSTORE_FILE"
+            export SIGNING_KEYSTORE_READY=1
+            echo "SIGNING_KEYSTORE_READY=1" >> "$GITHUB_ENV"
+            echo "ANDROID_KEYSTORE_PATH=$KEYSTORE_FILE" >> "$GITHUB_ENV"
+            echo "Fixed release keystore loaded from GitHub Secrets."
+          else
+            export SIGNING_KEYSTORE_READY=0
+            echo "SIGNING_KEYSTORE_READY=0" >> "$GITHUB_ENV"
+            echo "::warning::ANDROID_KEYSTORE_* secrets not configured; falling back to ephemeral debug signing (in-place updates will require uninstalling older debug APKs)."
+          fi
+
+          node << 'EOF'
+          const fs = require('fs');
+
+          // 1. Mark app as a game in AndroidManifest.xml (Android 8+ & Samsung Game Booster/Launcher)
+          const manifestPath = 'android/app/src/main/AndroidManifest.xml';
+          let manifest = fs.readFileSync(manifestPath, 'utf8');
+          const appTagMatch = manifest.match(/<application\b[^>]*>/);
+          if (!appTagMatch) {
+            throw new Error('Could not find <application> tag in AndroidManifest.xml');
+          }
+          let appTag = appTagMatch[0];
+          if (!/android:appCategory=/.test(appTag)) {
+            appTag = appTag.replace('<application', '<application\n        android:appCategory="game"');
+          } else {
+            appTag = appTag.replace(/android:appCategory="[^"]*"/, 'android:appCategory="game"');
+          }
+          if (!/android:isGame=/.test(appTag)) {
+            appTag = appTag.replace('<application', '<application\n        android:isGame="true"');
+          } else {
+            appTag = appTag.replace(/android:isGame="[^"]*"/, 'android:isGame="true"');
+          }
+          manifest = manifest.replace(appTagMatch[0], appTag);
+          fs.writeFileSync(manifestPath, manifest);
+
+          // 2. Monotonic versionCode & versionName + optional release signingConfig in build.gradle
+          const gradlePath = 'android/app/build.gradle';
+          let gradle = fs.readFileSync(gradlePath, 'utf8');
+          const versionCode = Math.max(2, Math.floor(Date.now() / 1000) - 1700000000);
+          const runNumber = Number(process.env.GITHUB_RUN_NUMBER || '1') || 1;
+          const versionName = `1.0.${runNumber}`;
+
+          if (!/\bversionCode\s+\d+/.test(gradle)) {
+            throw new Error('Could not find versionCode in android/app/build.gradle');
+          }
+          gradle = gradle.replace(/\bversionCode\s+\d+/, `versionCode ${versionCode}`);
+          gradle = gradle.replace(/\bversionName\s+"[^"]*"/, `versionName "${versionName}"`);
+
+          if (process.env.SIGNING_KEYSTORE_READY === '1') {
+            const signingBlock = [
+              '    signingConfigs {',
+              '        release {',
+              '            storeFile file(System.getenv("ANDROID_KEYSTORE_PATH"))',
+              '            storePassword System.getenv("ANDROID_KEYSTORE_PASSWORD")',
+              '            keyAlias System.getenv("ANDROID_KEY_ALIAS")',
+              '            keyPassword System.getenv("ANDROID_KEY_PASSWORD")',
+              '        }',
+              '    }',
+            ].join('\n');
+
+            if (!/signingConfigs\s*\{/.test(gradle)) {
+              gradle = gradle.replace(/\bbuildTypes\s*\{/, `${signingBlock}\n    buildTypes {`);
+            }
+            if (!/\bsigningConfig\s+signingConfigs\.release/.test(gradle)) {
+              gradle = gradle.replace(
+                /(buildTypes\s*\{[\s\S]*?\brelease\s*\{)/,
+                '$1\n            signingConfig signingConfigs.release'
+              );
+            }
+          }
+
+          fs.writeFileSync(gradlePath, gradle);
+          console.log(`Configured Android build: versionCode=${versionCode}, versionName=${versionName}, appCategory=game, isGame=true, releaseSigned=${process.env.SIGNING_KEYSTORE_READY === '1'}`);
+          EOF
+
+      - name: Verify generated Android icon, splash, and game manifest resources
         run: |
           test -f android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png
           test -f android/app/src/main/res/mipmap-xxxhdpi/ic_launcher_round.png
@@ -392,14 +478,25 @@ jobs:
           test -f android/app/src/main/res/values/ic_launcher_background.xml
           test -f android/app/src/main/res/drawable-nodpi/splash_logo.png
           test -f android/app/src/main/res/drawable-nodpi/splash.png
+          grep -q 'android:appCategory="game"' android/app/src/main/AndroidManifest.xml
+          grep -q 'android:isGame="true"' android/app/src/main/AndroidManifest.xml
 
-      - name: Sync Capacitor and build Debug APK
+      - name: Sync Capacitor and build Android APK
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           npx cap sync android
           cd android
           chmod +x gradlew
-          ./gradlew clean assembleDebug
-          cp app/build/outputs/apk/debug/app-debug.apk ../BiscaHub.apk
+          if [ "${SIGNING_KEYSTORE_READY}" = "1" ]; then
+            ./gradlew clean assembleRelease
+            cp app/build/outputs/apk/release/app-release.apk ../BiscaHub.apk
+          else
+            ./gradlew clean assembleDebug
+            cp app/build/outputs/apk/debug/app-debug.apk ../BiscaHub.apk
+          fi
 
       - name: Upload BiscaHub APK artifact
         uses: actions/upload-artifact@v7

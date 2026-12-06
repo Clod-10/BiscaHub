@@ -10,6 +10,7 @@ export const PWAInstallButton: React.FC = () => {
   const [showIOSGuide, setShowIOSGuide] = useState(false);
   const [showApkConfirm, setShowApkConfirm] = useState(false);
   const [apkDownloading, setApkDownloading] = useState(false);
+  const [downloadNonce, setDownloadNonce] = useState(() => Date.now());
   const apkCloseTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
@@ -112,6 +113,7 @@ export const PWAInstallButton: React.FC = () => {
             window.clearTimeout(apkCloseTimerRef.current);
             apkCloseTimerRef.current = null;
           }
+          setDownloadNonce(Date.now());
           setApkDownloading(false);
           setShowApkConfirm(true);
         }}
@@ -156,7 +158,7 @@ export const PWAInstallButton: React.FC = () => {
                   Annulla
                 </button>
                 <a
-                  href={APK_DOWNLOAD_URL}
+                  href={`${APK_DOWNLOAD_URL}?v=${downloadNonce}`}
                   download="BiscaHub.apk"
                   data-testid="confirm-apk-download-btn"
                   onClick={() => {
