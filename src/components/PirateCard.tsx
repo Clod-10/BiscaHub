@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
 import {
   ACE_ARTWORKS,
   ACE_DENARI_NO_PARROT_ARTWORK,
@@ -31,22 +31,23 @@ export const PirateCardBack: React.FC<PirateCardBackProps> = ({
   className = '',
 }) => {
   const [emblemErr, setEmblemErr] = useState(false);
+  const patternId = useId();
 
   return (
     <div
-      className={`relative select-none rounded-xl overflow-hidden shadow-lg bg-[#1d2426] ${SIZE_CLASSES[size]} ${className}`}
+      className={`relative select-none rounded-xl overflow-hidden shadow-md bg-[#1d2426] ${SIZE_CLASSES[size]} ${className}`}
       aria-label="Retro carta BiscaHub"
     >
       {/* Base vector frame + compass rays matching retro.pdf */}
       <svg viewBox="0 0 200 300" className="w-full h-full block" role="img" aria-label="BiscaHub">
         <defs>
-          <pattern id="pirateDiamondPattern" width="20" height="20" patternUnits="userSpaceOnUse">
+          <pattern id={patternId} width="20" height="20" patternUnits="userSpaceOnUse">
             <path d="M10 4L14 10L10 16L6 10Z" fill="#293437" />
           </pattern>
         </defs>
         <rect x="0" y="0" width="200" height="300" rx="14" fill="#d8b979" />
         <rect x="6" y="6" width="188" height="288" rx="10" fill="#1d2426" />
-        <rect x="10" y="10" width="180" height="280" rx="8" fill="url(#pirateDiamondPattern)" />
+        <rect x="10" y="10" width="180" height="280" rx="8" fill={`url(#${patternId})`} />
         <rect x="12" y="12" width="176" height="276" rx="7" fill="none" stroke="#d8b979" strokeWidth="2.2" />
         <rect x="17" y="17" width="166" height="266" rx="5" fill="none" stroke="#d8b979" strokeWidth="0.9" opacity="0.8" />
 
@@ -89,6 +90,7 @@ export const PirateCardBack: React.FC<PirateCardBackProps> = ({
             src={CARD_BACK_EMBLEM_PATH}
             alt="Emblema Corsaro BiscaHub"
             draggable={false}
+            decoding="async"
             onError={() => setEmblemErr(true)}
             className="w-full h-full object-cover scale-[1.06] pointer-events-none"
           />
@@ -428,6 +430,7 @@ export const PirateCard: React.FC<PirateCardProps> = ({
         src={spriteSrc}
         alt=""
         draggable={false}
+        decoding="async"
         onError={() => setSpriteError(true)}
         className={`${cls} object-contain pointer-events-none select-none`}
       />
@@ -478,6 +481,7 @@ export const PirateCard: React.FC<PirateCardProps> = ({
               alt={`${def.character.name} - ${def.label}`}
               referrerPolicy="no-referrer"
               draggable={false}
+              decoding="async"
               onError={() => setImgError(true)}
               className="w-full h-full object-cover object-top mix-blend-multiply pointer-events-none select-none"
             />
@@ -515,6 +519,7 @@ export const PirateCard: React.FC<PirateCardProps> = ({
                   alt={def.label}
                   referrerPolicy="no-referrer"
                   draggable={false}
+                  decoding="async"
                   onError={() => setAceImgError(true)}
                   className={`w-full h-full object-cover object-center scale-[1.06] mix-blend-multiply pointer-events-none select-none ${
                     parrotFled ? 'opacity-0' : 'opacity-100'
@@ -526,6 +531,7 @@ export const PirateCard: React.FC<PirateCardProps> = ({
                   aria-hidden="true"
                   referrerPolicy="no-referrer"
                   draggable={false}
+                  decoding="async"
                   onError={() => setAceImgError(true)}
                   className={`absolute inset-0 w-full h-full object-cover object-center scale-[1.06] mix-blend-multiply pointer-events-none select-none ${
                     parrotFled ? 'opacity-100' : 'opacity-0'
@@ -538,6 +544,7 @@ export const PirateCard: React.FC<PirateCardProps> = ({
                 alt={def.label}
                 referrerPolicy="no-referrer"
                 draggable={false}
+                decoding="async"
                 onError={() => setAceImgError(true)}
                 className="w-full h-full object-cover object-center scale-[1.06] mix-blend-multiply pointer-events-none select-none"
               />
@@ -562,8 +569,9 @@ export const PirateCard: React.FC<PirateCardProps> = ({
                   src={spriteSrc}
                   alt=""
                   draggable={false}
+                  decoding="async"
                   onError={() => setSpriteError(true)}
-                  className={`${pipSizeClass} object-contain pointer-events-none select-none drop-shadow-[0_1px_1px_rgba(43,29,14,0.22)]`}
+                  className={`${pipSizeClass} object-contain pointer-events-none select-none`}
                 />
               ) : (
                 <SuitEmblem suit={suit} className={pipSizeClass} />

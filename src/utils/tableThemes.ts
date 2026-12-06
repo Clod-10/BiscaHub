@@ -41,33 +41,23 @@ export function preloadTableThemeAssets(): void {
     ...Object.values(POKEMON_WATERMARK_IMAGES).filter((u): u is string => Boolean(u)),
     UP_IS_DOWN_MAP_IMAGE,
   ];
-  for (const url of urls) {
-    if (typeof fetch === 'function' && typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
-      fetch(url)
-        .then((res) => (res.ok ? res.blob() : null))
-        .then((blob) => {
-          if (!blob) return;
-          const objectUrl = URL.createObjectURL(blob);
-          resolvedAssetUrls.set(url, objectUrl);
-          const img = new Image();
-          img.decoding = 'sync';
-          img.src = objectUrl;
-          if (typeof img.decode === 'function') {
-            img.decode().catch(() => {});
-          }
-          preloadedImages.push(img);
+  const loadOne = (url: string) => {
+    const img = new Image();
+    img.decoding = 'async';
+    img.src = url;
+    if (typeof img.decode === 'function') {
+      img.decode()
+        .then(() => {
+          resolvedAssetUrls.set(url, url);
         })
         .catch(() => {});
-    } else {
-      const img = new Image();
-      img.decoding = 'async';
-      img.src = url;
-      if (typeof img.decode === 'function') {
-        img.decode().catch(() => {});
-      }
-      preloadedImages.push(img);
     }
-  }
+    preloadedImages.push(img);
+  };
+
+  urls.forEach((url, idx) => {
+    window.setTimeout(() => loadOne(url), 180 + idx * 140);
+  });
 }
 
 export const TABLE_THEMES: TableThemeOption[] = [

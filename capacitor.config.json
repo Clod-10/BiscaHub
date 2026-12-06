@@ -3,6 +3,19 @@
   "appName": "BiscaHub",
   "webDir": "dist",
   "android": {
-    "backgroundColor": "#0f0b08"
+    "backgroundColor": "#0f0b08",
+    "adjustMarginsForEdgeToEdge": "force"
+  },
+  "plugins": {
+    "SplashScreen": {
+      "launchShowDuration": 550,
+      "launchAutoHide": true,
+      "launchFadeOutDuration": 220,
+      "backgroundColor": "#0f0b08",
+      "androidSplashResourceName": "splash",
+      "androidScaleType": "CENTER_INSIDE",
+      "showSpinner": false,
+      "splashFullScreen": false
+    }
   }
 }

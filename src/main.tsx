@@ -12,7 +12,17 @@ import '@fontsource/jetbrains-mono/latin-500.css';
 import '@fontsource/jetbrains-mono/latin-600.css';
 import './index.css';
 
-if (typeof window !== 'undefined' && 'caches' in window) {
+const isNativeCapacitor =
+  typeof window !== 'undefined' &&
+  Boolean(
+    (
+      window as unknown as {
+        Capacitor?: { isNativePlatform?: () => boolean };
+      }
+    ).Capacitor?.isNativePlatform?.()
+  );
+
+if (!isNativeCapacitor && typeof window !== 'undefined' && 'caches' in window) {
   void window.caches
     .keys()
     .then((cacheNames) =>
@@ -31,7 +41,7 @@ if (typeof window !== 'undefined' && 'caches' in window) {
     .catch(() => {});
 }
 
-if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
+if (!isNativeCapacitor && typeof window !== 'undefined' && 'serviceWorker' in navigator) {
   const hadController = Boolean(navigator.serviceWorker.controller);
   let refreshing = false;
 

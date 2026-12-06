@@ -1,4 +1,5 @@
 name: Build Android APK
+run-name: BiscaHub APK #${{ github.run_number }}
 
 on:
   workflow_dispatch:
@@ -48,7 +49,7 @@ jobs:
 
       - name: Prepare Capacitor Android project
         run: |
-          npm install --legacy-peer-deps @capacitor/core@^7.0.0 @capacitor/cli@^7.0.0 @capacitor/android@^7.0.0 @capacitor/assets sharp
+          npm install --legacy-peer-deps @capacitor/core@^7.0.0 @capacitor/cli@^7.0.0 @capacitor/android@^7.0.0 @capacitor/splash-screen@^7.0.0 @capacitor/assets sharp
           if [ ! -f capacitor.config.json ] && [ ! -f capacitor.config.ts ]; then
             npx cap init BiscaHub com.biscahub.app --web-dir dist
           fi
@@ -56,39 +57,268 @@ jobs:
             npx cap add android
           fi
 
-      - name: Generate centered adaptive icons and native splash assets
+      - name: Optimize web bundle images for Android WebView performance
+        run: |
+          node << 'EOF'
+          const fs = require('fs');
+          const path = require('path');
+          const sharp = require('sharp');
+
+          async function walk(dir) {
+            if (!fs.existsSync(dir)) return [];
+            const entries = fs.readdirSync(dir, { withFileTypes: true });
+            const out = [];
+            for (const entry of entries) {
+              const full = path.join(dir, entry.name);
+              if (entry.isDirectory()) out.push(...await walk(full));
+              else out.push(full);
+            }
+            return out;
+          }
+
+          (async () => {
+            const files = await walk('dist');
+            let savedBytes = 0;
+            for (const file of files) {
+              const normalized = file.replace(/\\/g, '/');
+              const base = path.basename(file).toLowerCase();
+              const ext = path.extname(file).toLowerCase();
+              if (!['.png', '.jpg', '.jpeg'].includes(ext)) continue;
+
+              const before = fs.statSync(file).size;
+              let pipeline = null;
+
+              if (normalized.includes('/assets/suits/') && ext === '.png') {
+                pipeline = sharp(file)
+                  .resize(220, 220, { fit: 'inside', withoutEnlargement: true, kernel: sharp.kernel.lanczos3 })
+                  .png({ palette: true, compressionLevel: 9, effort: 8 });
+              } else if (base.startsWith('emblem_retro_potc') && (ext === '.jpg' || ext === '.jpeg')) {
+                pipeline = sharp(file)
+                  .resize(256, 256, { fit: 'inside', withoutEnlargement: true, kernel: sharp.kernel.lanczos3 })
+                  .jpeg({ quality: 82, mozjpeg: true });
+              } else if (base.startsWith('cotton_parrot_flying') && ext === '.png') {
+                pipeline = sharp(file)
+                  .resize(380, 380, { fit: 'inside', withoutEnlargement: true, kernel: sharp.kernel.lanczos3 })
+                  .png({ palette: true, compressionLevel: 9, effort: 8 });
+              } else if (normalized.startsWith('dist/assets/') && (ext === '.jpg' || ext === '.jpeg')) {
+                pipeline = sharp(file)
+                  .resize(640, 640, { fit: 'inside', withoutEnlargement: true, kernel: sharp.kernel.lanczos3 })
+                  .jpeg({ quality: 82, mozjpeg: true });
+              }
+
+              if (!pipeline) continue;
+              const buf = await pipeline.toBuffer();
+              if (buf.length > 0 && buf.length < before) {
+                fs.writeFileSync(file, buf);
+                savedBytes += before - buf.length;
+              }
+            }
+            console.log(`Optimized dist image assets, saved ${(savedBytes / (1024 * 1024)).toFixed(2)} MB`);
+          })();
+          EOF
+
+      - name: Generate native launcher icons and Android 12+ splash assets
         run: |
           mkdir -p assets
-          ICON_SRC="public/pwa-maskable-512x512.png"
+          ICON_SRC="src/assets/images/00_icona_app_biscahub.jpg"
+          if [ ! -f "$ICON_SRC" ]; then
+            ICON_SRC="public/pwa-maskable-512x512.png"
+          fi
           if [ ! -f "$ICON_SRC" ]; then
             ICON_SRC="public/favicon.png"
           fi
+          test -f "$ICON_SRC"
+
           ICON_SRC="$ICON_SRC" node << 'EOF'
+          const fs = require('fs');
+          const path = require('path');
           const sharp = require('sharp');
           const src = process.env.ICON_SRC;
-          (async () => {
-            await sharp(src)
-              .resize(1024, 1024, { kernel: sharp.kernel.lanczos3 })
-              .png()
-              .toFile('assets/icon-only.png');
-            const emblem = await sharp(src)
-              .resize(768, 768, { kernel: sharp.kernel.lanczos3 })
+          const resDir = 'android/app/src/main/res';
+
+          function removeMatching(dir, matcher) {
+            if (!fs.existsSync(dir)) return;
+            for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+              const full = path.join(dir, entry.name);
+              if (entry.isDirectory()) removeMatching(full, matcher);
+              else if (matcher(full.replace(/\\/g, '/'))) fs.unlinkSync(full);
+            }
+          }
+
+          function circleSvg(size) {
+            const r = size / 2;
+            return Buffer.from(
+              `<svg width="${size}" height="${size}" viewBox="0 0 ${size} ${size}" xmlns="http://www.w3.org/2000/svg"><circle cx="${r}" cy="${r}" r="${r}" fill="#fff"/></svg>`
+            );
+          }
+
+          async function makeCircularEmblem(diameter) {
+            const base = await sharp(src)
+              .resize(diameter, diameter, { fit: 'cover', kernel: sharp.kernel.lanczos3 })
+              .ensureAlpha()
+              .toBuffer();
+            return sharp(base)
+              .composite([{ input: circleSvg(diameter), blend: 'dest-in' }])
               .png()
               .toBuffer();
+          }
+
+          (async () => {
+            // Prepare inputs for @capacitor/assets too
+            const fgEmblem1024 = await makeCircularEmblem(680);
+            await sharp(src)
+              .resize(1024, 1024, { fit: 'cover', kernel: sharp.kernel.lanczos3 })
+              .png()
+              .toFile('assets/icon-only.png');
             await sharp({
-              create: {
-                width: 2732,
-                height: 2732,
-                channels: 4,
-                background: { r: 15, g: 11, b: 8, alpha: 1 }
-              }
+              create: { width: 1024, height: 1024, channels: 4, background: { r: 0, g: 0, b: 0, alpha: 0 } }
             })
-              .composite([{ input: emblem, gravity: 'center' }])
+              .composite([{ input: fgEmblem1024, gravity: 'center' }])
+              .png()
+              .toFile('assets/icon-foreground.png');
+            await sharp({
+              create: { width: 1024, height: 1024, channels: 4, background: { r: 15, g: 11, b: 8, alpha: 1 } }
+            })
+              .png()
+              .toFile('assets/icon-background.png');
+            const splashEmblemBig = await makeCircularEmblem(720);
+            await sharp({
+              create: { width: 2732, height: 2732, channels: 4, background: { r: 15, g: 11, b: 8, alpha: 1 } }
+            })
+              .composite([{ input: splashEmblemBig, gravity: 'center' }])
               .png()
               .toFile('assets/splash.png');
+
+            // Remove Capacitor template placeholders & stale splashes before writing explicit assets
+            removeMatching(resDir, (p) =>
+              /\/drawable[^/]*\/ic_launcher/i.test(p) ||
+              /\/mipmap[^/]*\/ic_launcher/i.test(p) ||
+              /\/drawable[^/]*\/splash/i.test(p)
+            );
           })();
           EOF
+
           ./node_modules/.bin/capacitor-assets generate --android --iconBackgroundColor '#0f0b08' --splashBackgroundColor '#0f0b08'
+
+          ICON_SRC="$ICON_SRC" node << 'EOF'
+          const fs = require('fs');
+          const path = require('path');
+          const sharp = require('sharp');
+          const src = process.env.ICON_SRC;
+          const resDir = 'android/app/src/main/res';
+
+          function removeMatching(dir, matcher) {
+            if (!fs.existsSync(dir)) return;
+            for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+              const full = path.join(dir, entry.name);
+              if (entry.isDirectory()) removeMatching(full, matcher);
+              else if (matcher(full.replace(/\\/g, '/'))) fs.unlinkSync(full);
+            }
+          }
+
+          function circleSvg(size) {
+            const r = size / 2;
+            return Buffer.from(
+              `<svg width="${size}" height="${size}" viewBox="0 0 ${size} ${size}" xmlns="http://www.w3.org/2000/svg"><circle cx="${r}" cy="${r}" r="${r}" fill="#fff"/></svg>`
+            );
+          }
+
+          async function makeCircularEmblem(diameter) {
+            const base = await sharp(src)
+              .resize(diameter, diameter, { fit: 'cover', kernel: sharp.kernel.lanczos3 })
+              .ensureAlpha()
+              .toBuffer();
+            return sharp(base)
+              .composite([{ input: circleSvg(diameter), blend: 'dest-in' }])
+              .png()
+              .toBuffer();
+          }
+
+          (async () => {
+            // Ensure no leftover Capacitor drawable vector ic_launcher or orientation-cropped splash remains
+            removeMatching(resDir, (p) =>
+              /\/drawable[^/]*\/ic_launcher/i.test(p) ||
+              /\/drawable[^/]*\/splash/i.test(p)
+            );
+
+            const densities = [
+              { dir: 'mipmap-mdpi', legacy: 48, fg: 108 },
+              { dir: 'mipmap-hdpi', legacy: 72, fg: 162 },
+              { dir: 'mipmap-xhdpi', legacy: 96, fg: 216 },
+              { dir: 'mipmap-xxhdpi', legacy: 144, fg: 324 },
+              { dir: 'mipmap-xxxhdpi', legacy: 192, fg: 432 },
+            ];
+
+            for (const d of densities) {
+              const outDir = path.join(resDir, d.dir);
+              fs.mkdirSync(outDir, { recursive: true });
+
+              await sharp(src)
+                .resize(d.legacy, d.legacy, { fit: 'cover', kernel: sharp.kernel.lanczos3 })
+                .png()
+                .toFile(path.join(outDir, 'ic_launcher.png'));
+
+              const roundBuf = await makeCircularEmblem(d.legacy);
+              fs.writeFileSync(path.join(outDir, 'ic_launcher_round.png'), roundBuf);
+
+              // Adaptive icon safe zone is ~66% of 108dp
+              const safeDiameter = Math.round(d.fg * 0.66);
+              const fgEmblem = await makeCircularEmblem(safeDiameter);
+              await sharp({
+                create: { width: d.fg, height: d.fg, channels: 4, background: { r: 0, g: 0, b: 0, alpha: 0 } }
+              })
+                .composite([{ input: fgEmblem, gravity: 'center' }])
+                .png()
+                .toFile(path.join(outDir, 'ic_launcher_foreground.png'));
+            }
+
+            const anyDpiDir = path.join(resDir, 'mipmap-anydpi-v26');
+            fs.mkdirSync(anyDpiDir, { recursive: true });
+            const adaptiveXml = [
+              '<?xml version="1.0" encoding="utf-8"?>',
+              '<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">',
+              '    <background android:drawable="@color/ic_launcher_background"/>',
+              '    <foreground android:drawable="@mipmap/ic_launcher_foreground"/>',
+              '</adaptive-icon>',
+              ''
+            ].join('\n');
+            fs.writeFileSync(path.join(anyDpiDir, 'ic_launcher.xml'), adaptiveXml);
+            fs.writeFileSync(path.join(anyDpiDir, 'ic_launcher_round.xml'), adaptiveXml);
+
+            const valuesDir = path.join(resDir, 'values');
+            fs.mkdirSync(valuesDir, { recursive: true });
+            fs.writeFileSync(
+              path.join(valuesDir, 'ic_launcher_background.xml'),
+              [
+                '<?xml version="1.0" encoding="utf-8"?>',
+                '<resources>',
+                '    <color name="ic_launcher_background">#0f0b08</color>',
+                '</resources>',
+                ''
+              ].join('\n')
+            );
+
+            // Android 12+ SplashScreen icon (432x432 canvas, 268px circular icon inside 288dp safe mask)
+            const nodpiDir = path.join(resDir, 'drawable-nodpi');
+            fs.mkdirSync(nodpiDir, { recursive: true });
+            const splashLogoEmblem = await makeCircularEmblem(268);
+            await sharp({
+              create: { width: 432, height: 432, channels: 4, background: { r: 0, g: 0, b: 0, alpha: 0 } }
+            })
+              .composite([{ input: splashLogoEmblem, gravity: 'center' }])
+              .png()
+              .toFile(path.join(nodpiDir, 'splash_logo.png'));
+
+            // Full SplashScreen plugin drawable
+            const splashPluginEmblem = await makeCircularEmblem(560);
+            await sharp({
+              create: { width: 1080, height: 1080, channels: 4, background: { r: 15, g: 11, b: 8, alpha: 1 } }
+            })
+              .composite([{ input: splashPluginEmblem, gravity: 'center' }])
+              .png()
+              .toFile(path.join(nodpiDir, 'splash.png'));
+          })();
+          EOF
 
       - name: Configure single centered Android 12+ splash theme
         run: |
@@ -119,11 +349,25 @@ jobs:
             '        <item name="android:windowBackground">@color/splashBackground</item>',
             '        <item name="android:statusBarColor">@color/splashBackground</item>',
             '        <item name="android:navigationBarColor">@color/splashBackground</item>',
+            '        <item name="android:windowLightStatusBar">false</item>',
             '    </style>',
             '',
             '    <style name="AppTheme.NoActionBarLaunch" parent="Theme.SplashScreen">',
             '        <item name="windowSplashScreenBackground">@color/splashBackground</item>',
-            '        <item name="windowSplashScreenAnimatedIcon">@mipmap/ic_launcher_foreground</item>',
+            '        <item name="windowSplashScreenAnimatedIcon">@drawable/splash_logo</item>',
+            '        <item name="postSplashScreenTheme">@style/AppTheme.NoActionBar</item>',
+            '    </style>',
+            '</resources>',
+            ''
+          ].join('\n');
+          const stylesV31Xml = [
+            '<?xml version="1.0" encoding="utf-8"?>',
+            '<resources>',
+            '    <style name="AppTheme.NoActionBarLaunch" parent="Theme.SplashScreen">',
+            '        <item name="windowSplashScreenBackground">@color/splashBackground</item>',
+            '        <item name="android:windowSplashScreenBackground">@color/splashBackground</item>',
+            '        <item name="windowSplashScreenAnimatedIcon">@drawable/splash_logo</item>',
+            '        <item name="android:windowSplashScreenAnimatedIcon">@drawable/splash_logo</item>',
             '        <item name="postSplashScreenTheme">@style/AppTheme.NoActionBar</item>',
             '    </style>',
             '</resources>',
@@ -131,14 +375,27 @@ jobs:
           ].join('\n');
           fs.writeFileSync('android/app/src/main/res/values/colors.xml', colorsXml);
           fs.writeFileSync('android/app/src/main/res/values/styles.xml', stylesXml);
+          fs.mkdirSync('android/app/src/main/res/values-v31', { recursive: true });
+          fs.writeFileSync('android/app/src/main/res/values-v31/styles.xml', stylesV31Xml);
           EOF
+
+      - name: Verify generated Android icon and splash resources
+        run: |
+          test -f android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png
+          test -f android/app/src/main/res/mipmap-xxxhdpi/ic_launcher_round.png
+          test -f android/app/src/main/res/mipmap-xxxhdpi/ic_launcher_foreground.png
+          test -f android/app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml
+          test -f android/app/src/main/res/mipmap-anydpi-v26/ic_launcher_round.xml
+          test -f android/app/src/main/res/values/ic_launcher_background.xml
+          test -f android/app/src/main/res/drawable-nodpi/splash_logo.png
+          test -f android/app/src/main/res/drawable-nodpi/splash.png
 
       - name: Sync Capacitor and build Debug APK
         run: |
           npx cap sync android
           cd android
           chmod +x gradlew
-          ./gradlew assembleDebug
+          ./gradlew clean assembleDebug
           cp app/build/outputs/apk/debug/app-debug.apk ../BiscaHub.apk
 
       - name: Upload BiscaHub APK artifact

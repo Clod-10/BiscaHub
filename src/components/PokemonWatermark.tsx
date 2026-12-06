@@ -58,12 +58,11 @@ export const PokemonWatermark: React.FC<PokemonWatermarkProps> = ({
 
   return (
     <div
-      className={`pointer-events-none select-none transform-gpu ${className}`}
-      style={{ filter: cfg.rimShadow }}
+      className={`pointer-events-none select-none ${className}`}
       aria-hidden="true"
     >
       <div
-        className="w-full h-full blur-[0.7px]"
+        className="w-full h-full"
         style={{
           backgroundColor: cfg.shadowColor,
           opacity: cfg.opacity,

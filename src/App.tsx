@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { BookOpen, Bot, Globe, LogOut, RotateCcw, X } from 'lucide-react';
 import { onAuthStateChanged, signInAnonymously, signOut, type User } from 'firebase/auth';
 import {
@@ -16,7 +16,10 @@ import {
 } from './game/biscaEngine';
 import { PirateCard, PirateCardBack } from './components/PirateCard';
 import { PirateCompassIcon } from './components/PirateCompassIcon';
-import type { LobbyPlayer } from './components/BiscaLobby';
+import { BiscaLobby, type LobbyPlayer } from './components/BiscaLobby';
+import { GameTable } from './components/GameTable';
+import { RulesModal } from './components/RulesModal';
+import { PrivacyModal } from './components/PrivacyModal';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
 import { auth } from './firebase';
 import { soundFx } from './utils/sound';
@@ -24,19 +27,6 @@ import {
   shouldPlayHomepageThemeMusic,
   shouldToggleMusicOnKeydown,
 } from './utils/handHelpers';
-
-const BiscaLobby = lazy(() =>
-  import('./components/BiscaLobby').then((m) => ({ default: m.BiscaLobby }))
-);
-const GameTable = lazy(() =>
-  import('./components/GameTable').then((m) => ({ default: m.GameTable }))
-);
-const RulesModal = lazy(() =>
-  import('./components/RulesModal').then((m) => ({ default: m.RulesModal }))
-);
-const PrivacyModal = lazy(() =>
-  import('./components/PrivacyModal').then((m) => ({ default: m.PrivacyModal }))
-);
 import {
   checkOnlineRoomMembership,
   checkQuickRejoinStatus,
@@ -259,15 +249,6 @@ export default function App() {
       setAuthReady(true);
     });
     return () => unsub();
-  }, []);
-
-  // Warm lazy chunks quietly after initial homepage paint so Lobby & Table open instantly
-  useEffect(() => {
-    const timer = window.setTimeout(() => {
-      void import('./components/BiscaLobby');
-      void import('./components/GameTable');
-    }, 600);
-    return () => window.clearTimeout(timer);
   }, []);
 
   // Verify saved room session live whenever user is on TITLE:
@@ -1560,80 +1541,72 @@ export default function App() {
       )}
 
       {screen === 'LOBBY' && canStayInOnlineRoom && (
-        <Suspense fallback={<div className="min-h-[100dvh] bg-[#0f0b08]" />}>
-          <BiscaLobby
-            roomCode={activeRoomCode}
-            isOnline={isOnline}
-            isHost={isHost}
-            currentUserId={activeHumanId}
-            isLocalNetworkOnline={isNetworkOnline}
-            hostUid={onlineRoom?.hostUid}
-            hostPingAt={onlineRoom?.hostPingAt}
-            playerPings={onlineRoom?.playerPings}
-            offlineUids={onlineRoom?.offlineUids}
-            playingPingBlocked={false}
-            serverClockOffsetMs={serverClockOffsetMs}
-            players={activeLobbyPlayers}
-            rules={activeRules}
-            roomError={roomError}
-            startBusy={roomBusy}
-            onUpdateRules={(next) => void handleUpdateRules(next)}
-            onAddBot={() => void handleAddBot()}
-            onRemovePlayer={(id) => void handleRemovePlayer(id)}
-            onStartMatch={() => void handleStartFromLobby()}
-            onOpenRules={() => setRulesOpen(true)}
-            onLeave={handleLeaveLobby}
-          />
-        </Suspense>
+        <BiscaLobby
+          roomCode={activeRoomCode}
+          isOnline={isOnline}
+          isHost={isHost}
+          currentUserId={activeHumanId}
+          isLocalNetworkOnline={isNetworkOnline}
+          hostUid={onlineRoom?.hostUid}
+          hostPingAt={onlineRoom?.hostPingAt}
+          playerPings={onlineRoom?.playerPings}
+          offlineUids={onlineRoom?.offlineUids}
+          playingPingBlocked={false}
+          serverClockOffsetMs={serverClockOffsetMs}
+          players={activeLobbyPlayers}
+          rules={activeRules}
+          roomError={roomError}
+          startBusy={roomBusy}
+          onUpdateRules={(next) => void handleUpdateRules(next)}
+          onAddBot={() => void handleAddBot()}
+          onRemovePlayer={(id) => void handleRemovePlayer(id)}
+          onStartMatch={() => void handleStartFromLobby()}
+          onOpenRules={() => setRulesOpen(true)}
+          onLeave={handleLeaveLobby}
+        />
       )}
 
       {screen === 'PLAYING' && activeMatch && canStayInOnlineRoom && (
-        <Suspense fallback={<div className="min-h-[100dvh] bg-[#0f0b08]" />}>
-          <GameTable
-            match={activeMatch}
-            humanId={activeHumanId}
-            isOnline={isOnline}
-            isHost={isHost}
-            isLocalNetworkOnline={isNetworkOnline}
-            hostUid={onlineRoom?.hostUid}
-            hostPingAt={onlineRoom?.hostPingAt}
-            playerPings={onlineRoom?.playerPings}
-            offlineUids={mergeEffectiveOfflineUids(
-              onlineRoom?.offlineUids,
-              onlineRoom?.match?.awardEvents
-            )}
-            playingPingBlocked={playingPingBlocked}
-            serverClockOffsetMs={serverClockOffsetMs}
-            roomError={roomError}
-            onDismissRoomError={() => setRoomError(null)}
-            reactions={onlineRoom?.reactions}
-            botReaction={onlineRoom?.botReaction}
-            onSendReaction={handleSendReaction}
-            onSendBotReaction={handleSendBotReaction}
-            onConvertPlayerToBot={handleConvertPlayerToBot}
-            onMatchTransition={handleMatchTransition}
-            onRestartMatch={handleRestartMatch}
-            onOpenRules={() => setRulesOpen(true)}
-            onLeave={handleLeaveGame}
-          />
-        </Suspense>
+        <GameTable
+          match={activeMatch}
+          humanId={activeHumanId}
+          isOnline={isOnline}
+          isHost={isHost}
+          isLocalNetworkOnline={isNetworkOnline}
+          hostUid={onlineRoom?.hostUid}
+          hostPingAt={onlineRoom?.hostPingAt}
+          playerPings={onlineRoom?.playerPings}
+          offlineUids={mergeEffectiveOfflineUids(
+            onlineRoom?.offlineUids,
+            onlineRoom?.match?.awardEvents
+          )}
+          playingPingBlocked={playingPingBlocked}
+          serverClockOffsetMs={serverClockOffsetMs}
+          roomError={roomError}
+          onDismissRoomError={() => setRoomError(null)}
+          reactions={onlineRoom?.reactions}
+          botReaction={onlineRoom?.botReaction}
+          onSendReaction={handleSendReaction}
+          onSendBotReaction={handleSendBotReaction}
+          onConvertPlayerToBot={handleConvertPlayerToBot}
+          onMatchTransition={handleMatchTransition}
+          onRestartMatch={handleRestartMatch}
+          onOpenRules={() => setRulesOpen(true)}
+          onLeave={handleLeaveGame}
+        />
       )}
 
       {rulesOpen && (
-        <Suspense fallback={null}>
-          <RulesModal
-            isOpen={rulesOpen}
-            onClose={() => setRulesOpen(false)}
-            rules={activeRules}
-            playerCount={activeLobbyPlayers.length}
-          />
-        </Suspense>
+        <RulesModal
+          isOpen={rulesOpen}
+          onClose={() => setRulesOpen(false)}
+          rules={activeRules}
+          playerCount={activeLobbyPlayers.length}
+        />
       )}
 
       {privacyOpen && (
-        <Suspense fallback={null}>
-          <PrivacyModal isOpen={privacyOpen} onClose={() => setPrivacyOpen(false)} />
-        </Suspense>
+        <PrivacyModal isOpen={privacyOpen} onClose={() => setPrivacyOpen(false)} />
       )}
 
       <OfflineIndicator />
