@@ -237,11 +237,16 @@ export const PirateCard: React.FC<PirateCardProps> = ({
     viewportCenterX: number;
   } | null>(null);
   const swipedRef = useRef(false);
+  const swipeResetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const cleanupWindowListenersRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
     return () => {
       cleanupWindowListenersRef.current?.();
+      if (swipeResetTimerRef.current) {
+        clearTimeout(swipeResetTimerRef.current);
+        swipeResetTimerRef.current = null;
+      }
     };
   }, []);
 
@@ -250,6 +255,10 @@ export const PirateCard: React.FC<PirateCardProps> = ({
       cleanupWindowListenersRef.current?.();
       pointerStartRef.current = null;
       swipedRef.current = false;
+      if (swipeResetTimerRef.current) {
+        clearTimeout(swipeResetTimerRef.current);
+        swipeResetTimerRef.current = null;
+      }
       setDragOffset({ x: 0, y: 0, rot: 0 });
     }
   }, [disabled]);
@@ -258,6 +267,10 @@ export const PirateCard: React.FC<PirateCardProps> = ({
     if (disabled || (!onClick && !onSwipePlay)) return;
     cleanupWindowListenersRef.current?.();
     swipedRef.current = false;
+    if (swipeResetTimerRef.current) {
+      clearTimeout(swipeResetTimerRef.current);
+      swipeResetTimerRef.current = null;
+    }
     const rect = e.currentTarget.getBoundingClientRect();
     const start = {
       x: e.clientX,
@@ -307,6 +320,10 @@ export const PirateCard: React.FC<PirateCardProps> = ({
       });
       if (res.shouldPlay) {
         swipedRef.current = true;
+        swipeResetTimerRef.current = setTimeout(() => {
+          swipedRef.current = false;
+          swipeResetTimerRef.current = null;
+        }, 120);
         (onSwipePlay ?? onClick)?.();
       }
     };
@@ -328,6 +345,10 @@ export const PirateCard: React.FC<PirateCardProps> = ({
     e.stopPropagation();
     if (swipedRef.current) {
       swipedRef.current = false;
+      if (swipeResetTimerRef.current) {
+        clearTimeout(swipeResetTimerRef.current);
+        swipeResetTimerRef.current = null;
+      }
       return;
     }
     onClick?.();

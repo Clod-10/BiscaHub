@@ -2015,3 +2015,122 @@ test('generalized Attonnato awards badge when intermediate cards were already pl
   );
 });
 
+test('Serpiente badge is NOT awarded if the serpiente player loses lives in that round', () => {
+  const base = createMatch(
+    [
+      { id: 'p0', name: 'A', isBot: false },
+      { id: 'p1', name: 'Serpiente', isBot: false },
+      { id: 'p2', name: 'Vittima', isBot: false },
+    ],
+    { ...DEFAULT_BISCA_RULES, initialCards: 2, initialLives: 3 }
+  );
+
+  // p1 (Serpiente) declared 2 tricks, p2 (Vittima) declared 1 trick, p0 declared 0.
+  // Trick 1: p1 traps p2 (8 di Denari beaten by p1's 9 di Denari -> p1=1/2, p2=0/1 -> Attonnato + Serpiente).
+  // Trick 2: p0 wins with denari-10 while p1 finishes 1/2 (loses 1 life!) and p2 finishes 0/1 (loses 1 life!).
+  // Because Serpiente lost lives (-1) in the round, Serpiente badge must NOT activate, while Vittima keeps Attonnato.
+  const killerLosesLivesState = {
+    ...base,
+    roundSequence: [2, 1],
+    phase: 'PLAYING' as const,
+    turnIndex: 0,
+    leadPlayerIndex: 0,
+    players: [
+      {
+        ...base.players[0],
+        declaration: 0,
+        tricksWon: 0,
+        hand: [
+          { id: 'bastoni-5', suit: 'bastoni' as const, rank: 5 as const },
+          { id: 'denari-10', suit: 'denari' as const, rank: 10 as const },
+        ],
+      },
+      {
+        ...base.players[1],
+        declaration: 2,
+        tricksWon: 0,
+        hand: [
+          { id: 'denari-9', suit: 'denari' as const, rank: 9 as const },
+          { id: 'coppe-2', suit: 'coppe' as const, rank: 2 as const },
+        ],
+      },
+      {
+        ...base.players[2],
+        declaration: 1,
+        tricksWon: 0,
+        hand: [
+          { id: 'denari-8', suit: 'denari' as const, rank: 8 as const },
+          { id: 'spade-2', suit: 'spade' as const, rank: 2 as const },
+        ],
+      },
+    ],
+  };
+
+  let s = playCard(killerLosesLivesState, 'p0', 'bastoni-5');
+  s = playCard(s, 'p2', 'denari-8');
+  s = playCard(s, 'p1', 'denari-9');
+  assert.ok(s.awardEvents?.some((e) => e.kind === 'attonnato' && e.playerId === 'p2'));
+  assert.ok(s.awardEvents?.some((e) => e.kind === 'serpente' && e.playerId === 'p1'));
+
+  s = advanceAfterTrick(s);
+  s = playCard(s, 'p1', 'coppe-2');
+  s = playCard(s, 'p0', 'denari-10');
+  s = playCard(s, 'p2', 'spade-2');
+
+  const endRound = advanceAfterTrick(s);
+  assert.equal(endRound.phase, 'ROUND_SUMMARY');
+  const p1Res = endRound.history[0].results.find((r) => r.playerId === 'p1');
+  const p2Res = endRound.history[0].results.find((r) => r.playerId === 'p2');
+  assert.equal(p1Res?.livesDelta, -1);
+  assert.equal(p2Res?.livesDelta, -1);
+  assert.equal(
+    endRound.awardEvents?.some((e) => e.kind === 'attonnato' && e.playerId === 'p2'),
+    true
+  );
+  assert.equal(
+    endRound.awardEvents?.some((e) => e.kind === 'serpente' && e.playerId === 'p1'),
+    false
+  );
+
+  // Also verify computeMatchStandings blocks legacy/raw serpente awards when killer lost lives in that round
+  const standings = computeMatchStandings({
+    ...endRound,
+    phase: 'GAME_OVER',
+    winnerIds: ['p0'],
+    awardEvents: [
+      ...(endRound.awardEvents ?? []),
+      { kind: 'serpente', playerId: 'p1', roundNumber: 1, direction: 'up', targetPlayerId: 'p2' },
+    ],
+  });
+  const p1Standing = standings.find((st) => st.playerId === 'p1');
+  const p2Standing = standings.find((st) => st.playerId === 'p2');
+  assert.equal(p1Standing?.awards.some((a) => a.id === 'serpiente'), false);
+  assert.equal(p2Standing?.awards.some((a) => a.id === 'attonnato'), true);
+
+  // Positive control: when Serpiente finishes with 0 lives lost (1/1), Serpiente badge IS awarded
+  const killerSurvivesState = {
+    ...killerLosesLivesState,
+    players: killerLosesLivesState.players.map((p) =>
+      p.id === 'p1' ? { ...p, declaration: 1 } : p
+    ),
+  };
+  let k = playCard(killerSurvivesState, 'p0', 'bastoni-5');
+  k = playCard(k, 'p2', 'denari-8');
+  k = playCard(k, 'p1', 'denari-9');
+  k = advanceAfterTrick(k);
+  k = playCard(k, 'p1', 'coppe-2');
+  k = playCard(k, 'p0', 'denari-10');
+  k = playCard(k, 'p2', 'spade-2');
+  const endSafe = advanceAfterTrick(k);
+  assert.equal(
+    endSafe.awardEvents?.some((e) => e.kind === 'serpente' && e.playerId === 'p1'),
+    true
+  );
+  const safeStandings = computeMatchStandings({ ...endSafe, phase: 'GAME_OVER', winnerIds: ['p1'] });
+  assert.equal(
+    safeStandings.find((st) => st.playerId === 'p1')?.awards.some((a) => a.id === 'serpiente'),
+    true
+  );
+});
+
+

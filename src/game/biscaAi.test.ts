@@ -437,3 +437,122 @@ test('difficile AI detects generalized Attonnato when intermediate cards were al
   assert.equal(play.cardId, 'coppe-10');
 });
 
+test('difficile bots do not declare 0 unforced when holding 9 di Denari or strong multi-trick hands across 4-8 players', async () => {
+  const { chooseSmartBotDeclaration } = await import('./biscaAi');
+
+  // 8-player 5-card round with 9 di Denari + 4 medium/weak cards (not dealer-forced)
+  const players8 = Array.from({ length: 8 }, (_, idx) => ({
+    id: `p${idx}`,
+    name: `Bot${idx}`,
+    isBot: true,
+  }));
+  const base8 = createMatch(players8, {
+    ...DEFAULT_BISCA_RULES,
+    botDifficulty: 'difficile',
+    initialCards: 5,
+    initialLives: 3,
+  });
+  const m8CaseA: BiscaMatchState = {
+    ...base8,
+    phase: 'BIDDING',
+    roundSequence: [5, 4, 3, 2, 1],
+    roundIndex: 0,
+    dealerIndex: 0,
+    leadPlayerIndex: 7,
+    turnIndex: 3,
+    players: base8.players.map((p, idx) => {
+      if (idx === 7 || idx === 4) return { ...p, declaration: 0 };
+      if (idx === 6 || idx === 5) return { ...p, declaration: 1 };
+      if (idx === 3) {
+        return {
+          ...p,
+          hand: [
+            { id: 'spade-5', suit: 'spade', rank: 5 },
+            { id: 'bastoni-2', suit: 'bastoni', rank: 2 },
+            { id: 'spade-4', suit: 'spade', rank: 4 },
+            { id: 'denari-9', suit: 'denari', rank: 9 },
+            { id: 'bastoni-9', suit: 'bastoni', rank: 9 },
+          ],
+        };
+      }
+      return p;
+    }),
+  };
+  assert.ok(
+    chooseSmartBotDeclaration(m8CaseA, 'p3', () => 0.5) >= 1,
+    '8-player difficile bot holding 9 di Denari should declare at least 1'
+  );
+
+  // 8-player 5-card round with 9 di Denari and zero Bastoni escapes
+  const m8CaseB: BiscaMatchState = {
+    ...base8,
+    phase: 'BIDDING',
+    roundSequence: [5, 4, 3, 2, 1],
+    roundIndex: 0,
+    dealerIndex: 0,
+    leadPlayerIndex: 7,
+    turnIndex: 5,
+    players: base8.players.map((p, idx) => {
+      if (idx === 7 || idx === 6) return { ...p, declaration: 0 };
+      if (idx === 5) {
+        return {
+          ...p,
+          hand: [
+            { id: 'denari-9', suit: 'denari', rank: 9 },
+            { id: 'coppe-5', suit: 'coppe', rank: 5 },
+            { id: 'spade-6', suit: 'spade', rank: 6 },
+            { id: 'spade-10', suit: 'spade', rank: 10 },
+            { id: 'spade-8', suit: 'spade', rank: 8 },
+          ],
+        };
+      }
+      return p;
+    }),
+  };
+  assert.ok(
+    chooseSmartBotDeclaration(m8CaseB, 'p5', () => 0.5) >= 1,
+    '8-player difficile bot holding 9 di Denari without low escapes should declare >= 1'
+  );
+
+  // 4-player 5-card round with Asso di Denari + Re di Coppe + Spade 9
+  const players4 = Array.from({ length: 4 }, (_, idx) => ({
+    id: `p${idx}`,
+    name: `Bot${idx}`,
+    isBot: true,
+  }));
+  const base4 = createMatch(players4, {
+    ...DEFAULT_BISCA_RULES,
+    botDifficulty: 'difficile',
+    initialCards: 5,
+    initialLives: 3,
+  });
+  const m4AceCoppe: BiscaMatchState = {
+    ...base4,
+    phase: 'BIDDING',
+    roundSequence: [5, 4, 3, 2, 1],
+    roundIndex: 0,
+    dealerIndex: 0,
+    leadPlayerIndex: 3,
+    turnIndex: 1,
+    players: base4.players.map((p, idx) =>
+      idx === 1
+        ? {
+            ...p,
+            hand: [
+              { id: 'coppe-10', suit: 'coppe', rank: 10 },
+              { id: 'coppe-4', suit: 'coppe', rank: 4 },
+              { id: 'denari-1', suit: 'denari', rank: 1 },
+              { id: 'spade-9', suit: 'spade', rank: 9 },
+              { id: 'bastoni-1', suit: 'bastoni', rank: 1 },
+            ],
+          }
+        : p
+    ),
+  };
+  assert.ok(
+    chooseSmartBotDeclaration(m4AceCoppe, 'p1', () => 0.5) >= 1,
+    '4-player difficile bot holding Asso di Denari + Re di Coppe should declare >= 1'
+  );
+});
+
+

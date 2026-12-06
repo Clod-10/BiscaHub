@@ -213,13 +213,31 @@ function sampleOpponentHands(
     oppIndices[j] = tmp;
   }
 
+  const activeCount = state.players.filter((p) => !p.eliminated && p.hand.length > 0).length;
+  const roundCards = getCardsForCurrentRound(state);
+  let declaredTricksRemaining = 0;
+  let undeclaredActiveCount = 0;
+  for (let i = 0; i < n; i++) {
+    const p = state.players[i];
+    if (p.eliminated || p.hand.length === 0) continue;
+    if (p.declaration !== null) {
+      declaredTricksRemaining += Math.max(0, p.declaration - p.tricksWon);
+    } else {
+      undeclaredActiveCount++;
+    }
+  }
+  const avgUndeclaredNeed =
+    undeclaredActiveCount > 0
+      ? Math.max(0.2, (roundCards - declaredTricksRemaining) / undeclaredActiveCount)
+      : roundCards / Math.max(2, activeCount);
+
   for (const oppIdx of oppIndices) {
     const opp = state.players[oppIdx];
     const count = Math.min(opp.hand.length, pool.length);
     const needed =
       opp.declaration !== null
         ? Math.max(0, opp.declaration - opp.tricksWon)
-        : Math.max(0, Math.round(count * 0.35));
+        : avgUndeclaredNeed;
     const targetRatio = count > 0 ? Math.min(0.95, Math.max(0.05, needed / count)) : 0.35;
 
     for (let k = 0; k < count; k++) {
@@ -410,9 +428,22 @@ function pickPlayoutMove(
       return { card: tricksNeeded >= 2 ? winningNonAce[0] : masterWin };
     }
 
-    const solidCheapWin = winningNonAce.find((c) => cardScore(c, 'max') >= 308);
+    const solidCheapWin = winningNonAce.find((c) => {
+      const sc = cardScore(c, 'max');
+      return sc >= 308 && (remainingOpponentsToAct < 2 || rem < 3 || sc <= 405);
+    });
     if (solidCheapWin) {
       return { card: solidCheapWin };
+    }
+
+    if (
+      tricksNeeded === 1 &&
+      rem >= 3 &&
+      remainingOpponentsToAct >= 2 &&
+      nonAce.length >= 2 &&
+      cardScore(nonAce[0], 'max') <= 208
+    ) {
+      return { card: nonAce[0] };
     }
 
     const bestWin = winningNonAce[winningNonAce.length - 1];
@@ -488,16 +519,21 @@ function estimateImplicitDeclarationsFast(
   const numOpps = Math.max(1, activeCount - 1);
   const totalUnseen = Math.max(1, unseenSortedAsc.length);
 
-  return state.players.map((p, idx) => {
-    if (p.eliminated) return 0;
-    if (p.declaration !== null) return p.declaration;
+  let declaredSum = 0;
+  for (const p of state.players) {
+    if (!p.eliminated && p.declaration !== null) {
+      declaredSum += p.declaration;
+    }
+  }
+  const remainingTrickBudget = Math.max(0.5, cardsCount * 1.15 - declaredSum);
+  const rawEstimates = state.players.map((p, idx) => {
+    if (p.eliminated || p.declaration !== null) return 0;
     const h = hands[idx];
     if (h.length === 0) return 0;
-
     let exp = 0;
     for (const c of h) {
       if (isAceDenari(c)) {
-        exp += 0.95;
+        exp += h.length >= 2 ? 0.72 : 0.95;
       } else {
         const sc = cardScore(c, 'max');
         let weaker = 0;
@@ -508,7 +544,17 @@ function estimateImplicitDeclarationsFast(
         exp += Math.pow(weaker / totalUnseen, numOpps) * 0.94;
       }
     }
-    return Math.min(cardsCount, Math.max(0, Math.round(exp)));
+    return exp;
+  });
+
+  const rawSum = rawEstimates.reduce((a, b) => a + b, 0);
+  const scale = rawSum > remainingTrickBudget ? remainingTrickBudget / rawSum : 1;
+
+  return state.players.map((p, idx) => {
+    if (p.eliminated) return 0;
+    if (p.declaration !== null) return p.declaration;
+    if (hands[idx].length === 0) return 0;
+    return Math.min(cardsCount, Math.max(0, Math.round(rawEstimates[idx] * scale)));
   });
 }
 
@@ -852,11 +898,11 @@ export function chooseSmartBotDeclaration(
 
   // Principiante: top 3, 20 rollouts
   // Intermedio ('intermedio'): top 3, 36 rollouts
-  // Avanzato ('difficile'): top 5, 120 rollouts with Bayesian likelihood weighting
-  const candidateLimit = difficulty === 'difficile' ? 5 : 3;
+  // Avanzato ('difficile'): ALL legal bids evaluated across 160 rollouts with Bayesian likelihood weighting
+  const candidateLimit = difficulty === 'difficile' ? rlScores.length : 3;
   const topCandidates = rlScores.slice(0, candidateLimit);
   const unseenSorted = [...unseen].sort((a, b) => cardScore(a, 'max') - cardScore(b, 'max'));
-  const rollouts = difficulty === 'difficile' ? 120 : difficulty === 'intermedio' ? 36 : 20;
+  const rollouts = difficulty === 'difficile' ? 160 : difficulty === 'intermedio' ? 36 : 20;
   const conditioning = difficulty === 'difficile' ? 2.8 : difficulty === 'intermedio' ? 2.2 : 1.5;
   const maxUnseenBase =
     unseenSorted.length > 0 ? cardScore(unseenSorted[unseenSorted.length - 1], 'max') : -1;
@@ -912,7 +958,7 @@ export function chooseSmartBotDeclaration(
         b,
         bot.lives,
         state.leggeIvanUsed || state.rules.initialLives <= 1,
-        outcome.oppLossSum
+        difficulty === 'difficile' ? 0 : outcome.oppLossSum
       );
       rolloutTotals.set(b, (rolloutTotals.get(b) ?? 0) + val * worldW);
     }
@@ -920,7 +966,7 @@ export function chooseSmartBotDeclaration(
 
   let bestBid = topCandidates[0].bid;
   let bestCombined = -Infinity;
-  const rlWeight = difficulty === 'difficile' ? 0.25 : difficulty === 'intermedio' ? 0.35 : 0.45;
+  const rlWeight = difficulty === 'difficile' ? 0.04 : difficulty === 'intermedio' ? 0.35 : 0.45;
   const denom = Math.max(1e-6, weightSum);
 
   for (const cand of topCandidates) {

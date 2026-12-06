@@ -319,9 +319,15 @@ export const GameTable: React.FC<GameTableProps> = ({
       ? getForbiddenDeclaration(match, match.turnIndex)
       : null;
 
-  const totalDeclared = match.players
-    .filter((p) => !p.eliminated)
-    .reduce((acc, p) => acc + (p.declaration ?? 0), 0);
+  const activePlayersForRound = match.players.filter((p) => !p.eliminated);
+  const totalDeclared = activePlayersForRound.reduce(
+    (acc, p) => acc + (p.declaration ?? 0),
+    0
+  );
+  const declaredPlayersCount = activePlayersForRound.filter(
+    (p) => p.declaration !== null
+  ).length;
+  const totalActivePlayersCount = activePlayersForRound.length;
 
   const isActiveSingleCardHand =
     match.phase === 'PLAYING' && Boolean(activePlayer) && activePlayer.hand.length === 1;
@@ -735,12 +741,17 @@ export const GameTable: React.FC<GameTableProps> = ({
       humanPlayer.eliminated ||
       humanPlayer.hand.length <= 1
     ) {
+      pendingPremoveCardIdRef.current = null;
       setPendingPremoveCardId(null);
       return;
     }
-    setPendingPremoveCardId((prev) =>
-      prev && !humanPlayer.hand.some((c) => c.id === prev) ? null : prev
-    );
+    setPendingPremoveCardId((prev) => {
+      const next = prev && !humanPlayer.hand.some((c) => c.id === prev) ? null : prev;
+      if (!next) {
+        pendingPremoveCardIdRef.current = null;
+      }
+      return next;
+    });
   }, [
     canHumanPremoveNow,
     canHumanPlayNow,
@@ -1603,8 +1614,8 @@ export const GameTable: React.FC<GameTableProps> = ({
     setPendingPremoveCardId(cardId);
   };
 
-  const confirmPremove = (aceChoice?: AceDenariChoice) => {
-    const id = pendingPremoveCardIdRef.current;
+  const confirmPremove = (explicitCardId?: string, aceChoice?: AceDenariChoice) => {
+    const id = explicitCardId ?? pendingPremoveCardIdRef.current;
     const actorSnapshot = humanPlayerRef.current;
     const matchSnapshot = matchRef.current;
     if (!id || !actorSnapshot || !matchSnapshot) return;
@@ -1659,11 +1670,13 @@ export const GameTable: React.FC<GameTableProps> = ({
         return;
       }
 
+      let updaterExecuted = false;
       let transitionMode: 'played' | 'premoved' | null = null;
       let transitionNextPhase: BiscaMatchState['phase'] | null = null;
 
       const ok = await Promise.resolve(
         onMatchTransition((current) => {
+          updaterExecuted = true;
           transitionMode = null;
           transitionNextPhase = null;
           if (
@@ -1700,8 +1713,8 @@ export const GameTable: React.FC<GameTableProps> = ({
       }
 
       if (ok === false) {
-        if (attempt < 2) {
-          await new Promise((resolve) => setTimeout(resolve, 110 * (attempt + 1)));
+        if (attempt < 3) {
+          await new Promise((resolve) => setTimeout(resolve, 100 * (attempt + 1)));
           return runAttempt(attempt + 1);
         }
         setOptimisticPremove((prev) => (prev?.opId === opId ? null : prev));
@@ -1716,7 +1729,7 @@ export const GameTable: React.FC<GameTableProps> = ({
           soundFx.playTrickWin();
         }
         setOptimisticPremove((prev) => (prev?.opId === opId ? null : prev));
-      } else if (transitionMode === null) {
+      } else if (updaterExecuted && transitionMode === null) {
         setOptimisticPremove((prev) => (prev?.opId === opId ? null : prev));
       }
     };
@@ -2423,8 +2436,11 @@ export const GameTable: React.FC<GameTableProps> = ({
                         ? 'Tocca a te dichiarare quante prese farai'
                         : `Dichiarazione di ${activePlayer?.name}...`}
                     </div>
-                    <div className="text-[11px] sm:text-xs text-[#eef7f1]/90 font-mono-num mt-0.5">
-                      Somma dichiarata: {totalDeclared} · Carte sul tavolo: {cardsCount}
+                    <div
+                      data-testid="bidding-table-counters"
+                      className="text-[11px] sm:text-xs text-[#eef7f1]/90 font-mono-num mt-0.5"
+                    >
+                      Somma dichiarata: {totalDeclared} · Dichiarazioni: {declaredPlayersCount}/{totalActivePlayersCount}
                     </div>
                   </div>
                 )}
@@ -3050,7 +3066,8 @@ export const GameTable: React.FC<GameTableProps> = ({
             role="dialog"
             aria-modal="true"
             data-testid="premove-confirm-modal"
-            onClick={() => {
+            onClick={(e) => {
+              if (e.target !== e.currentTarget) return;
               if (Date.now() - premoveModalOpenedAtRef.current < 260) return;
               pendingPremoveCardIdRef.current = null;
               setPendingPremoveCardId(null);
@@ -3061,52 +3078,57 @@ export const GameTable: React.FC<GameTableProps> = ({
               onClick={(e) => e.stopPropagation()}
             >
               <div className="flex flex-col items-center gap-2">
-                <h3 className="font-display text-xl font-bold text-[#fdf8ec]">
+                <h3 className="font-display text-xl font-bold text-[#fdf8ec] min-h-[1.75rem] leading-7">
                   {isTurnAlreadyMine ? 'Tocca già a te!' : 'Conferma Premove'}
                 </h3>
                 <PirateCard suit={pendingCard.suit} rank={pendingCard.rank} size="sm" />
-                <p className="text-xs sm:text-sm text-[#cbbba0] leading-relaxed">
-                  {isTurnAlreadyMine
-                    ? isPendingAce
-                      ? 'È arrivato il tuo turno: scegli se l’Asso di Denari deve prendere tutto o non prendere e verrà giocato subito.'
-                      : `È arrivato il tuo turno: vuoi giocare subito ${cardDef.label}?`
-                    : isPendingAce
-                      ? 'Scegli subito se l’Asso di Denari in premove dovrà prendere tutto o non prendere al tuo turno.'
-                      : `Vuoi preparare ${cardDef.label} in premove? Verrà giocata automaticamente al tuo turno.`}
-                </p>
+                <div className="min-h-[3.75rem] flex items-center justify-center">
+                  <p className="text-xs sm:text-sm text-[#cbbba0] leading-relaxed">
+                    {isTurnAlreadyMine
+                      ? isPendingAce
+                        ? 'È arrivato il tuo turno: scegli se l’Asso di Denari deve prendere tutto o non prendere e verrà giocato subito.'
+                        : `È arrivato il tuo turno: vuoi giocare subito ${cardDef.label}?`
+                      : isPendingAce
+                        ? 'Scegli subito se l’Asso di Denari in premove dovrà prendere tutto o non prendere al tuo turno.'
+                        : `Vuoi preparare ${cardDef.label} in premove? Verrà giocata automaticamente al tuo turno.`}
+                  </p>
+                </div>
               </div>
               {isPendingAce ? (
                 <div className="space-y-2.5">
                   <div className="grid grid-cols-2 gap-2.5">
                     <button
+                      key="premove-ace-max-btn"
                       type="button"
                       onClick={(e) => {
                         e.stopPropagation();
-                        confirmPremove('max');
+                        confirmPremove(pendingCard.id, 'max');
                       }}
-                      className="py-2.5 px-3 rounded-lg bg-[#d4a74a] text-[#140e09] font-semibold text-xs sm:text-sm hover:bg-[#e5b95f] cursor-pointer"
+                      className="min-h-[44px] py-2.5 px-3 rounded-lg bg-[#d4a74a] text-[#140e09] font-semibold text-xs sm:text-sm hover:bg-[#e5b95f] cursor-pointer touch-manipulation"
                     >
                       Massimo (Prende)
                     </button>
                     <button
+                      key="premove-ace-min-btn"
                       type="button"
                       onClick={(e) => {
                         e.stopPropagation();
-                        confirmPremove('min');
+                        confirmPremove(pendingCard.id, 'min');
                       }}
-                      className="py-2.5 px-3 rounded-lg bg-[#271c15] border border-[#d4a74a]/40 text-[#fdf8ec] font-semibold text-xs sm:text-sm hover:bg-[#33241b] cursor-pointer"
+                      className="min-h-[44px] py-2.5 px-3 rounded-lg bg-[#271c15] border border-[#d4a74a]/40 text-[#fdf8ec] font-semibold text-xs sm:text-sm hover:bg-[#33241b] cursor-pointer touch-manipulation"
                     >
                       Minimo (Lascia)
                     </button>
                   </div>
                   <button
+                    key="premove-ace-cancel-btn"
                     type="button"
                     onClick={(e) => {
                       e.stopPropagation();
                       pendingPremoveCardIdRef.current = null;
                       setPendingPremoveCardId(null);
                     }}
-                    className="w-full py-2 rounded-lg border border-white/15 text-xs text-[#cbbba0] hover:text-white hover:bg-white/10 cursor-pointer"
+                    className="w-full min-h-[40px] py-2 rounded-lg border border-white/15 text-xs text-[#cbbba0] hover:text-white hover:bg-white/10 cursor-pointer touch-manipulation"
                   >
                     Annulla
                   </button>
@@ -3114,23 +3136,26 @@ export const GameTable: React.FC<GameTableProps> = ({
               ) : (
                 <div className="grid grid-cols-2 gap-2.5 pt-1">
                   <button
+                    key="premove-cancel-btn"
                     type="button"
                     onClick={(e) => {
                       e.stopPropagation();
                       pendingPremoveCardIdRef.current = null;
                       setPendingPremoveCardId(null);
                     }}
-                    className="py-2.5 px-3 rounded-lg border border-white/15 text-xs sm:text-sm font-medium text-[#e6dac3] hover:bg-white/10 cursor-pointer"
+                    className="min-h-[44px] py-2.5 px-3 rounded-lg border border-white/15 text-xs sm:text-sm font-medium text-[#e6dac3] hover:bg-white/10 cursor-pointer touch-manipulation"
                   >
                     Annulla
                   </button>
                   <button
+                    key="premove-confirm-btn"
                     type="button"
+                    data-testid="confirm-premove-btn"
                     onClick={(e) => {
                       e.stopPropagation();
-                      confirmPremove();
+                      confirmPremove(pendingCard.id);
                     }}
-                    className="py-2.5 px-3 rounded-lg bg-[#d4a74a] text-[#140e09] font-semibold text-xs sm:text-sm hover:bg-[#e5b95f] cursor-pointer"
+                    className="min-h-[44px] py-2.5 px-3 rounded-lg bg-[#d4a74a] text-[#140e09] font-semibold text-xs sm:text-sm hover:bg-[#e5b95f] cursor-pointer touch-manipulation"
                   >
                     {isTurnAlreadyMine ? 'Gioca Subito' : 'Conferma Premove'}
                   </button>

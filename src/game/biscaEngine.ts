@@ -1006,6 +1006,10 @@ export function advanceAfterTrick(state: BiscaMatchState): BiscaMatchState {
       return false;
     }
     if (ev.roundNumber === currentRoundNum && ev.kind === 'serpente') {
+      const killerRes = resultByPlayer.get(ev.playerId);
+      if (killerRes && killerRes.livesDelta < 0) {
+        return false;
+      }
       if (ev.targetPlayerId && !survivingTargetsInRound.has(ev.targetPlayerId)) {
         return false;
       }
@@ -1159,7 +1163,7 @@ export const PIRATE_AWARD_DEFINITIONS: PirateAward[] = [
   {
     id: 'serpiente',
     label: 'Serpiente',
-    description: 'Ha attonnato o piccionato un altro giocatore.',
+    description: 'Ha attonnato o piccionato un altro giocatore senza perdere vite nel round.',
   },
   {
     id: 'armadio',
@@ -1333,6 +1337,8 @@ export function computeMatchStandings(state: BiscaMatchState): PlayerStanding[] 
         if (!targets || targets.size === 0) continue;
         if (ev.targetPlayerId && !targets.has(ev.targetPlayerId)) continue;
         if (ev.direction && !isTrapValidForRound(ev)) continue;
+        const killerResult = roundEntry.results.find((r) => r.playerId === ev.playerId);
+        if (killerResult && killerResult.livesDelta < 0) continue;
       }
       s.serpenteCount += 1;
     } else if (ev.kind === 'armadio') {
