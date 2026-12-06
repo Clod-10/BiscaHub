@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Check, Download, Share, Smartphone, X } from 'lucide-react';
 import { useOnlineStatus, usePWAInstall } from '../hooks/usePWAInstall';
 
@@ -10,6 +10,24 @@ export const PWAInstallButton: React.FC = () => {
   const [showIOSGuide, setShowIOSGuide] = useState(false);
   const [showApkConfirm, setShowApkConfirm] = useState(false);
   const [apkDownloading, setApkDownloading] = useState(false);
+  const apkCloseTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (apkCloseTimerRef.current !== null) {
+        window.clearTimeout(apkCloseTimerRef.current);
+      }
+    };
+  }, []);
+
+  const closeApkModal = () => {
+    if (apkCloseTimerRef.current !== null) {
+      window.clearTimeout(apkCloseTimerRef.current);
+      apkCloseTimerRef.current = null;
+    }
+    setShowApkConfirm(false);
+    setApkDownloading(false);
+  };
 
   const isNativeCapacitor =
     typeof window !== 'undefined' &&
@@ -90,6 +108,10 @@ export const PWAInstallButton: React.FC = () => {
       <button
         type="button"
         onClick={() => {
+          if (apkCloseTimerRef.current !== null) {
+            window.clearTimeout(apkCloseTimerRef.current);
+            apkCloseTimerRef.current = null;
+          }
           setApkDownloading(false);
           setShowApkConfirm(true);
         }}
@@ -105,7 +127,7 @@ export const PWAInstallButton: React.FC = () => {
           role="dialog"
           aria-modal="true"
           data-testid="apk-download-modal"
-          onClick={() => setShowApkConfirm(false)}
+          onClick={closeApkModal}
         >
           <div
             className="w-full max-w-sm rounded-xl bg-[#19120d] border border-[#d4a74a]/50 p-5 space-y-4 text-center shadow-2xl"
@@ -120,35 +142,41 @@ export const PWAInstallButton: React.FC = () => {
               </h3>
               <p className="text-xs sm:text-sm text-[#cbbba0] leading-relaxed">
                 {apkDownloading
-                  ? 'Controlla le notifiche del browser per aprire e installare BiscaHub.apk.'
+                  ? 'Grazie per aver scaricato BiscaHub! Controlla le notifiche del tuo browser per aprire e installare l’app.'
                   : 'Vuoi scaricare l’ultima versione aggiornata di BiscaHub.apk per Android?'}
               </p>
             </div>
-            <div className="grid grid-cols-2 gap-2.5 pt-1">
-              <button
-                type="button"
-                onClick={() => setShowApkConfirm(false)}
-                className="h-11 px-3 rounded-lg border border-white/15 text-xs sm:text-sm font-medium text-[#e6dac3] hover:bg-white/10 transition-colors cursor-pointer"
-              >
-                {apkDownloading ? 'Chiudi' : 'Annulla'}
-              </button>
-              <a
-                href={APK_DOWNLOAD_URL}
-                download="BiscaHub.apk"
-                data-testid="confirm-apk-download-btn"
-                onClick={() => {
-                  setApkDownloading(true);
-                  window.setTimeout(() => {
-                    setShowApkConfirm(false);
-                    setApkDownloading(false);
-                  }, 1500);
-                }}
-                className="h-11 px-3 rounded-lg bg-[#d4a74a] text-[#140e09] text-xs sm:text-sm font-semibold hover:bg-[#e5b95f] transition-colors cursor-pointer inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
-              >
-                <Download className="w-4 h-4 shrink-0" />
-                <span>Scarica ora</span>
-              </a>
-            </div>
+            {!apkDownloading && (
+              <div className="grid grid-cols-2 gap-2.5 pt-1">
+                <button
+                  type="button"
+                  onClick={closeApkModal}
+                  className="h-11 px-3 rounded-lg border border-white/15 text-xs sm:text-sm font-medium text-[#e6dac3] hover:bg-white/10 transition-colors cursor-pointer"
+                >
+                  Annulla
+                </button>
+                <a
+                  href={APK_DOWNLOAD_URL}
+                  download="BiscaHub.apk"
+                  data-testid="confirm-apk-download-btn"
+                  onClick={() => {
+                    setApkDownloading(true);
+                    if (apkCloseTimerRef.current !== null) {
+                      window.clearTimeout(apkCloseTimerRef.current);
+                    }
+                    apkCloseTimerRef.current = window.setTimeout(() => {
+                      apkCloseTimerRef.current = null;
+                      setShowApkConfirm(false);
+                      setApkDownloading(false);
+                    }, 2400);
+                  }}
+                  className="h-11 px-3 rounded-lg bg-[#d4a74a] text-[#140e09] text-xs sm:text-sm font-semibold hover:bg-[#e5b95f] transition-colors cursor-pointer inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
+                >
+                  <Download className="w-4 h-4 shrink-0" />
+                  <span>Scarica ora</span>
+                </a>
+              </div>
+            )}
           </div>
         </div>
       )}

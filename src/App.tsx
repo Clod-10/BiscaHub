@@ -28,6 +28,7 @@ import {
   shouldPlayHomepageThemeMusic,
   shouldToggleMusicOnKeydown,
 } from './utils/handHelpers';
+import { installMobileKeyboardAutoScroll } from './utils/mobileKeyboard';
 import {
   checkOnlineRoomMembership,
   checkQuickRejoinStatus,
@@ -181,6 +182,8 @@ export default function App() {
   const [homepageMusicOn, setHomepageMusicOn] = useState(
     () => soundFx.homepageMusicEnabled && !soundFx.muted
   );
+
+  useEffect(() => installMobileKeyboardAutoScroll(), []);
 
   // Firebase Auth & Online Room state
   const [authUser, setAuthUser] = useState<User | null>(null);
@@ -1208,7 +1211,7 @@ export default function App() {
     <>
       <LaunchSplash />
       {screen === 'TITLE' && (
-        <div className="min-h-[100dvh] flex flex-col justify-between bg-[#0f0b08] text-[#f5ecd8] relative overflow-x-hidden">
+        <div className="min-h-[100dvh] flex flex-col justify-between bg-[#0f0b08] text-[#f5ecd8] relative overflow-x-clip">
           {/* Subtle atmospheric mahogany & felt vignette */}
           <div
             className="pointer-events-none absolute inset-0"
@@ -1397,7 +1400,7 @@ export default function App() {
                     }}
                     placeholder="Inserisci il tuo nome"
                     maxLength={24}
-                    className="w-full rounded-lg bg-[#100b08] border border-white/15 px-3.5 py-2.5 text-sm text-[#fdf8ec] placeholder:text-[#7c6d56] focus:outline-none focus:border-[#d4a74a]"
+                    className="w-full rounded-lg bg-[#100b08] border border-white/15 px-3.5 py-2.5 text-base sm:text-sm text-[#fdf8ec] placeholder:text-[#7c6d56] focus:outline-none focus:border-[#d4a74a]"
                   />
 
                   <div className="grid grid-cols-2 gap-1.5 p-1 rounded-lg bg-[#100b08] border border-white/10">
@@ -1446,7 +1449,7 @@ export default function App() {
                         }}
                         placeholder="Es. FAKERASCHIO"
                         maxLength={12}
-                        className="w-full rounded-lg bg-[#100b08] border border-white/15 px-3.5 py-2 text-sm font-mono-num tracking-widest text-[#fdf8ec] focus:outline-none focus:border-[#d4a74a]"
+                        className="w-full rounded-lg bg-[#100b08] border border-white/15 px-3.5 py-2 text-base sm:text-sm font-mono-num tracking-widest text-[#fdf8ec] focus:outline-none focus:border-[#d4a74a]"
                       />
                     </div>
                   )}
