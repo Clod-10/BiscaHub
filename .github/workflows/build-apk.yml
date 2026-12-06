@@ -1,5 +1,5 @@
 name: Build Android APK
-run-name: BiscaHub APK #${{ github.run_number }}
+run-name: BiscaHub APK
 
 on:
   workflow_dispatch:
@@ -17,6 +17,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      actions: write
 
     steps:
       - name: Checkout repository
@@ -413,7 +414,17 @@ jobs:
         run: |
           if gh release view latest >/dev/null 2>&1; then
             gh release upload latest BiscaHub.apk --clobber
-            gh release edit latest --latest --title "BiscaHub APK (Build #${{ github.run_number }})" --notes "Ultima versione APK Android generata automaticamente."
+            gh release edit latest --latest --title "BiscaHub APK" --notes "Ultima versione APK Android generata automaticamente."
           else
-            gh release create latest BiscaHub.apk --latest --target "${{ github.sha }}" --title "BiscaHub APK (Build #${{ github.run_number }})" --notes "Ultima versione APK Android generata automaticamente."
+            gh release create latest BiscaHub.apk --latest --target "${{ github.sha }}" --title "BiscaHub APK" --notes "Ultima versione APK Android generata automaticamente."
           fi
+
+      - name: Delete previous workflow runs
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          OLD_IDS="$(gh api --paginate "repos/${{ github.repository }}/actions/workflows/build-apk.yml/runs?per_page=100" --jq ".workflow_runs[] | select(.id != ${{ github.run_id }} and .status == \"completed\") | .id")"
+          for id in $OLD_IDS; do
+            gh api -X DELETE "repos/${{ github.repository }}/actions/runs/$id" || true
+          done

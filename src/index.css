@@ -228,17 +228,17 @@
     transform: rotate(-36deg) scale(0.86);
     animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
   }
-  18% {
+  14% {
     opacity: 1;
   }
-  52% {
+  37% {
     opacity: 1;
     transform: rotate(32deg) scale(1);
-    animation-timing-function: cubic-bezier(0.45, 0, 0.55, 1);
+    animation-timing-function: cubic-bezier(0.68, 0, 1, 0.42);
   }
   100% {
     opacity: 1;
-    transform: rotate(-28deg) scale(1);
+    transform: rotate(-420deg) scale(1);
   }
 }
 
@@ -283,7 +283,7 @@
 }
 
 .animate-splash-ring {
-  animation: splash-ring-spin 2.5s both;
+  animation: splash-ring-spin 3.5s both;
 }
 
 .animate-splash-shimmer {
