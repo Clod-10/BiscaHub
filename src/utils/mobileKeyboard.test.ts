@@ -48,7 +48,6 @@ test('computeKeyboardMetrics stays inactive on desktop when no virtual keyboard 
 });
 
 test('computeInputScrollAdjustment scrolls room-code and name inputs up into readable area above virtual keyboard', () => {
-  // Room code input near bottom half of mobile screen (y = 510..552) with 452px visible above keyboard
   const delta = computeInputScrollAdjustment({
     inputTop: 510,
     inputBottom: 552,

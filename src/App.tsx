@@ -1212,9 +1212,9 @@ export default function App() {
       <LaunchSplash />
       {screen === 'TITLE' && (
         <div className="min-h-[100dvh] flex flex-col justify-between bg-[#0f0b08] text-[#f5ecd8] relative overflow-x-clip">
-          {/* Subtle atmospheric mahogany & felt vignette */}
+          {/* Subtle atmospheric mahogany & felt vignette anchored to viewport */}
           <div
-            className="pointer-events-none absolute inset-0"
+            className="pointer-events-none fixed inset-0 bg-[#0f0b08]"
             style={{
               background:
                 'radial-gradient(circle at 72% 38%, rgba(16, 78, 49, 0.35) 0%, rgba(15, 11, 8, 0.96) 62%)',

@@ -109,7 +109,7 @@ export function computeInputScrollAdjustment(input: InputScrollAdjustmentInput):
   }
 
   const preferredTop =
-    input.viewportTop + Math.round((input.viewportHeight - inputHeight) * 0.38);
+    input.viewportTop + Math.round((input.viewportHeight - inputHeight) * 0.34);
   const targetTop = Math.max(
     safeTop,
     Math.min(safeBottom - inputHeight, preferredTop)
@@ -153,13 +153,10 @@ export function installMobileKeyboardAutoScroll(): () => void {
   }
 
   let focusedEditable: HTMLElement | null = null;
-  let preKeyboardScrollY: number | null = null;
-  let didAutoScroll = false;
-  let lastWindowScrollTarget: number | null = null;
-  let lastWindowScrollTargetAt = 0;
+  let adjustedElement: HTMLElement | null = null;
+  let currentInsetPx = 0;
+  let adjustTimerId: number | null = null;
   let blurTimeoutId: number | null = null;
-  let viewportRafId: number | null = null;
-  let followUpTimers: number[] = [];
   let paddingContainer: HTMLElement | null = null;
   let previousContainerPaddingBottom = '';
 
@@ -172,38 +169,27 @@ export function installMobileKeyboardAutoScroll(): () => void {
     return prefersReduced ? 'auto' : 'smooth';
   };
 
-  const clearFollowUpTimers = () => {
-    for (const id of followUpTimers) {
-      window.clearTimeout(id);
+  const clearAdjustTimer = () => {
+    if (adjustTimerId !== null) {
+      window.clearTimeout(adjustTimerId);
+      adjustTimerId = null;
     }
-    followUpTimers = [];
   };
 
-  const resetKeyboardInset = (restoreScroll: boolean) => {
-    lastWindowScrollTarget = null;
+  const resetKeyboardInset = () => {
+    currentInsetPx = 0;
     rootStyle.setProperty('--keyboard-inset', '0px');
     if (paddingContainer) {
       paddingContainer.style.paddingBottom = previousContainerPaddingBottom;
       paddingContainer = null;
       previousContainerPaddingBottom = '';
     }
-    if (restoreScroll && didAutoScroll && preKeyboardScrollY !== null) {
-      const targetY = preKeyboardScrollY;
-      didAutoScroll = false;
-      preKeyboardScrollY = null;
-      window.requestAnimationFrame(() => {
-        if (Math.abs(window.scrollY - targetY) > 4) {
-          window.scrollTo({ top: targetY, behavior: getScrollBehavior() });
-        }
-      });
-    } else {
-      didAutoScroll = false;
-      preKeyboardScrollY = null;
-    }
+    adjustedElement = null;
   };
 
-  const applyScrollAdjustment = (targetEl: HTMLElement) => {
+  const applySettledScrollAdjustment = (targetEl: HTMLElement) => {
     if (!document.contains(targetEl) || document.activeElement !== targetEl) return;
+    if (adjustedElement === targetEl) return;
 
     const vv = window.visualViewport;
     const metrics = computeKeyboardMetrics({
@@ -246,6 +232,7 @@ export function installMobileKeyboardAutoScroll(): () => void {
         keyboardActive: true,
       });
 
+      adjustedElement = targetEl;
       if (Math.abs(containerDelta) > 6) {
         scrollableAncestor.scrollBy({
           top: containerDelta,
@@ -254,8 +241,6 @@ export function installMobileKeyboardAutoScroll(): () => void {
       }
       return;
     }
-
-    rootStyle.setProperty('--keyboard-inset', `${metrics.keyboardInsetPx}px`);
 
     const rect = targetEl.getBoundingClientRect();
     const deltaY = computeInputScrollAdjustment({
@@ -266,37 +251,35 @@ export function installMobileKeyboardAutoScroll(): () => void {
       keyboardActive: true,
     });
 
+    adjustedElement = targetEl;
     if (Math.abs(deltaY) > 6) {
-      if (preKeyboardScrollY === null) {
-        preKeyboardScrollY = window.scrollY;
+      const targetScrollY = Math.max(0, Math.round(window.scrollY + deltaY));
+      const baseScrollHeight = Math.max(
+        document.documentElement.scrollHeight,
+        document.body.scrollHeight
+      ) - currentInsetPx;
+      const currentMaxScroll = Math.max(0, baseScrollHeight - window.innerHeight);
+      const neededInset = Math.max(0, targetScrollY - currentMaxScroll);
+      if (neededInset !== currentInsetPx) {
+        currentInsetPx = neededInset;
+        rootStyle.setProperty('--keyboard-inset', `${neededInset}px`);
       }
-      const nextScrollY = Math.max(0, Math.round(window.scrollY + deltaY));
-      const now = Date.now();
-      if (
-        lastWindowScrollTarget !== null &&
-        Math.abs(nextScrollY - lastWindowScrollTarget) <= 10 &&
-        now - lastWindowScrollTargetAt < 500
-      ) {
-        return;
-      }
-      lastWindowScrollTarget = nextScrollY;
-      lastWindowScrollTargetAt = now;
-      didAutoScroll = true;
-      window.scrollTo({
-        top: nextScrollY,
-        behavior: getScrollBehavior(),
+      window.requestAnimationFrame(() => {
+        if (document.activeElement !== targetEl) return;
+        window.scrollTo({
+          top: targetScrollY,
+          behavior: getScrollBehavior(),
+        });
       });
     }
   };
 
-  const scheduleAdjustments = (targetEl: HTMLElement) => {
-    clearFollowUpTimers();
-    lastWindowScrollTarget = null;
-    window.requestAnimationFrame(() => applyScrollAdjustment(targetEl));
-    for (const delay of [140, 320, 480]) {
-      const id = window.setTimeout(() => applyScrollAdjustment(targetEl), delay);
-      followUpTimers.push(id);
-    }
+  const scheduleSettledAdjustment = (targetEl: HTMLElement, delayMs: number) => {
+    clearAdjustTimer();
+    adjustTimerId = window.setTimeout(() => {
+      adjustTimerId = null;
+      applySettledScrollAdjustment(targetEl);
+    }, delayMs);
   };
 
   const handleFocusIn = (event: FocusEvent) => {
@@ -308,12 +291,10 @@ export function installMobileKeyboardAutoScroll(): () => void {
       blurTimeoutId = null;
     }
 
-    if (preKeyboardScrollY === null) {
-      preKeyboardScrollY = window.scrollY;
-    }
-
     focusedEditable = target;
-    scheduleAdjustments(target);
+    adjustedElement = null;
+    // Wait until the soft keyboard finishes rising before scrolling so mobile browsers never flash unpainted tiles
+    scheduleSettledAdjustment(target, 300);
   };
 
   const handleFocusOut = () => {
@@ -325,62 +306,46 @@ export function installMobileKeyboardAutoScroll(): () => void {
       const active = document.activeElement;
       if (isEditableKeyboardElement(active)) {
         focusedEditable = active;
-        scheduleAdjustments(active);
+        adjustedElement = null;
+        scheduleSettledAdjustment(active, 240);
         return;
       }
       focusedEditable = null;
-      clearFollowUpTimers();
-      resetKeyboardInset(true);
+      clearAdjustTimer();
+      resetKeyboardInset();
     }, 180);
   };
 
-  const handleViewportChange = () => {
-    if (viewportRafId !== null) {
-      window.cancelAnimationFrame(viewportRafId);
+  const handleViewportResize = () => {
+    const vv = window.visualViewport;
+    const reportedInset = vv
+      ? Math.max(0, Math.round(window.innerHeight - vv.height - vv.offsetTop))
+      : 0;
+
+    if (focusedEditable && document.activeElement === focusedEditable) {
+      if (reportedInset > 48 && adjustedElement !== focusedEditable) {
+        scheduleSettledAdjustment(focusedEditable, 90);
+      }
+      return;
     }
-    viewportRafId = window.requestAnimationFrame(() => {
-      viewportRafId = null;
-      const active = document.activeElement;
-      if (isEditableKeyboardElement(active)) {
-        focusedEditable = active;
-        applyScrollAdjustment(active);
-        return;
-      }
 
-      const vv = window.visualViewport;
-      const metrics = computeKeyboardMetrics({
-        layoutHeight: window.innerHeight,
-        visualHeight: vv?.height,
-        visualOffsetTop: vv?.offsetTop,
-        isTouchOrCompact: isTouchOrCompactEnvironment(),
-        hasFocusedEditable: false,
-      });
-
-      if (!metrics.keyboardActive && !focusedEditable) {
-        resetKeyboardInset(true);
-      }
-    });
+    if (reportedInset <= 48 && !focusedEditable) {
+      resetKeyboardInset();
+    }
   };
 
   document.addEventListener('focusin', handleFocusIn, true);
   document.addEventListener('focusout', handleFocusOut, true);
-  window.visualViewport?.addEventListener('resize', handleViewportChange);
-  window.visualViewport?.addEventListener('scroll', handleViewportChange);
-  window.addEventListener('resize', handleViewportChange);
+  window.visualViewport?.addEventListener('resize', handleViewportResize);
 
   return () => {
     document.removeEventListener('focusin', handleFocusIn, true);
     document.removeEventListener('focusout', handleFocusOut, true);
-    window.visualViewport?.removeEventListener('resize', handleViewportChange);
-    window.visualViewport?.removeEventListener('scroll', handleViewportChange);
-    window.removeEventListener('resize', handleViewportChange);
+    window.visualViewport?.removeEventListener('resize', handleViewportResize);
     if (blurTimeoutId !== null) {
       window.clearTimeout(blurTimeoutId);
     }
-    if (viewportRafId !== null) {
-      window.cancelAnimationFrame(viewportRafId);
-    }
-    clearFollowUpTimers();
-    resetKeyboardInset(false);
+    clearAdjustTimer();
+    resetKeyboardInset();
   };
 }
