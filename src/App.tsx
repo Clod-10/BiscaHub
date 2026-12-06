@@ -21,6 +21,7 @@ import { GameTable } from './components/GameTable';
 import { RulesModal } from './components/RulesModal';
 import { PrivacyModal } from './components/PrivacyModal';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
+import { LaunchSplash } from './components/LaunchSplash';
 import { auth } from './firebase';
 import { soundFx } from './utils/sound';
 import {
@@ -1205,6 +1206,7 @@ export default function App() {
 
   return (
     <>
+      <LaunchSplash />
       {screen === 'TITLE' && (
         <div className="min-h-[100dvh] flex flex-col justify-between bg-[#0f0b08] text-[#f5ecd8] relative overflow-x-hidden">
           {/* Subtle atmospheric mahogany & felt vignette */}

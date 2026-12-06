@@ -1,26 +1,65 @@
-import React, { useState } from 'react';
-import { Download, Share, X } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Check, Download, Share, X } from 'lucide-react';
 import { useOnlineStatus, usePWAInstall } from '../hooks/usePWAInstall';
+
+const APK_DOWNLOAD_URL =
+  'https://github.com/Clod-10/BiscaHub/releases/latest/download/BiscaHub.apk';
 
 export const PWAInstallButton: React.FC = () => {
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
   const [showIOSGuide, setShowIOSGuide] = useState(false);
+  const [isMobileViewport, setIsMobileViewport] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth < 768 : false
+  );
+  const [apkDownloading, setApkDownloading] = useState(false);
 
-  if (isInstalled) {
+  const isNativeCapacitor =
+    typeof window !== 'undefined' &&
+    Boolean(
+      (window as unknown as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor
+        ?.isNativePlatform?.()
+    );
+
+  const isAndroidBrowser =
+    typeof navigator !== 'undefined' && /android/i.test(navigator.userAgent);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onResize = () => setIsMobileViewport(window.innerWidth < 768);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+
+  if (isNativeCapacitor || isInstalled) {
     return null;
   }
 
-  if (isInstallable) {
+  const shouldUseDirectApk = !isIOS && (isAndroidBrowser || isMobileViewport);
+
+  if (shouldUseDirectApk) {
     return (
-      <button
-        type="button"
-        onClick={() => void install()}
+      <a
+        href={APK_DOWNLOAD_URL}
+        download="BiscaHub.apk"
+        onClick={() => {
+          setApkDownloading(true);
+          window.setTimeout(() => setApkDownloading(false), 2600);
+        }}
+        data-testid="download-apk-btn"
         className="inline-flex items-center justify-center gap-1 sm:gap-2 h-8 sm:h-9 px-2 sm:px-3 rounded-lg border border-[#d4a74a]/40 bg-[#18110c]/85 text-[11px] sm:text-xs font-medium text-[#f5d078] hover:bg-[#d4a74a]/15 transition-colors cursor-pointer whitespace-nowrap shrink-0"
       >
-        <Download className="w-3.5 h-3.5" />
-        <span className="hidden sm:inline">Installa App</span>
-        <span className="sm:hidden">App</span>
-      </button>
+        {apkDownloading ? (
+          <Check className="w-3.5 h-3.5 text-[#34d399]" />
+        ) : (
+          <Download className="w-3.5 h-3.5" />
+        )}
+        <span className="hidden sm:inline">
+          {apkDownloading ? 'Download avviato' : 'Scarica App'}
+        </span>
+        <span className="sm:hidden">
+          {apkDownloading ? 'APK...' : 'App'}
+        </span>
+      </a>
     );
   }
 
@@ -80,6 +119,20 @@ export const PWAInstallButton: React.FC = () => {
           </div>
         )}
       </>
+    );
+  }
+
+  if (isInstallable) {
+    return (
+      <button
+        type="button"
+        onClick={() => void install()}
+        className="inline-flex items-center justify-center gap-1 sm:gap-2 h-8 sm:h-9 px-2 sm:px-3 rounded-lg border border-[#d4a74a]/40 bg-[#18110c]/85 text-[11px] sm:text-xs font-medium text-[#f5d078] hover:bg-[#d4a74a]/15 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+      >
+        <Download className="w-3.5 h-3.5" />
+        <span className="hidden sm:inline">Installa App</span>
+        <span className="sm:hidden">App</span>
+      </button>
     );
   }
 

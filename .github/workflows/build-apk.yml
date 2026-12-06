@@ -15,6 +15,8 @@ concurrency:
 jobs:
   build-apk:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
 
     steps:
       - name: Checkout repository
@@ -401,6 +403,17 @@ jobs:
       - name: Upload BiscaHub APK artifact
         uses: actions/upload-artifact@v7
         with:
-          name: BiscaHub-APK
+          name: BiscaHub_apk
           path: BiscaHub.apk
           if-no-files-found: error
+
+      - name: Publish latest BiscaHub APK Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if gh release view latest >/dev/null 2>&1; then
+            gh release upload latest BiscaHub.apk --clobber
+            gh release edit latest --latest --title "BiscaHub APK (Build #${{ github.run_number }})" --notes "Ultima versione APK Android generata automaticamente."
+          else
+            gh release create latest BiscaHub.apk --latest --target "${{ github.sha }}" --title "BiscaHub APK (Build #${{ github.run_number }})" --notes "Ultima versione APK Android generata automaticamente."
+          fi

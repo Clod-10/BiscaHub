@@ -1,0 +1,144 @@
+import React, { useEffect, useState } from 'react';
+import appIconImg from '../assets/images/00_icona_app_biscahub.jpg';
+
+const SPLASH_SESSION_KEY = 'biscahub_launch_splash_seen';
+const SPLASH_HOLD_MS = 1750;
+const SPLASH_FADE_MS = 550;
+
+export const LaunchSplash: React.FC = () => {
+  const [phase, setPhase] = useState<'enter' | 'exit' | 'done'>(() => {
+    if (typeof window === 'undefined') return 'done';
+    try {
+      if (window.sessionStorage.getItem(SPLASH_SESSION_KEY) === '1') {
+        return 'done';
+      }
+      if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+        window.sessionStorage.setItem(SPLASH_SESSION_KEY, '1');
+        return 'done';
+      }
+    } catch {
+      // Ignore storage access errors
+    }
+    return 'enter';
+  });
+
+  useEffect(() => {
+    if (phase === 'done') return;
+
+    try {
+      window.sessionStorage.setItem(SPLASH_SESSION_KEY, '1');
+    } catch {
+      // Ignore storage errors
+    }
+
+    const exitTimer = window.setTimeout(() => {
+      setPhase('exit');
+    }, SPLASH_HOLD_MS);
+
+    const doneTimer = window.setTimeout(() => {
+      setPhase('done');
+    }, SPLASH_HOLD_MS + SPLASH_FADE_MS);
+
+    return () => {
+      window.clearTimeout(exitTimer);
+      window.clearTimeout(doneTimer);
+    };
+  }, [phase]);
+
+  if (phase === 'done') {
+    return null;
+  }
+
+  const isExiting = phase === 'exit';
+
+  return (
+    <div
+      data-testid="launch-splash"
+      onClick={() => {
+        setPhase('exit');
+        window.setTimeout(() => setPhase('done'), 260);
+      }}
+      className={`fixed inset-0 z-[100] flex flex-col items-center justify-center overflow-hidden select-none transition-all duration-[550ms] ease-out ${
+        isExiting
+          ? 'opacity-0 scale-[1.06] pointer-events-none'
+          : 'opacity-100 scale-100 cursor-pointer'
+      }`}
+      style={{
+        background:
+          'radial-gradient(circle at 50% 46%, rgba(16, 78, 49, 0.36) 0%, rgba(15, 11, 8, 0.88) 54%, rgba(10, 7, 5, 0.95) 100%)',
+      }}
+      aria-hidden="true"
+    >
+      {/* Subtle warm radial aura behind emblem */}
+      <div
+        className="pointer-events-none absolute w-[360px] h-[360px] sm:w-[480px] sm:h-[480px] rounded-full animate-splash-glow"
+        style={{
+          background:
+            'radial-gradient(circle, rgba(212, 167, 74, 0.26) 0%, rgba(212, 167, 74, 0.08) 45%, rgba(0, 0, 0, 0) 72%)',
+        }}
+      />
+
+      {/* Centerpiece medallion with rotating compass halo */}
+      <div className="relative flex flex-col items-center justify-center gap-6 px-6">
+        <div className="relative flex items-center justify-center w-56 h-56 sm:w-64 sm:h-64 animate-splash-emblem">
+          {/* Rotating dashed compass halo */}
+          <svg
+            viewBox="0 0 200 200"
+            className="absolute inset-0 w-full h-full animate-splash-ring pointer-events-none"
+            fill="none"
+          >
+            <circle
+              cx="100"
+              cy="100"
+              r="94"
+              stroke="rgba(212, 167, 74, 0.42)"
+              strokeWidth="1.2"
+              strokeDasharray="6 6"
+            />
+            <circle
+              cx="100"
+              cy="100"
+              r="86"
+              stroke="rgba(245, 208, 120, 0.24)"
+              strokeWidth="1"
+            />
+            <path
+              d="M100 2L103 11H97L100 2ZM100 198L103 189H97L100 198ZM2 100L11 97V103L2 100ZM198 100L189 97V103L198 100Z"
+              fill="rgba(245, 208, 120, 0.78)"
+            />
+          </svg>
+
+          {/* Circular app icon frame */}
+          <div className="relative w-44 h-44 sm:w-52 sm:h-52 rounded-full p-[3px] bg-gradient-to-br from-[#f5d078] via-[#d4a74a] to-[#5d3d12] shadow-[0_0_54px_rgba(212,167,74,0.34)] overflow-hidden">
+            <div className="relative w-full h-full rounded-full overflow-hidden bg-[#0f0b08]">
+              <img
+                src={appIconImg}
+                alt="BiscaHub"
+                decoding="sync"
+                className="w-full h-full object-cover"
+              />
+              {/* Translucent gold light sheen */}
+              <div
+                className="pointer-events-none absolute inset-y-0 -left-full w-2/3 animate-splash-shimmer"
+                style={{
+                  background:
+                    'linear-gradient(105deg, transparent 0%, rgba(253, 248, 236, 0.38) 50%, transparent 100%)',
+                }}
+              />
+            </div>
+          </div>
+        </div>
+
+        {/* Title lockup */}
+        <div className="text-center space-y-1.5 animate-splash-text">
+          <div className="font-display text-3xl sm:text-4xl font-bold tracking-[0.14em] text-[#fdf8ec]">
+            BISCAHUB
+          </div>
+          <div className="font-mono-num text-[10px] sm:text-xs uppercase tracking-[0.26em] text-[#d4a74a]">
+            Pirates of the Technopole
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
