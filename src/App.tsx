@@ -1230,7 +1230,6 @@ export default function App() {
             </div>
 
             <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-              <PWAInstallButton />
               <button
                 type="button"
                 onClick={handleToggleHomepageMusic}
@@ -1530,7 +1529,7 @@ export default function App() {
             </div>
           </main>
 
-          <footer className="relative z-10 px-4 sm:px-6 py-2.5 text-center">
+          <footer className="relative z-10 px-4 sm:px-6 py-2.5 flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1 text-center">
             <button
               type="button"
               onClick={() => setPrivacyOpen(true)}
@@ -1538,6 +1537,7 @@ export default function App() {
             >
               Informativa Privacy
             </button>
+            <PWAInstallButton />
           </footer>
         </div>
       )}

@@ -185,7 +185,7 @@ jobs:
               .toFile('assets/icon-background.png');
             const splashEmblemBig = await makeCircularEmblem(720);
             await sharp({
-              create: { width: 2732, height: 2732, channels: 4, background: { r: 15, g: 11, b: 8, alpha: 1 } }
+              create: { width: 2732, height: 2732, channels: 4, background: { r: 0, g: 0, b: 0, alpha: 1 } }
             })
               .composite([{ input: splashEmblemBig, gravity: 'center' }])
               .png()
@@ -200,7 +200,7 @@ jobs:
           })();
           EOF
 
-          ./node_modules/.bin/capacitor-assets generate --android --iconBackgroundColor '#0f0b08' --splashBackgroundColor '#0f0b08'
+          ./node_modules/.bin/capacitor-assets generate --android --iconBackgroundColor '#0f0b08' --splashBackgroundColor '#000000'
 
           ICON_SRC="$ICON_SRC" node << 'EOF'
           const fs = require('fs');
@@ -314,7 +314,7 @@ jobs:
             // Full SplashScreen plugin drawable
             const splashPluginEmblem = await makeCircularEmblem(560);
             await sharp({
-              create: { width: 1080, height: 1080, channels: 4, background: { r: 15, g: 11, b: 8, alpha: 1 } }
+              create: { width: 1080, height: 1080, channels: 4, background: { r: 0, g: 0, b: 0, alpha: 1 } }
             })
               .composite([{ input: splashPluginEmblem, gravity: 'center' }])
               .png()
@@ -332,7 +332,7 @@ jobs:
             '    <color name="colorPrimary">#0f0b08</color>',
             '    <color name="colorPrimaryDark">#0f0b08</color>',
             '    <color name="colorAccent">#d4a74a</color>',
-            '    <color name="splashBackground">#0f0b08</color>',
+            '    <color name="splashBackground">#000000</color>',
             '</resources>',
             ''
           ].join('\n');
@@ -348,9 +348,9 @@ jobs:
             '    <style name="AppTheme.NoActionBar" parent="Theme.AppCompat.DayNight.NoActionBar">',
             '        <item name="windowActionBar">false</item>',
             '        <item name="windowNoTitle">true</item>',
-            '        <item name="android:windowBackground">@color/splashBackground</item>',
-            '        <item name="android:statusBarColor">@color/splashBackground</item>',
-            '        <item name="android:navigationBarColor">@color/splashBackground</item>',
+            '        <item name="android:windowBackground">@color/colorPrimary</item>',
+            '        <item name="android:statusBarColor">@color/colorPrimary</item>',
+            '        <item name="android:navigationBarColor">@color/colorPrimary</item>',
             '        <item name="android:windowLightStatusBar">false</item>',
             '    </style>',
             '',

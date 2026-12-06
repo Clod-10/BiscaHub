@@ -36,7 +36,7 @@
 }
 
 .mobile-brand-text {
-  font-size: clamp(8px, 5.2cqi, 15px);
+  font-size: clamp(9.5px, 6cqi, 16px);
 }
 
 @media (min-width: 640px) {

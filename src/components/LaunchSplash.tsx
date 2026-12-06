@@ -58,15 +58,11 @@ export const LaunchSplash: React.FC = () => {
         setPhase('exit');
         window.setTimeout(() => setPhase('done'), 260);
       }}
-      className={`fixed inset-0 z-[100] flex flex-col items-center justify-center overflow-hidden select-none transition-all duration-[550ms] ease-out ${
+      className={`fixed inset-0 z-[100] flex flex-col items-center justify-center overflow-hidden select-none bg-black transition-all duration-[550ms] ease-out ${
         isExiting
           ? 'opacity-0 scale-[1.06] pointer-events-none'
           : 'opacity-100 scale-100 cursor-pointer'
       }`}
-      style={{
-        background:
-          'radial-gradient(circle at 50% 46%, rgba(16, 78, 49, 0.36) 0%, rgba(15, 11, 8, 0.88) 54%, rgba(10, 7, 5, 0.95) 100%)',
-      }}
       aria-hidden="true"
     >
       {/* Subtle warm radial aura behind emblem */}

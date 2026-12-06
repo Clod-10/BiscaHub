@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Check, Download, Share, X } from 'lucide-react';
+import { Share, X } from 'lucide-react';
 import { useOnlineStatus, usePWAInstall } from '../hooks/usePWAInstall';
 
 const APK_DOWNLOAD_URL =
@@ -38,42 +38,38 @@ export const PWAInstallButton: React.FC = () => {
 
   if (shouldUseDirectApk) {
     return (
-      <a
-        href={APK_DOWNLOAD_URL}
-        download="BiscaHub.apk"
-        onClick={() => {
-          setApkDownloading(true);
-          window.setTimeout(() => setApkDownloading(false), 2600);
-        }}
-        data-testid="download-apk-btn"
-        className="inline-flex items-center justify-center gap-1 sm:gap-2 h-8 sm:h-9 px-2 sm:px-3 rounded-lg border border-[#d4a74a]/40 bg-[#18110c]/85 text-[11px] sm:text-xs font-medium text-[#f5d078] hover:bg-[#d4a74a]/15 transition-colors cursor-pointer whitespace-nowrap shrink-0"
-      >
-        {apkDownloading ? (
-          <Check className="w-3.5 h-3.5 text-[#34d399]" />
-        ) : (
-          <Download className="w-3.5 h-3.5" />
-        )}
-        <span className="hidden sm:inline">
-          {apkDownloading ? 'Download avviato' : 'Scarica App'}
+      <>
+        <span aria-hidden="true" className="text-xs text-[#7c6d56]">
+          •
         </span>
-        <span className="sm:hidden">
-          {apkDownloading ? 'APK...' : 'App'}
-        </span>
-      </a>
+        <a
+          href={APK_DOWNLOAD_URL}
+          download="BiscaHub.apk"
+          onClick={() => {
+            setApkDownloading(true);
+            window.setTimeout(() => setApkDownloading(false), 2600);
+          }}
+          data-testid="download-apk-btn"
+          className="text-xs text-[#d4a74a] hover:text-[#f5d078] underline underline-offset-4 decoration-[#d4a74a]/45 hover:decoration-[#f5d078]/80 transition-colors cursor-pointer"
+        >
+          {apkDownloading ? 'Download APK avviato...' : 'Scarica APK'}
+        </a>
+      </>
     );
   }
 
   if (isIOS) {
     return (
       <>
+        <span aria-hidden="true" className="text-xs text-[#7c6d56]">
+          •
+        </span>
         <button
           type="button"
           onClick={() => setShowIOSGuide(true)}
-          className="inline-flex items-center justify-center gap-1 sm:gap-2 h-8 sm:h-9 px-2 sm:px-3 rounded-lg border border-[#d4a74a]/40 bg-[#18110c]/85 text-[11px] sm:text-xs font-medium text-[#f5d078] hover:bg-[#d4a74a]/15 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+          className="text-xs text-[#d4a74a] hover:text-[#f5d078] underline underline-offset-4 decoration-[#d4a74a]/45 hover:decoration-[#f5d078]/80 transition-colors cursor-pointer"
         >
-          <Download className="w-3.5 h-3.5" />
-          <span className="hidden sm:inline">Aggiungi a Home</span>
-          <span className="sm:hidden">App</span>
+          Installa App
         </button>
 
         {showIOSGuide && (
@@ -124,15 +120,18 @@ export const PWAInstallButton: React.FC = () => {
 
   if (isInstallable) {
     return (
-      <button
-        type="button"
-        onClick={() => void install()}
-        className="inline-flex items-center justify-center gap-1 sm:gap-2 h-8 sm:h-9 px-2 sm:px-3 rounded-lg border border-[#d4a74a]/40 bg-[#18110c]/85 text-[11px] sm:text-xs font-medium text-[#f5d078] hover:bg-[#d4a74a]/15 transition-colors cursor-pointer whitespace-nowrap shrink-0"
-      >
-        <Download className="w-3.5 h-3.5" />
-        <span className="hidden sm:inline">Installa App</span>
-        <span className="sm:hidden">App</span>
-      </button>
+      <>
+        <span aria-hidden="true" className="text-xs text-[#7c6d56]">
+          •
+        </span>
+        <button
+          type="button"
+          onClick={() => void install()}
+          className="text-xs text-[#d4a74a] hover:text-[#f5d078] underline underline-offset-4 decoration-[#d4a74a]/45 hover:decoration-[#f5d078]/80 transition-colors cursor-pointer"
+        >
+          Installa App
+        </button>
+      </>
     );
   }
 
