@@ -228,7 +228,7 @@ export const AppUpdateBanner: React.FC = () => {
       const msg =
         err && typeof err === 'object' && 'message' in err && typeof err.message === 'string'
           ? err.message
-          : 'Scaricamento dell’aggiornamento non riuscito.';
+          : 'Download dell’aggiornamento non riuscito.';
       setPhase('error');
       setErrorMessage(msg);
     }
@@ -301,9 +301,9 @@ export const AppUpdateBanner: React.FC = () => {
           <div className="flex items-center justify-between gap-2">
             <h3 className="font-display text-sm font-bold text-[#fdf8ec]">
               {phase === 'downloading'
-                ? `Scaricamento v${updateInfo.remote.version}...`
+                ? `Download v${updateInfo.remote.version}...`
                 : phase === 'needs_permission'
-                  ? 'Permesso installazione richiesto'
+                  ? 'Autorizzazione richiesta'
                   : phase === 'installing'
                     ? 'Aggiornamento pronto'
                     : phase === 'legacy_browser_download'
@@ -332,14 +332,14 @@ export const AppUpdateBanner: React.FC = () => {
                   progressState.progress
                 )
               : phase === 'needs_permission'
-                ? 'Attiva "Consenti da questa origine" per BiscaHub, poi torna indietro: l’aggiornamento partirà da solo.'
+                ? "Consenti l'installazione da sorgenti sconosciute per questa app per procedere con l'aggiornamento."
                 : phase === 'installing'
                   ? 'Conferma "Aggiorna" nella finestra Android. Il file temporaneo verrà eliminato automaticamente al riavvio.'
                   : phase === 'legacy_browser_download'
                     ? 'Al termine del download tocca la notifica Android per completare l’aggiornamento dell’app.'
                     : phase === 'error'
                       ? errorMessage || 'Controlla la connessione e riprova.'
-                      : `È disponibile BiscaHub v${updateInfo.remote.version} (attuale v${updateInfo.currentVersion}). Aggiorna direttamente dentro l’app.`}
+                      : `È disponibile BiscaHub v${updateInfo.remote.version} (attuale v${updateInfo.currentVersion}). Aggiornala direttamente in app.`}
           </p>
 
           {phase === 'downloading' && (
@@ -367,7 +367,7 @@ export const AppUpdateBanner: React.FC = () => {
                   className="flex-1 inline-flex items-center justify-center gap-1.5 h-9 px-3 rounded-lg bg-[#d4a74a]/60 text-[#140e09] text-xs font-semibold cursor-wait whitespace-nowrap"
                 >
                   <RefreshCw className="w-3.5 h-3.5 shrink-0 animate-spin" />
-                  <span>Scaricamento in corso...</span>
+                  <span>Download in corso...</span>
                 </button>
               ) : phase === 'needs_permission' ? (
                 <button
