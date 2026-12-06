@@ -59,18 +59,13 @@ async function waitForAppFonts(): Promise<void> {
   if (typeof document === 'undefined' || !('fonts' in document)) return;
   try {
     const fontLoads = Promise.allSettled([
-      document.fonts.load('600 16px "Cinzel"'),
       document.fonts.load('700 36px "Cinzel"'),
       document.fonts.load('400 16px "Plus Jakarta Sans"'),
-      document.fonts.load('500 16px "Plus Jakarta Sans"'),
       document.fonts.load('600 16px "Plus Jakarta Sans"'),
-      document.fonts.load('700 16px "Plus Jakarta Sans"'),
       document.fonts.load('500 12px "JetBrains Mono"'),
-      document.fonts.load('600 12px "JetBrains Mono"'),
-      document.fonts.ready,
     ]);
     const timeout = new Promise<void>((resolve) => {
-      window.setTimeout(resolve, 600);
+      window.setTimeout(resolve, 220);
     });
     await Promise.race([fontLoads, timeout]);
   } catch {

@@ -106,7 +106,17 @@ class SoundEngine {
         }
       });
 
-      this.preloadHomepageThemeRaw();
+      const schedulePreload = () => {
+        this.preloadHomepageThemeRaw();
+      };
+      const ric = (window as unknown as {
+        requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      }).requestIdleCallback;
+      if (typeof ric === 'function') {
+        ric(schedulePreload, { timeout: 600 });
+      } else {
+        window.setTimeout(schedulePreload, 450);
+      }
     }
   }
 

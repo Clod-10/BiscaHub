@@ -1,0 +1,8 @@
+{
+  "appId": "com.biscahub.app",
+  "appName": "BiscaHub",
+  "webDir": "dist",
+  "android": {
+    "backgroundColor": "#0f0b08"
+  }
+}
