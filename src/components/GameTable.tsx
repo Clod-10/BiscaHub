@@ -59,13 +59,15 @@ import { PirateCard } from './PirateCard';
 import { PirateCompassIcon } from './PirateCompassIcon';
 import { ParrotFlightOverlay } from './ParrotFlightOverlay';
 import { HistoryDrawer } from './HistoryDrawer';
-import { PokemonWatermark } from './PokemonWatermark';
+import { prebakePokemonWatermarks } from './PokemonWatermark';
+import { TableFeltBackground } from './TableFeltBackground';
 import { RoomLiveChat } from './RoomLiveChat';
 import { shouldShowRoomLiveChat } from '../utils/liveChat';
 import { soundFx } from '../utils/sound';
 import {
   BID_BALANCE_BANNER_DURATION_MS,
   getCounterClockwiseOpponentLayout,
+  getDesktopHandContainerClass,
   getMobileFanMetrics,
   getSavedVibrationEnabled,
   getTrickCompleteTimings,
@@ -83,7 +85,6 @@ import {
   type HandSortMode,
 } from '../utils/handHelpers';
 import {
-  getResolvedThemeAssetUrl,
   getSavedTableTheme,
   getTableThemeConfig,
   preloadTableThemeAssets,
@@ -211,6 +212,7 @@ export const GameTable: React.FC<GameTableProps> = ({
 
   useEffect(() => {
     preloadTableThemeAssets();
+    prebakePokemonWatermarks();
     preloadCardBackAssets();
     const criesTimer = window.setTimeout(() => {
       soundFx.preloadPokemonCries();
@@ -2552,35 +2554,13 @@ export const GameTable: React.FC<GameTableProps> = ({
                 : ''
           }`}
         >
-          <div
-            className="flex-1 rounded-[16px] sm:rounded-[26px] border border-[#d4a74a]/20 p-2 sm:p-6 pt-3 sm:pt-6 flex flex-col justify-between relative overflow-visible transition-[background] duration-300"
-            style={{ background: activeTableTheme.feltBackground }}
-          >
-            {/* Background Layer: Full Up is Down Map or Pokémon Shadow Watermark */}
-            <div className="pointer-events-none select-none absolute inset-0 rounded-[16px] sm:rounded-[26px] overflow-hidden flex items-center justify-center z-0">
-              {activeTableTheme.backgroundImage ? (
-                <>
-                  <img
-                    src={getResolvedThemeAssetUrl(activeTableTheme.backgroundImage)}
-                    alt=""
-                    referrerPolicy="no-referrer"
-                    className="w-full h-full object-cover object-center brightness-[0.94] contrast-[1.03]"
-                  />
-                  <div
-                    className="absolute inset-0"
-                    style={{
-                      background:
-                        'radial-gradient(circle at 50% 50%, rgba(12, 8, 5, 0.22) 0%, rgba(12, 8, 5, 0.08) 48%, rgba(10, 7, 4, 0.36) 100%)',
-                    }}
-                  />
-                </>
-              ) : (
-                <PokemonWatermark
-                  themeId={tableThemeId}
-                  className="w-[300px] h-[300px] sm:w-[440px] sm:h-[440px] translate-y-6 sm:translate-y-8"
-                />
-              )}
-            </div>
+          <div className="flex-1 rounded-[16px] sm:rounded-[26px] border border-[#d4a74a]/20 bg-[#0b1912] p-2 sm:p-6 pt-3 sm:pt-6 flex flex-col justify-between relative overflow-visible">
+            {/* Isolated, memoized Felt / Up-is-Down Map / Pokemon Watermark background */}
+            <TableFeltBackground
+              themeId={tableThemeId}
+              feltBackground={activeTableTheme.feltBackground}
+              backgroundImage={activeTableTheme.backgroundImage}
+            />
 
             {/* Opponents Row (counter-clockwise perimeter horseshoe on mobile/tablet, single row on desktop) */}
             <div
@@ -3187,11 +3167,11 @@ export const GameTable: React.FC<GameTableProps> = ({
           )}
 
           {/* Player Info + Cards */}
-          <div className="flex flex-col md:flex-row items-center justify-between gap-2.5 sm:gap-3 min-w-0">
-            <div className="flex flex-col gap-1.5 w-full min-w-0 md:w-auto md:shrink-0">
-              <div className="flex items-center gap-1.5 sm:gap-2 w-full min-w-0 md:w-auto justify-between md:justify-start">
+          <div className="flex flex-col xl:flex-row items-center justify-between gap-2.5 sm:gap-3 min-w-0">
+            <div className="flex flex-col gap-1.5 w-full min-w-0 xl:w-auto xl:shrink-0">
+              <div className="flex items-center gap-1.5 sm:gap-2 w-full min-w-0 xl:w-auto justify-between xl:justify-start">
               <div
-                className={`flex-1 min-w-0 md:flex-initial rounded-xl px-2.5 py-2 sm:px-3.5 sm:py-2.5 border flex items-center justify-between md:justify-start gap-2 sm:gap-2.5 text-xs ${
+                className={`flex-1 min-w-0 xl:flex-initial rounded-xl px-2.5 py-2 sm:px-3.5 sm:py-2.5 border flex items-center justify-between xl:justify-start gap-2 sm:gap-2.5 text-xs ${
                   isHumanTurnToBid || canHumanPlayNow
                     ? 'bg-[#11241a] border-[#34d399]/60 shadow-[0_0_20px_rgba(16,185,129,0.2)]'
                     : 'bg-[#110c09] border-white/10'
@@ -3374,8 +3354,8 @@ export const GameTable: React.FC<GameTableProps> = ({
             })()}
             </div>
 
-            {/* Player Hand (compact fan on mobile, full row on desktop) */}
-            <div className="flex flex-col items-center md:items-end gap-2.5 sm:gap-3 w-full md:w-auto md:min-w-0">
+            {/* Player Hand (compact fan on mobile, 4+4 grid for 8 cards / row on desktop) */}
+            <div className="flex flex-col items-center xl:items-end gap-2.5 sm:gap-3 w-full xl:w-auto xl:min-w-0">
               {(canHumanPlayNow || canHumanPremoveNow) && !humanLockedPremove && displayedHand.length > 0 && (
                 <div className="relative z-10 text-[10px] sm:text-[11px] text-[#e7c97f]/95 font-medium text-center px-2">
                   {canHumanPlayNow
@@ -3437,8 +3417,11 @@ export const GameTable: React.FC<GameTableProps> = ({
                 })}
               </div>
 
-              {/* Desktop row layout */}
-              <div data-testid="desktop-hand" className="hidden sm:flex flex-wrap items-center justify-center md:justify-end gap-2 pt-3">
+              {/* Desktop grid/row layout */}
+              <div
+                data-testid="desktop-hand"
+                className={getDesktopHandContainerClass(displayedHand.length)}
+              >
                 {displayedHand.map((card, idx) => {
                   const isInteractive = canHumanPlayNow
                     ? legalHumanCards.has(card.id)

@@ -675,5 +675,28 @@ test('resolveGameTableKeyAction enforces 2-step confirmation for bids, cards, an
   );
 });
 
+import { getDesktopHandContainerClass } from './handHelpers';
+
+test('getDesktopHandContainerClass arranges 8 cards as 4+4 grid, 6 cards as 3+3, and <=5 as single flex row', () => {
+  const cls8 = getDesktopHandContainerClass(8);
+  assert.match(cls8, /\bsm:grid\b/);
+  assert.match(cls8, /\bsm:grid-cols-4\b/);
+
+  const cls7 = getDesktopHandContainerClass(7);
+  assert.match(cls7, /\bsm:grid\b/);
+  assert.match(cls7, /\bsm:grid-cols-4\b/);
+
+  const cls6 = getDesktopHandContainerClass(6);
+  assert.match(cls6, /\bsm:grid\b/);
+  assert.match(cls6, /\bsm:grid-cols-3\b/);
+
+  for (const count of [0, 1, 2, 3, 4, 5]) {
+    const cls = getDesktopHandContainerClass(count);
+    assert.match(cls, /\bsm:flex\b/);
+    assert.doesNotMatch(cls, /grid-cols-/);
+  }
+});
+
+
 
 

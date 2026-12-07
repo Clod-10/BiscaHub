@@ -780,4 +780,15 @@ export function resolveGameTableKeyAction(params: {
   return { type: 'noop' };
 }
 
+export function getDesktopHandContainerClass(cardCount: number): string {
+  if (cardCount >= 7) {
+    return 'hidden sm:grid sm:grid-cols-4 gap-2 pt-3 justify-items-center';
+  }
+  if (cardCount === 6) {
+    return 'hidden sm:grid sm:grid-cols-3 gap-2 pt-3 justify-items-center';
+  }
+  return 'hidden sm:flex sm:flex-wrap items-center justify-center xl:justify-end gap-2 pt-3';
+}
+
+
 

@@ -1076,42 +1076,54 @@ export default function App() {
         cb: (data: { url?: string }) => void
       ) => Promise<{ remove?: () => Promise<void> }>;
     };
-    const appPlugin = (
-      window as unknown as {
-        Capacitor?: { Plugins?: { App?: CapacitorAppPlugin } };
-      }
-    ).Capacitor?.Plugins?.App;
+    let appPlugin: CapacitorAppPlugin | undefined;
+    try {
+      appPlugin = (
+        window as unknown as {
+          Capacitor?: { Plugins?: { App?: CapacitorAppPlugin } };
+        }
+      ).Capacitor?.Plugins?.App;
+    } catch {
+      appPlugin = undefined;
+    }
 
     let cancelled = false;
     let listenerHandle: { remove?: () => Promise<void> } | null = null;
 
     if (appPlugin?.getLaunchUrl) {
-      void appPlugin
-        .getLaunchUrl()
-        .then((res) => {
-          if (!cancelled && res?.url) {
-            applyDeepLinkUrl(res.url);
-          }
-        })
-        .catch(() => {});
+      try {
+        void Promise.resolve(appPlugin.getLaunchUrl())
+          .then((res) => {
+            if (!cancelled && res?.url) {
+              applyDeepLinkUrl(res.url);
+            }
+          })
+          .catch(() => {});
+      } catch {
+        // Ignore synchronous Capacitor bridge errors
+      }
     }
 
     if (appPlugin?.addListener) {
-      void Promise.resolve(
-        appPlugin.addListener('appUrlOpen', (data) => {
-          if (!cancelled && data?.url) {
-            applyDeepLinkUrl(data.url);
-          }
-        })
-      )
-        .then((handle) => {
-          if (cancelled) {
-            void handle?.remove?.().catch(() => {});
-          } else {
-            listenerHandle = handle ?? null;
-          }
-        })
-        .catch(() => {});
+      try {
+        void Promise.resolve(
+          appPlugin.addListener('appUrlOpen', (data) => {
+            if (!cancelled && data?.url) {
+              applyDeepLinkUrl(data.url);
+            }
+          })
+        )
+          .then((handle) => {
+            if (cancelled) {
+              void handle?.remove?.().catch(() => {});
+            } else {
+              listenerHandle = handle ?? null;
+            }
+          })
+          .catch(() => {});
+      } catch {
+        // Ignore synchronous Capacitor bridge listener errors
+      }
     }
 
     return () => {
@@ -1397,7 +1409,10 @@ export default function App() {
           match: freshMatch,
         });
       } catch (err) {
-        if (err instanceof RoomActionError && err.code === 'QUOTA_EXCEEDED') {
+        if (
+          err instanceof RoomActionError &&
+          (err.code === 'QUOTA_EXCEEDED' || err.code === 'PERMISSION_DENIED')
+        ) {
           setRoomError(err.message);
         } else {
           setRoomError('Impossibile avviare la partita online. Riprova tra un attimo.');
@@ -1436,6 +1451,8 @@ export default function App() {
         } catch (err) {
           if (err instanceof RoomActionError && err.code === 'QUOTA_EXCEEDED') {
             quotaBackoffUntilRef.current = Date.now() + 60_000;
+            setRoomError(err.message);
+          } else if (err instanceof RoomActionError && err.code === 'PERMISSION_DENIED') {
             setRoomError(err.message);
           } else {
             setRoomError('Sincronizzazione momentanea non riuscita. Riprova tra un attimo.');
@@ -1478,6 +1495,8 @@ export default function App() {
       ).catch((err) => {
         if (err instanceof RoomActionError && err.code === 'QUOTA_EXCEEDED') {
           quotaBackoffUntilRef.current = Date.now() + 60_000;
+          setRoomError(err.message);
+        } else if (err instanceof RoomActionError && err.code === 'PERMISSION_DENIED') {
           setRoomError(err.message);
         } else {
           setRoomError('Impossibile affidare il posto al bot in questo momento. Riprova.');
@@ -1522,7 +1541,10 @@ export default function App() {
           match: freshMatch,
         });
       } catch (err) {
-        if (err instanceof RoomActionError && err.code === 'QUOTA_EXCEEDED') {
+        if (
+          err instanceof RoomActionError &&
+          (err.code === 'QUOTA_EXCEEDED' || err.code === 'PERMISSION_DENIED')
+        ) {
           setRoomError(err.message);
         } else {
           setRoomError('Impossibile avviare una nuova partita online. Riprova tra un attimo.');

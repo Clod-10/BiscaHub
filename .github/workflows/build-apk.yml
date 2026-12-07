@@ -129,7 +129,14 @@ jobs:
                 pipeline = sharp(file)
                   .resize(380, 380, { fit: 'inside', withoutEnlargement: true, kernel: sharp.kernel.lanczos3 })
                   .png({ palette: true, compressionLevel: 9, effort: 8 });
-              } else if (normalized.startsWith('dist/assets/') && (ext === '.jpg' || ext === '.jpeg')) {
+              } else if (base.startsWith('up_is_down_map_real') && (ext === '.jpg' || ext === '.jpeg')) {
+                pipeline = sharp(file)
+                  .resize(960, 960, { fit: 'inside', withoutEnlargement: true, kernel: sharp.kernel.lanczos3 })
+                  .jpeg({ quality: 82, mozjpeg: true });
+              } else if (
+                (normalized.startsWith('dist/assets/') || normalized.startsWith('dist/src/assets/')) &&
+                (ext === '.jpg' || ext === '.jpeg')
+              ) {
                 pipeline = sharp(file)
                   .resize(640, 640, { fit: 'inside', withoutEnlargement: true, kernel: sharp.kernel.lanczos3 })
                   .jpeg({ quality: 82, mozjpeg: true });

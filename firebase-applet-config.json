@@ -1,12 +1,13 @@
 {
-  "projectId": "cool-deployment-9drm3",
-  "appId": "1:879876942116:web:c3bb8ecb46ebba17bbabb1",
-  "apiKey": "AIzaSyAqiTiqRztvF_DSdwlDuxs3NeLz0E19qWk",
-  "authDomain": "cool-deployment-9drm3.firebaseapp.com",
-  "firestoreDatabaseId": "ai-studio-ciurmadibluhubbi-8d1a3f01-bc27-4b8f-a5fd-f55bdf702f2e",
-  "storageBucket": "cool-deployment-9drm3.firebasestorage.app",
-  "messagingSenderId": "879876942116",
+  "projectId": "biscahub-online",
+  "appId": "1:910673587360:web:8c692c3d18176f62646dc5",
+  "apiKey": "AIzaSyBm6tKgnUz_ALK9RUpMUaLHG8w_w7s3pj0",
+  "authDomain": "biscahub-online.firebaseapp.com",
+  "databaseURL": "https://biscahub-online-default-rtdb.europe-west1.firebasedatabase.app",
+  "firestoreDatabaseId": "(default)",
+  "storageBucket": "biscahub-online.firebasestorage.app",
+  "messagingSenderId": "910673587360",
   "measurementId": "",
-  "oAuthClientId": "879876942116-2vafiisk6tdm0foe0uj9pu3b63ivm9dp.apps.googleusercontent.com",
+  "oAuthClientId": "",
   "recaptchaSiteKey": ""
 }

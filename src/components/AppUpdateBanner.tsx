@@ -77,12 +77,20 @@ export const AppUpdateBanner: React.FC = () => {
   const phaseRef = useRef<UpdateUiPhase>('available');
   phaseRef.current = phase;
 
-  const bridge =
-    typeof window !== 'undefined'
-      ? (window as unknown as CapacitorBridgeWindow).Capacitor
-      : undefined;
-  const isNativeCapacitor = Boolean(bridge?.isNativePlatform?.());
-  const updaterPlugin = bridge?.Plugins?.BiscaUpdater;
+  let bridge: CapacitorBridgeWindow['Capacitor'] | undefined;
+  let isNativeCapacitor = false;
+  let updaterPlugin: BiscaUpdaterPlugin | undefined;
+  try {
+    bridge =
+      typeof window !== 'undefined'
+        ? (window as unknown as CapacitorBridgeWindow).Capacitor
+        : undefined;
+    isNativeCapacitor = Boolean(bridge?.isNativePlatform?.());
+    updaterPlugin = isNativeCapacitor ? bridge?.Plugins?.BiscaUpdater : undefined;
+  } catch {
+    isNativeCapacitor = false;
+    updaterPlugin = undefined;
+  }
   const hasNativeUpdater = Boolean(updaterPlugin?.downloadAndInstall);
 
   const runCheck = useCallback(async () => {
@@ -155,48 +163,61 @@ export const AppUpdateBanner: React.FC = () => {
     };
     document.addEventListener('visibilitychange', onVisible);
 
-    const appPlugin = (window as unknown as CapacitorBridgeWindow).Capacitor?.Plugins?.App;
+    let appPlugin: NonNullable<NonNullable<CapacitorBridgeWindow['Capacitor']>['Plugins']>['App'] | undefined;
+    try {
+      appPlugin = (window as unknown as CapacitorBridgeWindow).Capacitor?.Plugins?.App;
+    } catch {
+      appPlugin = undefined;
+    }
     let cancelled = false;
     let appHandle: { remove?: () => Promise<void> } | null = null;
     if (appPlugin?.addListener) {
-      void Promise.resolve(
-        appPlugin.addListener('appStateChange', (state) => {
-          if (!cancelled && state?.isActive) {
-            void runCheck();
-            void resumeInstallIfPermitted();
-          }
-        })
-      )
-        .then((res) => {
-          if (cancelled) {
-            void res?.remove?.().catch(() => {});
-          } else {
-            appHandle = res ?? null;
-          }
-        })
-        .catch(() => {});
+      try {
+        void Promise.resolve(
+          appPlugin.addListener('appStateChange', (state) => {
+            if (!cancelled && state?.isActive) {
+              void runCheck();
+              void resumeInstallIfPermitted();
+            }
+          })
+        )
+          .then((res) => {
+            if (cancelled) {
+              void res?.remove?.().catch(() => {});
+            } else {
+              appHandle = res ?? null;
+            }
+          })
+          .catch(() => {});
+      } catch {
+        // Ignore synchronous Capacitor bridge listener errors
+      }
     }
 
     let progressHandle: { remove?: () => Promise<void> } | null = null;
     if (updaterPlugin?.addListener) {
-      void Promise.resolve(
-        updaterPlugin.addListener('downloadProgress', (ev) => {
-          if (cancelled) return;
-          setProgressState({
-            progress: typeof ev?.progress === 'number' ? ev.progress : 0,
-            downloadedBytes: typeof ev?.downloadedBytes === 'number' ? ev.downloadedBytes : 0,
-            totalBytes: typeof ev?.totalBytes === 'number' ? ev.totalBytes : -1,
-          });
-        })
-      )
-        .then((res) => {
-          if (cancelled) {
-            void res?.remove?.().catch(() => {});
-          } else {
-            progressHandle = res ?? null;
-          }
-        })
-        .catch(() => {});
+      try {
+        void Promise.resolve(
+          updaterPlugin.addListener('downloadProgress', (ev) => {
+            if (cancelled) return;
+            setProgressState({
+              progress: typeof ev?.progress === 'number' ? ev.progress : 0,
+              downloadedBytes: typeof ev?.downloadedBytes === 'number' ? ev.downloadedBytes : 0,
+              totalBytes: typeof ev?.totalBytes === 'number' ? ev.totalBytes : -1,
+            });
+          })
+        )
+          .then((res) => {
+            if (cancelled) {
+              void res?.remove?.().catch(() => {});
+            } else {
+              progressHandle = res ?? null;
+            }
+          })
+          .catch(() => {});
+      } catch {
+        // Ignore synchronous Capacitor bridge listener errors
+      }
     }
 
     return () => {

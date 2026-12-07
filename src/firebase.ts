@@ -5,16 +5,25 @@ import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
 
 const app = initializeApp(firebaseConfig);
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+const configuredFirestoreDbId = (
+  (firebaseConfig as { firestoreDatabaseId?: string }).firestoreDatabaseId ?? ''
+).trim();
+export const db =
+  configuredFirestoreDbId && configuredFirestoreDbId !== '(default)'
+    ? getFirestore(app, configuredFirestoreDbId)
+    : getFirestore(app);
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
 
-const configuredDatabaseUrl =
-  ((import.meta as { env?: Record<string, string | undefined> }).env?.VITE_FIREBASE_DATABASE_URL ??
-    (firebaseConfig as { databaseURL?: string }).databaseURL ??
-    '')
-    .trim();
+const envDatabaseUrl = (
+  (import.meta as { env?: Record<string, string | undefined> }).env?.VITE_FIREBASE_DATABASE_URL ??
+  ''
+).trim();
+const configDatabaseUrl = (
+  (firebaseConfig as { databaseURL?: string }).databaseURL ?? ''
+).trim();
+const configuredDatabaseUrl = envDatabaseUrl || configDatabaseUrl;
 
 let rtdbInstance: Database | null = null;
 if (configuredDatabaseUrl) {

@@ -146,7 +146,8 @@ export type RoomActionErrorCode =
   | 'ROOM_FULL'
   | 'DUPLICATE_NAME'
   | 'KICKED'
-  | 'QUOTA_EXCEEDED';
+  | 'QUOTA_EXCEEDED'
+  | 'PERMISSION_DENIED';
 
 export class RoomActionError extends Error {
   code: RoomActionErrorCode;
@@ -159,6 +160,9 @@ export class RoomActionError extends Error {
 export const FIREBASE_QUOTA_EXHAUSTED_MESSAGE =
   'Quota gratuita giornaliera di Firebase esaurita (40.000 scritture / 50.000 aggiornamenti). Si resetta automaticamente alle 09:00 ora italiana.';
 
+export const FIREBASE_PERMISSION_DENIED_MESSAGE =
+  'Permessi Firebase non aggiornati: pubblica il file firestore.rules nella console Firebase (Regole Firestore).';
+
 function handleRoomFirestoreError(
   error: unknown,
   operationType: OperationType,
@@ -166,6 +170,9 @@ function handleRoomFirestoreError(
 ): never {
   if (isQuotaExceededError(error)) {
     throw new RoomActionError('QUOTA_EXCEEDED', FIREBASE_QUOTA_EXHAUSTED_MESSAGE);
+  }
+  if (isPermissionDeniedError(error)) {
+    throw new RoomActionError('PERMISSION_DENIED', FIREBASE_PERMISSION_DENIED_MESSAGE);
   }
   handleFirestoreError(error, operationType, path);
 }
@@ -1857,11 +1864,14 @@ export async function deleteRoomChatMessages(roomCode: string): Promise<void> {
   if (!isValidRoomCode(cleanCode)) return;
   try {
     const colRef = collection(db, 'rooms', cleanCode, 'messages');
-    const snap = await getDocs(query(colRef, limit(200)));
-    if (snap.empty) return;
-    const batch = writeBatch(db);
-    snap.docs.forEach((d) => batch.delete(d.ref));
-    await batch.commit();
+    for (let batchIdx = 0; batchIdx < 10; batchIdx++) {
+      const snap = await getDocs(query(colRef, limit(200)));
+      if (snap.empty) return;
+      const batch = writeBatch(db);
+      snap.docs.forEach((d) => batch.delete(d.ref));
+      await batch.commit();
+      if (snap.size < 200) return;
+    }
   } catch {
     // Ignore cleanup errors on permission or missing room
   }

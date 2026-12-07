@@ -153,22 +153,14 @@ export const SuitEmblem: React.FC<SuitEmblemProps> = ({ suit, className = 'w-6 h
 };
 
 export const ShipWatermark: React.FC<{ className?: string }> = ({ className = '' }) => {
-  const uid = useId();
-  const filterId = `blackPearlMist-${uid}`;
-
   return (
     <svg viewBox="0 0 120 120" className={className} aria-hidden="true">
-      <defs>
-        <filter id={filterId} x="-15%" y="-15%" width="130%" height="130%">
-          <feGaussianBlur stdDeviation="1.45" />
-        </filter>
-      </defs>
-      <g opacity="0.14" filter={`url(#${filterId})`}>
+      <g opacity="0.11">
         {BLACK_PEARL_FILLED_PATHS.map((d, idx) => (
           <path key={`f-${idx}`} d={d} fill="#2b1e12" />
         ))}
         {BLACK_PEARL_CUTOUT_RECTS.map((r, idx) => (
-          <rect key={`c-${idx}`} x={r.x} y={r.y} width={r.w} height={r.h} fill="#efe2c4" opacity="0.8" />
+          <rect key={`c-${idx}`} x={r.x} y={r.y} width={r.w} height={r.h} fill="#efe2c4" opacity="0.72" />
         ))}
         {BLACK_PEARL_RIGGING_PATHS.map((d, idx) => (
           <path
