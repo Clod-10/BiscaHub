@@ -35,13 +35,21 @@ service cloud.firestore {
 
     function isValidRules(r) {
       return r is map
-        && r.keys().hasOnly(['initialLives', 'initialCards', 'turnTimerSeconds', 'botDifficulty', 'bonusLifeOnBlindWin'])
-        && r.keys().size() >= 4 && r.keys().size() <= 5
+        && r.keys().hasOnly([
+          'initialLives',
+          'initialCards',
+          'turnTimerSeconds',
+          'botDifficulty',
+          'bonusLifeOnBlindWin',
+          'ghostViewOnEliminated'
+        ])
+        && r.keys().size() >= 4 && r.keys().size() <= 6
         && r.initialLives in [1, 2, 3, 5]
         && r.initialCards in [3, 4, 5, 6, 8]
         && r.turnTimerSeconds in [0, 15, 20, 30]
         && r.botDifficulty in ['principiante', 'intermedio', 'difficile']
-        && (!('bonusLifeOnBlindWin' in r) || r.bonusLifeOnBlindWin is bool);
+        && (!('bonusLifeOnBlindWin' in r) || r.bonusLifeOnBlindWin is bool)
+        && (!('ghostViewOnEliminated' in r) || r.ghostViewOnEliminated is bool);
     }
 
     function isValidMatchPlayer(p) {
@@ -99,7 +107,7 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'roomCode', 'hostUid', 'hostName', 'status',
           'memberUids', 'lobbyPlayers', 'rules', 'match',
-          'hostPingAt', 'playerPings', 'offlineUids', 'kickedUids', 'reactions', 'botReaction', 'createdAt', 'updatedAt'
+          'hostPingAt', 'playerPings', 'offlineUids', 'kickedUids', 'rematchReadyUids', 'reactions', 'botReaction', 'createdAt', 'updatedAt'
         ])
         && data.roomCode == roomCode
         && isValidId(data.hostUid)
@@ -116,6 +124,7 @@ service cloud.firestore {
         && (!('playerPings' in data) || (data.playerPings is map && data.playerPings.size() <= 8 && data.playerPings.keys().hasOnly(data.memberUids)))
         && (!('offlineUids' in data) || (data.offlineUids is list && data.offlineUids.size() <= 8 && data.memberUids.hasAll(data.offlineUids)))
         && (!('kickedUids' in data) || (data.kickedUids is list && data.kickedUids.size() <= 32 && !(data.hostUid in data.kickedUids)))
+        && (!('rematchReadyUids' in data) || (data.rematchReadyUids is list && data.rematchReadyUids.size() <= 8 && data.memberUids.hasAll(data.rematchReadyUids)))
         && (!('reactions' in data) || (data.reactions is map && data.reactions.size() <= 8 && data.reactions.keys().hasOnly(data.memberUids)))
         && (!('botReaction' in data) || isValidBotReaction(data.botReaction))
         && data.createdAt is timestamp
@@ -164,13 +173,23 @@ service cloud.firestore {
             && incoming().offlineUids.size() == existing().offlineUids.size() - 1);
     }
 
+    function isSelfRematchReadyRemoval(diffKeys) {
+      return !('rematchReadyUids' in diffKeys)
+        || (('rematchReadyUids' in existing())
+            && request.auth.uid in existing().rematchReadyUids
+            && !(request.auth.uid in incoming().rematchReadyUids)
+            && existing().rematchReadyUids.hasAll(incoming().rematchReadyUids)
+            && incoming().rematchReadyUids.size() == existing().rematchReadyUids.size() - 1);
+    }
+
     function isLeaveLobbyBody(diffKeys) {
       return (!('playerPings' in diffKeys)
             || (('playerPings' in existing()) && incoming().playerPings.diff(existing().playerPings).affectedKeys().hasOnly([request.auth.uid]) && !(request.auth.uid in incoming().playerPings)))
         && (!('reactions' in diffKeys)
             || (('reactions' in existing()) && incoming().reactions.diff(existing().reactions).affectedKeys().hasOnly([request.auth.uid]) && !(request.auth.uid in incoming().reactions)))
         && isSelfOfflineRemoval(diffKeys)
-        && diffKeys.hasOnly(['memberUids', 'lobbyPlayers', 'playerPings', 'offlineUids', 'reactions', 'updatedAt']);
+        && isSelfRematchReadyRemoval(diffKeys)
+        && diffKeys.hasOnly(['memberUids', 'lobbyPlayers', 'playerPings', 'offlineUids', 'rematchReadyUids', 'reactions', 'updatedAt']);
     }
 
     function isLeaveLobbyAction() {
@@ -193,6 +212,7 @@ service cloud.firestore {
         && (!('reactions' in diffKeys)
             || (('reactions' in existing()) && incoming().reactions.diff(existing().reactions).affectedKeys().hasOnly([request.auth.uid]) && !(request.auth.uid in incoming().reactions)))
         && isSelfOfflineRemoval(diffKeys)
+        && isSelfRematchReadyRemoval(diffKeys)
         && diffKeys.hasOnly([
           'hostUid',
           'hostName',
@@ -201,6 +221,7 @@ service cloud.firestore {
           'lobbyPlayers',
           'playerPings',
           'offlineUids',
+          'rematchReadyUids',
           'reactions',
           'updatedAt'
         ]);
@@ -230,6 +251,10 @@ service cloud.firestore {
             || (('playerPings' in existing()) && incoming().playerPings.diff(existing().playerPings).addedKeys().size() == 0 && incoming().playerPings.diff(existing().playerPings).changedKeys().size() == 0))
         && (!('reactions' in diffKeys)
             || (('reactions' in existing()) && incoming().reactions.diff(existing().reactions).addedKeys().size() == 0 && incoming().reactions.diff(existing().reactions).changedKeys().size() == 0))
+        && (!('rematchReadyUids' in diffKeys)
+            || (incoming().rematchReadyUids is list
+                && (incoming().rematchReadyUids.size() == 0
+                    || (('rematchReadyUids' in existing()) && existing().rematchReadyUids.hasAll(incoming().rematchReadyUids)))))
         && (!('kickedUids' in diffKeys)
             || (existing().status == 'LOBBY'
                 && incoming().status == 'LOBBY'
@@ -243,6 +268,7 @@ service cloud.firestore {
           'hostPingAt',
           'playerPings',
           'offlineUids',
+          'rematchReadyUids',
           'kickedUids',
           'reactions',
           'updatedAt'
@@ -374,6 +400,35 @@ service cloud.firestore {
         && incoming().diff(existing()).affectedKeys().hasOnly(['botReaction', 'updatedAt']);
     }
 
+    function isRematchReadyAction() {
+      return existing().status == 'PLAYING'
+        && incoming().status == 'PLAYING'
+        && existing().match.phase == 'GAME_OVER'
+        && request.auth.uid in existing().memberUids
+        && isImmutableHostIdentity()
+        && 'rematchReadyUids' in incoming()
+        && incoming().rematchReadyUids is list
+        && incoming().rematchReadyUids.size() <= 8
+        && (
+          (
+            (!('rematchReadyUids' in existing()) && incoming().rematchReadyUids == [request.auth.uid])
+            || (('rematchReadyUids' in existing())
+                && !(request.auth.uid in existing().rematchReadyUids)
+                && request.auth.uid in incoming().rematchReadyUids
+                && incoming().rematchReadyUids.hasAll(existing().rematchReadyUids)
+                && incoming().rematchReadyUids.size() == existing().rematchReadyUids.size() + 1)
+          )
+          || (
+            ('rematchReadyUids' in existing())
+            && request.auth.uid in existing().rematchReadyUids
+            && !(request.auth.uid in incoming().rematchReadyUids)
+            && existing().rematchReadyUids.hasAll(incoming().rematchReadyUids)
+            && incoming().rematchReadyUids.size() == existing().rematchReadyUids.size() - 1
+          )
+        )
+        && incoming().diff(existing()).affectedKeys().hasOnly(['rematchReadyUids', 'updatedAt']);
+    }
+
     function isTakeoverHostBody(diffKeys) {
       return (!('playerPings' in diffKeys)
             || (
@@ -452,6 +507,7 @@ service cloud.firestore {
         && (!('hostPingAt' in incoming()) || incoming().hostPingAt == request.time)
         && (!('playerPings' in incoming()) || incoming().playerPings.keys().hasOnly([request.auth.uid]))
         && (!('kickedUids' in incoming()) || incoming().kickedUids.size() == 0)
+        && (!('rematchReadyUids' in incoming()) || incoming().rematchReadyUids.size() == 0)
         && (!('reactions' in incoming()) || incoming().reactions.size() == 0)
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
@@ -473,6 +529,7 @@ service cloud.firestore {
           || isPingPresenceAction()
           || isReactionAction()
           || isBotReactionAction()
+          || isRematchReadyAction()
           || isTakeoverHostAction(roomCode)
         );
 

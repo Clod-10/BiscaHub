@@ -16,6 +16,7 @@ import {
   DEFAULT_BISCA_RULES,
   detectHandArmadioKinds,
   getEffectiveInitialCards,
+  getFinalStandingsAwardSuffix,
   getForbiddenDeclaration,
   getLeggeIvanPlayerIds,
   getLobbyCardOptions,
@@ -2298,5 +2299,97 @@ test('victim receives attonnato when trapped by a killer who already exceeded bi
   );
 });
 
+test('computeMatchStandings exposes count and getFinalStandingsAwardSuffix renders x2/x3 only for repeated serpiente and attonnato badges', () => {
+  const base = createMatch(
+    [
+      { id: 'p0', name: 'Jack', isBot: false },
+      { id: 'p1', name: 'Barbossa', isBot: true },
+      { id: 'p2', name: 'Davy', isBot: true },
+    ],
+    { ...DEFAULT_BISCA_RULES, initialCards: 3, initialLives: 3 }
+  );
 
+  const standings = computeMatchStandings({
+    ...base,
+    phase: 'GAME_OVER',
+    winnerIds: ['p0'],
+    history: [
+      {
+        roundNumber: 1,
+        cardsCount: 3,
+        isBlind: false,
+        leggeIvanTriggered: false,
+        blindBonusTriggered: false,
+        results: [
+          { playerId: 'p0', name: 'Jack', declared: 1, won: 1, livesDelta: 0, livesAfter: 3, eliminatedNow: false, revivedByLeggeIvan: false },
+          { playerId: 'p1', name: 'Barbossa', declared: 1, won: 0, livesDelta: -1, livesAfter: 2, eliminatedNow: false, revivedByLeggeIvan: false },
+          { playerId: 'p2', name: 'Davy', declared: 1, won: 1, livesDelta: 0, livesAfter: 3, eliminatedNow: false, revivedByLeggeIvan: false },
+        ],
+      },
+      {
+        roundNumber: 2,
+        cardsCount: 2,
+        isBlind: false,
+        leggeIvanTriggered: false,
+        blindBonusTriggered: false,
+        results: [
+          { playerId: 'p0', name: 'Jack', declared: 1, won: 1, livesDelta: 0, livesAfter: 3, eliminatedNow: false, revivedByLeggeIvan: false },
+          { playerId: 'p1', name: 'Barbossa', declared: 1, won: 0, livesDelta: -1, livesAfter: 1, eliminatedNow: false, revivedByLeggeIvan: false },
+          { playerId: 'p2', name: 'Davy', declared: 1, won: 1, livesDelta: 0, livesAfter: 3, eliminatedNow: false, revivedByLeggeIvan: false },
+        ],
+      },
+    ],
+    awardEvents: [
+      { kind: 'attonnato', playerId: 'p1', roundNumber: 1, direction: 'up' },
+      { kind: 'serpente', playerId: 'p0', roundNumber: 1, direction: 'up', targetPlayerId: 'p1' },
+      { kind: 'attonnato', playerId: 'p1', roundNumber: 2, direction: 'up' },
+      { kind: 'serpente', playerId: 'p0', roundNumber: 2, direction: 'up', targetPlayerId: 'p1' },
+      { kind: 'serpente', playerId: 'p0', roundNumber: 2, direction: 'up', targetPlayerId: 'p1' },
+      { kind: 'piccionato', playerId: 'p1', roundNumber: 1, direction: 'up' },
+      { kind: 'piccionato', playerId: 'p1', roundNumber: 2, direction: 'up' },
+      { kind: 'attonnato', playerId: 'p2', roundNumber: 1, direction: 'down' },
+    ],
+  });
 
+  const jackSerpente = standings.find((s) => s.playerId === 'p0')?.awards.find((a) => a.id === 'serpiente');
+  const barbossaAttonnato = standings.find((s) => s.playerId === 'p1')?.awards.find((a) => a.id === 'attonnato');
+  const barbossaPiccionato = standings.find((s) => s.playerId === 'p1')?.awards.find((a) => a.id === 'piccionato');
+
+  assert.equal(jackSerpente?.count, 3);
+  assert.equal(getFinalStandingsAwardSuffix(jackSerpente!), 'x3');
+  assert.equal(barbossaAttonnato?.count, 2);
+  assert.equal(getFinalStandingsAwardSuffix(barbossaAttonnato!), 'x2');
+  // Other badges (e.g. piccionato) do not render xN suffix
+  assert.equal(getFinalStandingsAwardSuffix(barbossaPiccionato!), null);
+  // Single occurrence stays without x1
+  assert.equal(
+    getFinalStandingsAwardSuffix({
+      id: 'attonnato',
+      label: 'Attonnato',
+      description: 'Beffato di misura (1x)',
+      count: 1,
+    }),
+    null
+  );
+});
+
+test('ghostViewOnEliminated defaults to false and persists when enabled', () => {
+  assert.equal(DEFAULT_BISCA_RULES.ghostViewOnEliminated, false);
+  const matchDefault = createMatch(
+    [
+      { id: 'p0', name: 'Jack', isBot: false },
+      { id: 'p1', name: 'Barbossa', isBot: true },
+    ],
+    DEFAULT_BISCA_RULES
+  );
+  assert.equal(matchDefault.rules.ghostViewOnEliminated, false);
+
+  const matchEnabled = createMatch(
+    [
+      { id: 'p0', name: 'Jack', isBot: false },
+      { id: 'p1', name: 'Barbossa', isBot: true },
+    ],
+    { ...DEFAULT_BISCA_RULES, ghostViewOnEliminated: true }
+  );
+  assert.equal(matchEnabled.rules.ghostViewOnEliminated, true);
+});

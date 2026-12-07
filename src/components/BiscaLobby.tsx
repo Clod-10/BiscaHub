@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { BookOpen, Check, Copy, LogOut, Play, Share2, Trash2, UserPlus } from 'lucide-react';
+import { Bell, BellOff, BookOpen, Check, Copy, LogOut, Play, Share2, Trash2, UserPlus } from 'lucide-react';
 import { BOT_CREW_ROSTER } from '../data/deck';
 import {
   getEffectiveInitialCards,
@@ -10,6 +10,7 @@ import {
 } from '../game/biscaEngine';
 
 import { LOBBY_PRESENCE_TIMEOUT_MS, resolveOnlinePlayerStatus } from '../services/roomService';
+import { useNotificationControl } from '../hooks/useNotificationControl';
 import { buildRoomInviteShareData } from '../utils/pwaHelpers';
 
 export interface LobbyPlayer {
@@ -84,6 +85,7 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
   const canEdit = !isOnline || isHost;
   const hasBots = players.some((p) => p.isBot);
   const canEditBotDifficulty = canEdit && hasBots;
+  const notif = useNotificationControl();
 
   useEffect(() => {
     if (!isOnline) return;
@@ -158,6 +160,43 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
           </span>
         </div>
         <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          {isOnline && notif.supported && (
+            <button
+              type="button"
+              onClick={() => void notif.toggleNotifications()}
+              aria-pressed={notif.isActive}
+              aria-label={
+                notif.permission === 'denied'
+                  ? 'Notifiche bloccate dal browser'
+                  : notif.isActive
+                    ? 'Disattiva avvisi partita e turno'
+                    : 'Attiva avvisi partita e turno'
+              }
+              title={
+                notif.permission === 'denied'
+                  ? 'Notifiche bloccate nelle impostazioni del browser'
+                  : notif.isActive
+                    ? 'Avvisi attivi quando cambi scheda o app'
+                    : 'Ricevi un avviso quando inizia la partita o tocca a te'
+              }
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 sm:px-3 sm:py-2 rounded-lg border text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                notif.isActive
+                  ? 'border-[#d4a74a]/60 bg-[#231910] text-[#f5d078]'
+                  : notif.permission === 'denied'
+                    ? 'border-white/10 text-[#7e725f]'
+                    : 'border-white/15 text-[#d6cbb8] hover:text-white hover:bg-white/5'
+              }`}
+            >
+              {notif.isActive ? <Bell className="w-3.5 h-3.5" /> : <BellOff className="w-3.5 h-3.5" />}
+              <span className="hidden sm:inline">
+                {notif.permission === 'denied'
+                  ? 'Bloccati'
+                  : notif.isActive
+                    ? 'Avvisi on'
+                    : 'Avvisi'}
+              </span>
+            </button>
+          )}
           <button
             type="button"
             onClick={onOpenRules}
@@ -520,6 +559,50 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
                     <span
                       className={`inline-block h-4 w-4 transform rounded-full transition-transform ${
                         bonusActive
+                          ? 'translate-x-5.5 bg-[#140e09]'
+                          : 'translate-x-1 bg-[#cbbba0]'
+                      }`}
+                    />
+                  </button>
+                </div>
+              );
+            })()}
+
+            {/* Opzione: Vista Fantasma per giocatori eliminati */}
+            {(() => {
+              const ghostActive = Boolean(rules.ghostViewOnEliminated);
+              return (
+                <div className="rounded-lg bg-[#110c09] border border-white/10 px-3.5 py-2.5 flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="text-xs font-medium text-[#f5ecd8]">
+                      Vista Fantasma
+                    </div>
+                    <p className="text-[11px] text-[#9e8d73] leading-snug mt-0.5">
+                      Se vieni abbandonato sull’isola puoi sbirciare le carte in mano agli avversari fino a fine partita.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={ghostActive}
+                    aria-label="Vista Fantasma"
+                    data-testid="ghost-view-toggle"
+                    disabled={!canEdit}
+                    onClick={() =>
+                      onUpdateRules({
+                        ...rules,
+                        ghostViewOnEliminated: !ghostActive,
+                      })
+                    }
+                    className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors ${
+                      ghostActive
+                        ? 'bg-[#d4a74a] border-[#f5d078]'
+                        : 'bg-[#1b140f] border-white/15'
+                    } ${!canEdit ? 'cursor-not-allowed opacity-70' : 'cursor-pointer'}`}
+                  >
+                    <span
+                      className={`inline-block h-4 w-4 transform rounded-full transition-transform ${
+                        ghostActive
                           ? 'translate-x-5.5 bg-[#140e09]'
                           : 'translate-x-1 bg-[#cbbba0]'
                       }`}

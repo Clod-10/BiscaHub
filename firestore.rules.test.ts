@@ -1022,3 +1022,12 @@ test('presence subcollection rules, mergeRoomPresence, and quota-exceeded detect
   assert.equal(merged.playerPings['guest-1'], t0 + 9_000);
   assert.deepEqual(merged.offlineUids, ['guest-1']);
 });
+
+test('firestore.rules covers ghostViewOnEliminated rule field and self-scoped rematchReadyUids action', () => {
+  const rulesText = fs.readFileSync('firestore.rules', 'utf8');
+  assert.match(rulesText, /'ghostViewOnEliminated'/);
+  assert.match(rulesText, /'rematchReadyUids'/);
+  assert.match(rulesText, /isRematchReadyAction\(\)/);
+  assert.match(rulesText, /isSelfRematchReadyRemoval\(diffKeys\)/);
+});
+

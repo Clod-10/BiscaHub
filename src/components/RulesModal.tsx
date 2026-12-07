@@ -169,11 +169,22 @@ export const RulesModal: React.FC<RulesModalProps> = ({
 
           <hr className="border-white/10" />
 
+          <section>
+            <h3 className="font-display text-base font-semibold text-[#e7c97f] mb-1.5">
+              8. Vista Fantasma
+            </h3>
+            <p className="text-[#cbbba0]">
+              Se attivata nelle opzioni della stanza, chi perde tutte le vite e viene abbandonato sull’isola può sbirciare a carte scoperte le mani dei pirati ancora in gioco fino al termine della partita.
+            </p>
+          </section>
+
+          <hr className="border-white/10" />
+
           <section className="space-y-3">
             <div>
               <h3 className="font-display text-base font-semibold text-[#e7c97f] mb-1.5 flex items-center gap-2">
                 <Award className="w-4 h-4 text-[#d4a74a] shrink-0" />
-                8. Badge Pirata
+                9. Badge Pirata
               </h3>
               <p className="text-[#cbbba0]">
                 Al termine della partita, nella classifica finale vengono assegnati dei badge speciali che celebrano imprese, rimonte e beffe avvenute al tavolo.

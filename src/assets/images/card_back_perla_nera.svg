@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 300" width="400" height="600" role="img" aria-label="Perla Nera">
+  <defs>
+    <pattern id="pat_black_pearl" width="20" height="20" patternUnits="userSpaceOnUse">
+      <path d="M10 0 L20 10 L10 20 L0 10 Z" fill="none" stroke="#262932" stroke-width="1" />
+      <circle cx="10" cy="10" r="2" fill="#1e2028" />
+    </pattern>
+    <radialGradient id="glow_pearl" cx="50%" cy="42%" r="60%">
+      <stop offset="0%" stop-color="#2c313f" stop-opacity="0.88" />
+      <stop offset="68%" stop-color="#111319" stop-opacity="0.96" />
+      <stop offset="100%" stop-color="#07080b" stop-opacity="1" />
+    </radialGradient>
+    <linearGradient id="moon_silver" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#f8fafc" />
+      <stop offset="50%" stop-color="#cbd5e1" />
+      <stop offset="100%" stop-color="#64748b" />
+    </linearGradient>
+    <linearGradient id="gold_trim_pearl" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#e7c97f" />
+      <stop offset="100%" stop-color="#9e7a34" />
+    </linearGradient>
+  </defs>
+  <rect x="0" y="0" width="200" height="300" rx="14" fill="url(#gold_trim_pearl)" />
+  <rect x="6" y="6" width="188" height="288" rx="10" fill="#0d0f14" />
+  <rect x="10" y="10" width="180" height="280" rx="8" fill="url(#pat_black_pearl)" />
+  <rect x="10" y="10" width="180" height="280" rx="8" fill="url(#glow_pearl)" opacity="0.72" />
+  <rect x="12" y="12" width="176" height="276" rx="7" fill="none" stroke="url(#gold_trim_pearl)" stroke-width="2" />
+  <rect x="17" y="17" width="166" height="266" rx="5" fill="none" stroke="url(#moon_silver)" stroke-width="0.9" opacity="0.65" />
+
+  <g transform="translate(100 126)">
+    <polygon points="0,-72 5,-22 -5,-22" fill="url(#moon_silver)" opacity="0.8" />
+    <polygon points="0,72 5,22 -5,22" fill="url(#moon_silver)" opacity="0.8" />
+    <polygon points="-72,0 -22,5 -22,-5" fill="url(#moon_silver)" opacity="0.8" />
+    <polygon points="72,0 22,5 22,-5" fill="url(#moon_silver)" opacity="0.8" />
+    <polygon points="-48,-48 -14,-18 -18,-14" fill="#d4a74a" opacity="0.6" />
+    <polygon points="48,-48 14,-18 18,-14" fill="#d4a74a" opacity="0.6" />
+    <polygon points="-48,48 -14,18 -18,14" fill="#d4a74a" opacity="0.6" />
+    <polygon points="48,48 14,18 18,14" fill="#d4a74a" opacity="0.6" />
+
+    <circle cx="0" cy="0" r="51" fill="#0b0d12" stroke="url(#gold_trim_pearl)" stroke-width="2.6" />
+    <circle cx="0" cy="0" r="45" fill="none" stroke="url(#moon_silver)" stroke-width="0.9" opacity="0.65" />
+
+    <circle cx="10" cy="-12" r="21" fill="url(#moon_silver)" opacity="0.22" />
+    <path d="M16 -28 A18 18 0 1 0 26 2 A14 14 0 1 1 16 -28 Z" fill="url(#moon_silver)" opacity="0.7" />
+
+    <line x1="-12" y1="-26" x2="-12" y2="14" stroke="#e2e8f0" stroke-width="1.6" />
+    <line x1="2" y1="-34" x2="2" y2="14" stroke="#e2e8f0" stroke-width="1.8" />
+    <line x1="16" y1="-22" x2="16" y2="14" stroke="#e2e8f0" stroke-width="1.5" />
+    <polygon points="2,-34 11,-31 2,-28" fill="#d4a74a" />
+    <path d="M-21,-22 Q-8,-24 -2,-20 Q-4,-11 -2,-4 Q-14,-6 -21,-4 Q-18,-13 -21,-22 Z" fill="#1e293b" stroke="#cbd5e1" stroke-width="1.1" />
+    <path d="M-8,-29 Q7,-32 14,-27 Q11,-15 14,-3 Q-1,-5 -8,-3 Q-4,-16 -8,-29 Z" fill="#1e293b" stroke="#e2e8f0" stroke-width="1.2" />
+    <path d="M10,-19 Q21,-21 26,-17 Q24,-9 26,-3 Q16,-5 10,-3 Q12,-11 10,-19 Z" fill="#1e293b" stroke="#cbd5e1" stroke-width="1.1" />
+    <path d="M-32 10 L-22 22 L20 22 L30 9 L19 13 L-20 13 Z" fill="url(#gold_trim_pearl)" />
+    <line x1="-26" y1="12" x2="-38" y2="4" stroke="url(#gold_trim_pearl)" stroke-width="1.8" stroke-linecap="round" />
+    <path d="M-36 25 Q-24 20 -12 25 T12 25 T36 25" fill="none" stroke="url(#moon_silver)" stroke-width="1.6" stroke-linecap="round" />
+    <path d="M-28 31 Q-16 27 -4 31 T20 31 T32 29" fill="none" stroke="#64748b" stroke-width="1.2" stroke-linecap="round" />
+  </g>
+
+  <text x="100" y="243" text-anchor="middle" fill="#e2e8f0" font-family="Cinzel, Georgia, serif" font-weight="700" font-size="13.5" letter-spacing="1.6">BISCAHUB</text>
+</svg>

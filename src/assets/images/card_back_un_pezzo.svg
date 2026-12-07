@@ -1,0 +1,81 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 300" width="400" height="600" role="img" aria-label="Un Pezzo">
+  <defs>
+    <pattern id="pat_grand_line" width="24" height="24" patternUnits="userSpaceOnUse">
+      <path d="M0 12 Q6 6 12 12 T24 12" fill="none" stroke="#184776" stroke-width="1.2" opacity="0.65" />
+      <path d="M0 24 Q6 18 12 24 T24 24" fill="none" stroke="#184776" stroke-width="1.2" opacity="0.4" />
+      <circle cx="12" cy="6" r="1" fill="#f0c75e" opacity="0.18" />
+    </pattern>
+    <radialGradient id="glow_onepiece" cx="50%" cy="42%" r="58%">
+      <stop offset="0%" stop-color="#174475" stop-opacity="0.92" />
+      <stop offset="68%" stop-color="#0b223d" stop-opacity="0.96" />
+      <stop offset="100%" stop-color="#061324" stop-opacity="1" />
+    </radialGradient>
+    <linearGradient id="gold_op" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#fde68a" />
+      <stop offset="50%" stop-color="#eab308" />
+      <stop offset="100%" stop-color="#b45309" />
+    </linearGradient>
+    <linearGradient id="straw_hat" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#fef08a" />
+      <stop offset="55%" stop-color="#facc15" />
+      <stop offset="100%" stop-color="#ca8a04" />
+    </linearGradient>
+  </defs>
+  <rect x="0" y="0" width="200" height="300" rx="14" fill="url(#gold_op)" />
+  <rect x="6" y="6" width="188" height="288" rx="10" fill="#081a30" />
+  <rect x="10" y="10" width="180" height="280" rx="8" fill="url(#pat_grand_line)" />
+  <rect x="10" y="10" width="180" height="280" rx="8" fill="url(#glow_onepiece)" opacity="0.68" />
+  <rect x="12" y="12" width="176" height="276" rx="7" fill="none" stroke="url(#gold_op)" stroke-width="2.2" />
+  <rect x="17" y="17" width="166" height="266" rx="5" fill="none" stroke="#dc2626" stroke-width="1" opacity="0.82" />
+
+  <g fill="#facc15" stroke="#991b1b" stroke-width="1">
+    <circle cx="24" cy="24" r="3.2" />
+    <circle cx="176" cy="24" r="3.2" />
+    <circle cx="24" cy="276" r="3.2" />
+    <circle cx="176" cy="276" r="3.2" />
+  </g>
+
+  <g transform="translate(100 126)">
+    <polygon points="0,-72 6,-24 -6,-24" fill="url(#gold_op)" opacity="0.9" />
+    <polygon points="0,72 6,24 -6,24" fill="url(#gold_op)" opacity="0.9" />
+    <polygon points="-72,0 -24,6 -24,-6" fill="url(#gold_op)" opacity="0.9" />
+    <polygon points="72,0 24,6 24,-6" fill="url(#gold_op)" opacity="0.9" />
+    <polygon points="-48,-48 -14,-19 -19,-14" fill="#dc2626" opacity="0.72" />
+    <polygon points="48,-48 14,-19 19,-14" fill="#dc2626" opacity="0.72" />
+    <polygon points="-48,48 -14,19 -19,14" fill="#dc2626" opacity="0.72" />
+    <polygon points="48,48 14,19 19,14" fill="#dc2626" opacity="0.72" />
+
+    <circle cx="0" cy="0" r="52" fill="#071321" stroke="url(#gold_op)" stroke-width="2.8" />
+    <circle cx="0" cy="0" r="46" fill="none" stroke="#dc2626" stroke-width="1.2" opacity="0.85" />
+
+    <g fill="#f8fafc" stroke="#1e293b" stroke-width="0.9">
+      <path d="M-29,-24 C-32,-27 -27,-32 -24,-29 L24,20 C27,17 32,22 29,25 C26,28 24,31 20,27 L-27,-20 C-31,-23 -32,-21 -29,-24 Z" />
+      <circle cx="-28" cy="-21" r="4" />
+      <circle cx="-22" cy="-27" r="4" />
+      <circle cx="28" cy="21" r="4" />
+      <circle cx="22" cy="27" r="4" />
+      <path d="M29,-24 C32,-27 27,-32 24,-29 L-24,20 C-27,17 -32,22 -29,25 C-26,28 -24,31 -20,27 L27,-20 C31,-23 32,-21 29,-24 Z" />
+      <circle cx="28" cy="-21" r="4" />
+      <circle cx="22" cy="-27" r="4" />
+      <circle cx="-28" cy="21" r="4" />
+      <circle cx="-22" cy="27" r="4" />
+    </g>
+
+    <circle cx="0" cy="1" r="19" fill="#f8fafc" stroke="#0f172a" stroke-width="1.4" />
+    <path d="M-12 11 C-12 24, 12 24, 12 11 Z" fill="#f8fafc" stroke="#0f172a" stroke-width="1.4" />
+    <circle cx="-6.8" cy="1.5" r="4.6" fill="#071321" />
+    <circle cx="6.8" cy="1.5" r="4.6" fill="#071321" />
+    <circle cx="0" cy="7.5" r="2.2" fill="#071321" />
+    <path d="M-10.5 14 Q0 19 10.5 14" fill="none" stroke="#071321" stroke-width="1.3" />
+    <line x1="-5" y1="12.5" x2="-4.5" y2="20" stroke="#071321" stroke-width="1.2" />
+    <line x1="0" y1="13" x2="0" y2="21" stroke="#071321" stroke-width="1.2" />
+    <line x1="5" y1="12.5" x2="4.5" y2="20" stroke="#071321" stroke-width="1.2" />
+
+    <path d="M-18 -9 C-18 -27, 18 -27, 18 -9 Z" fill="url(#straw_hat)" stroke="#713f12" stroke-width="1.4" />
+    <path d="M-18.3 -12 Q0 -9 18.3 -12 L18.5 -8 Q0 -5 -18.5 -8 Z" fill="#dc2626" stroke="#7f1d1d" stroke-width="0.9" />
+    <ellipse cx="0" cy="-7.5" rx="30" ry="6.2" fill="url(#straw_hat)" stroke="#713f12" stroke-width="1.5" />
+    <path d="M-12 -19 Q0 -23 12 -19" fill="none" stroke="#a16207" stroke-width="0.9" opacity="0.7" />
+  </g>
+
+  <text x="100" y="243" text-anchor="middle" fill="#facc15" font-family="Cinzel, Georgia, serif" font-weight="700" font-size="13.5" letter-spacing="1.6">BISCAHUB</text>
+</svg>

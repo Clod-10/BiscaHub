@@ -134,15 +134,52 @@ export function getSwipeTowardCenterOffset(params: {
   return { x, y, rot, active: true, shouldPlay };
 }
 
-export function getTrickCompleteTimings(hasLiveStamps: boolean): {
+export function getTrickCompleteTimings(
+  hasLiveStamps: boolean,
+  isFinalTrickOfRound: boolean = false
+): {
   collectDelayMs: number;
   advanceDelayMs: number;
 } {
   const extraPauseMs = hasLiveStamps ? 2000 : 0;
+  const baseCollectDelayMs = 800 + extraPauseMs;
+  const baseAdvanceDelayMs = 1150 + extraPauseMs;
+
+  if (!isFinalTrickOfRound) {
+    return {
+      collectDelayMs: baseCollectDelayMs,
+      advanceDelayMs: baseAdvanceDelayMs,
+    };
+  }
+
   return {
-    collectDelayMs: 800 + extraPauseMs,
-    advanceDelayMs: 1150 + extraPauseMs,
+    collectDelayMs: Math.max(1650, baseCollectDelayMs),
+    advanceDelayMs: Math.max(2000, baseAdvanceDelayMs),
   };
+}
+
+export function shouldPlayCountdownTick(params: {
+  turnTimerSeconds: number;
+  remainingSeconds: number;
+  lastTickedSecond: number | null;
+  isMyTurn: boolean;
+  isBidPauseActive: boolean;
+  isAutoLastCardTurn: boolean;
+  isSubmittingBid?: boolean;
+  phase: string;
+}): boolean {
+  if (params.turnTimerSeconds <= 0) return false;
+  if (params.phase !== 'BIDDING' && params.phase !== 'PLAYING') return false;
+  if (
+    !params.isMyTurn ||
+    params.isBidPauseActive ||
+    params.isAutoLastCardTurn ||
+    params.isSubmittingBid
+  ) {
+    return false;
+  }
+  if (params.remainingSeconds < 1 || params.remainingSeconds > 5) return false;
+  return params.lastTickedSecond !== params.remainingSeconds;
 }
 
 export function shouldTriggerPiccionatoParrotFlight(
@@ -578,4 +615,169 @@ export function resolvePremoveConfirmationTransition(params: {
     mode: 'premoved',
   };
 }
+
+export type GameTableKeyAction =
+  | { type: 'noop' }
+  | { type: 'select_ace_draft'; choice: AceDenariChoice }
+  | { type: 'confirm_ace'; choice: AceDenariChoice }
+  | { type: 'cancel_ace' }
+  | { type: 'select_bid_draft'; value: number | null }
+  | { type: 'confirm_bid'; value: number }
+  | { type: 'select_card'; cardId: string | null }
+  | { type: 'confirm_card'; cardId: string }
+  | { type: 'close_reactions' };
+
+export function resolveGameTableKeyAction(params: {
+  key: string;
+  repeat?: boolean;
+  metaKey?: boolean;
+  ctrlKey?: boolean;
+  altKey?: boolean;
+  targetTagName?: string | null;
+  isContentEditable?: boolean;
+  modalBlocked: boolean;
+  pendingAceCardId: string | null;
+  aceDraftChoice: AceDenariChoice | null;
+  isHumanTurnToBid: boolean;
+  isBidSubmitting: boolean;
+  cardsCount: number;
+  forbiddenBid: number | null;
+  keyboardBidDraft: number | null;
+  canPlayOrPremove: boolean;
+  interactiveCardIds: readonly string[];
+  selectedCardId: string | null;
+  reactionsOpen: boolean;
+}): GameTableKeyAction {
+  const {
+    key,
+    repeat = false,
+    metaKey = false,
+    ctrlKey = false,
+    altKey = false,
+    targetTagName,
+    isContentEditable = false,
+    modalBlocked,
+    pendingAceCardId,
+    aceDraftChoice,
+    isHumanTurnToBid,
+    isBidSubmitting,
+    cardsCount,
+    forbiddenBid,
+    keyboardBidDraft,
+    canPlayOrPremove,
+    interactiveCardIds,
+    selectedCardId,
+    reactionsOpen,
+  } = params;
+
+  if (repeat || metaKey || ctrlKey || altKey || isContentEditable) {
+    return { type: 'noop' };
+  }
+  const upperTag = (targetTagName ?? '').toUpperCase();
+  if (upperTag === 'INPUT' || upperTag === 'TEXTAREA' || upperTag === 'SELECT') {
+    return { type: 'noop' };
+  }
+  if (modalBlocked) {
+    return { type: 'noop' };
+  }
+
+  // 1. Asso di Denari MIN/MAX strategic modal (2-step safe: highlight then confirm or double-press)
+  if (pendingAceCardId) {
+    if (key === 'Escape') {
+      return { type: 'cancel_ace' };
+    }
+    if (key === '1' || key === 'ArrowLeft') {
+      if (key === '1' && aceDraftChoice === 'max') {
+        return { type: 'confirm_ace', choice: 'max' };
+      }
+      return { type: 'select_ace_draft', choice: 'max' };
+    }
+    if (key === '2' || key === 'ArrowRight') {
+      if (key === '2' && aceDraftChoice === 'min') {
+        return { type: 'confirm_ace', choice: 'min' };
+      }
+      return { type: 'select_ace_draft', choice: 'min' };
+    }
+    if (key === 'Enter' && aceDraftChoice) {
+      return { type: 'confirm_ace', choice: aceDraftChoice };
+    }
+    return { type: 'noop' };
+  }
+
+  // 2. Bidding phase (2-step safe: press digit / arrows to select, press Enter or repeat same digit to submit)
+  if (isHumanTurnToBid && !isBidSubmitting) {
+    if (key === 'Escape' && keyboardBidDraft !== null) {
+      return { type: 'select_bid_draft', value: null };
+    }
+    if (/^[0-8]$/.test(key)) {
+      const value = Number(key);
+      if (value > cardsCount || value === forbiddenBid) {
+        return { type: 'noop' };
+      }
+      if (keyboardBidDraft === value) {
+        return { type: 'confirm_bid', value };
+      }
+      return { type: 'select_bid_draft', value };
+    }
+    if (key === 'ArrowLeft' || key === 'ArrowRight') {
+      const legalBids: number[] = [];
+      for (let n = 0; n <= cardsCount; n++) {
+        if (n !== forbiddenBid) legalBids.push(n);
+      }
+      if (legalBids.length === 0) return { type: 'noop' };
+      if (keyboardBidDraft === null || !legalBids.includes(keyboardBidDraft)) {
+        return {
+          type: 'select_bid_draft',
+          value: key === 'ArrowRight' ? legalBids[0] : legalBids[legalBids.length - 1],
+        };
+      }
+      const idx = legalBids.indexOf(keyboardBidDraft);
+      const nextIdx =
+        key === 'ArrowRight'
+          ? (idx + 1) % legalBids.length
+          : (idx - 1 + legalBids.length) % legalBids.length;
+      return { type: 'select_bid_draft', value: legalBids[nextIdx] };
+    }
+    if (key === 'Enter' && keyboardBidDraft !== null) {
+      if (keyboardBidDraft <= cardsCount && keyboardBidDraft !== forbiddenBid) {
+        return { type: 'confirm_bid', value: keyboardBidDraft };
+      }
+    }
+    return { type: 'noop' };
+  }
+
+  // 3. Playing or Premove hand navigation (ArrowLeft/ArrowRight to select, Enter to confirm/play)
+  if (canPlayOrPremove && interactiveCardIds.length > 0) {
+    if (key === 'ArrowLeft' || key === 'ArrowRight') {
+      if (!selectedCardId || !interactiveCardIds.includes(selectedCardId)) {
+        return {
+          type: 'select_card',
+          cardId:
+            key === 'ArrowRight'
+              ? interactiveCardIds[0]
+              : interactiveCardIds[interactiveCardIds.length - 1],
+        };
+      }
+      const idx = interactiveCardIds.indexOf(selectedCardId);
+      const nextIdx =
+        key === 'ArrowRight'
+          ? (idx + 1) % interactiveCardIds.length
+          : (idx - 1 + interactiveCardIds.length) % interactiveCardIds.length;
+      return { type: 'select_card', cardId: interactiveCardIds[nextIdx] };
+    }
+    if (key === 'Enter' && selectedCardId && interactiveCardIds.includes(selectedCardId)) {
+      return { type: 'confirm_card', cardId: selectedCardId };
+    }
+    if (key === 'Escape' && selectedCardId) {
+      return { type: 'select_card', cardId: null };
+    }
+  }
+
+  if (key === 'Escape' && reactionsOpen) {
+    return { type: 'close_reactions' };
+  }
+
+  return { type: 'noop' };
+}
+
 

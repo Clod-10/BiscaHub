@@ -59,10 +59,23 @@ jobs:
 
       - name: Prepare Capacitor Android project
         run: |
-          npm install --legacy-peer-deps @capacitor/core@^7.0.0 @capacitor/cli@^7.0.0 @capacitor/android@^7.0.0 @capacitor/app@^7.0.0 @capacitor/splash-screen@^7.0.0 @capacitor/assets sharp
+          npm install --legacy-peer-deps @capacitor/core@^7.0.0 @capacitor/cli@^7.0.0 @capacitor/android@^7.0.0 @capacitor/app@^7.0.0 @capacitor/splash-screen@^7.0.0 @capacitor/local-notifications@^7.0.0 @capacitor/assets sharp
           if [ ! -f capacitor.config.json ] && [ ! -f capacitor.config.ts ]; then
             npx cap init BiscaHub com.biscahub.app --web-dir dist
           fi
+          node << 'EOF'
+          const fs = require('fs');
+          if (fs.existsSync('capacitor.config.json')) {
+            const cfg = JSON.parse(fs.readFileSync('capacitor.config.json', 'utf8'));
+            cfg.plugins = cfg.plugins || {};
+            cfg.plugins.LocalNotifications = {
+              ...(cfg.plugins.LocalNotifications || {}),
+              smallIcon: 'ic_stat_biscahub',
+              iconColor: '#d4a74a',
+            };
+            fs.writeFileSync('capacitor.config.json', JSON.stringify(cfg, null, 2) + '\n');
+          }
+          EOF
           if [ ! -d android ]; then
             npx cap add android
           fi
@@ -102,7 +115,12 @@ jobs:
                 pipeline = sharp(file)
                   .resize(220, 220, { fit: 'inside', withoutEnlargement: true, kernel: sharp.kernel.lanczos3 })
                   .png({ palette: true, compressionLevel: 9, effort: 8 });
-              } else if (base.startsWith('emblem_retro_potc') && (ext === '.jpg' || ext === '.jpeg')) {
+              } else if (
+                (base.startsWith('emblem_retro_potc') ||
+                  base.startsWith('eight_pieces_movie') ||
+                  base.startsWith('kraken_emblem')) &&
+                (ext === '.jpg' || ext === '.jpeg')
+              ) {
                 pipeline = sharp(file)
                   .resize(256, 256, { fit: 'inside', withoutEnlargement: true, kernel: sharp.kernel.lanczos3 })
                   .jpeg({ quality: 82, mozjpeg: true });
@@ -327,6 +345,34 @@ jobs:
               .composite([{ input: splashPluginEmblem, gravity: 'center' }])
               .png()
               .toFile(path.join(nodpiDir, 'splash.png'));
+
+            // Large circular notification icon (shown on expanded/collapsed Android heads-up card)
+            const notifLargeEmblem = await makeCircularEmblem(256);
+            fs.writeFileSync(path.join(nodpiDir, 'ic_notif_large.png'), notifLargeEmblem);
+
+            // Monochrome white status-bar / small notification icon across densities
+            const statSvg = Buffer.from(
+              '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96">' +
+              '<path fill="#ffffff" d="M48 6 L56 34 L84 42 L56 50 L48 84 L40 50 L12 42 L40 34 Z"/>' +
+              '<circle cx="48" cy="42" r="15" fill="none" stroke="#ffffff" stroke-width="5"/>' +
+              '<circle cx="48" cy="42" r="5" fill="#ffffff"/>' +
+              '</svg>'
+            );
+            const statSizes = [
+              { dir: 'drawable-mdpi', size: 24 },
+              { dir: 'drawable-hdpi', size: 36 },
+              { dir: 'drawable-xhdpi', size: 48 },
+              { dir: 'drawable-xxhdpi', size: 72 },
+              { dir: 'drawable-xxxhdpi', size: 96 },
+            ];
+            for (const s of statSizes) {
+              const dDir = path.join(resDir, s.dir);
+              fs.mkdirSync(dDir, { recursive: true });
+              await sharp(statSvg)
+                .resize(s.size, s.size)
+                .png()
+                .toFile(path.join(dDir, 'ic_stat_biscahub.png'));
+            }
           })();
           EOF
 
@@ -469,6 +515,12 @@ jobs:
             manifest = manifest.replace(
               '<application',
               '    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />\n\n    <application'
+            );
+          }
+          if (!manifest.includes('POST_NOTIFICATIONS')) {
+            manifest = manifest.replace(
+              '<application',
+              '    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />\n\n    <application'
             );
           }
 
@@ -884,6 +936,8 @@ jobs:
           test -f android/app/src/main/res/values/ic_launcher_background.xml
           test -f android/app/src/main/res/drawable-nodpi/splash_logo.png
           test -f android/app/src/main/res/drawable-nodpi/splash.png
+          test -f android/app/src/main/res/drawable-nodpi/ic_notif_large.png
+          test -f android/app/src/main/res/drawable-xxxhdpi/ic_stat_biscahub.png
           test -f android/app/src/main/res/xml/apk_update_paths.xml
           test -f android/app/src/main/java/com/biscahub/app/ApkUpdateFileProvider.java
           test -f android/app/src/main/java/com/biscahub/app/BiscaUpdaterPlugin.java
@@ -891,6 +945,7 @@ jobs:
           grep -q 'android:appCategory="game"' android/app/src/main/AndroidManifest.xml
           grep -q 'android:isGame="true"' android/app/src/main/AndroidManifest.xml
           grep -q 'android.permission.REQUEST_INSTALL_PACKAGES' android/app/src/main/AndroidManifest.xml
+          grep -q 'android.permission.POST_NOTIFICATIONS' android/app/src/main/AndroidManifest.xml
           grep -q 'ApkUpdateFileProvider' android/app/src/main/AndroidManifest.xml
 
       - name: Sync Capacitor and build Android APK

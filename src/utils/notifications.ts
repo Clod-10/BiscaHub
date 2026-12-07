@@ -1,0 +1,403 @@
+export const NOTIFICATIONS_STORAGE_KEY = 'biscahub_notifications_enabled_v1';
+export const NATIVE_NOTIF_PERM_CACHE_KEY = 'biscahub_native_notif_perm_v1';
+export const NOTIFICATIONS_CHANGED_EVENT = 'biscahub-notifications-changed';
+export const NATIVE_NOTIFICATION_CHANNEL_ID = 'biscahub-turns';
+
+export type BrowserNotificationPermission = NotificationPermission | 'unsupported';
+
+export interface LocalNotificationPayload {
+  title: string;
+  body: string;
+  tag: string;
+}
+
+export interface CapacitorLocalNotificationsPlugin {
+  checkPermissions?: () => Promise<{ display?: string }>;
+  requestPermissions?: () => Promise<{ display?: string }>;
+  createChannel?: (channel: {
+    id: string;
+    name: string;
+    description?: string;
+    importance?: number;
+    visibility?: number;
+    vibration?: boolean;
+  }) => Promise<void>;
+  schedule?: (options: {
+    notifications: Array<{
+      id: number;
+      title: string;
+      body: string;
+      channelId?: string;
+      smallIcon?: string;
+      largeIcon?: string;
+      iconColor?: string;
+      autoCancel?: boolean;
+    }>;
+  }) => Promise<unknown>;
+}
+
+export interface NotificationCapableWindow {
+  Notification?: typeof Notification;
+  localStorage?: Storage;
+  dispatchEvent?: (event: Event) => boolean;
+  focus?: () => void;
+  Capacitor?: {
+    isNativePlatform?: () => boolean;
+    Plugins?: {
+      LocalNotifications?: CapacitorLocalNotificationsPlugin;
+      App?: {
+        addListener?: (
+          event: 'appStateChange',
+          cb: (state: { isActive: boolean }) => void
+        ) => Promise<{ remove?: () => Promise<void> }>;
+      };
+    };
+  };
+}
+
+let nativeChannelCreated = false;
+let nativeLifecycleHooked = false;
+let nativeAppBackgrounded = false;
+
+function getDefaultWin(): NotificationCapableWindow | undefined {
+  return typeof window !== 'undefined'
+    ? (window as unknown as NotificationCapableWindow)
+    : undefined;
+}
+
+export function getCapacitorLocalNotificationsPlugin(
+  win: NotificationCapableWindow | undefined = getDefaultWin()
+): CapacitorLocalNotificationsPlugin | undefined {
+  if (!win?.Capacitor?.isNativePlatform?.()) {
+    return undefined;
+  }
+  const plugin = win.Capacitor.Plugins?.LocalNotifications;
+  return plugin && typeof plugin.schedule === 'function' ? plugin : undefined;
+}
+
+function mapCapacitorDisplayPermission(display: unknown): BrowserNotificationPermission {
+  if (display === 'granted') return 'granted';
+  if (display === 'denied') return 'denied';
+  return 'default';
+}
+
+function readCachedNativePermission(
+  win: NotificationCapableWindow | undefined = getDefaultWin()
+): BrowserNotificationPermission {
+  try {
+    const raw = win?.localStorage?.getItem(NATIVE_NOTIF_PERM_CACHE_KEY);
+    if (raw === 'granted' || raw === 'denied' || raw === 'default') {
+      return raw;
+    }
+  } catch {
+    // Ignore storage errors
+  }
+  return 'default';
+}
+
+function writeCachedNativePermission(
+  perm: BrowserNotificationPermission,
+  win: NotificationCapableWindow | undefined = getDefaultWin()
+): void {
+  try {
+    if (perm === 'granted' || perm === 'denied' || perm === 'default') {
+      win?.localStorage?.setItem(NATIVE_NOTIF_PERM_CACHE_KEY, perm);
+    }
+    if (typeof Event !== 'undefined') {
+      win?.dispatchEvent?.(new Event(NOTIFICATIONS_CHANGED_EVENT));
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function isBrowserNotificationSupported(
+  win: NotificationCapableWindow | undefined = getDefaultWin()
+): boolean {
+  if (getCapacitorLocalNotificationsPlugin(win)) {
+    return true;
+  }
+  return Boolean(win && 'Notification' in win && typeof win.Notification !== 'undefined');
+}
+
+export function getBrowserNotificationPermission(
+  win: NotificationCapableWindow | undefined = getDefaultWin()
+): BrowserNotificationPermission {
+  if (getCapacitorLocalNotificationsPlugin(win)) {
+    return readCachedNativePermission(win);
+  }
+  if (!win || !('Notification' in win) || !win.Notification) {
+    return 'unsupported';
+  }
+  return win.Notification.permission ?? 'default';
+}
+
+export async function refreshBrowserNotificationPermission(
+  win: NotificationCapableWindow | undefined = getDefaultWin()
+): Promise<BrowserNotificationPermission> {
+  const nativePlugin = getCapacitorLocalNotificationsPlugin(win);
+  if (nativePlugin?.checkPermissions) {
+    try {
+      const res = await nativePlugin.checkPermissions();
+      const mapped = mapCapacitorDisplayPermission(res?.display);
+      writeCachedNativePermission(mapped, win);
+      return mapped;
+    } catch {
+      return readCachedNativePermission(win);
+    }
+  }
+  return getBrowserNotificationPermission(win);
+}
+
+async function ensureNativeNotificationChannel(
+  nativePlugin: CapacitorLocalNotificationsPlugin
+): Promise<void> {
+  if (nativeChannelCreated || typeof nativePlugin.createChannel !== 'function') {
+    return;
+  }
+  try {
+    await nativePlugin.createChannel({
+      id: NATIVE_NOTIFICATION_CHANNEL_ID,
+      name: 'Turni e Avvio Partita',
+      description: 'Avvisi quando inizia la partita o tocca a te giocare su BiscaHub',
+      importance: 4,
+      visibility: 1,
+      vibration: true,
+    });
+    nativeChannelCreated = true;
+  } catch {
+    // Ignore channel errors on older Android versions
+  }
+}
+
+export function initNativeNotificationLifecycle(
+  win: NotificationCapableWindow | undefined = getDefaultWin()
+): void {
+  if (nativeLifecycleHooked) return;
+  if (!win?.Capacitor?.isNativePlatform?.()) return;
+  const appPlugin = win.Capacitor.Plugins?.App;
+  if (!appPlugin?.addListener) return;
+  nativeLifecycleHooked = true;
+  void appPlugin
+    .addListener('appStateChange', (state) => {
+      nativeAppBackgrounded = !state?.isActive;
+      if (state?.isActive) {
+        void refreshBrowserNotificationPermission(win);
+      }
+    })
+    .catch(() => {
+      nativeLifecycleHooked = false;
+    });
+}
+
+export function getSavedNotificationsEnabled(): boolean {
+  try {
+    if (typeof window === 'undefined') return true;
+    return window.localStorage.getItem(NOTIFICATIONS_STORAGE_KEY) !== '0';
+  } catch {
+    return true;
+  }
+}
+
+export function saveNotificationsEnabled(enabled: boolean): void {
+  try {
+    if (typeof window !== 'undefined') {
+      window.localStorage.setItem(NOTIFICATIONS_STORAGE_KEY, enabled ? '1' : '0');
+      window.dispatchEvent(new Event(NOTIFICATIONS_CHANGED_EVENT));
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function isPageCurrentlyHidden(
+  doc: Pick<Document, 'hidden' | 'visibilityState'> | undefined = typeof document !== 'undefined'
+    ? document
+    : undefined
+): boolean {
+  if (nativeAppBackgrounded) return true;
+  if (!doc) return false;
+  return Boolean(doc.hidden || doc.visibilityState !== 'visible');
+}
+
+export function shouldNotifyMatchStarted(params: {
+  isOnline: boolean;
+  prevStatus: string | null | undefined;
+  nextStatus: string | null | undefined;
+  isPageHidden: boolean;
+  permission: BrowserNotificationPermission;
+  enabled: boolean;
+}): boolean {
+  return (
+    params.isOnline &&
+    params.prevStatus === 'LOBBY' &&
+    params.nextStatus === 'PLAYING' &&
+    params.isPageHidden &&
+    params.permission === 'granted' &&
+    params.enabled
+  );
+}
+
+export function shouldNotifyMyTurn(params: {
+  isOnline: boolean;
+  isMyTurn: boolean;
+  wasMyTurn: boolean;
+  isPageHidden: boolean;
+  permission: BrowserNotificationPermission;
+  enabled: boolean;
+}): boolean {
+  return (
+    params.isOnline &&
+    params.isMyTurn &&
+    !params.wasMyTurn &&
+    params.isPageHidden &&
+    params.permission === 'granted' &&
+    params.enabled
+  );
+}
+
+export function buildMatchStartNotificationPayload(roomCode: string): LocalNotificationPayload {
+  const cleanCode = roomCode.trim() || 'CIURMA';
+  return {
+    title: 'La tua partita online è iniziata!',
+    body: 'Torna al tuo posto, mozzo!',
+    tag: `biscahub-start-${cleanCode}`,
+  };
+}
+
+export function buildTurnNotificationPayload(params: {
+  roomCode?: string | null;
+  phase: string;
+}): LocalNotificationPayload | null {
+  const cleanCode = params.roomCode?.trim() || 'ONLINE';
+  if (params.phase === 'BIDDING') {
+    return {
+      title: 'È il tuo turno di dichiarare!',
+      body: "Quanti anni sull'Olandese betti?",
+      tag: `biscahub-turn-${cleanCode}`,
+    };
+  }
+  if (params.phase === 'PLAYING') {
+    return {
+      title: 'È il tuo turno!',
+      body: 'Butta una carta e attonna il serpiente!',
+      tag: `biscahub-turn-${cleanCode}`,
+    };
+  }
+  return null;
+}
+
+export async function requestBrowserNotificationPermission(
+  win: NotificationCapableWindow | undefined = getDefaultWin()
+): Promise<BrowserNotificationPermission> {
+  const nativePlugin = getCapacitorLocalNotificationsPlugin(win);
+  if (nativePlugin) {
+    await ensureNativeNotificationChannel(nativePlugin);
+    try {
+      const current = await nativePlugin.checkPermissions?.();
+      if (current?.display === 'granted') {
+        writeCachedNativePermission('granted', win);
+        return 'granted';
+      }
+      const next = await nativePlugin.requestPermissions?.();
+      const mapped = mapCapacitorDisplayPermission(next?.display ?? current?.display);
+      writeCachedNativePermission(mapped, win);
+      return mapped;
+    } catch {
+      return readCachedNativePermission(win);
+    }
+  }
+
+  if (!win || !('Notification' in win) || !win.Notification) {
+    return 'unsupported';
+  }
+  try {
+    const notifApi = win.Notification;
+    const result = await new Promise<NotificationPermission>((resolve) => {
+      const maybePromise = notifApi.requestPermission((legacyPerm) => {
+        resolve(legacyPerm);
+      });
+      if (maybePromise && typeof maybePromise.then === 'function') {
+        void maybePromise.then(resolve).catch(() => {
+          resolve(notifApi.permission ?? 'default');
+        });
+      }
+    });
+    if (typeof Event !== 'undefined') {
+      win.dispatchEvent?.(new Event(NOTIFICATIONS_CHANGED_EVENT));
+    }
+    return result;
+  } catch {
+    return getBrowserNotificationPermission(win);
+  }
+}
+
+export async function showBrowserNotification(
+  payload: LocalNotificationPayload,
+  win: NotificationCapableWindow | undefined = getDefaultWin()
+): Promise<boolean> {
+  const nativePlugin = getCapacitorLocalNotificationsPlugin(win);
+  if (nativePlugin) {
+    if (getBrowserNotificationPermission(win) !== 'granted') {
+      return false;
+    }
+    try {
+      await ensureNativeNotificationChannel(nativePlugin);
+      const id = payload.tag.startsWith('biscahub-start-') ? 1001 : 1002;
+      await nativePlugin.schedule?.({
+        notifications: [
+          {
+            id,
+            title: payload.title,
+            body: payload.body,
+            channelId: NATIVE_NOTIFICATION_CHANNEL_ID,
+            smallIcon: 'ic_stat_biscahub',
+            largeIcon: 'ic_notif_large',
+            iconColor: '#d4a74a',
+            autoCancel: true,
+          },
+        ],
+      });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  if (getBrowserNotificationPermission(win) !== 'granted' || !win?.Notification) {
+    return false;
+  }
+  const options: NotificationOptions = {
+    body: payload.body,
+    tag: payload.tag,
+    icon: '/pwa-192x192.png',
+    badge: '/favicon.png',
+  };
+
+  try {
+    if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+      const reg = await navigator.serviceWorker.getRegistration();
+      if (reg && typeof reg.showNotification === 'function') {
+        await reg.showNotification(payload.title, options);
+        return true;
+      }
+    }
+  } catch {
+    // Fallback to Notification constructor below
+  }
+
+  try {
+    const notif = new win.Notification(payload.title, options);
+    notif.onclick = () => {
+      try {
+        win.focus?.();
+      } catch {
+        // Ignore focus errors
+      }
+      notif.close();
+    };
+    return true;
+  } catch {
+    return false;
+  }
+}

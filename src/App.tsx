@@ -32,6 +32,14 @@ import {
 import { extractRoomCodeFromUrl } from './utils/pwaHelpers';
 import { installMobileKeyboardAutoScroll } from './utils/mobileKeyboard';
 import {
+  buildMatchStartNotificationPayload,
+  getBrowserNotificationPermission,
+  getSavedNotificationsEnabled,
+  isPageCurrentlyHidden,
+  shouldNotifyMatchStarted,
+  showBrowserNotification,
+} from './utils/notifications';
+import {
   checkOnlineRoomMembership,
   checkQuickRejoinStatus,
   claimHostTakeover,
@@ -69,6 +77,7 @@ import {
   submitOnlineMatchTransition,
   subscribeToOnlineRoom,
   subscribeToRoomPresence,
+  toggleOnlineRematchReady,
   type NetworkDebounceController,
   type OnlineRoomDoc,
   type QuickRejoinEligibility,
@@ -491,6 +500,32 @@ export default function App() {
   }, [onlineRoomCode, onlineRoom, authUser, ejectFromOnlineRoom]);
 
   const isOnline = Boolean(onlineRoomCode && onlineRoom && authUser);
+  const prevOnlineRoomStatusRef = useRef<{ roomCode: string; status: 'LOBBY' | 'PLAYING' } | null>(null);
+  useEffect(() => {
+    if (!isOnline || !onlineRoom) {
+      prevOnlineRoomStatusRef.current = null;
+      return;
+    }
+    const prev = prevOnlineRoomStatusRef.current;
+    prevOnlineRoomStatusRef.current = {
+      roomCode: onlineRoom.roomCode,
+      status: onlineRoom.status,
+    };
+    if (
+      prev &&
+      prev.roomCode === onlineRoom.roomCode &&
+      shouldNotifyMatchStarted({
+        isOnline: true,
+        prevStatus: prev.status,
+        nextStatus: onlineRoom.status,
+        isPageHidden: isPageCurrentlyHidden(),
+        permission: getBrowserNotificationPermission(),
+        enabled: getSavedNotificationsEnabled(),
+      })
+    ) {
+      void showBrowserNotification(buildMatchStartNotificationPayload(onlineRoom.roomCode));
+    }
+  }, [isOnline, onlineRoom]);
   const canStayInOnlineRoom =
     !isOnline || isUserStillRoomMember(onlineRoom, authUser?.uid);
   const isHost = isOnline ? onlineRoom!.hostUid === authUser!.uid : true;
@@ -1079,6 +1114,7 @@ export default function App() {
       ...nextRules,
       bonusLifeOnBlindWin:
         nextRules.initialLives > 1 ? Boolean(nextRules.bonusLifeOnBlindWin) : false,
+      ghostViewOnEliminated: Boolean(nextRules.ghostViewOnEliminated),
     };
     if (isOnline && onlineRoomCode) {
       if (!isHost) return;
@@ -1300,6 +1336,14 @@ export default function App() {
       });
     },
     [isOnline, isHost, onlineRoomCode, authUser]
+  );
+
+  const handleToggleRematchReady = useCallback(
+    async (ready: boolean) => {
+      if (!isOnline || !onlineRoomCode || !authUser) return;
+      await toggleOnlineRematchReady(onlineRoomCode, authUser.uid, ready);
+    },
+    [isOnline, onlineRoomCode, authUser]
   );
 
   const handleRestartMatch = async () => {
@@ -1766,6 +1810,7 @@ export default function App() {
         <GameTable
           match={activeMatch}
           humanId={activeHumanId}
+          roomCode={activeRoomCode}
           isOnline={isOnline}
           isHost={isHost}
           isLocalNetworkOnline={isNetworkOnline}
@@ -1782,9 +1827,11 @@ export default function App() {
           onDismissRoomError={() => setRoomError(null)}
           reactions={onlineRoom?.reactions}
           botReaction={onlineRoom?.botReaction}
+          rematchReadyUids={onlineRoom?.rematchReadyUids}
           onSendReaction={handleSendReaction}
           onSendBotReaction={handleSendBotReaction}
           onConvertPlayerToBot={handleConvertPlayerToBot}
+          onToggleRematchReady={handleToggleRematchReady}
           onMatchTransition={handleMatchTransition}
           onRestartMatch={handleRestartMatch}
           onOpenRules={() => setRulesOpen(true)}

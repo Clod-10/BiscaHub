@@ -17,6 +17,7 @@ export interface BiscaRules {
   turnTimerSeconds: number; // 15 | 20 | 30 | 0 (illimitato)
   botDifficulty: BotDifficulty;
   bonusLifeOnBlindWin?: boolean;
+  ghostViewOnEliminated?: boolean;
 }
 
 export const DEFAULT_BISCA_RULES: BiscaRules = {
@@ -25,6 +26,7 @@ export const DEFAULT_BISCA_RULES: BiscaRules = {
   turnTimerSeconds: 0,
   botDifficulty: 'intermedio',
   bonusLifeOnBlindWin: false,
+  ghostViewOnEliminated: false,
 };
 
 export type AceDenariChoice = 'max' | 'min';
@@ -432,6 +434,7 @@ export function createMatch(
     rules: {
       ...rules,
       bonusLifeOnBlindWin: Boolean(rules.bonusLifeOnBlindWin),
+      ghostViewOnEliminated: Boolean(rules.ghostViewOnEliminated),
     },
     players,
     roundIndex: 0,
@@ -1155,6 +1158,7 @@ export interface PirateAward {
   id: PirateAwardId;
   label: string;
   description: string;
+  count?: number;
 }
 
 export const PIRATE_AWARD_DEFINITIONS: PirateAward[] = [
@@ -1427,6 +1431,7 @@ export function computeMatchStandings(state: BiscaMatchState): PlayerStanding[] 
         id: 'attonnato',
         label: 'Attonnato',
         description: `Beffato di misura (${s.attonnatoCount}x)`,
+        count: s.attonnatoCount,
       });
     }
     if (s.piccionatoCount > 0) {
@@ -1441,6 +1446,7 @@ export function computeMatchStandings(state: BiscaMatchState): PlayerStanding[] 
         id: 'serpiente',
         label: 'Serpiente',
         description: `Ha attonnato o piccionato (${s.serpenteCount}x)`,
+        count: s.serpenteCount,
       });
     }
     if (s.armadioCount > 0) {
@@ -1513,4 +1519,15 @@ export function computeMatchStandings(state: BiscaMatchState): PlayerStanding[] 
     ...item,
     rank: idx + 1,
   }));
+}
+
+export function getFinalStandingsAwardSuffix(award: PirateAward): string | null {
+  if (
+    (award.id === 'attonnato' || award.id === 'serpiente') &&
+    typeof award.count === 'number' &&
+    award.count > 1
+  ) {
+    return `x${award.count}`;
+  }
+  return null;
 }

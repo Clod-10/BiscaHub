@@ -40,7 +40,7 @@
         },
         "rules": {
           "type": "object",
-          "description": "Configurable match rules: initialLives, initialCards, turnTimerSeconds, botDifficulty, bonusLifeOnBlindWin."
+          "description": "Configurable match rules: initialLives, initialCards, turnTimerSeconds, botDifficulty, bonusLifeOnBlindWin, ghostViewOnEliminated."
         },
         "match": {
           "type": "object",
@@ -62,6 +62,10 @@
         "kickedUids": {
           "type": "array",
           "description": "Bounded list (0 to 32) of Firebase Auth UIDs kicked from the lobby by the host and blocked from rejoining this room."
+        },
+        "rematchReadyUids": {
+          "type": "array",
+          "description": "Bounded list (0 to 8) of memberUids who signaled they are ready for a rematch during GAME_OVER."
         },
         "reactions": {
           "type": "object",

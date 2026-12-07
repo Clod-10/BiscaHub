@@ -8,6 +8,8 @@ import {
   type Rank,
   type Suit,
 } from '../data/deck';
+import { useSelectedCardBack } from '../hooks/useCardBack';
+import { getCardBackConfig, type CardBackId } from '../utils/cardBacks';
 import { ShipWatermark, SuitEmblem } from './SuitArtwork';
 import { getSwipeTowardCenterOffset } from '../utils/handHelpers';
 
@@ -23,54 +25,169 @@ const SIZE_CLASSES: Record<CardSize, string> = {
 
 interface PirateCardBackProps {
   size?: CardSize;
+  backId?: CardBackId;
   className?: string;
 }
 
+const FRAME_PALETTES: Record<
+  'biscahub' | 'kraken' | 'eight_pieces',
+  {
+    outerGold: string;
+    innerBg: string;
+    patternStroke: string;
+    rayFill: string;
+    medallionBg: string;
+    textFill: string;
+    emblemTransform: string;
+    emblemObjectPosition: string;
+    medallionRadius: number;
+    medallionWidthPct: string;
+    showInnerRing: boolean;
+    showHtmlBorder: boolean;
+    compassOuterRay: number;
+    compassDiagRay: number;
+    textY: number;
+  }
+> = {
+  biscahub: {
+    outerGold: '#d8b979',
+    innerBg: '#1d2426',
+    patternStroke: '#293437',
+    rayFill: '#d8b979',
+    medallionBg: '#1d2426',
+    textFill: '#d8b979',
+    emblemTransform: 'scale(1.06)',
+    emblemObjectPosition: '50% 50%',
+    medallionRadius: 52,
+    medallionWidthPct: '48%',
+    showInnerRing: true,
+    showHtmlBorder: true,
+    compassOuterRay: 64,
+    compassDiagRay: 44,
+    textY: 243,
+  },
+  kraken: {
+    outerGold: '#dfba70',
+    innerBg: '#1c0408',
+    patternStroke: '#2d080f',
+    rayFill: '#dfba70',
+    medallionBg: '#140306',
+    textFill: '#e8c77f',
+    emblemTransform: 'scale(1.52)',
+    emblemObjectPosition: '50% 48%',
+    medallionRadius: 67,
+    medallionWidthPct: '65.6%',
+    showInnerRing: false,
+    showHtmlBorder: false,
+    compassOuterRay: 78,
+    compassDiagRay: 54,
+    textY: 249,
+  },
+  eight_pieces: {
+    outerGold: '#d8b263',
+    innerBg: '#19120b',
+    patternStroke: '#2c2013',
+    rayFill: '#d4a74a',
+    medallionBg: '#140e08',
+    textFill: '#e6c278',
+    emblemTransform: 'scale(1.18)',
+    emblemObjectPosition: '50% 49%',
+    medallionRadius: 67,
+    medallionWidthPct: '65.6%',
+    showInnerRing: false,
+    showHtmlBorder: false,
+    compassOuterRay: 78,
+    compassDiagRay: 54,
+    textY: 249,
+  },
+};
+
 export const PirateCardBack: React.FC<PirateCardBackProps> = ({
   size = 'md',
+  backId,
   className = '',
 }) => {
+  const savedCardBack = useSelectedCardBack();
+  const activeBackId = backId ?? savedCardBack;
+  const backConfig = getCardBackConfig(activeBackId);
   const [emblemErr, setEmblemErr] = useState(false);
+  const [svgErr, setSvgErr] = useState(false);
   const patternId = useId();
+
+  useEffect(() => {
+    setEmblemErr(false);
+    setSvgErr(false);
+  }, [activeBackId]);
+
+  if (backConfig.svgPath && !svgErr) {
+    return (
+      <div
+        data-card-back={activeBackId}
+        className={`relative select-none rounded-xl overflow-hidden shadow-md ${SIZE_CLASSES[size]} ${className}`}
+        style={{ backgroundColor: backConfig.containerBg }}
+        aria-label={`Retro carta ${backConfig.label}`}
+      >
+        <img
+          src={backConfig.svgPath}
+          alt={`Retro carta ${backConfig.label}`}
+          draggable={false}
+          decoding="async"
+          onError={() => setSvgErr(true)}
+          className="w-full h-full object-cover pointer-events-none select-none"
+        />
+      </div>
+    );
+  }
+
+  const frameKey: 'biscahub' | 'kraken' | 'eight_pieces' =
+    activeBackId === 'kraken' || activeBackId === 'eight_pieces' ? activeBackId : 'biscahub';
+  const palette = FRAME_PALETTES[frameKey];
+  const emblemSrc = backConfig.emblemPath ?? CARD_BACK_EMBLEM_PATH;
+  const outerRay = palette.compassOuterRay;
+  const diagRay = palette.compassDiagRay;
 
   return (
     <div
-      className={`relative select-none rounded-xl overflow-hidden shadow-md bg-[#1d2426] ${SIZE_CLASSES[size]} ${className}`}
-      aria-label="Retro carta BiscaHub"
+      data-card-back={activeBackId}
+      className={`relative select-none rounded-xl overflow-hidden shadow-md ${SIZE_CLASSES[size]} ${className}`}
+      style={{ backgroundColor: palette.innerBg }}
+      aria-label={`Retro carta ${backConfig.label}`}
     >
-      {/* Base vector frame + compass rays matching retro.pdf */}
-      <svg viewBox="0 0 200 300" className="w-full h-full block" role="img" aria-label="BiscaHub">
+      {/* Base vector frame + compass rays */}
+      <svg viewBox="0 0 200 300" className="w-full h-full block" role="img" aria-label={backConfig.label}>
         <defs>
           <pattern id={patternId} width="20" height="20" patternUnits="userSpaceOnUse">
-            <path d="M10 4L14 10L10 16L6 10Z" fill="#293437" />
+            <path d="M10 4L14 10L10 16L6 10Z" fill={palette.patternStroke} />
           </pattern>
         </defs>
-        <rect x="0" y="0" width="200" height="300" rx="14" fill="#d8b979" />
-        <rect x="6" y="6" width="188" height="288" rx="10" fill="#1d2426" />
+        <rect x="0" y="0" width="200" height="300" rx="14" fill={palette.outerGold} />
+        <rect x="6" y="6" width="188" height="288" rx="10" fill={palette.innerBg} />
         <rect x="10" y="10" width="180" height="280" rx="8" fill={`url(#${patternId})`} />
-        <rect x="12" y="12" width="176" height="276" rx="7" fill="none" stroke="#d8b979" strokeWidth="2.2" />
-        <rect x="17" y="17" width="166" height="266" rx="5" fill="none" stroke="#d8b979" strokeWidth="0.9" opacity="0.8" />
+        <rect x="12" y="12" width="176" height="276" rx="7" fill="none" stroke={palette.outerGold} strokeWidth="2.2" />
+        <rect x="17" y="17" width="166" height="266" rx="5" fill="none" stroke={palette.outerGold} strokeWidth="0.9" opacity="0.8" />
 
         {/* Compass rose spikes behind the medallion */}
         <g transform="translate(100 126)">
-          <polygon points="0,-64 5,-20 -5,-20" fill="#d8b979" opacity="0.82" />
-          <polygon points="0,64 5,20 -5,20" fill="#d8b979" opacity="0.82" />
-          <polygon points="-64,0 -20,5 -20,-5" fill="#d8b979" opacity="0.82" />
-          <polygon points="64,0 20,5 20,-5" fill="#d8b979" opacity="0.82" />
-          <polygon points="-44,-44 -12,-18 -18,-12" fill="#d8b979" opacity="0.52" />
-          <polygon points="44,-44 12,-18 18,-12" fill="#d8b979" opacity="0.52" />
-          <polygon points="-44,44 -12,18 -18,12" fill="#d8b979" opacity="0.52" />
-          <polygon points="44,44 12,18 18,12" fill="#d8b979" opacity="0.52" />
-          <circle cx="0" cy="0" r="52" fill="#1d2426" stroke="#d8b979" strokeWidth="2.8" />
-          <circle cx="0" cy="0" r="47" fill="none" stroke="#d8b979" strokeWidth="0.8" opacity="0.7" />
+          <polygon points={`0,-${outerRay} 5,-20 -5,-20`} fill={palette.rayFill} opacity="0.82" />
+          <polygon points={`0,${outerRay} 5,20 -5,20`} fill={palette.rayFill} opacity="0.82" />
+          <polygon points={`-${outerRay},0 -20,5 -20,-5`} fill={palette.rayFill} opacity="0.82" />
+          <polygon points={`${outerRay},0 20,5 20,-5`} fill={palette.rayFill} opacity="0.82" />
+          <polygon points={`-${diagRay},-${diagRay} -12,-18 -18,-12`} fill={palette.rayFill} opacity="0.52" />
+          <polygon points={`${diagRay},-${diagRay} 12,-18 18,-12`} fill={palette.rayFill} opacity="0.52" />
+          <polygon points={`-${diagRay},${diagRay} -12,18 -18,12`} fill={palette.rayFill} opacity="0.52" />
+          <polygon points={`${diagRay},${diagRay} 12,18 18,12`} fill={palette.rayFill} opacity="0.52" />
+          <circle cx="0" cy="0" r={palette.medallionRadius} fill={palette.medallionBg} stroke={palette.outerGold} strokeWidth="2.8" />
+          {palette.showInnerRing && (
+            <circle cx="0" cy="0" r={palette.medallionRadius - 5} fill="none" stroke={palette.outerGold} strokeWidth="0.8" opacity="0.7" />
+          )}
         </g>
 
         {/* Bottom Branding: BISCAHUB */}
         <text
           x="100"
-          y="243"
+          y={palette.textY}
           textAnchor="middle"
-          fill="#d8b979"
+          fill={palette.textFill}
           fontFamily="Cinzel, Georgia, serif"
           fontWeight="700"
           fontSize="13.5"
@@ -80,19 +197,31 @@ export const PirateCardBack: React.FC<PirateCardBackProps> = ({
         </text>
       </svg>
 
-      {/* Center Pirates of the Caribbean Skull & Crossed Cutlasses Emblem */}
+      {/* Center Circular Medallion Emblem */}
       {!emblemErr && (
         <div
-          className="absolute left-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full overflow-hidden pointer-events-none border border-[#d8b979]/85 bg-[#1d2426]"
-          style={{ top: '42%', width: '48%', aspectRatio: '1 / 1' }}
+          className={`absolute left-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full overflow-hidden pointer-events-none ${
+            palette.showHtmlBorder ? 'border border-[#d8b979]/85' : ''
+          }`}
+          style={{
+            top: '42%',
+            width: palette.medallionWidthPct,
+            aspectRatio: '1 / 1',
+            backgroundColor: palette.medallionBg,
+          }}
         >
           <img
-            src={CARD_BACK_EMBLEM_PATH}
-            alt="Emblema Corsaro BiscaHub"
+            src={emblemSrc}
+            alt={`Emblema ${backConfig.label}`}
             draggable={false}
             decoding="async"
             onError={() => setEmblemErr(true)}
-            className="w-full h-full object-cover scale-[1.06] pointer-events-none"
+            className="w-full h-full object-cover pointer-events-none"
+            style={{
+              objectPosition: palette.emblemObjectPosition,
+              transform: palette.emblemTransform,
+              transformOrigin: palette.emblemObjectPosition,
+            }}
           />
         </div>
       )}

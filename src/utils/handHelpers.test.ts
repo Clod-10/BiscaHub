@@ -8,6 +8,8 @@ import {
   getSwipeTowardCenterOffset,
   getTrickCompleteTimings,
   PIRATE_QUICK_REACTIONS,
+  resolveGameTableKeyAction,
+  shouldPlayCountdownTick,
   shouldPlayHomepageThemeMusic,
   shouldShowBidBalanceBanner,
   shouldToggleMusicOnKeydown,
@@ -78,11 +80,95 @@ test('getSwipeTowardCenterOffset steers left cards right-up and right cards left
   assert.ok(rightCardDrag.rot < 0);
 });
 
-test('getTrickCompleteTimings adds 2000ms pause when live stamps appear on the trick', () => {
+test('getTrickCompleteTimings adds 2000ms pause when live stamps appear on the trick and enforces >=2000ms on final trick of round', () => {
   const normal = getTrickCompleteTimings(false);
   const withStamps = getTrickCompleteTimings(true);
   assert.equal(withStamps.collectDelayMs - normal.collectDelayMs, 2000);
   assert.equal(withStamps.advanceDelayMs - normal.advanceDelayMs, 2000);
+
+  const finalNormal = getTrickCompleteTimings(false, true);
+  assert.equal(finalNormal.advanceDelayMs, 2000);
+  assert.equal(finalNormal.collectDelayMs, 1650);
+
+  const finalWithStamps = getTrickCompleteTimings(true, true);
+  assert.ok(finalWithStamps.advanceDelayMs >= 2000);
+  assert.equal(finalWithStamps.advanceDelayMs, withStamps.advanceDelayMs);
+  assert.equal(finalWithStamps.collectDelayMs, withStamps.collectDelayMs);
+});
+
+test('shouldPlayCountdownTick ticks once per second on human turn during final 5..1 seconds only', () => {
+  assert.equal(
+    shouldPlayCountdownTick({
+      turnTimerSeconds: 20,
+      remainingSeconds: 6,
+      lastTickedSecond: null,
+      isMyTurn: true,
+      isBidPauseActive: false,
+      isAutoLastCardTurn: false,
+      phase: 'PLAYING',
+    }),
+    false
+  );
+  assert.equal(
+    shouldPlayCountdownTick({
+      turnTimerSeconds: 20,
+      remainingSeconds: 5,
+      lastTickedSecond: null,
+      isMyTurn: true,
+      isBidPauseActive: false,
+      isAutoLastCardTurn: false,
+      phase: 'PLAYING',
+    }),
+    true
+  );
+  assert.equal(
+    shouldPlayCountdownTick({
+      turnTimerSeconds: 20,
+      remainingSeconds: 5,
+      lastTickedSecond: 5,
+      isMyTurn: true,
+      isBidPauseActive: false,
+      isAutoLastCardTurn: false,
+      phase: 'PLAYING',
+    }),
+    false
+  );
+  assert.equal(
+    shouldPlayCountdownTick({
+      turnTimerSeconds: 20,
+      remainingSeconds: 0,
+      lastTickedSecond: 1,
+      isMyTurn: true,
+      isBidPauseActive: false,
+      isAutoLastCardTurn: false,
+      phase: 'PLAYING',
+    }),
+    false
+  );
+  assert.equal(
+    shouldPlayCountdownTick({
+      turnTimerSeconds: 20,
+      remainingSeconds: 4,
+      lastTickedSecond: null,
+      isMyTurn: false,
+      isBidPauseActive: false,
+      isAutoLastCardTurn: false,
+      phase: 'PLAYING',
+    }),
+    false
+  );
+  assert.equal(
+    shouldPlayCountdownTick({
+      turnTimerSeconds: 0,
+      remainingSeconds: 3,
+      lastTickedSecond: null,
+      isMyTurn: true,
+      isBidPauseActive: false,
+      isAutoLastCardTurn: false,
+      phase: 'BIDDING',
+    }),
+    false
+  );
 });
 
 test('BID_BALANCE_BANNER_DURATION_MS is 5 seconds, suppressed in 1-card blind hands, and Spacebar toggles music only on TITLE/LOBBY outside inputs', () => {
@@ -426,5 +512,168 @@ test('resolvePremoveConfirmationTransition handles concurrent turn arrival, TRIC
     null
   );
 });
+
+test('resolveGameTableKeyAction enforces 2-step confirmation for bids, cards, and Ace of Denari while blocking inputs/modals', () => {
+  const baseParams = {
+    key: 'Enter',
+    repeat: false,
+    metaKey: false,
+    ctrlKey: false,
+    altKey: false,
+    targetTagName: 'BODY',
+    isContentEditable: false,
+    modalBlocked: false,
+    pendingAceCardId: null,
+    aceDraftChoice: null,
+    isHumanTurnToBid: false,
+    isBidSubmitting: false,
+    cardsCount: 5,
+    forbiddenBid: null,
+    keyboardBidDraft: null,
+    canPlayOrPremove: false,
+    interactiveCardIds: [] as string[],
+    selectedCardId: null,
+    reactionsOpen: false,
+  };
+
+  // Input & modal guards suppress shortcuts
+  assert.deepEqual(
+    resolveGameTableKeyAction({
+      ...baseParams,
+      targetTagName: 'INPUT',
+      isHumanTurnToBid: true,
+      key: '2',
+    }),
+    { type: 'noop' }
+  );
+  assert.deepEqual(
+    resolveGameTableKeyAction({
+      ...baseParams,
+      modalBlocked: true,
+      isHumanTurnToBid: true,
+      key: '2',
+    }),
+    { type: 'noop' }
+  );
+
+  // Bidding: first press selects draft (never auto-submits), second press OR Enter submits
+  assert.deepEqual(
+    resolveGameTableKeyAction({ ...baseParams, isHumanTurnToBid: true, key: '3' }),
+    { type: 'select_bid_draft', value: 3 }
+  );
+  assert.deepEqual(
+    resolveGameTableKeyAction({
+      ...baseParams,
+      isHumanTurnToBid: true,
+      key: '3',
+      keyboardBidDraft: 3,
+    }),
+    { type: 'confirm_bid', value: 3 }
+  );
+  assert.deepEqual(
+    resolveGameTableKeyAction({
+      ...baseParams,
+      isHumanTurnToBid: true,
+      key: 'Enter',
+      keyboardBidDraft: 2,
+    }),
+    { type: 'confirm_bid', value: 2 }
+  );
+  // Forbidden or out-of-range bid digits are ignored
+  assert.deepEqual(
+    resolveGameTableKeyAction({
+      ...baseParams,
+      isHumanTurnToBid: true,
+      forbiddenBid: 2,
+      key: '2',
+    }),
+    { type: 'noop' }
+  );
+  assert.deepEqual(
+    resolveGameTableKeyAction({
+      ...baseParams,
+      isHumanTurnToBid: true,
+      cardsCount: 3,
+      key: '6',
+    }),
+    { type: 'noop' }
+  );
+  // Arrow keys skip forbidden bid
+  assert.deepEqual(
+    resolveGameTableKeyAction({
+      ...baseParams,
+      isHumanTurnToBid: true,
+      cardsCount: 3,
+      forbiddenBid: 2,
+      keyboardBidDraft: 1,
+      key: 'ArrowRight',
+    }),
+    { type: 'select_bid_draft', value: 3 }
+  );
+
+  // Card play / premove: Enter does nothing unless selectedCardId is valid; ArrowLeft/Right cycles
+  const cards = ['denari-1', 'coppe-5', 'spade-2'];
+  assert.deepEqual(
+    resolveGameTableKeyAction({
+      ...baseParams,
+      canPlayOrPremove: true,
+      interactiveCardIds: cards,
+      key: 'Enter',
+      selectedCardId: null,
+    }),
+    { type: 'noop' }
+  );
+  assert.deepEqual(
+    resolveGameTableKeyAction({
+      ...baseParams,
+      canPlayOrPremove: true,
+      interactiveCardIds: cards,
+      key: 'ArrowRight',
+      selectedCardId: null,
+    }),
+    { type: 'select_card', cardId: 'denari-1' }
+  );
+  assert.deepEqual(
+    resolveGameTableKeyAction({
+      ...baseParams,
+      canPlayOrPremove: true,
+      interactiveCardIds: cards,
+      key: 'ArrowRight',
+      selectedCardId: 'denari-1',
+    }),
+    { type: 'select_card', cardId: 'coppe-5' }
+  );
+  assert.deepEqual(
+    resolveGameTableKeyAction({
+      ...baseParams,
+      canPlayOrPremove: true,
+      interactiveCardIds: cards,
+      key: 'Enter',
+      selectedCardId: 'coppe-5',
+    }),
+    { type: 'confirm_card', cardId: 'coppe-5' }
+  );
+
+  // Ace of Denari modal: 1 selects 'max', pressing 1 again or Enter confirms 'max'
+  assert.deepEqual(
+    resolveGameTableKeyAction({
+      ...baseParams,
+      pendingAceCardId: 'denari-1',
+      key: '1',
+      aceDraftChoice: null,
+    }),
+    { type: 'select_ace_draft', choice: 'max' }
+  );
+  assert.deepEqual(
+    resolveGameTableKeyAction({
+      ...baseParams,
+      pendingAceCardId: 'denari-1',
+      key: 'Enter',
+      aceDraftChoice: 'min',
+    }),
+    { type: 'confirm_ace', choice: 'min' }
+  );
+});
+
 
 

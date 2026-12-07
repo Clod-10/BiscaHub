@@ -2,9 +2,13 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowUpDown,
   Award,
+  Bell,
+  BellOff,
   BookOpen,
   Bot,
+  Check,
   Eye,
+  EyeOff,
   Heart,
   History,
   Lock,
@@ -27,6 +31,7 @@ import {
   computeMatchStandings,
   computeRoundSummaryRows,
   getCardsForRound,
+  getFinalStandingsAwardSuffix,
   getForbiddenDeclaration,
   getLegalCardsForPlay,
   getLeggeIvanPlayerIds,
@@ -64,9 +69,11 @@ import {
   isMobileVibrationSupported,
   PARROT_FLIGHT_DURATION_MS,
   PIRATE_QUICK_REACTIONS,
+  resolveGameTableKeyAction,
   resolvePremoveConfirmationTransition,
   saveVibrationEnabled,
   shouldAceDenariShowParrotFled,
+  shouldPlayCountdownTick,
   shouldShowBidBalanceBanner,
   shouldTriggerPiccionatoParrotFlight,
   sortHandCards,
@@ -81,6 +88,13 @@ import {
   TABLE_THEMES,
   type TableThemeId,
 } from '../utils/tableThemes';
+import {
+  CARD_BACK_OPTIONS,
+  getSavedCardBack,
+  preloadCardBackAssets,
+  saveCardBack,
+  type CardBackId,
+} from '../utils/cardBacks';
 import {
   collectIncomingReactions,
   firestoreTimestampToMillis,
@@ -97,6 +111,16 @@ import {
   collectAutoBidReactions,
   evaluateBotTrickReaction,
 } from '../game/botReactions';
+import { useNotificationControl } from '../hooks/useNotificationControl';
+import {
+  buildTurnNotificationPayload,
+  getBrowserNotificationPermission,
+  getSavedNotificationsEnabled,
+  isPageCurrentlyHidden,
+  shouldNotifyMyTurn,
+  showBrowserNotification,
+} from '../utils/notifications';
+import { createWakeLockController } from '../utils/wakeLock';
 
 interface VisibleReactionBubble {
   emoji: string;
@@ -108,6 +132,7 @@ interface VisibleReactionBubble {
 interface GameTableProps {
   match: BiscaMatchState;
   humanId: string;
+  roomCode?: string;
   isOnline: boolean;
   isHost: boolean;
   isLocalNetworkOnline?: boolean;
@@ -121,9 +146,11 @@ interface GameTableProps {
   onDismissRoomError?: () => void;
   reactions?: Record<string, RoomReaction>;
   botReaction?: RoomBotReaction;
+  rematchReadyUids?: readonly string[];
   onSendReaction?: (emoji: string, text: string) => void;
   onSendBotReaction?: (botId: string, emoji: string, text: string) => void;
   onConvertPlayerToBot?: (playerId: string) => void;
+  onToggleRematchReady?: (ready: boolean) => Promise<void> | void;
   onMatchTransition: (updater: (current: BiscaMatchState) => BiscaMatchState | null) => Promise<boolean> | void;
   onRestartMatch: () => void;
   onOpenRules: () => void;
@@ -133,6 +160,7 @@ interface GameTableProps {
 export const GameTable: React.FC<GameTableProps> = ({
   match,
   humanId,
+  roomCode,
   isOnline,
   isHost,
   isLocalNetworkOnline = true,
@@ -146,9 +174,11 @@ export const GameTable: React.FC<GameTableProps> = ({
   onDismissRoomError,
   reactions,
   botReaction,
+  rematchReadyUids,
   onSendReaction,
   onSendBotReaction,
   onConvertPlayerToBot,
+  onToggleRematchReady,
   onMatchTransition,
   onRestartMatch,
   onOpenRules,
@@ -157,7 +187,10 @@ export const GameTable: React.FC<GameTableProps> = ({
   const [muted, setMuted] = useState(soundFx.muted);
   const [ambientEnabled, setAmbientEnabled] = useState(soundFx.ambientEnabled);
   const [vibrationEnabled, setVibrationEnabled] = useState(() => getSavedVibrationEnabled());
+  const notif = useNotificationControl();
+  const wakeLockCtrlRef = useRef<ReturnType<typeof createWakeLockController> | null>(null);
   const [tableThemeId, setTableThemeId] = useState<TableThemeId>(() => getSavedTableTheme());
+  const [cardBackId, setCardBackId] = useState<CardBackId>(() => getSavedCardBack());
   const [themeMenuOpen, setThemeMenuOpen] = useState(false);
   const [viewportWidth, setViewportWidth] = useState(() =>
     typeof window !== 'undefined' ? window.innerWidth : 390
@@ -165,6 +198,7 @@ export const GameTable: React.FC<GameTableProps> = ({
 
   useEffect(() => {
     preloadTableThemeAssets();
+    preloadCardBackAssets();
     const criesTimer = window.setTimeout(() => {
       soundFx.preloadPokemonCries();
     }, 900);
@@ -199,6 +233,10 @@ export const GameTable: React.FC<GameTableProps> = ({
   const [driverRetryTick, setDriverRetryTick] = useState(0);
   const [beersCycleTick, setBeersCycleTick] = useState(0);
   const [selectedCardId, setSelectedCardId] = useState<string | null>(null);
+  const [keyboardBidDraft, setKeyboardBidDraft] = useState<number | null>(null);
+  const [aceDraftChoice, setAceDraftChoice] = useState<AceDenariChoice | null>(null);
+  const [ghostViewEnabled, setGhostViewEnabled] = useState(true);
+  const [rematchBusy, setRematchBusy] = useState(false);
   const [sortMode, setSortMode] = useState<HandSortMode>('deal');
   const [reactionsOpen, setReactionsOpen] = useState(false);
   const [visibleReactions, setVisibleReactions] = useState<Record<string, VisibleReactionBubble>>({});
@@ -284,6 +322,10 @@ export const GameTable: React.FC<GameTableProps> = ({
   const [timerState, setTimerState] = useState({
     key: turnKey,
     remaining: match.rules.turnTimerSeconds,
+  });
+  const lastCountdownTickRef = useRef<{ key: string; second: number | null }>({
+    key: '',
+    second: null,
   });
 
   useEffect(() => {
@@ -660,6 +702,20 @@ export const GameTable: React.FC<GameTableProps> = ({
     }
   }, [match.phase, match.history, vibrationEnabled]);
 
+  // Keep screen awake while match is in progress; release on GAME_OVER or unmount
+  useEffect(() => {
+    const ctrl = createWakeLockController();
+    wakeLockCtrlRef.current = ctrl;
+    return () => {
+      ctrl.dispose();
+      wakeLockCtrlRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    wakeLockCtrlRef.current?.setActive(match.phase !== 'GAME_OVER');
+  }, [match.phase]);
+
   // Stop ambient ocean audio when leaving the game table
   useEffect(() => {
     return () => {
@@ -667,19 +723,35 @@ export const GameTable: React.FC<GameTableProps> = ({
     };
   }, []);
 
-  // Haptic pulse & discrete audio chime when turn transitions to the human player (after 5s bid pause)
+  // Haptic pulse, discrete audio chime & background notification when turn transitions to the human player (after 5s bid pause)
   useEffect(() => {
     const isMyTurn =
       (match.phase === 'BIDDING' || (match.phase === 'PLAYING' && !isBidPauseActive)) &&
       activePlayer?.id === humanPlayer.id;
-    if (isMyTurn && !prevIsMyTurnRef.current) {
+    const wasMyTurn = prevIsMyTurnRef.current;
+    if (isMyTurn && !wasMyTurn) {
       soundFx.playTurnAlert();
       if (vibrationEnabled && isMobileVibrationSupported()) {
         navigator.vibrate([38, 30, 38]);
       }
+      if (
+        shouldNotifyMyTurn({
+          isOnline,
+          isMyTurn,
+          wasMyTurn,
+          isPageHidden: isPageCurrentlyHidden(),
+          permission: getBrowserNotificationPermission(),
+          enabled: getSavedNotificationsEnabled(),
+        })
+      ) {
+        const payload = buildTurnNotificationPayload({ roomCode, phase: match.phase });
+        if (payload) {
+          void showBrowserNotification(payload);
+        }
+      }
     }
     prevIsMyTurnRef.current = isMyTurn;
-  }, [match.phase, activePlayer?.id, humanPlayer.id, vibrationEnabled, isBidPauseActive]);
+  }, [match.phase, activePlayer?.id, humanPlayer.id, vibrationEnabled, isBidPauseActive, isOnline, roomCode]);
 
   // Clear selected card & pending premove modal when no longer applicable or on Escape
   useEffect(() => {
@@ -845,6 +917,9 @@ export const GameTable: React.FC<GameTableProps> = ({
   }, [match.phase, match.awardEvents]);
 
   const hasLiveTrickStamps = trickAddedAwards.length > 0;
+  const isFinalTrickOfRound =
+    match.phase === 'TRICK_COMPLETE' &&
+    !match.players.some((p) => !p.eliminated && p.hand.length > 0);
 
   useEffect(() => {
     if (match.phase !== 'TRICK_COMPLETE') {
@@ -880,7 +955,7 @@ export const GameTable: React.FC<GameTableProps> = ({
       }
     }
 
-    const { collectDelayMs } = getTrickCompleteTimings(hasLiveTrickStamps);
+    const { collectDelayMs } = getTrickCompleteTimings(hasLiveTrickStamps, isFinalTrickOfRound);
     const collectTimer = setTimeout(() => {
       setTrickCollecting(true);
     }, collectDelayMs);
@@ -895,6 +970,7 @@ export const GameTable: React.FC<GameTableProps> = ({
     resolvedTrickWinnerId,
     trickAddedAwards,
     hasLiveTrickStamps,
+    isFinalTrickOfRound,
   ]);
 
   const currentTrickCompleteSig = `${match.roundIndex}-${completedTricksInRound}-${match.tableTrick
@@ -1262,6 +1338,38 @@ export const GameTable: React.FC<GameTableProps> = ({
   const isBidSubmitting =
     match.phase === 'BIDDING' && pendingBid !== null && pendingBid.turnKey === turnKey;
 
+  useEffect(() => {
+    if (lastCountdownTickRef.current.key !== turnKey) {
+      lastCountdownTickRef.current = { key: turnKey, second: null };
+    }
+    if (timerState.key !== turnKey) return;
+    if (
+      shouldPlayCountdownTick({
+        turnTimerSeconds: match.rules.turnTimerSeconds,
+        remainingSeconds: timerState.remaining,
+        lastTickedSecond: lastCountdownTickRef.current.second,
+        isMyTurn: activePlayerId === humanPlayer.id,
+        isBidPauseActive,
+        isAutoLastCardTurn,
+        isSubmittingBid: isBidSubmitting,
+        phase: match.phase,
+      })
+    ) {
+      lastCountdownTickRef.current = { key: turnKey, second: timerState.remaining };
+      soundFx.playTimerTick();
+    }
+  }, [
+    turnKey,
+    timerState,
+    match.rules.turnTimerSeconds,
+    match.phase,
+    activePlayerId,
+    humanPlayer.id,
+    isBidPauseActive,
+    isAutoLastCardTurn,
+    isBidSubmitting,
+  ]);
+
   const isTimerExpired =
     !isBidPauseActive &&
     !isBidSubmitting &&
@@ -1428,7 +1536,7 @@ export const GameTable: React.FC<GameTableProps> = ({
     if (match.phase === 'TRICK_COMPLETE') {
       const expectedRound = match.roundIndex;
       const expectedTrickLen = match.tableTrick.length;
-      const { advanceDelayMs } = getTrickCompleteTimings(hasLiveTrickStamps);
+      const { advanceDelayMs } = getTrickCompleteTimings(hasLiveTrickStamps, isFinalTrickOfRound);
       const timer = setTimeout(() => {
         void Promise.resolve(
           onMatchTransition((current) => {
@@ -1537,6 +1645,7 @@ export const GameTable: React.FC<GameTableProps> = ({
     activePlayerId,
     activePlayerIsBot,
     hasLiveTrickStamps,
+    isFinalTrickOfRound,
     humanPlayer.id,
     onMatchTransition,
     driverRetryTick,
@@ -1622,6 +1731,36 @@ export const GameTable: React.FC<GameTableProps> = ({
     driverRetryTick,
   ]);
 
+  const submitHumanBid = (n: number) => {
+    if (forbiddenBid === n || isBidSubmitting) return;
+    const submittedTurnKey = turnKey;
+    const actorId = humanPlayer.id;
+    const expectedRound = match.roundIndex;
+    const expectedTurn = match.turnIndex;
+    setKeyboardBidDraft(null);
+    setPendingBid({ turnKey: submittedTurnKey, value: n });
+    soundFx.playCardSnap();
+    void Promise.resolve(
+      onMatchTransition((current) => {
+        if (
+          current.phase !== 'BIDDING' ||
+          current.roundIndex !== expectedRound ||
+          current.turnIndex !== expectedTurn ||
+          current.players[current.turnIndex]?.id !== actorId
+        ) {
+          return null;
+        }
+        return submitDeclaration(current, actorId, n);
+      })
+    ).finally(() => {
+      if (!unmountedRef.current && turnKeyRef.current === submittedTurnKey) {
+        setPendingBid((prev) =>
+          prev?.turnKey === submittedTurnKey ? null : prev
+        );
+      }
+    });
+  };
+
   const handleHumanPlayCard = (cardId: string) => {
     if (!canHumanPlayNow) return;
     if (!legalHumanCards.has(cardId)) return;
@@ -1657,6 +1796,7 @@ export const GameTable: React.FC<GameTableProps> = ({
     const actorId = humanPlayer.id;
     const expectedRound = match.roundIndex;
     const expectedTurn = match.turnIndex;
+    setAceDraftChoice(null);
     setPendingAceCardId(null);
     soundFx.playCardSnap();
     onMatchTransition((current) => {
@@ -1914,6 +2054,15 @@ export const GameTable: React.FC<GameTableProps> = ({
     setThemeMenuOpen(false);
   };
 
+  const handleSelectCardBack = (id: CardBackId) => {
+    if (id !== cardBackId) {
+      soundFx.playCardSelect();
+    }
+    setCardBackId(id);
+    saveCardBack(id);
+    setThemeMenuOpen(false);
+  };
+
   const handlePickReaction = (emoji: string, text: string) => {
     if (isOnline && lastSentTrickKey === currentTrickKey) return;
     setReactionsOpen(false);
@@ -1949,6 +2098,10 @@ export const GameTable: React.FC<GameTableProps> = ({
 
   const isHumanTurnToBid =
     !isMissingOnlineSeat && match.phase === 'BIDDING' && activePlayer?.id === humanPlayer.id;
+  const canHumanGhostPeek =
+    Boolean(match.rules.ghostViewOnEliminated) &&
+    humanPlayer.eliminated &&
+    match.phase !== 'GAME_OVER';
   const bidPauseSecondsLeft = bidBalanceBanner
     ? Math.max(1, Math.min(5, Math.ceil((bidBalanceBanner.expiresAt - nowMs) / 1000)))
     : 0;
@@ -1964,6 +2117,118 @@ export const GameTable: React.FC<GameTableProps> = ({
         : humanPlayer.hand;
     return sortHandCards(filtered, sortMode);
   }, [humanPlayer.hand, humanLockedPremove, match.phase, sortMode]);
+  const interactiveCardIds = useMemo(() => {
+    if (canHumanPlayNow) {
+      return displayedHand.filter((c) => legalHumanCards.has(c.id)).map((c) => c.id);
+    }
+    if (canHumanPremoveNow) {
+      return displayedHand.map((c) => c.id);
+    }
+    return [];
+  }, [canHumanPlayNow, canHumanPremoveNow, displayedHand, legalHumanCards]);
+
+  useEffect(() => {
+    if (!isHumanTurnToBid) {
+      setKeyboardBidDraft(null);
+    }
+  }, [isHumanTurnToBid, turnKey]);
+
+  useEffect(() => {
+    if (!pendingAceCardId) {
+      setAceDraftChoice(null);
+    }
+  }, [pendingAceCardId]);
+
+  useEffect(() => {
+    if (selectedCardId && !interactiveCardIds.includes(selectedCardId)) {
+      setSelectedCardId(null);
+    }
+  }, [selectedCardId, interactiveCardIds]);
+
+  const keyboardActionHandlerRef = useRef<(e: KeyboardEvent) => void>(() => {});
+  keyboardActionHandlerRef.current = (e: KeyboardEvent) => {
+    const targetEl = e.target as HTMLElement | null;
+    const modalBlocked =
+      historyOpen ||
+      confirmLeaveOpen ||
+      themeMenuOpen ||
+      Boolean(pendingPremoveCardId) ||
+      match.phase === 'ROUND_SUMMARY' ||
+      match.phase === 'GAME_OVER';
+
+    const action = resolveGameTableKeyAction({
+      key: e.key,
+      repeat: e.repeat,
+      metaKey: e.metaKey,
+      ctrlKey: e.ctrlKey,
+      altKey: e.altKey,
+      targetTagName: targetEl?.tagName ?? null,
+      isContentEditable: Boolean(targetEl?.isContentEditable),
+      modalBlocked,
+      pendingAceCardId,
+      aceDraftChoice,
+      isHumanTurnToBid,
+      isBidSubmitting,
+      cardsCount,
+      forbiddenBid,
+      keyboardBidDraft,
+      canPlayOrPremove: canHumanPlayNow || canHumanPremoveNow,
+      interactiveCardIds,
+      selectedCardId,
+      reactionsOpen,
+    });
+
+    if (action.type === 'noop') return;
+    e.preventDefault();
+
+    switch (action.type) {
+      case 'select_ace_draft':
+        setAceDraftChoice(action.choice);
+        soundFx.playCardSelect();
+        break;
+      case 'confirm_ace':
+        confirmAceChoice(action.choice);
+        break;
+      case 'cancel_ace':
+        setAceDraftChoice(null);
+        setPendingAceCardId(null);
+        break;
+      case 'select_bid_draft':
+        setKeyboardBidDraft(action.value);
+        if (action.value !== null) {
+          soundFx.playCardSelect();
+        }
+        break;
+      case 'confirm_bid':
+        submitHumanBid(action.value);
+        break;
+      case 'select_card':
+        setSelectedCardId(action.cardId);
+        if (action.cardId) {
+          soundFx.playCardSelect();
+        }
+        break;
+      case 'confirm_card':
+        setSelectedCardId(null);
+        if (canHumanPlayNow) {
+          handleHumanPlayCard(action.cardId);
+        } else if (canHumanPremoveNow) {
+          openPremoveConfirmModal(action.cardId);
+        }
+        break;
+      case 'close_reactions':
+        setReactionsOpen(false);
+        break;
+    }
+  };
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const listener = (e: KeyboardEvent) => keyboardActionHandlerRef.current(e);
+    window.addEventListener('keydown', listener);
+    return () => window.removeEventListener('keydown', listener);
+  }, []);
+
   const mobileFanMaxWidth = Math.min(326, Math.max(256, viewportWidth - 44));
   const mobileFanMetrics = useMemo(
     () => getMobileFanMetrics(displayedHand.length, mobileFanMaxWidth),
@@ -2055,8 +2320,8 @@ export const GameTable: React.FC<GameTableProps> = ({
             <button
               type="button"
               onClick={() => setThemeMenuOpen((v) => !v)}
-              aria-label="Tema tavolo"
-              title="Cambia colore del tavolo"
+              aria-label="Personalizza tavolo e dorso carte"
+              title="Cambia sfondo del tavolo o dorso delle carte"
               className={`p-1 min-[380px]:p-1.5 sm:p-2 rounded-lg border text-xs cursor-pointer transition-colors ${
                 themeMenuOpen
                   ? 'border-[#d4a74a] bg-[#241912] text-[#f5d078]'
@@ -2066,31 +2331,92 @@ export const GameTable: React.FC<GameTableProps> = ({
               <Palette className="w-3.5 h-3.5" />
             </button>
             {themeMenuOpen && (
-              <div className="absolute right-0 top-full mt-1.5 z-50 rounded-xl bg-[#19120d] border border-[#d4a74a]/45 p-2 shadow-2xl min-w-[146px] space-y-1">
-                <div className="px-2 py-0.5 text-[10px] uppercase tracking-wider text-[#9e8d73] font-semibold">
-                  Sfondo Tavolo
+              <div
+                data-testid="customization-popover"
+                className="fixed inset-x-2 top-12 mx-auto w-[min(340px,calc(100vw-1rem))] sm:inset-x-auto sm:mx-0 sm:absolute sm:right-0 sm:top-full sm:mt-1.5 sm:w-[328px] z-50 rounded-xl bg-[#19120d] border border-[#d4a74a]/45 p-2.5 shadow-2xl grid grid-cols-2 gap-2"
+              >
+                {/* Left Column: Table Background */}
+                <div className="min-w-0 pr-2 border-r border-white/10 space-y-1">
+                  <div className="px-2 py-0.5 text-[10px] uppercase tracking-wider text-[#9e8d73] font-semibold">
+                    Sfondo Tavolo
+                  </div>
+                  {TABLE_THEMES.map((theme) => (
+                    <button
+                      key={theme.id}
+                      type="button"
+                      onClick={() => handleSelectTheme(theme.id)}
+                      className={`w-full flex items-center gap-2 px-2 py-1.5 rounded-lg text-xs text-left cursor-pointer transition-colors whitespace-nowrap ${
+                        tableThemeId === theme.id
+                          ? 'bg-[#2a1f16] text-[#f5d078] font-semibold'
+                          : 'text-[#e6dac3] hover:bg-white/5'
+                      }`}
+                    >
+                      <span
+                        className="w-3 h-3 rounded-full border border-white/25 shrink-0"
+                        style={{ backgroundColor: theme.swatchColor }}
+                      />
+                      <span className="truncate">{theme.label}</span>
+                    </button>
+                  ))}
                 </div>
-                {TABLE_THEMES.map((theme) => (
-                  <button
-                    key={theme.id}
-                    type="button"
-                    onClick={() => handleSelectTheme(theme.id)}
-                    className={`w-full flex items-center gap-2 px-2 py-1.5 rounded-lg text-xs text-left cursor-pointer transition-colors ${
-                      tableThemeId === theme.id
-                        ? 'bg-[#2a1f16] text-[#f5d078] font-semibold'
-                        : 'text-[#e6dac3] hover:bg-white/5'
-                    }`}
-                  >
-                    <span
-                      className="w-3 h-3 rounded-full border border-white/25 shrink-0"
-                      style={{ backgroundColor: theme.swatchColor }}
-                    />
-                    <span>{theme.label}</span>
-                  </button>
-                ))}
+
+                {/* Right Column: Card Back */}
+                <div className="min-w-0 space-y-1">
+                  <div className="px-2 py-0.5 text-[10px] uppercase tracking-wider text-[#9e8d73] font-semibold">
+                    Dorso Carte
+                  </div>
+                  {CARD_BACK_OPTIONS.map((back) => (
+                    <button
+                      key={back.id}
+                      type="button"
+                      onClick={() => handleSelectCardBack(back.id)}
+                      className={`w-full flex items-center gap-2 px-2 py-1.5 rounded-lg text-xs text-left cursor-pointer transition-colors whitespace-nowrap ${
+                        cardBackId === back.id
+                          ? 'bg-[#2a1f16] text-[#f5d078] font-semibold'
+                          : 'text-[#e6dac3] hover:bg-white/5'
+                      }`}
+                    >
+                      <span
+                        className="w-2.5 h-3.5 rounded-[2px] border border-white/30 shrink-0"
+                        style={{ backgroundColor: back.swatchColor }}
+                      />
+                      <span className="truncate">{back.label}</span>
+                    </button>
+                  ))}
+                </div>
               </div>
             )}
           </div>
+          {isOnline && notif.supported && (
+            <button
+              type="button"
+              onClick={() => void notif.toggleNotifications()}
+              aria-pressed={notif.isActive}
+              aria-label={
+                notif.permission === 'denied'
+                  ? 'Notifiche bloccate dal browser'
+                  : notif.isActive
+                    ? 'Disattiva avvisi turno'
+                    : 'Attiva avvisi turno'
+              }
+              title={
+                notif.permission === 'denied'
+                  ? 'Notifiche bloccate dalle impostazioni del browser'
+                  : notif.isActive
+                    ? 'Avvisi turno attivi (quando cambi scheda o app)'
+                    : 'Attiva avvisi turno in background'
+              }
+              className={`p-1 min-[380px]:p-1.5 sm:p-2 rounded-lg border cursor-pointer transition-colors ${
+                notif.isActive
+                  ? 'border-[#d4a74a]/60 bg-[#231910] text-[#f5d078]'
+                  : notif.permission === 'denied'
+                    ? 'border-white/10 text-[#7e725f]'
+                    : 'border-white/12 text-[#d6cbb8] hover:text-white hover:bg-white/5'
+              }`}
+            >
+              {notif.isActive ? <Bell className="w-3.5 h-3.5" /> : <BellOff className="w-3.5 h-3.5" />}
+            </button>
+          )}
           <button
             type="button"
             onClick={handleToggleAmbient}
@@ -2428,7 +2754,7 @@ export const GameTable: React.FC<GameTableProps> = ({
                       )}
                     </div>
 
-                    {/* Opponent cards: hidden in normal rounds, FACE-UP in blind 1-card round! */}
+                    {/* Opponent cards: hidden in normal rounds, FACE-UP in blind 1-card round or Vista Fantasma spectator mode */}
                     {!opp.eliminated && oppVisibleHand.length > 0 && (
                       <>
                         <div
@@ -2450,7 +2776,12 @@ export const GameTable: React.FC<GameTableProps> = ({
                               suit={card.suit}
                               rank={card.rank}
                               size="xs"
-                              faceDown={!isBlindRound}
+                              faceDown={!isBlindRound && !(canHumanGhostPeek && ghostViewEnabled)}
+                              className={
+                                canHumanGhostPeek && ghostViewEnabled && !isBlindRound
+                                  ? 'opacity-90'
+                                  : ''
+                              }
                             />
                           ))}
                         </div>
@@ -2465,7 +2796,12 @@ export const GameTable: React.FC<GameTableProps> = ({
                               suit={card.suit}
                               rank={card.rank}
                               size="sm"
-                              faceDown={!isBlindRound}
+                              faceDown={!isBlindRound && !(canHumanGhostPeek && ghostViewEnabled)}
+                              className={
+                                canHumanGhostPeek && ghostViewEnabled && !isBlindRound
+                                  ? 'opacity-90'
+                                  : ''
+                              }
                             />
                           ))}
                         </div>
@@ -2763,47 +3099,23 @@ export const GameTable: React.FC<GameTableProps> = ({
                 {Array.from({ length: cardsCount + 1 }, (_, n) => {
                   const isForbidden = forbiddenBid === n;
                   const isSelectedPending = isBidSubmitting && pendingBid?.value === n;
+                  const isKeyboardDraft = !isBidSubmitting && keyboardBidDraft === n;
                   return (
                     <button
                       key={n}
                       type="button"
                       disabled={isForbidden || isBidSubmitting}
-                      onClick={() => {
-                        if (isForbidden || isBidSubmitting) return;
-                        const submittedTurnKey = turnKey;
-                        const actorId = humanPlayer.id;
-                        const expectedRound = match.roundIndex;
-                        const expectedTurn = match.turnIndex;
-                        setPendingBid({ turnKey: submittedTurnKey, value: n });
-                        soundFx.playCardSnap();
-                        void Promise.resolve(
-                          onMatchTransition((current) => {
-                            if (
-                              current.phase !== 'BIDDING' ||
-                              current.roundIndex !== expectedRound ||
-                              current.turnIndex !== expectedTurn ||
-                              current.players[current.turnIndex]?.id !== actorId
-                            ) {
-                              return null;
-                            }
-                            return submitDeclaration(current, actorId, n);
-                          })
-                        ).finally(() => {
-                          if (!unmountedRef.current && turnKeyRef.current === submittedTurnKey) {
-                            setPendingBid((prev) =>
-                              prev?.turnKey === submittedTurnKey ? null : prev
-                            );
-                          }
-                        });
-                      }}
+                      onClick={() => submitHumanBid(n)}
                       className={`w-9 h-9 sm:w-11 sm:h-11 rounded-lg font-mono-num font-bold text-xs sm:text-sm transition-colors ${
                         isForbidden
                           ? 'bg-white/5 text-[#6d5f4b] line-through cursor-not-allowed'
                           : isSelectedPending
                             ? 'bg-[#e5b95f] text-[#140e09] ring-2 ring-[#fdf8ec] opacity-90 cursor-wait'
-                            : isBidSubmitting
-                              ? 'bg-[#d4a74a]/50 text-[#140e09]/70 cursor-wait'
-                              : 'bg-[#d4a74a] text-[#140e09] hover:bg-[#e5b95f] cursor-pointer'
+                            : isKeyboardDraft
+                              ? 'bg-[#e5b95f] text-[#140e09] ring-2 ring-[#fdf8ec] cursor-pointer'
+                              : isBidSubmitting
+                                ? 'bg-[#d4a74a]/50 text-[#140e09]/70 cursor-wait'
+                                : 'bg-[#d4a74a] text-[#140e09] hover:bg-[#e5b95f] cursor-pointer'
                       }`}
                     >
                       {n}
@@ -2815,11 +3127,11 @@ export const GameTable: React.FC<GameTableProps> = ({
           )}
 
           {/* Player Info + Cards */}
-          <div className="flex flex-col md:flex-row items-center justify-between gap-2.5 sm:gap-4 min-w-0">
-            <div className="flex flex-col gap-1.5 w-full min-w-0 md:w-auto">
+          <div className="flex flex-col md:flex-row items-center justify-between gap-2.5 sm:gap-3 min-w-0">
+            <div className="flex flex-col gap-1.5 w-full min-w-0 md:w-auto md:shrink-0">
               <div className="flex items-center gap-1.5 sm:gap-2 w-full min-w-0 md:w-auto justify-between md:justify-start">
               <div
-                className={`flex-1 min-w-0 md:flex-initial rounded-xl px-2.5 py-2 sm:px-4 sm:py-3 border flex items-center justify-between md:justify-start gap-2 sm:gap-4 text-xs ${
+                className={`flex-1 min-w-0 md:flex-initial rounded-xl px-2.5 py-2 sm:px-3.5 sm:py-2.5 border flex items-center justify-between md:justify-start gap-2 sm:gap-2.5 text-xs ${
                   isHumanTurnToBid || canHumanPlayNow
                     ? 'bg-[#11241a] border-[#34d399]/60 shadow-[0_0_20px_rgba(16,185,129,0.2)]'
                     : 'bg-[#110c09] border-white/10'
@@ -2835,7 +3147,7 @@ export const GameTable: React.FC<GameTableProps> = ({
                         title={isHumanOnline ? 'Online' : 'Offline'}
                       />
                     )}
-                    <span className="truncate">{humanPlayer.name}</span>
+                    <span className="truncate max-w-[160px] sm:max-w-[180px]">{humanPlayer.name}</span>
                     <span className="text-[#d4a74a] text-[11px] sm:text-xs font-normal shrink-0">(Tu)</span>
                     {match.players[match.dealerIndex]?.id === humanPlayer.id && (
                       <span
@@ -2850,10 +3162,39 @@ export const GameTable: React.FC<GameTableProps> = ({
                     )}
                   </div>
                   {humanPlayer.eliminated && (
-                    <div className="text-[11px] text-[#f87171]">Eliminato dalla ciurma</div>
+                    <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 mt-0.5">
+                      <span className="text-[11px] text-[#f87171]">Abbandonato sull&apos;isola</span>
+                      {canHumanGhostPeek && (
+                        <button
+                          type="button"
+                          data-testid="ghost-view-spectator-toggle"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setGhostViewEnabled((v) => !v);
+                          }}
+                          className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium border transition-colors cursor-pointer ${
+                            ghostViewEnabled
+                              ? 'bg-[#192836] border-[#7dd3fc]/50 text-[#bae6fd] hover:bg-[#213447]'
+                              : 'bg-[#16120e] border-white/15 text-[#9e8d73] hover:text-[#f5ecd8]'
+                          }`}
+                        >
+                          {ghostViewEnabled ? (
+                            <>
+                              <Eye className="w-3 h-3 shrink-0" />
+                              Vista Fantasma
+                            </>
+                          ) : (
+                            <>
+                              <EyeOff className="w-3 h-3 shrink-0" />
+                              Carte nascoste
+                            </>
+                          )}
+                        </button>
+                      )}
+                    </div>
                   )}
                 </div>
-                <div className="flex items-center gap-2 sm:gap-3 font-mono-num shrink-0">
+                <div className="flex items-center gap-2 sm:gap-2.5 font-mono-num shrink-0">
                   {(() => {
                     const isHumanIvanOne =
                       !humanPlayer.eliminated &&
@@ -2897,7 +3238,7 @@ export const GameTable: React.FC<GameTableProps> = ({
                   }
                   aria-label={sortMode === 'strength' ? 'Ordine pescata' : 'Ordina per seme e forza'}
                   title={sortMode === 'strength' ? 'Ordine pescata' : 'Ordina per seme e forza'}
-                  className={`inline-flex items-center gap-1.5 px-2.5 py-2 sm:px-3 sm:py-3 rounded-xl border text-xs font-medium transition-colors shrink-0 cursor-pointer ${
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-2 sm:px-2.5 sm:py-2.5 rounded-xl border text-xs font-medium transition-colors shrink-0 cursor-pointer ${
                     sortMode === 'strength'
                       ? 'bg-[#2a1d14] border-[#d4a74a] text-[#f5d078]'
                       : 'bg-[#110c09] border-white/12 text-[#cbbba0] hover:border-[#d4a74a]/50 hover:text-[#fdf8ec]'
@@ -2919,7 +3260,7 @@ export const GameTable: React.FC<GameTableProps> = ({
                     ? 'Hai già mandato una frase per questa presa'
                     : 'Invia una frase al tavolo'
                 }
-                className={`inline-flex items-center gap-1.5 px-2.5 py-2 sm:px-3 sm:py-3 rounded-xl border text-xs font-medium transition-colors shrink-0 ${
+                className={`inline-flex items-center gap-1.5 px-2.5 py-2 sm:px-2.5 sm:py-2.5 rounded-xl border text-xs font-medium transition-colors shrink-0 ${
                   reactionLockedThisTrick
                     ? 'bg-[#110c09] border-white/5 text-[#6d5f4b] cursor-not-allowed'
                     : reactionsOpen
@@ -2974,7 +3315,7 @@ export const GameTable: React.FC<GameTableProps> = ({
             </div>
 
             {/* Player Hand (compact fan on mobile, full row on desktop) */}
-            <div className="flex flex-col items-center gap-2.5 sm:gap-3 w-full md:w-auto">
+            <div className="flex flex-col items-center md:items-end gap-2.5 sm:gap-3 w-full md:w-auto md:min-w-0">
               {(canHumanPlayNow || canHumanPremoveNow) && !humanLockedPremove && displayedHand.length > 0 && (
                 <div className="relative z-10 text-[10px] sm:text-[11px] text-[#e7c97f]/95 font-medium text-center px-2">
                   {canHumanPlayNow
@@ -3037,7 +3378,7 @@ export const GameTable: React.FC<GameTableProps> = ({
               </div>
 
               {/* Desktop row layout */}
-              <div data-testid="desktop-hand" className="hidden sm:flex flex-wrap items-center justify-center gap-2.5 pt-3">
+              <div data-testid="desktop-hand" className="hidden sm:flex flex-wrap items-center justify-center md:justify-end gap-2 pt-3">
                 {displayedHand.map((card, idx) => {
                   const isInteractive = canHumanPlayNow
                     ? legalHumanCards.has(card.id)
@@ -3104,14 +3445,18 @@ export const GameTable: React.FC<GameTableProps> = ({
               <button
                 type="button"
                 onClick={() => confirmAceChoice('max')}
-                className="py-3 px-4 rounded-lg bg-[#d4a74a] text-[#140e09] font-semibold text-sm hover:bg-[#e5b95f] cursor-pointer"
+                className={`py-3 px-4 rounded-lg bg-[#d4a74a] text-[#140e09] font-semibold text-sm hover:bg-[#e5b95f] cursor-pointer ${
+                  aceDraftChoice === 'max' ? 'ring-2 ring-[#fdf8ec]' : ''
+                }`}
               >
                 Massimo (Prende)
               </button>
               <button
                 type="button"
                 onClick={() => confirmAceChoice('min')}
-                className="py-3 px-4 rounded-lg bg-[#271c15] border border-white/15 text-[#fdf8ec] font-semibold text-sm hover:bg-[#33241b] cursor-pointer"
+                className={`py-3 px-4 rounded-lg bg-[#271c15] border border-white/15 text-[#fdf8ec] font-semibold text-sm hover:bg-[#33241b] cursor-pointer ${
+                  aceDraftChoice === 'min' ? 'ring-2 ring-[#fdf8ec]' : ''
+                }`}
               >
                 Minimo (Lascia)
               </button>
@@ -3508,15 +3853,19 @@ export const GameTable: React.FC<GameTableProps> = ({
                     </div>
                     {s.awards.length > 0 && (
                       <div className="flex flex-wrap gap-1.5 mt-1.5">
-                        {s.awards.map((award) => (
-                          <span
-                            key={award.id}
-                            title={award.description}
-                            className="inline-flex items-center rounded bg-[#261b12] border border-[#d4a74a]/35 px-2 py-0.5 text-[10px] font-medium text-[#f5d078]"
-                          >
-                            {award.label}
-                          </span>
-                        ))}
+                        {s.awards.map((award) => {
+                          const countSuffix = getFinalStandingsAwardSuffix(award);
+                          return (
+                            <span
+                              key={award.id}
+                              title={award.description}
+                              data-testid={`final-award-${s.playerId}-${award.id}`}
+                              className="inline-flex items-center rounded bg-[#261b12] border border-[#d4a74a]/35 px-2 py-0.5 text-[10px] font-medium text-[#f5d078]"
+                            >
+                              {countSuffix ? `${award.label} ${countSuffix}` : award.label}
+                            </span>
+                          );
+                        })}
                       </div>
                     )}
                   </div>
@@ -3552,6 +3901,65 @@ export const GameTable: React.FC<GameTableProps> = ({
                 })}
               </dl>
             </div>
+
+            {isOnline && (() => {
+              const humanCrew = match.players.filter((p) => !p.isBot);
+              const readySet = new Set(rematchReadyUids ?? []);
+              const readyCount = humanCrew.filter((p) => readySet.has(p.id)).length;
+              const isHumanReady = readySet.has(humanPlayer.id);
+              return (
+                <div
+                  data-testid="online-rematch-panel"
+                  className="text-left rounded-lg bg-[#110c09] border border-white/10 p-3.5 space-y-2.5"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[11px] font-semibold uppercase tracking-wider text-[#d4a74a]">
+                      Voto Rivincita · Pronti {readyCount}/{humanCrew.length}
+                    </span>
+                    {onToggleRematchReady && (
+                      <button
+                        type="button"
+                        disabled={rematchBusy}
+                        data-testid="toggle-rematch-ready-btn"
+                        onClick={() => {
+                          if (rematchBusy) return;
+                          setRematchBusy(true);
+                          void Promise.resolve(onToggleRematchReady(!isHumanReady)).finally(() => {
+                            if (!unmountedRef.current) setRematchBusy(false);
+                          });
+                        }}
+                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer disabled:opacity-60 ${
+                          isHumanReady
+                            ? 'bg-[#123322] border border-[#34d399]/60 text-[#6ee7b7] hover:bg-[#17402b]'
+                            : 'bg-[#261b12] border border-[#d4a74a]/50 text-[#f5d078] hover:bg-[#332418]'
+                        }`}
+                      >
+                        <Check className="w-3.5 h-3.5 shrink-0" />
+                        {isHumanReady ? 'Pronto per rivincita' : 'Segnati pronto'}
+                      </button>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {humanCrew.map((p) => {
+                      const ready = readySet.has(p.id);
+                      return (
+                        <span
+                          key={p.id}
+                          className={`inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] border ${
+                            ready
+                              ? 'bg-[#10261a] border-[#34d399]/45 text-[#6ee7b7]'
+                              : 'bg-[#19120d] border-white/10 text-[#9e8d73]'
+                          }`}
+                        >
+                          {ready && <Check className="w-3 h-3 shrink-0" />}
+                          <span>{p.name}</span>
+                        </span>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })()}
 
             <div className="flex gap-3 pt-1">
               {(!isOnline || isHost) ? (

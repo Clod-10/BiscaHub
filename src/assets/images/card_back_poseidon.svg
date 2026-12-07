@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 300" width="400" height="600" role="img" aria-label="Poseidon">
+  <defs>
+    <pattern id="pat_abyss_scales" width="22" height="22" patternUnits="userSpaceOnUse">
+      <path d="M0 11 A11 11 0 0 1 22 11" fill="none" stroke="#114669" stroke-width="1.1" opacity="0.65" />
+      <path d="M-11 22 A11 11 0 0 1 11 22 A11 11 0 0 1 33 22" fill="none" stroke="#114669" stroke-width="1.1" opacity="0.55" />
+    </pattern>
+    <radialGradient id="glow_abyss" cx="50%" cy="42%" r="58%">
+      <stop offset="0%" stop-color="#114c70" stop-opacity="0.88" />
+      <stop offset="70%" stop-color="#072236" stop-opacity="0.96" />
+      <stop offset="100%" stop-color="#03111d" stop-opacity="1" />
+    </radialGradient>
+    <linearGradient id="teal_pearl" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#67e8f9" />
+      <stop offset="50%" stop-color="#22d3ee" />
+      <stop offset="100%" stop-color="#0e7490" />
+    </linearGradient>
+    <linearGradient id="gold_abyss" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#f3df9e" />
+      <stop offset="100%" stop-color="#b48a3e" />
+    </linearGradient>
+  </defs>
+  <rect x="0" y="0" width="200" height="300" rx="14" fill="url(#gold_abyss)" />
+  <rect x="6" y="6" width="188" height="288" rx="10" fill="#061c2e" />
+  <rect x="10" y="10" width="180" height="280" rx="8" fill="url(#pat_abyss_scales)" />
+  <rect x="10" y="10" width="180" height="280" rx="8" fill="url(#glow_abyss)" opacity="0.7" />
+  <rect x="12" y="12" width="176" height="276" rx="7" fill="none" stroke="url(#gold_abyss)" stroke-width="2" />
+  <rect x="17" y="17" width="166" height="266" rx="5" fill="none" stroke="#38bdf8" stroke-width="0.9" opacity="0.6" />
+
+  <g transform="translate(100 126)">
+    <polygon points="0,-72 6,-22 -6,-22" fill="url(#teal_pearl)" opacity="0.82" />
+    <polygon points="0,72 6,22 -6,22" fill="url(#teal_pearl)" opacity="0.82" />
+    <polygon points="-72,0 -22,6 -22,-6" fill="url(#teal_pearl)" opacity="0.82" />
+    <polygon points="72,0 22,6 22,-6" fill="url(#teal_pearl)" opacity="0.82" />
+    <polygon points="-48,-48 -14,-19 -19,-14" fill="url(#gold_abyss)" opacity="0.65" />
+    <polygon points="48,-48 14,-19 19,-14" fill="url(#gold_abyss)" opacity="0.65" />
+    <polygon points="-48,48 -14,19 -19,14" fill="url(#gold_abyss)" opacity="0.65" />
+    <polygon points="48,48 14,19 19,14" fill="url(#gold_abyss)" opacity="0.65" />
+
+    <circle cx="0" cy="0" r="51" fill="#041524" stroke="url(#gold_abyss)" stroke-width="2.7" />
+    <circle cx="0" cy="0" r="45" fill="none" stroke="#38bdf8" stroke-width="0.9" opacity="0.65" />
+
+    <g stroke="url(#teal_pearl)" fill="url(#teal_pearl)" stroke-linecap="round" stroke-linejoin="round">
+      <line x1="0" y1="-34" x2="0" y2="33" stroke-width="3" />
+      <polygon points="0,-38 -4,-28 4,-28" stroke="none" />
+      <path d="M-16 -24 C-16 -8, 16 -8, 16 -24" fill="none" stroke-width="2.6" />
+      <polygon points="-16,-31 -19,-21 -13,-21" stroke="none" />
+      <polygon points="16,-31 19,-21 13,-21" stroke="none" />
+    </g>
+
+    <g stroke="url(#gold_abyss)" fill="none">
+      <circle cx="0" cy="4" r="21" stroke-width="3.2" />
+      <circle cx="0" cy="4" r="8" fill="#041524" stroke-width="2.4" />
+      <line x1="-26" y1="4" x2="26" y2="4" stroke-width="2.2" stroke-linecap="round" />
+      <line x1="-18" y1="-14" x2="18" y2="22" stroke-width="2.2" stroke-linecap="round" />
+      <line x1="18" y1="-14" x2="-18" y2="22" stroke-width="2.2" stroke-linecap="round" />
+    </g>
+    <circle cx="0" cy="4" r="3.5" fill="#67e8f9" />
+  </g>
+
+  <text x="100" y="243" text-anchor="middle" fill="#7dd3fc" font-family="Cinzel, Georgia, serif" font-weight="700" font-size="13.5" letter-spacing="1.6">BISCAHUB</text>
+</svg>

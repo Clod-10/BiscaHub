@@ -44,6 +44,7 @@ export interface OnlineRoomDoc {
   playerPings?: Record<string, unknown>;
   offlineUids?: string[];
   kickedUids?: string[];
+  rematchReadyUids?: string[];
   reactions?: Record<string, RoomReaction>;
   botReaction?: RoomBotReaction;
   createdAt?: unknown;
@@ -192,6 +193,7 @@ export function sanitizeMatchForFirestore(match: BiscaMatchState): BiscaMatchSta
       turnTimerSeconds: match.rules.turnTimerSeconds,
       botDifficulty: match.rules.botDifficulty ?? 'intermedio',
       bonusLifeOnBlindWin: Boolean(match.rules.bonusLifeOnBlindWin),
+      ghostViewOnEliminated: Boolean(match.rules.ghostViewOnEliminated),
     },
     players: match.players.map((p) => ({
       id: p.id,
@@ -297,6 +299,7 @@ export function hydrateMatchFromFirestore(match: BiscaMatchState): BiscaMatchSta
     rules: {
       ...match.rules,
       bonusLifeOnBlindWin: Boolean(match.rules?.bonusLifeOnBlindWin),
+      ghostViewOnEliminated: Boolean(match.rules?.ghostViewOnEliminated),
     },
     players: (match.players ?? []).map((p) => ({
       ...p,
@@ -365,11 +368,13 @@ export async function createOnlineRoom(
           turnTimerSeconds: rules.turnTimerSeconds,
           botDifficulty: rules.botDifficulty ?? 'intermedio',
           bonusLifeOnBlindWin: Boolean(rules.bonusLifeOnBlindWin),
+          ghostViewOnEliminated: Boolean(rules.ghostViewOnEliminated),
         },
         match: null,
         hostPingAt: serverTimestamp(),
         playerPings: { [hostUid]: serverTimestamp() },
         kickedUids: [],
+        rematchReadyUids: [],
         reactions: {},
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
@@ -584,6 +589,9 @@ export async function leaveOnlineRoom(roomCode: string, userUid: string): Promis
         if (Array.isArray(data.offlineUids) && data.offlineUids.includes(userUid)) {
           hostLeavePatch.offlineUids = data.offlineUids.filter((uid) => uid !== userUid);
         }
+        if (Array.isArray(data.rematchReadyUids) && data.rematchReadyUids.includes(userUid)) {
+          hostLeavePatch.rematchReadyUids = data.rematchReadyUids.filter((uid) => uid !== userUid);
+        }
         tx.update(roomRef, hostLeavePatch);
         return;
       }
@@ -601,6 +609,9 @@ export async function leaveOnlineRoom(roomCode: string, userUid: string): Promis
       }
       if (Array.isArray(data.offlineUids) && data.offlineUids.includes(userUid)) {
         patch.offlineUids = data.offlineUids.filter((uid) => uid !== userUid);
+      }
+      if (Array.isArray(data.rematchReadyUids) && data.rematchReadyUids.includes(userUid)) {
+        patch.rematchReadyUids = data.rematchReadyUids.filter((uid) => uid !== userUid);
       }
       tx.update(roomRef, patch);
     });
@@ -750,6 +761,9 @@ export async function hostKickOnlinePlayer(roomCode: string, targetId: string): 
       if (Array.isArray(data.offlineUids) && data.offlineUids.includes(targetId)) {
         payload.offlineUids = data.offlineUids.filter((uid) => uid !== targetId);
       }
+      if (Array.isArray(data.rematchReadyUids) && data.rematchReadyUids.includes(targetId)) {
+        payload.rematchReadyUids = data.rematchReadyUids.filter((uid) => uid !== targetId);
+      }
       if (nextPlayers.length <= 5 && data.rules.initialCards === 6) {
         payload.rules = {
           initialLives: data.rules.initialLives,
@@ -757,6 +771,7 @@ export async function hostKickOnlinePlayer(roomCode: string, targetId: string): 
           turnTimerSeconds: data.rules.turnTimerSeconds,
           botDifficulty: data.rules.botDifficulty ?? 'intermedio',
           bonusLifeOnBlindWin: Boolean(data.rules.bonusLifeOnBlindWin),
+          ghostViewOnEliminated: Boolean(data.rules.ghostViewOnEliminated),
         };
       }
       tx.update(roomRef, payload);
@@ -775,6 +790,7 @@ export async function hostUpdateOnlineRoom(
     removedPingUids?: string[];
     removedReactionUids?: string[];
     offlineUids?: string[];
+    rematchReadyUids?: string[];
     status?: 'LOBBY' | 'PLAYING';
     match?: BiscaMatchState | null;
   }
@@ -793,6 +809,7 @@ export async function hostUpdateOnlineRoom(
       turnTimerSeconds: patch.rules.turnTimerSeconds,
       botDifficulty: patch.rules.botDifficulty ?? 'intermedio',
       bonusLifeOnBlindWin: Boolean(patch.rules.bonusLifeOnBlindWin),
+      ghostViewOnEliminated: Boolean(patch.rules.ghostViewOnEliminated),
     };
   }
   if (patch.lobbyPlayers !== undefined) {
@@ -820,6 +837,11 @@ export async function hostUpdateOnlineRoom(
   } else if (patch.status === 'LOBBY' || patch.status === 'PLAYING') {
     payload.offlineUids = [];
   }
+  if (patch.rematchReadyUids !== undefined) {
+    payload.rematchReadyUids = patch.rematchReadyUids;
+  } else if (patch.status === 'LOBBY' || patch.status === 'PLAYING') {
+    payload.rematchReadyUids = [];
+  }
   if (patch.status !== undefined) {
     payload.status = patch.status;
   }
@@ -832,6 +854,59 @@ export async function hostUpdateOnlineRoom(
   } catch (error) {
     handleRoomFirestoreError(error, OperationType.UPDATE, path);
   }
+}
+
+export async function toggleOnlineRematchReady(
+  roomCode: string,
+  userUid: string,
+  ready: boolean
+): Promise<boolean> {
+  const cleanCode = sanitizeRoomCode(roomCode);
+  if (!isValidRoomCode(cleanCode) || !userUid) return false;
+  const roomRef = doc(db, 'rooms', cleanCode);
+
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      let updated = false;
+      await runTransaction(db, async (tx) => {
+        const snap = await tx.get(roomRef);
+        if (!snap.exists()) return;
+        const data = snap.data() as OnlineRoomDoc;
+        if (
+          data.status !== 'PLAYING' ||
+          data.match?.phase !== 'GAME_OVER' ||
+          !data.memberUids.includes(userUid)
+        ) {
+          return;
+        }
+        const existingReady = Array.isArray(data.rematchReadyUids)
+          ? data.rematchReadyUids.filter((uid) => data.memberUids.includes(uid))
+          : [];
+        const isAlreadyReady = existingReady.includes(userUid);
+        if (ready === isAlreadyReady) {
+          updated = true;
+          return;
+        }
+        const nextReady = ready
+          ? [...existingReady, userUid].slice(0, 8)
+          : existingReady.filter((uid) => uid !== userUid);
+        tx.update(roomRef, {
+          rematchReadyUids: nextReady,
+          updatedAt: serverTimestamp(),
+        });
+        updated = true;
+      });
+      return updated;
+    } catch (error) {
+      if (isQuotaExceededError(error)) return false;
+      if (attempt < 2 && isTransientFirestoreError(error)) {
+        await new Promise((resolve) => setTimeout(resolve, 90 * (attempt + 1)));
+        continue;
+      }
+      return false;
+    }
+  }
+  return false;
 }
 
 export function isTransientFirestoreError(error: unknown): boolean {
