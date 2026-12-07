@@ -288,6 +288,7 @@ export interface RoomPresenceEntry {
   uid: string;
   lastPingAt?: unknown;
   offline?: boolean;
+  online?: boolean;
 }
 
 export function isQuotaExceededError(error: unknown): boolean {
@@ -310,20 +311,32 @@ export function mergeRoomPresence(params: {
   hostPingAt?: unknown;
   hostUid?: string;
   offlineUids?: readonly string[];
+  roomUpdatedAt?: unknown;
   presenceDocs?: Record<string, RoomPresenceEntry>;
+  rtdbPresenceDocs?: Record<string, RoomPresenceEntry>;
 }): {
   playerPings: Record<string, unknown>;
   hostPingAt: unknown;
   offlineUids: string[];
 } {
-  const { roomPings, hostPingAt, hostUid, offlineUids, presenceDocs } = params;
+  const {
+    roomPings,
+    hostPingAt,
+    hostUid,
+    offlineUids,
+    roomUpdatedAt,
+    presenceDocs,
+    rtdbPresenceDocs,
+  } = params;
   const mergedPings: Record<string, unknown> = { ...(roomPings ?? {}) };
   const mergedOfflineSet = new Set<string>(offlineUids ?? []);
+  const roomUpdatedMs = firestoreTimestampToMillis(roomUpdatedAt);
   let mergedHostPingAt: unknown = hostPingAt;
   let mergedHostMs = firestoreTimestampToMillis(hostPingAt);
 
-  if (presenceDocs) {
-    for (const [uid, entry] of Object.entries(presenceDocs)) {
+  const applyDocs = (docs: Record<string, RoomPresenceEntry> | undefined, trustOnlineRecovery: boolean) => {
+    if (!docs) return;
+    for (const [uid, entry] of Object.entries(docs)) {
       const entryMs = firestoreTimestampToMillis(entry.lastPingAt);
       const existingMs = firestoreTimestampToMillis(mergedPings[uid]);
       if (entryMs !== null && (existingMs === null || entryMs >= existingMs)) {
@@ -331,6 +344,14 @@ export function mergeRoomPresence(params: {
       }
       if (entry.offline === true) {
         mergedOfflineSet.add(uid);
+      } else if (
+        trustOnlineRecovery &&
+        entry.online === true &&
+        entry.offline === false &&
+        entryMs !== null &&
+        (roomUpdatedMs === null || entryMs >= roomUpdatedMs - 1_500)
+      ) {
+        mergedOfflineSet.delete(uid);
       }
       if (hostUid && uid === hostUid && entryMs !== null) {
         if (mergedHostMs === null || entryMs >= mergedHostMs) {
@@ -339,7 +360,10 @@ export function mergeRoomPresence(params: {
         }
       }
     }
-  }
+  };
+
+  applyDocs(presenceDocs, false);
+  applyDocs(rtdbPresenceDocs, true);
 
   return {
     playerPings: mergedPings,

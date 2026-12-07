@@ -20,19 +20,27 @@ export function useNotificationControl() {
 
   useEffect(() => {
     if (!supported || typeof window === 'undefined') return;
-    initNativeNotificationLifecycle();
-    void refreshBrowserNotificationPermission().then((nextPerm) => {
-      setPermission(nextPerm);
-    });
+    try {
+      initNativeNotificationLifecycle();
+    } catch {
+      // Ignore native bridge initialization errors
+    }
+    void refreshBrowserNotificationPermission()
+      .then((nextPerm) => {
+        setPermission(nextPerm);
+      })
+      .catch(() => {});
     const sync = () => {
       setPermission(getBrowserNotificationPermission());
       setEnabled(getSavedNotificationsEnabled());
     };
     const onFocus = () => {
       sync();
-      void refreshBrowserNotificationPermission().then((nextPerm) => {
-        setPermission(nextPerm);
-      });
+      void refreshBrowserNotificationPermission()
+        .then((nextPerm) => {
+          setPermission(nextPerm);
+        })
+        .catch(() => {});
     };
     window.addEventListener(NOTIFICATIONS_CHANGED_EVENT, sync);
     window.addEventListener('focus', onFocus);

@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Bell, BellOff, BookOpen, Check, Copy, LogOut, Play, Share2, Trash2, UserPlus } from 'lucide-react';
+import { Bell, BellOff, BookOpen, Check, Copy, LogOut, MessageSquare, Play, Share2, Trash2, UserPlus } from 'lucide-react';
 import { BOT_CREW_ROSTER } from '../data/deck';
 import {
   getEffectiveInitialCards,
@@ -12,6 +12,8 @@ import {
 import { LOBBY_PRESENCE_TIMEOUT_MS, resolveOnlinePlayerStatus } from '../services/roomService';
 import { useNotificationControl } from '../hooks/useNotificationControl';
 import { buildRoomInviteShareData } from '../utils/pwaHelpers';
+import { shouldShowRoomLiveChat } from '../utils/liveChat';
+import { RoomLiveChat } from './RoomLiveChat';
 
 export interface LobbyPlayer {
   id: string;
@@ -24,6 +26,7 @@ interface BiscaLobbyProps {
   isOnline: boolean;
   isHost: boolean;
   currentUserId?: string;
+  currentPlayerName?: string;
   isLocalNetworkOnline?: boolean;
   hostUid?: string;
   hostPingAt?: unknown;
@@ -35,6 +38,10 @@ interface BiscaLobbyProps {
   rules: BiscaRules;
   roomError?: string | null;
   startBusy?: boolean;
+  chatOpen?: boolean;
+  chatUnreadCount?: number;
+  onToggleChat?: () => void;
+  onCloseChat?: () => void;
   onUpdateRules: (next: BiscaRules) => void;
   onAddBot: () => void;
   onRemovePlayer: (id: string) => void;
@@ -61,6 +68,7 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
   isOnline,
   isHost,
   currentUserId,
+  currentPlayerName,
   isLocalNetworkOnline = true,
   hostUid,
   hostPingAt,
@@ -72,6 +80,10 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
   rules,
   roomError,
   startBusy = false,
+  chatOpen = false,
+  chatUnreadCount = 0,
+  onToggleChat,
+  onCloseChat,
   onUpdateRules,
   onAddBot,
   onRemovePlayer,
@@ -160,6 +172,31 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
           </span>
         </div>
         <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          {shouldShowRoomLiveChat(isOnline) && onToggleChat && (
+            <button
+              type="button"
+              onClick={onToggleChat}
+              data-testid="lobby-live-chat-toggle"
+              aria-pressed={chatOpen}
+              aria-label={chatOpen ? 'Chiudi Live Chat' : 'Apri Live Chat'}
+              className={`relative inline-flex items-center gap-1.5 px-2.5 py-1.5 sm:px-3 sm:py-2 rounded-lg border text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                chatOpen
+                  ? 'border-[#d4a74a]/70 bg-[#231910] text-[#f5d078]'
+                  : 'border-white/15 text-[#d6cbb8] hover:text-white hover:bg-white/5'
+              }`}
+            >
+              <MessageSquare className="w-3.5 h-3.5" />
+              <span>Chat</span>
+              {!chatOpen && chatUnreadCount > 0 && (
+                <span
+                  data-testid="lobby-live-chat-unread"
+                  className="inline-flex items-center justify-center min-w-[16px] h-[16px] px-1 rounded-full bg-[#d4a74a] text-[#140e09] text-[10px] font-bold font-mono-num"
+                >
+                  {chatUnreadCount}
+                </span>
+              )}
+            </button>
+          )}
           {isOnline && notif.supported && (
             <button
               type="button"
@@ -640,6 +677,22 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
           </div>
         </aside>
       </main>
+
+      {shouldShowRoomLiveChat(isOnline) && currentUserId && onCloseChat && (
+        <RoomLiveChat
+          isOpen={chatOpen}
+          isOnline={isOnline}
+          roomCode={roomCode}
+          currentUserId={currentUserId}
+          currentPlayerName={
+            currentPlayerName ||
+            players.find((p) => p.id === currentUserId)?.name ||
+            'Pirata'
+          }
+          hostUid={hostUid}
+          onClose={onCloseChat}
+        />
+      )}
     </div>
   );
 };

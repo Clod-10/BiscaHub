@@ -125,6 +125,45 @@
         }
       },
       "required": ["uid", "lastPingAt", "offline"]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "Ephemeral room-scoped live chat text message stored only for the lifetime of an online room.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique message document identifier.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "senderUid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the room member who sent the message.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "senderName": {
+          "type": "string",
+          "description": "Display nickname of the sender at the time of sending.",
+          "minLength": 1,
+          "maxLength": 24
+        },
+        "text": {
+          "type": "string",
+          "description": "Short UTF-8 text/emoji message bounded to 200 characters.",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the message was created."
+        }
+      },
+      "required": ["id", "senderUid", "senderName", "text", "createdAt"]
     }
   },
   "firestore": {
@@ -138,7 +177,13 @@
       "schema": {
         "$ref": "#/entities/Presence"
       },
-      "description": "Compact per-player 3-second presence heartbeat subcollection under each room."
+      "description": "Compact per-player 3-second presence heartbeat fallback subcollection under each room."
+    },
+    "/rooms/{roomCode}/messages/{messageId}": {
+      "schema": {
+        "$ref": "#/entities/ChatMessage"
+      },
+      "description": "Ephemeral room-scoped live chat messages bounded to the latest 20 messages when chat drawer is open."
     }
   }
 }

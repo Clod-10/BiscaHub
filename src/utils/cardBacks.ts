@@ -33,8 +33,8 @@ export const CARD_BACK_OPTIONS: CardBackOption[] = [
   {
     id: 'kraken',
     label: 'Kraken',
-    swatchColor: '#991b1b',
-    containerBg: '#1c0408',
+    swatchColor: '#75121f',
+    containerBg: '#4b0c16',
     emblemPath: '/src/assets/images/kraken_emblem_1796651195859.jpg',
   },
   {

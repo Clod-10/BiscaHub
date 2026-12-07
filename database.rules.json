@@ -1,0 +1,21 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "rooms": {
+      "$roomCode": {
+        ".read": "auth != null && $roomCode.matches(/^[A-Z0-9]{4,12}$/)",
+        "presence": {
+          "$uid": {
+            ".write": "auth != null && $roomCode.matches(/^[A-Z0-9]{4,12}$/) && auth.uid === $uid && (!newData.exists() || newData.hasChildren(['uid', 'online', 'offline', 'lastPingAt']))",
+            ".validate": "newData.child('uid').val() === $uid && newData.child('online').isBoolean() && newData.child('offline').isBoolean() && newData.child('lastPingAt').isNumber()"
+          }
+        },
+        "chatMeta": {
+          ".write": "auth != null && $roomCode.matches(/^[A-Z0-9]{4,12}$/) && newData.hasChildren(['senderUid', 'lastSentAt'])",
+          ".validate": "newData.child('senderUid').val() === auth.uid && newData.child('lastSentAt').isNumber()"
+        }
+      }
+    }
+  }
+}

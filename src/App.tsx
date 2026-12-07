@@ -83,6 +83,14 @@ import {
   type QuickRejoinEligibility,
   type RoomPresenceEntry,
 } from './services/roomService';
+import {
+  isRtdbConfigured,
+  markRtdbMemberOffline,
+  pingRtdbRoomPresence,
+  subscribeToRtdbChatMeta,
+  subscribeToRtdbRoomPresence,
+} from './services/rtdbService';
+import { trackUnreadChatMeta } from './utils/liveChat';
 
 type ScreenMode = 'TITLE' | 'LOBBY' | 'PLAYING';
 
@@ -207,6 +215,10 @@ export default function App() {
   const [onlineRoomCode, setOnlineRoomCode] = useState<string | null>(null);
   const [onlineRoom, setOnlineRoom] = useState<OnlineRoomDoc | null>(null);
   const [presenceDocs, setPresenceDocs] = useState<Record<string, RoomPresenceEntry>>({});
+  const [rtdbPresenceDocs, setRtdbPresenceDocs] = useState<Record<string, RoomPresenceEntry>>({});
+  const [rtdbFallback, setRtdbFallback] = useState(false);
+  const [chatOpen, setChatOpen] = useState(false);
+  const [chatUnreadCount, setChatUnreadCount] = useState(0);
   const [roomBusy, setRoomBusy] = useState(false);
   const [roomError, setRoomError] = useState<string | null>(null);
   const [serverClockOffsetMs, setServerClockOffsetMs] = useState(0);
@@ -223,6 +235,11 @@ export default function App() {
   playerNameRef.current = playerName;
   const onlineRoomRef = useRef<OnlineRoomDoc | null>(onlineRoom);
   onlineRoomRef.current = onlineRoom;
+  const chatOpenRef = useRef(chatOpen);
+  chatOpenRef.current = chatOpen;
+  const chatLastSeenAtRef = useRef<number>(Date.now());
+  const rtdbFallbackRef = useRef(rtdbFallback);
+  rtdbFallbackRef.current = rtdbFallback;
   const [optimisticOnlineRules, setOptimisticOnlineRules] = useState<{
     roomCode: string;
     rules: BiscaRules;
@@ -356,6 +373,8 @@ export default function App() {
     setVerifiedRejoin(null);
     setOnlineRoom(null);
     setOnlineRoomCode(null);
+    setChatOpen(false);
+    setChatUnreadCount(0);
     setScreen('TITLE');
     setRoomError(message);
   }, []);
@@ -363,15 +382,33 @@ export default function App() {
   useEffect(() => {
     setOptimisticOnlineRules(null);
     setPresenceDocs({});
+    setRtdbPresenceDocs({});
+    setRtdbFallback(false);
+    setChatOpen(false);
+    setChatUnreadCount(0);
+    chatLastSeenAtRef.current = Date.now() + serverClockOffsetMs;
     quotaBackoffUntilRef.current = 0;
   }, [onlineRoomCode]);
 
-  // Subscribe to active online Firestore room + compact presence subcollection
+  const handleToggleChat = useCallback(() => {
+    setChatOpen((prev) => {
+      const next = !prev;
+      if (next) {
+        setChatUnreadCount(0);
+        chatLastSeenAtRef.current = Math.max(
+          chatLastSeenAtRef.current,
+          Date.now() + serverClockOffsetMs
+        );
+      }
+      return next;
+    });
+  }, [serverClockOffsetMs]);
+
+  // Subscribe to active online Firestore room document
   useEffect(() => {
     if (!authReady || !authUser || !onlineRoomCode) {
       lastMyPingMsRef.current = null;
       lastServerSnapshotAtRef.current = 0;
-      setPresenceDocs({});
       return;
     }
 
@@ -455,6 +492,64 @@ export default function App() {
       }
     );
 
+    return () => {
+      unsubRoom();
+    };
+  }, [authReady, authUser, onlineRoomCode, subReconnectNonce, ejectFromOnlineRoom]);
+
+  // Subscribe to zero-Firestore-quota RTDB presence (with automatic fallback to Firestore presence subcollection)
+  useEffect(() => {
+    if (!authReady || !authUser || !onlineRoomCode) {
+      setPresenceDocs({});
+      setRtdbPresenceDocs({});
+      return;
+    }
+
+    const useRtdb = isRtdbConfigured() && !rtdbFallback;
+    if (useRtdb) {
+      setPresenceDocs({});
+      const unsubRtdb = subscribeToRtdbRoomPresence({
+        roomCode: onlineRoomCode,
+        uid: authUser.uid,
+        onPresence: (docs) => {
+          setRtdbPresenceDocs(docs);
+          lastServerSnapshotAtRef.current = Date.now();
+          networkMonitorRef.current?.handleOnlineSignal();
+          setPlayingPingBlocked(false);
+          setRoomError((prev) =>
+            prev?.startsWith('Connessione instabile') ||
+            prev === FIREBASE_QUOTA_EXHAUSTED_MESSAGE
+              ? null
+              : prev
+          );
+        },
+        onServerOffsetMs: (offset) => {
+          setServerClockOffsetMs(offset);
+        },
+        onFallbackRequired: () => {
+          setRtdbFallback(true);
+        },
+      });
+      const unsubChatMeta = subscribeToRtdbChatMeta(onlineRoomCode, (meta) => {
+        setChatUnreadCount((prevCount) => {
+          const res = trackUnreadChatMeta({
+            isOpen: chatOpenRef.current,
+            meta,
+            currentUserId: authUser.uid,
+            lastSeenAtMs: chatLastSeenAtRef.current,
+            prevCount,
+          });
+          chatLastSeenAtRef.current = res.nextLastSeenAtMs;
+          return res.nextCount;
+        });
+      });
+      return () => {
+        unsubRtdb();
+        unsubChatMeta();
+      };
+    }
+
+    setRtdbPresenceDocs({});
     const unsubPresence = subscribeToRoomPresence(
       onlineRoomCode,
       (docs, meta) => {
@@ -486,10 +581,9 @@ export default function App() {
     );
 
     return () => {
-      unsubRoom();
       unsubPresence();
     };
-  }, [authReady, authUser, onlineRoomCode, subReconnectNonce, ejectFromOnlineRoom]);
+  }, [authReady, authUser, onlineRoomCode, subReconnectNonce, rtdbFallback]);
 
   // Defensive ejection if onlineRoom state ever loses current user membership
   useEffect(() => {
@@ -532,26 +626,32 @@ export default function App() {
   const activeRules = isOnline
     ? optimisticOnlineRules && optimisticOnlineRules.roomCode === onlineRoom!.roomCode
       ? optimisticOnlineRules.rules
-      : onlineRoom!.rules
+      : { ...DEFAULT_BISCA_RULES, ...(onlineRoom!.rules ?? {}) }
     : rules;
-  const activeLobbyPlayers = isOnline ? onlineRoom!.lobbyPlayers : lobbyPlayers;
-  const activeMatch = isOnline ? onlineRoom!.match : match;
+  const activeLobbyPlayers = isOnline ? (onlineRoom!.lobbyPlayers ?? []) : lobbyPlayers;
+  const activeMatch = isOnline ? (onlineRoom!.match ?? null) : match;
   const activeRoomCode = isOnline ? onlineRoom!.roomCode : roomCode;
   const activeHumanId = isOnline
     ? authUser!.uid
     : (lobbyPlayers[0]?.id ?? 'human-1');
+  const activeHumanName = isOnline
+    ? ((onlineRoom!.lobbyPlayers ?? []).find((p) => p.id === authUser!.uid)?.name ??
+        (playerName.trim() || 'Pirata'))
+    : (lobbyPlayers[0]?.name ?? 'Pirata');
 
   const mergedPresence = mergeRoomPresence({
     roomPings: onlineRoom?.playerPings,
     hostPingAt: onlineRoom?.hostPingAt,
     hostUid: onlineRoom?.hostUid,
     offlineUids: onlineRoom?.offlineUids,
+    roomUpdatedAt: onlineRoom?.updatedAt,
     presenceDocs,
+    rtdbPresenceDocs,
   });
   const mergedPresenceRef = useRef(mergedPresence);
   mergedPresenceRef.current = mergedPresence;
 
-  // Presence heartbeat while connected to an online room (plus resume on focus/visibility/online)
+  // Presence heartbeat while connected to an online room (routes 3s pings to RTDB when active, Firestore fallback otherwise)
   const onlineStatus = onlineRoom?.status;
   useEffect(() => {
     if (!authReady || !authUser || !onlineRoomCode) {
@@ -561,6 +661,7 @@ export default function App() {
     if (onlineStatus !== 'PLAYING') {
       setPlayingPingBlocked(false);
     }
+    const useRtdb = isRtdbConfigured() && !rtdbFallback;
     let lastMatchFallbackPingAt = onlineStatus === 'PLAYING' ? Date.now() : 0;
     let consecutivePingErrors = 0;
     const triggerMatchPingFallback = (force: boolean = false) => {
@@ -593,12 +694,46 @@ export default function App() {
       if (!forceClearOffline && Date.now() < quotaBackoffUntilRef.current) {
         return;
       }
+      const isMarkedOfflineInRoom = Boolean(
+        onlineRoomRef.current?.offlineUids?.includes(authUser.uid)
+      );
       const isMarkedOffline = Boolean(mergedPresenceRef.current.offlineUids.includes(authUser.uid));
       const hasMatchOfflineMarker = Boolean(
         onlineRoomRef.current?.match?.awardEvents?.some(
           (ev) => ev.kind === 'offline' && ev.playerId === authUser.uid
         )
       );
+
+      if (useRtdb) {
+        void pingRtdbRoomPresence(onlineRoomCode, authUser.uid).then((rtdbRes) => {
+          if (rtdbRes === 'fallback' || rtdbRes === 'unavailable') {
+            setRtdbFallback(true);
+            return;
+          }
+          if (rtdbRes === 'error') {
+            consecutivePingErrors += 1;
+            if (
+              consecutivePingErrors >= 2 ||
+              (typeof navigator !== 'undefined' && !navigator.onLine)
+            ) {
+              networkMonitorRef.current?.handleOfflineSignal(true);
+            }
+            return;
+          }
+          consecutivePingErrors = 0;
+          setPlayingPingBlocked(false);
+          networkMonitorRef.current?.handleOnlineSignal();
+          setRoomError((prev) => (prev === FIREBASE_QUOTA_EXHAUSTED_MESSAGE ? null : prev));
+          if (isMarkedOfflineInRoom) {
+            void pingRoomPresence(onlineRoomCode, authUser.uid, isHost, true).catch(() => {});
+          }
+          if (hasMatchOfflineMarker) {
+            triggerMatchPingFallback(true);
+          }
+        });
+        return;
+      }
+
       const shouldClearOffline = forceClearOffline || isMarkedOffline;
       void pingRoomPresence(onlineRoomCode, authUser.uid, isHost, shouldClearOffline).then(
         (result) => {
@@ -683,7 +818,7 @@ export default function App() {
       window.removeEventListener('pageshow', onResume);
       window.removeEventListener('online', onResume);
     };
-  }, [authReady, authUser, onlineRoomCode, isHost, onlineStatus, ejectFromOnlineRoom]);
+  }, [authReady, authUser, onlineRoomCode, isHost, onlineStatus, rtdbFallback, ejectFromOnlineRoom]);
 
   // Keep savedAt timestamp fresh while actively connected & signal offline on page close
   useEffect(() => {
@@ -714,7 +849,11 @@ export default function App() {
       if (now - lastUnloadOfflineAt < 2_000) return;
       lastUnloadOfflineAt = now;
       if (typeof navigator === 'undefined' || navigator.onLine) {
-        void markRoomMemberOffline(activeCode, activeUid);
+        if (isRtdbConfigured() && !rtdbFallbackRef.current) {
+          void markRtdbMemberOffline(activeCode, activeUid);
+        } else {
+          void markRoomMemberOffline(activeCode, activeUid);
+        }
       }
     };
     window.addEventListener('pagehide', onPageHide);
@@ -730,9 +869,12 @@ export default function App() {
     };
   }, [isOnline, onlineRoom?.roomCode, authUser]);
 
-  // Automatic Host failover (11s in Lobby, 12s in Game) prioritized by active human join order
+  // Automatic Host failover (11s in Lobby, 12s in Game, accelerated on RTDB onDisconnect offline)
   const onlineHostUid = onlineRoom?.hostUid;
   const onlineHostPingMs = firestoreTimestampToMillis(mergedPresence.hostPingAt);
+  const isHostFlaggedOffline = Boolean(
+    onlineHostUid && mergedPresence.offlineUids.includes(onlineHostUid)
+  );
   useEffect(() => {
     if (!isOnline || isHost || !onlineRoomCode || !onlineHostUid || !onlineStatus || !authUser) {
       return;
@@ -758,7 +900,12 @@ export default function App() {
         status: room.status,
       });
       const staggerMs = room.status === 'LOBBY' ? 1_200 : 2_000;
-      return baseFailoverMs + rank * staggerMs;
+      const normalThreshold = baseFailoverMs + rank * staggerMs;
+      const isHostOffline = mergedPresenceRef.current.offlineUids.includes(room.hostUid);
+      if (isHostOffline) {
+        return Math.min(normalThreshold, 2_500 + rank * staggerMs);
+      }
+      return normalThreshold;
     };
 
     const checkHostTimeout = () => {
@@ -769,7 +916,8 @@ export default function App() {
       if (currentHostPingMs === null) return;
 
       const serverNowMs = Date.now() + serverClockOffsetMs;
-      if (serverNowMs - currentHostPingMs >= getThresholdMs()) {
+      const isHostOffline = mergedPresenceRef.current.offlineUids.includes(room.hostUid);
+      if (isHostOffline || serverNowMs - currentHostPingMs >= getThresholdMs()) {
         takeoverInFlight = true;
         void claimHostTakeover(
           onlineRoomCode,
@@ -807,6 +955,7 @@ export default function App() {
     onlineHostUid,
     onlineStatus,
     onlineHostPingMs,
+    isHostFlaggedOffline,
     authUser,
     serverClockOffsetMs,
   ]);
@@ -1786,6 +1935,7 @@ export default function App() {
           isOnline={isOnline}
           isHost={isHost}
           currentUserId={activeHumanId}
+          currentPlayerName={activeHumanName}
           isLocalNetworkOnline={isNetworkOnline}
           hostUid={onlineRoom?.hostUid}
           hostPingAt={mergedPresence.hostPingAt}
@@ -1797,6 +1947,10 @@ export default function App() {
           rules={activeRules}
           roomError={roomError}
           startBusy={roomBusy}
+          chatOpen={isOnline && chatOpen}
+          chatUnreadCount={isOnline ? chatUnreadCount : 0}
+          onToggleChat={isOnline ? handleToggleChat : undefined}
+          onCloseChat={() => setChatOpen(false)}
           onUpdateRules={(next) => void handleUpdateRules(next)}
           onAddBot={() => void handleAddBot()}
           onRemovePlayer={(id) => void handleRemovePlayer(id)}
@@ -1810,6 +1964,7 @@ export default function App() {
         <GameTable
           match={activeMatch}
           humanId={activeHumanId}
+          humanName={activeHumanName}
           roomCode={activeRoomCode}
           isOnline={isOnline}
           isHost={isHost}
@@ -1828,6 +1983,10 @@ export default function App() {
           reactions={onlineRoom?.reactions}
           botReaction={onlineRoom?.botReaction}
           rematchReadyUids={onlineRoom?.rematchReadyUids}
+          chatOpen={isOnline && chatOpen}
+          chatUnreadCount={isOnline ? chatUnreadCount : 0}
+          onToggleChat={isOnline ? handleToggleChat : undefined}
+          onCloseChat={() => setChatOpen(false)}
           onSendReaction={handleSendReaction}
           onSendBotReaction={handleSendBotReaction}
           onConvertPlayerToBot={handleConvertPlayerToBot}

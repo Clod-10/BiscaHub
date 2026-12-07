@@ -6,11 +6,16 @@ import {
   doc,
   getDoc,
   getDocFromServer,
+  getDocs,
+  limit,
   onSnapshot,
+  orderBy,
+  query,
   runTransaction,
   serverTimestamp,
   setDoc,
   updateDoc,
+  writeBatch,
   type Unsubscribe,
 } from 'firebase/firestore';
 import {
@@ -20,6 +25,15 @@ import {
 } from '../game/biscaEngine';
 import type { LobbyPlayer } from '../components/BiscaLobby';
 import { db, handleFirestoreError, OperationType } from '../firebase';
+import {
+  clearRtdbRoomState,
+  isRtdbRoomActive,
+  markRtdbMemberOffline,
+  pingRtdbRoomPresence,
+  publishRtdbChatMeta,
+  removeRtdbPresence,
+} from './rtdbService';
+import { LIVE_CHAT_MAX_MESSAGES, sanitizeChatMessageText } from '../utils/liveChat';
 
 export interface RoomReaction {
   emoji: string;
@@ -540,10 +554,26 @@ export async function leaveOnlineRoom(roomCode: string, userUid: string): Promis
   if (!isValidRoomCode(cleanCode)) return;
   blockedPingRooms.delete(cleanCode);
   blockedPresenceSubcollectionRooms.delete(cleanCode);
+  clearRtdbRoomState(cleanCode);
   const path = `rooms/${cleanCode}`;
   const roomRef = doc(db, 'rooms', cleanCode);
 
+  void removeRtdbPresence(cleanCode, userUid);
   await deleteDoc(doc(db, 'rooms', cleanCode, 'presence', userUid)).catch(() => {});
+
+  // Clean up any room chat messages BEFORE deleting the room document so isRoomHostDoc(roomCode) passes
+  try {
+    const preSnap = await getDoc(roomRef);
+    if (preSnap.exists()) {
+      const preData = preSnap.data() as OnlineRoomDoc;
+      const remaining = (preData.memberUids ?? []).filter((uid) => uid !== userUid);
+      if (preData.status === 'LOBBY' && preData.hostUid === userUid && remaining.length === 0) {
+        await deleteRoomChatMessages(cleanCode);
+      }
+    }
+  } catch {
+    // Best-effort cleanup
+  }
 
   try {
     await runTransaction(db, async (tx) => {
@@ -624,6 +654,7 @@ export async function leaveOnlineGame(roomCode: string, userUid: string): Promis
   const cleanCode = sanitizeRoomCode(roomCode);
   if (!isValidRoomCode(cleanCode) || !userUid) return;
   blockedPingRooms.delete(cleanCode);
+  void markRtdbMemberOffline(cleanCode, userUid);
   const roomRef = doc(db, 'rooms', cleanCode);
 
   if (!blockedPresenceSubcollectionRooms.has(cleanCode)) {
@@ -677,6 +708,10 @@ export async function leaveOnlineGame(roomCode: string, userUid: string): Promis
 export async function markRoomMemberOffline(roomCode: string, userUid: string): Promise<void> {
   const cleanCode = sanitizeRoomCode(roomCode);
   if (!isValidRoomCode(cleanCode) || !userUid) return;
+  if (isRtdbRoomActive(cleanCode)) {
+    void markRtdbMemberOffline(cleanCode, userUid);
+    return;
+  }
   const roomRef = doc(db, 'rooms', cleanCode);
 
   if (!blockedPresenceSubcollectionRooms.has(cleanCode)) {
@@ -1115,11 +1150,18 @@ export async function submitOnlineMatchTransition(
         if (committedAsHost !== null && actorUid) {
           const pingKey = `${cleanCode}:${actorUid}`;
           const now = Date.now();
-          const shouldSkipNonHostBlocked = !committedAsHost && blockedPingRooms.has(cleanCode);
           const lastPing = lastTransitionPingAt.get(pingKey) ?? 0;
-          if (!shouldSkipNonHostBlocked && now - lastPing >= TRANSITION_PING_THROTTLE_MS) {
-            lastTransitionPingAt.set(pingKey, now);
-            void pingRoomPresence(cleanCode, actorUid, committedAsHost);
+          if (now - lastPing >= TRANSITION_PING_THROTTLE_MS) {
+            if (isRtdbRoomActive(cleanCode)) {
+              lastTransitionPingAt.set(pingKey, now);
+              void pingRtdbRoomPresence(cleanCode, actorUid);
+            } else {
+              const shouldSkipNonHostBlocked = !committedAsHost && blockedPingRooms.has(cleanCode);
+              if (!shouldSkipNonHostBlocked) {
+                lastTransitionPingAt.set(pingKey, now);
+                void pingRoomPresence(cleanCode, actorUid, committedAsHost);
+              }
+            }
           }
         }
         return;
@@ -1801,3 +1843,167 @@ export function subscribeToRoomPresence(
     detachCurrent();
   };
 }
+
+export interface RoomChatMessage {
+  id: string;
+  senderUid: string;
+  senderName: string;
+  text: string;
+  createdAtMs: number | null;
+}
+
+export async function deleteRoomChatMessages(roomCode: string): Promise<void> {
+  const cleanCode = sanitizeRoomCode(roomCode);
+  if (!isValidRoomCode(cleanCode)) return;
+  try {
+    const colRef = collection(db, 'rooms', cleanCode, 'messages');
+    const snap = await getDocs(query(colRef, limit(200)));
+    if (snap.empty) return;
+    const batch = writeBatch(db);
+    snap.docs.forEach((d) => batch.delete(d.ref));
+    await batch.commit();
+  } catch {
+    // Ignore cleanup errors on permission or missing room
+  }
+}
+
+export async function sendRoomChatMessage(
+  roomCode: string,
+  senderUid: string,
+  senderNameRaw: string,
+  rawText: string
+): Promise<boolean> {
+  const cleanCode = sanitizeRoomCode(roomCode);
+  const cleanText = sanitizeChatMessageText(rawText);
+  if (!isValidRoomCode(cleanCode) || !senderUid || !cleanText) {
+    return false;
+  }
+
+  const colRef = collection(db, 'rooms', cleanCode, 'messages');
+  const msgRef = doc(colRef);
+  const senderName = sanitizePlayerName(senderNameRaw, 'Pirata');
+
+  try {
+    await setDoc(msgRef, {
+      id: msgRef.id,
+      senderUid: senderUid.slice(0, 128),
+      senderName,
+      text: cleanText,
+      createdAt: serverTimestamp(),
+    });
+    void publishRtdbChatMeta(cleanCode, senderUid);
+    return true;
+  } catch (error) {
+    if (isQuotaExceededError(error)) {
+      throw new RoomActionError('QUOTA_EXCEEDED', FIREBASE_QUOTA_EXHAUSTED_MESSAGE);
+    }
+    if (isPermissionDeniedError(error)) {
+      throw new Error('Regole chat non autorizzate su Firebase. Aggiorna firestore.rules nella console.');
+    }
+    throw error;
+  }
+}
+
+export function subscribeToRoomChatMessages(
+  roomCode: string,
+  onMessages: (messages: RoomChatMessage[]) => void,
+  onError?: (error: unknown) => void
+): Unsubscribe {
+  const cleanCode = sanitizeRoomCode(roomCode);
+  if (!isValidRoomCode(cleanCode)) {
+    onMessages([]);
+    return () => {};
+  }
+
+  const q = query(
+    collection(db, 'rooms', cleanCode, 'messages'),
+    orderBy('createdAt', 'desc'),
+    limit(LIVE_CHAT_MAX_MESSAGES)
+  );
+
+  let disposed = false;
+  let currentUnsub: Unsubscribe | null = null;
+  let retryTimer: ReturnType<typeof setTimeout> | null = null;
+  let retryAttempt = 0;
+
+  const clearRetryTimer = () => {
+    if (retryTimer !== null) {
+      clearTimeout(retryTimer);
+      retryTimer = null;
+    }
+  };
+
+  const detachCurrent = () => {
+    if (currentUnsub) {
+      const fn = currentUnsub;
+      currentUnsub = null;
+      fn();
+    }
+  };
+
+  const attachListener = () => {
+    if (disposed) return;
+    clearRetryTimer();
+    detachCurrent();
+
+    currentUnsub = onSnapshot(
+      q,
+      (querySnap) => {
+        if (disposed) return;
+        if (!querySnap.metadata.fromCache) {
+          retryAttempt = 0;
+        }
+        const items: RoomChatMessage[] = [];
+        for (const docSnap of querySnap.docs) {
+          const data = docSnap.data({ serverTimestamps: 'estimate' }) as {
+            id?: unknown;
+            senderUid?: unknown;
+            senderName?: unknown;
+            text?: unknown;
+            createdAt?: unknown;
+          };
+          const text = typeof data.text === 'string' ? data.text : '';
+          if (!text) continue;
+          items.push({
+            id: typeof data.id === 'string' && data.id ? data.id : docSnap.id,
+            senderUid: typeof data.senderUid === 'string' ? data.senderUid : '',
+            senderName:
+              typeof data.senderName === 'string' && data.senderName
+                ? data.senderName
+                : 'Pirata',
+            text,
+            createdAtMs: firestoreTimestampToMillis(data.createdAt),
+          });
+        }
+        items.reverse();
+        onMessages(items);
+      },
+      (error) => {
+        if (disposed) return;
+        detachCurrent();
+        onError?.(error);
+        if (isPermissionDeniedError(error)) {
+          return;
+        }
+        const delayMs = isQuotaExceededError(error)
+          ? 30_000
+          : Math.min(8_000, Math.round(1_200 * Math.pow(1.6, retryAttempt)));
+        retryAttempt += 1;
+        clearRetryTimer();
+        retryTimer = setTimeout(() => {
+          retryTimer = null;
+          attachListener();
+        }, delayMs);
+      }
+    );
+  };
+
+  attachListener();
+
+  return () => {
+    disposed = true;
+    clearRetryTimer();
+    detachCurrent();
+  };
+}
+

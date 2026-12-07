@@ -1,5 +1,6 @@
 import { initializeApp } from 'firebase/app';
 import { getAuth, GoogleAuthProvider } from 'firebase/auth';
+import { getDatabase, type Database } from 'firebase/database';
 import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
 
@@ -8,6 +9,24 @@ export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
+
+const configuredDatabaseUrl =
+  ((import.meta as { env?: Record<string, string | undefined> }).env?.VITE_FIREBASE_DATABASE_URL ??
+    (firebaseConfig as { databaseURL?: string }).databaseURL ??
+    '')
+    .trim();
+
+let rtdbInstance: Database | null = null;
+if (configuredDatabaseUrl) {
+  try {
+    rtdbInstance = getDatabase(app, configuredDatabaseUrl);
+  } catch (err) {
+    console.warn('Realtime Database unavailable, falling back to Firestore presence:', err);
+    rtdbInstance = null;
+  }
+}
+
+export const rtdb: Database | null = rtdbInstance;
 
 export enum OperationType {
   CREATE = 'create',

@@ -4,6 +4,7 @@ import {
   buildMatchStartNotificationPayload,
   buildTurnNotificationPayload,
   getBrowserNotificationPermission,
+  initNativeNotificationLifecycle,
   isBrowserNotificationSupported,
   NATIVE_NOTIFICATION_CHANNEL_ID,
   NATIVE_NOTIF_PERM_CACHE_KEY,
@@ -234,4 +235,34 @@ test('Capacitor LocalNotifications bridge supports permission check, request, ch
 
   const refreshed = await refreshBrowserNotificationPermission(nativeWin);
   assert.equal(refreshed, 'granted');
+});
+
+test('initNativeNotificationLifecycle survives synchronous throws and non-Promise Capacitor listener handles', () => {
+  const throwingWin: NotificationCapableWindow = {
+    Capacitor: {
+      isNativePlatform: () => true,
+      Plugins: {
+        App: {
+          addListener: () => {
+            throw new Error('Capacitor App plugin bridge error');
+          },
+        },
+      },
+    },
+  };
+  assert.doesNotThrow(() => initNativeNotificationLifecycle(throwingWin));
+
+  const syncHandleWin: NotificationCapableWindow = {
+    Capacitor: {
+      isNativePlatform: () => true,
+      Plugins: {
+        App: {
+          addListener: (() => ({ remove: async () => {} })) as unknown as NonNullable<
+            NonNullable<NonNullable<NotificationCapableWindow['Capacitor']>['Plugins']>['App']
+          >['addListener'],
+        },
+      },
+    },
+  };
+  assert.doesNotThrow(() => initNativeNotificationLifecycle(syncHandleWin));
 });

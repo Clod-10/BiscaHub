@@ -68,11 +68,15 @@ function getDefaultWin(): NotificationCapableWindow | undefined {
 export function getCapacitorLocalNotificationsPlugin(
   win: NotificationCapableWindow | undefined = getDefaultWin()
 ): CapacitorLocalNotificationsPlugin | undefined {
-  if (!win?.Capacitor?.isNativePlatform?.()) {
+  try {
+    if (!win?.Capacitor?.isNativePlatform?.()) {
+      return undefined;
+    }
+    const plugin = win.Capacitor.Plugins?.LocalNotifications;
+    return plugin && typeof plugin.schedule === 'function' ? plugin : undefined;
+  } catch {
     return undefined;
   }
-  const plugin = win.Capacitor.Plugins?.LocalNotifications;
-  return plugin && typeof plugin.schedule === 'function' ? plugin : undefined;
 }
 
 function mapCapacitorDisplayPermission(display: unknown): BrowserNotificationPermission {
@@ -174,20 +178,24 @@ export function initNativeNotificationLifecycle(
   win: NotificationCapableWindow | undefined = getDefaultWin()
 ): void {
   if (nativeLifecycleHooked) return;
-  if (!win?.Capacitor?.isNativePlatform?.()) return;
-  const appPlugin = win.Capacitor.Plugins?.App;
-  if (!appPlugin?.addListener) return;
-  nativeLifecycleHooked = true;
-  void appPlugin
-    .addListener('appStateChange', (state) => {
-      nativeAppBackgrounded = !state?.isActive;
-      if (state?.isActive) {
-        void refreshBrowserNotificationPermission(win);
-      }
-    })
-    .catch(() => {
+  try {
+    if (!win?.Capacitor?.isNativePlatform?.()) return;
+    const appPlugin = win.Capacitor.Plugins?.App;
+    if (!appPlugin?.addListener) return;
+    nativeLifecycleHooked = true;
+    void Promise.resolve(
+      appPlugin.addListener('appStateChange', (state) => {
+        nativeAppBackgrounded = !state?.isActive;
+        if (state?.isActive) {
+          void refreshBrowserNotificationPermission(win);
+        }
+      })
+    ).catch(() => {
       nativeLifecycleHooked = false;
     });
+  } catch {
+    nativeLifecycleHooked = false;
+  }
 }
 
 export function getSavedNotificationsEnabled(): boolean {

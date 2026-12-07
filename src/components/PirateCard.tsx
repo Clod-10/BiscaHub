@@ -16,11 +16,11 @@ import { getSwipeTowardCenterOffset } from '../utils/handHelpers';
 export type CardSize = 'xs' | 'sm' | 'md' | 'lg' | 'xl';
 
 const SIZE_CLASSES: Record<CardSize, string> = {
-  xs: 'w-12 h-[72px]',
-  sm: 'w-16 h-24',
-  md: 'w-24 h-36',
-  lg: 'w-32 h-48',
-  xl: 'w-44 h-[264px]',
+  xs: 'w-12 h-[72px] shrink-0',
+  sm: 'w-16 h-24 shrink-0',
+  md: 'w-24 h-36 shrink-0',
+  lg: 'w-32 h-48 shrink-0',
+  xl: 'w-44 h-[264px] shrink-0',
 };
 
 interface PirateCardBackProps {
@@ -40,6 +40,7 @@ const FRAME_PALETTES: Record<
     textFill: string;
     emblemTransform: string;
     emblemObjectPosition: string;
+    emblemFilter?: string;
     medallionRadius: number;
     medallionWidthPct: string;
     showInnerRing: boolean;
@@ -67,12 +68,12 @@ const FRAME_PALETTES: Record<
     textY: 243,
   },
   kraken: {
-    outerGold: '#dfba70',
-    innerBg: '#1c0408',
-    patternStroke: '#2d080f',
-    rayFill: '#dfba70',
-    medallionBg: '#140306',
-    textFill: '#e8c77f',
+    outerGold: '#d4af63',
+    innerBg: '#420a12',
+    patternStroke: '#56101a',
+    rayFill: '#d4af63',
+    medallionBg: '#2b060c',
+    textFill: '#e0bc72',
     emblemTransform: 'scale(1.52)',
     emblemObjectPosition: '50% 48%',
     medallionRadius: 67,
@@ -124,7 +125,6 @@ export const PirateCardBack: React.FC<PirateCardBackProps> = ({
       <div
         data-card-back={activeBackId}
         className={`relative select-none rounded-xl overflow-hidden shadow-md ${SIZE_CLASSES[size]} ${className}`}
-        style={{ backgroundColor: backConfig.containerBg }}
         aria-label={`Retro carta ${backConfig.label}`}
       >
         <img
@@ -150,7 +150,6 @@ export const PirateCardBack: React.FC<PirateCardBackProps> = ({
     <div
       data-card-back={activeBackId}
       className={`relative select-none rounded-xl overflow-hidden shadow-md ${SIZE_CLASSES[size]} ${className}`}
-      style={{ backgroundColor: palette.innerBg }}
       aria-label={`Retro carta ${backConfig.label}`}
     >
       {/* Base vector frame + compass rays */}
@@ -221,6 +220,7 @@ export const PirateCardBack: React.FC<PirateCardBackProps> = ({
               objectPosition: palette.emblemObjectPosition,
               transform: palette.emblemTransform,
               transformOrigin: palette.emblemObjectPosition,
+              filter: palette.emblemFilter,
             }}
           />
         </div>

@@ -14,6 +14,7 @@ import {
   Lock,
   LogOut,
   MessageCircle,
+  MessageSquare,
   Palette,
   RotateCcw,
   Vibrate,
@@ -59,6 +60,8 @@ import { PirateCompassIcon } from './PirateCompassIcon';
 import { ParrotFlightOverlay } from './ParrotFlightOverlay';
 import { HistoryDrawer } from './HistoryDrawer';
 import { PokemonWatermark } from './PokemonWatermark';
+import { RoomLiveChat } from './RoomLiveChat';
+import { shouldShowRoomLiveChat } from '../utils/liveChat';
 import { soundFx } from '../utils/sound';
 import {
   BID_BALANCE_BANNER_DURATION_MS,
@@ -132,6 +135,7 @@ interface VisibleReactionBubble {
 interface GameTableProps {
   match: BiscaMatchState;
   humanId: string;
+  humanName?: string;
   roomCode?: string;
   isOnline: boolean;
   isHost: boolean;
@@ -147,6 +151,10 @@ interface GameTableProps {
   reactions?: Record<string, RoomReaction>;
   botReaction?: RoomBotReaction;
   rematchReadyUids?: readonly string[];
+  chatOpen?: boolean;
+  chatUnreadCount?: number;
+  onToggleChat?: () => void;
+  onCloseChat?: () => void;
   onSendReaction?: (emoji: string, text: string) => void;
   onSendBotReaction?: (botId: string, emoji: string, text: string) => void;
   onConvertPlayerToBot?: (playerId: string) => void;
@@ -160,6 +168,7 @@ interface GameTableProps {
 export const GameTable: React.FC<GameTableProps> = ({
   match,
   humanId,
+  humanName,
   roomCode,
   isOnline,
   isHost,
@@ -175,6 +184,10 @@ export const GameTable: React.FC<GameTableProps> = ({
   reactions,
   botReaction,
   rematchReadyUids,
+  chatOpen = false,
+  chatUnreadCount = 0,
+  onToggleChat,
+  onCloseChat,
   onSendReaction,
   onSendBotReaction,
   onConvertPlayerToBot,
@@ -2298,6 +2311,35 @@ export const GameTable: React.FC<GameTableProps> = ({
         </div>
 
         <div className="flex items-center gap-0.5 min-[380px]:gap-1 sm:gap-1.5 shrink-0 relative">
+          {shouldShowRoomLiveChat(isOnline) && onToggleChat && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onToggleChat();
+              }}
+              data-testid="gametable-live-chat-toggle"
+              aria-pressed={chatOpen}
+              aria-label={chatOpen ? 'Chiudi Live Chat' : 'Apri Live Chat'}
+              title={chatOpen ? 'Chiudi Live Chat' : 'Apri Live Chat'}
+              className={`relative inline-flex items-center gap-1 p-1 min-[380px]:p-1.5 sm:px-2.5 sm:py-1.5 rounded-lg border text-xs cursor-pointer whitespace-nowrap transition-colors ${
+                chatOpen
+                  ? 'border-[#d4a74a] bg-[#241912] text-[#f5d078]'
+                  : 'border-white/12 text-[#d6cbb8] hover:text-white hover:bg-white/5'
+              }`}
+            >
+              <MessageSquare className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Chat</span>
+              {!chatOpen && chatUnreadCount > 0 && (
+                <span
+                  data-testid="gametable-live-chat-unread"
+                  className="absolute -top-1 -right-1 min-w-[15px] h-[15px] px-1 rounded-full bg-[#d4a74a] text-[#140e09] text-[9px] font-bold font-mono-num flex items-center justify-center shadow"
+                >
+                  {chatUnreadCount}
+                </span>
+              )}
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setHistoryOpen(true)}
@@ -2788,7 +2830,25 @@ export const GameTable: React.FC<GameTableProps> = ({
                         <div
                           className={`${
                             oppLayout.compactDesktop ? 'hidden lg:flex' : 'hidden sm:flex'
-                          } items-center justify-center -space-x-4 max-w-full`}
+                          } items-center justify-center max-w-full ${
+                            oppLayout.compactDesktop
+                              ? oppVisibleHand.length >= 6
+                                ? '-space-x-[54px]'
+                                : oppVisibleHand.length === 5
+                                  ? '-space-x-12'
+                                  : oppVisibleHand.length === 4
+                                    ? '-space-x-10'
+                                    : '-space-x-5'
+                              : oppVisibleHand.length >= 8
+                                ? '-space-x-[52px]'
+                                : oppVisibleHand.length >= 6
+                                  ? '-space-x-12'
+                                  : oppVisibleHand.length === 5
+                                    ? '-space-x-11'
+                                    : oppVisibleHand.length === 4
+                                      ? '-space-x-8'
+                                      : '-space-x-4'
+                          }`}
                         >
                           {oppVisibleHand.map((card) => (
                             <PirateCard
@@ -4061,6 +4121,22 @@ export const GameTable: React.FC<GameTableProps> = ({
           onComplete={(completedKey) =>
             setPiccionatoParrotFlight((prev) => (prev?.key === completedKey ? null : prev))
           }
+        />
+      )}
+
+      {shouldShowRoomLiveChat(isOnline) && roomCode && onCloseChat && (
+        <RoomLiveChat
+          isOpen={chatOpen}
+          isOnline={isOnline}
+          roomCode={roomCode}
+          currentUserId={humanId}
+          currentPlayerName={
+            humanName ||
+            match.players.find((p) => p.id === humanId)?.name ||
+            'Pirata'
+          }
+          hostUid={hostUid}
+          onClose={onCloseChat}
         />
       )}
     </div>

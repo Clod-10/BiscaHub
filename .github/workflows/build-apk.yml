@@ -48,6 +48,7 @@ jobs:
       - name: Install dependencies and build web bundle
         env:
           GITHUB_RUN_NUMBER: ${{ github.run_number }}
+          VITE_FIREBASE_DATABASE_URL: ${{ secrets.VITE_FIREBASE_DATABASE_URL }}
         run: |
           VERSION_CODE="$(node -e 'console.log(Math.max(2, Math.floor(Date.now() / 1000) - 1700000000))')"
           VERSION_NAME="1.2.${GITHUB_RUN_NUMBER:-1}"

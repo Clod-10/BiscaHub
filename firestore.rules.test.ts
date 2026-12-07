@@ -1031,3 +1031,60 @@ test('firestore.rules covers ghostViewOnEliminated rule field and self-scoped re
   assert.match(rulesText, /isSelfRematchReadyRemoval\(diffKeys\)/);
 });
 
+test('RTDB mergeRoomPresence, firestore.rules /messages subcollection, and database.rules.json stay aligned', () => {
+  const rulesText = fs.readFileSync('firestore.rules', 'utf8');
+  assert.match(rulesText, /isValidChatMessage\(data, messageId\)/);
+  assert.match(rulesText, /match \/messages\/\{messageId\}/);
+  assert.match(rulesText, /incoming\(\)\.senderUid == request\.auth\.uid/);
+  assert.match(rulesText, /allow update: if false;/);
+  assert.match(rulesText, /isRoomHostDoc\(roomCode\)/);
+
+  const dbRulesRaw = fs.readFileSync('database.rules.json', 'utf8');
+  const dbRules = JSON.parse(dbRulesRaw) as {
+    rules?: {
+      ['.read']?: unknown;
+      ['.write']?: unknown;
+      rooms?: {
+        $roomCode?: {
+          presence?: { $uid?: { ['.write']?: string; ['.validate']?: string } };
+          chatMeta?: { ['.write']?: string; ['.validate']?: string };
+        };
+      };
+    };
+  };
+  assert.equal(dbRules.rules?.['.read'], false);
+  assert.equal(dbRules.rules?.['.write'], false);
+  assert.ok(dbRules.rules?.rooms?.$roomCode?.presence?.$uid?.['.write']?.includes('!newData.exists()'));
+  assert.ok(dbRules.rules?.rooms?.$roomCode?.chatMeta?.['.validate']?.includes('senderUid'));
+
+  const t0 = 1_700_000_000_000;
+  // Fresh RTDB online heartbeat overrides stale Firestore offlineUids marker after reconnect
+  const recovered = mergeRoomPresence({
+    roomPings: { 'host-1': t0, 'guest-1': t0 },
+    hostPingAt: t0,
+    hostUid: 'host-1',
+    offlineUids: ['guest-1'],
+    roomUpdatedAt: t0 + 2_000,
+    rtdbPresenceDocs: {
+      'host-1': { uid: 'host-1', online: true, offline: false, lastPingAt: t0 + 6_000 },
+      'guest-1': { uid: 'guest-1', online: true, offline: false, lastPingAt: t0 + 6_500 },
+    },
+  });
+  assert.equal(recovered.hostPingAt, t0 + 6_000);
+  assert.deepEqual(recovered.offlineUids, []);
+
+  // RTDB onDisconnect offline flag marks host offline immediately
+  const disconnected = mergeRoomPresence({
+    roomPings: { 'host-1': t0 },
+    hostPingAt: t0,
+    hostUid: 'host-1',
+    offlineUids: [],
+    roomUpdatedAt: t0,
+    rtdbPresenceDocs: {
+      'host-1': { uid: 'host-1', online: false, offline: true, lastPingAt: t0 + 3_000 },
+    },
+  });
+  assert.deepEqual(disconnected.offlineUids, ['host-1']);
+});
+
+

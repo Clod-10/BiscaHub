@@ -285,7 +285,7 @@ export const AppUpdateBanner: React.FC = () => {
       role="dialog"
       aria-label="Aggiornamento disponibile"
       data-testid="app-update-banner"
-      className="fixed inset-x-3 bottom-3 sm:inset-x-auto sm:right-4 sm:bottom-4 z-50 sm:w-full sm:max-w-sm rounded-xl bg-[#19120d]/95 border border-[#d4a74a]/65 p-4 shadow-2xl backdrop-blur-md"
+      className="fixed inset-x-3 bottom-3 sm:inset-x-auto sm:right-4 sm:bottom-4 z-40 sm:w-full sm:max-w-sm rounded-xl bg-[#19120d]/95 border border-[#d4a74a]/65 p-4 shadow-2xl backdrop-blur-md"
     >
       <div className="flex items-start gap-3">
         <div className="w-9 h-9 rounded-lg bg-[#261b12] border border-[#d4a74a]/45 flex items-center justify-center text-[#f5d078] shrink-0">

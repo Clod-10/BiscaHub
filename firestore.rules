@@ -478,6 +478,18 @@ service cloud.firestore {
         && data.offline is bool;
     }
 
+    function isValidChatMessage(data, messageId) {
+      return data is map
+        && data.keys().hasAll(['id', 'senderUid', 'senderName', 'text', 'createdAt'])
+        && data.keys().hasOnly(['id', 'senderUid', 'senderName', 'text', 'createdAt'])
+        && data.id == messageId
+        && isValidId(data.id)
+        && isValidId(data.senderUid)
+        && data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 24
+        && data.text is string && data.text.size() >= 1 && data.text.size() <= 240
+        && data.createdAt == request.time;
+    }
+
     function isRoomMemberDoc(roomCode) {
       return exists(/databases/$(database)/documents/rooms/$(roomCode))
         && request.auth.uid in get(/databases/$(database)/documents/rooms/$(roomCode)).data.memberUids;
@@ -570,6 +582,31 @@ service cloud.firestore {
             (request.auth.uid == memberUid && isRoomMemberDoc(roomCode))
             || isRoomHostDoc(roomCode)
           );
+      }
+
+      match /messages/{messageId} {
+        allow get: if isTrustedPlayerAuth()
+          && isValidRoomCode(roomCode)
+          && isValidId(messageId)
+          && isRoomMemberDoc(roomCode);
+
+        allow list: if isTrustedPlayerAuth()
+          && isValidRoomCode(roomCode)
+          && isRoomMemberDoc(roomCode);
+
+        allow create: if isTrustedPlayerAuth()
+          && isValidRoomCode(roomCode)
+          && isValidId(messageId)
+          && isValidChatMessage(incoming(), messageId)
+          && incoming().senderUid == request.auth.uid
+          && isRoomMemberDoc(roomCode);
+
+        allow update: if false;
+
+        allow delete: if isTrustedPlayerAuth()
+          && isValidRoomCode(roomCode)
+          && isValidId(messageId)
+          && isRoomHostDoc(roomCode);
       }
     }
   }
