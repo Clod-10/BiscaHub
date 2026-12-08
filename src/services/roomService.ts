@@ -452,16 +452,16 @@ async function openRoomWebSocket(conn: ActiveRoomConnection): Promise<void> {
     if (conn.chatSubscribers.size > 0) {
       sendWsPayload(conn, { type: 'request_chat' });
     }
-    // Lightweight raw "ping" every 25s — answered automatically by DO hibernation auto-response at ZERO cost
+    // Periodic JSON heartbeat every 10s so the server detects silently killed mobile apps promptly
     conn.pingTimer = setInterval(() => {
       if (conn.ws === ws && ws.readyState === WebSocket.OPEN) {
         try {
-          ws.send('ping');
+          ws.send(JSON.stringify({ type: 'ping' }));
         } catch {
           // Ignore send failures
         }
       }
-    }, 25_000);
+    }, 10_000);
   };
 
   ws.onmessage = (event) => {
@@ -589,9 +589,22 @@ export function subscribeToOnlineRoom(
     }
   };
 
+  const onPageExit = () => {
+    if (conn.disposed) return;
+    if (conn.ws && (conn.ws.readyState === WebSocket.OPEN || conn.ws.readyState === WebSocket.CONNECTING)) {
+      try {
+        conn.ws.close(1000, 'pagehide');
+      } catch {
+        // Ignore close errors during page unload
+      }
+    }
+  };
+
   if (typeof window !== 'undefined') {
     window.addEventListener('online', onVisibleOrOnline);
     window.addEventListener('focus', onVisibleOrOnline);
+    window.addEventListener('pagehide', onPageExit);
+    window.addEventListener('beforeunload', onPageExit);
   }
   if (typeof document !== 'undefined') {
     document.addEventListener('visibilitychange', onVisibleOrOnline);
@@ -608,6 +621,8 @@ export function subscribeToOnlineRoom(
     if (typeof window !== 'undefined') {
       window.removeEventListener('online', onVisibleOrOnline);
       window.removeEventListener('focus', onVisibleOrOnline);
+      window.removeEventListener('pagehide', onPageExit);
+      window.removeEventListener('beforeunload', onPageExit);
     }
     if (typeof document !== 'undefined') {
       document.removeEventListener('visibilitychange', onVisibleOrOnline);

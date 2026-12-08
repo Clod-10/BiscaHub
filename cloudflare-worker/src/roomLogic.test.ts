@@ -9,8 +9,11 @@ import {
   createInitialRoomState,
   EMPTY_ROOM_CLEANUP_MS,
   evaluateRejoinStatus,
+  findStaleConnectedUids,
+  getNextScheduledAlarmMs,
   handleMemberConnected,
   handleMemberDisconnected,
+  HEARTBEAT_STALE_MS,
   HOST_DISCONNECT_FAILOVER_MS,
   joinOrRejoinRoom,
   PREMOVE_ACTION_DELAY_MS,
@@ -429,5 +432,57 @@ describe('Anti-cheat projection & full server-authoritative match flow', () => {
     const snap = buildClientRoomSnapshot(state, 'pirate_host_0001', connected, now);
     assert.equal(snap.offlineUids.includes('pirate_host_0001'), false);
     assert.equal(snap.roomCode, 'GAME42');
+  });
+
+  it('detects stale silently-killed lobby members via heartbeat timeout and marks them offline', () => {
+    const t0 = 1_700_000_000_000;
+    const { state } = createInitialRoomState({
+      roomCode: 'PING99',
+      hostUid: 'pirate_host_0001',
+      hostName: 'Host',
+      rules: DEFAULT_BISCA_RULES,
+      nowMs: t0,
+    });
+    const joined = joinOrRejoinRoom({
+      state,
+      uid: 'pirate_guest_0002',
+      playerName: 'Guest',
+      nowMs: t0 + 100,
+    });
+    assert.equal(joined.ok, true);
+
+    const connected = new Set(['pirate_host_0001', 'pirate_guest_0002']);
+    handleMemberConnected(state, 'pirate_host_0001', t0 + 200);
+    handleMemberConnected(state, 'pirate_guest_0002', t0 + 200);
+
+    // Next alarm must be scheduled at earliest lastPing + HEARTBEAT_STALE_MS
+    const nextAlarm = getNextScheduledAlarmMs(state, connected);
+    assert.equal(nextAlarm, t0 + 200 + HEARTBEAT_STALE_MS);
+
+    // Host keeps pinging at +10s, guest silently force-kills app (no ping)
+    state.playerPings['pirate_host_0001'] = t0 + 10_200;
+    assert.deepEqual(findStaleConnectedUids(state, connected, t0 + 10_200), []);
+
+    // At +18.2s, guest is detected as stale while host remains healthy
+    const stale = findStaleConnectedUids(state, connected, t0 + 200 + HEARTBEAT_STALE_MS);
+    assert.deepEqual(stale, ['pirate_guest_0002']);
+
+    // Evicting stale socket marks guest offline immediately in snapshot
+    connected.delete('pirate_guest_0002');
+    const changed = handleMemberDisconnected(
+      state,
+      'pirate_guest_0002',
+      connected,
+      t0 + 200 + HEARTBEAT_STALE_MS
+    );
+    assert.equal(changed, true);
+    const snap = buildClientRoomSnapshot(
+      state,
+      'pirate_host_0001',
+      connected,
+      t0 + 200 + HEARTBEAT_STALE_MS
+    );
+    assert.equal(snap.offlineUids.includes('pirate_guest_0002'), true);
+    assert.equal(snap.offlineUids.includes('pirate_host_0001'), false);
   });
 });

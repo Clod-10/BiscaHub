@@ -27,7 +27,7 @@ test('sanitizeChatMessageText trims newlines/extra spaces and clamps at 200 Unic
   const cleaned = sanitizeChatMessageText(longEmojiText);
   assert.equal(getChatMessageCharCount(cleaned), LIVE_CHAT_MAX_LENGTH);
   assert.equal(LIVE_CHAT_MAX_LENGTH, 200);
-  assert.equal(LIVE_CHAT_MAX_MESSAGES, 20);
+  assert.equal(LIVE_CHAT_MAX_MESSAGES, 200);
   assert.ok(LIVE_CHAT_QUICK_EMOJIS.includes('🏴‍☠️'));
 });
 

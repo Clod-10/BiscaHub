@@ -52,6 +52,7 @@ export const BID_PAUSE_DURATION_MS = 5_000;
 export const BOT_ACTION_DELAY_MS = 650;
 export const PREMOVE_ACTION_DELAY_MS = 140;
 export const HOST_DISCONNECT_FAILOVER_MS = 8_000;
+export const HEARTBEAT_STALE_MS = 18_000;
 export const EMPTY_ROOM_CLEANUP_MS = 10 * 60_000;
 export const IDLE_ROOM_TTL_MS = 2 * 60 * 60_000;
 
@@ -689,6 +690,22 @@ export function handleMemberConnected(
   return true;
 }
 
+export function findStaleConnectedUids(
+  state: ServerRoomState,
+  connectedUids: ReadonlySet<string>,
+  nowMs: number
+): string[] {
+  const stale: string[] = [];
+  for (const uid of connectedUids) {
+    if (!state.memberUids.includes(uid)) continue;
+    const lastPing = state.playerPings[uid] ?? state.updatedAt;
+    if (nowMs - lastPing >= HEARTBEAT_STALE_MS) {
+      stale.push(uid);
+    }
+  }
+  return stale;
+}
+
 export function handleMemberDisconnected(
   state: ServerRoomState,
   uid: string,
@@ -700,22 +717,28 @@ export function handleMemberDisconnected(
     // Another active tab/socket for the same uid is still connected
     return false;
   }
+  let changed = false;
   if (!state.offlineUids.includes(uid)) {
     state.offlineUids = [...state.offlineUids, uid];
+    changed = true;
   }
   if (state.hostUid === uid && state.memberUids.length > 1) {
     const hasOtherConnected = state.memberUids.some(
       (id) => id !== uid && remainingConnectedUids.has(id)
     );
-    if (hasOtherConnected) {
+    if (hasOtherConnected && state.hostFailoverAt === null) {
       state.hostFailoverAt = nowMs + HOST_DISCONNECT_FAILOVER_MS;
+      changed = true;
     }
   }
-  if (remainingConnectedUids.size === 0) {
+  if (remainingConnectedUids.size === 0 && state.allDisconnectedSince === null) {
     state.allDisconnectedSince = nowMs;
+    changed = true;
   }
-  state.updatedAt = nowMs;
-  return true;
+  if (changed) {
+    state.updatedAt = nowMs;
+  }
+  return changed;
 }
 
 export function applyClientAction(params: {
@@ -1450,6 +1473,12 @@ export function getNextScheduledAlarmMs(
 
   if (connectedUids.size === 0 && state.allDisconnectedSince !== null) {
     candidates.push(state.allDisconnectedSince + EMPTY_ROOM_CLEANUP_MS);
+  } else {
+    for (const uid of connectedUids) {
+      if (!state.memberUids.includes(uid)) continue;
+      const lastPing = state.playerPings[uid] ?? state.updatedAt;
+      candidates.push(lastPing + HEARTBEAT_STALE_MS);
+    }
   }
   candidates.push(state.updatedAt + IDLE_ROOM_TTL_MS);
 

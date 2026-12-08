@@ -39,6 +39,7 @@ import {
   buildMatchStartNotificationPayload,
   getBrowserNotificationPermission,
   getSavedNotificationsEnabled,
+  installFirstOpenNotificationPrompt,
   isPageCurrentlyHidden,
   shouldNotifyMatchStarted,
   showBrowserNotification,
@@ -198,6 +199,7 @@ export default function App() {
   );
 
   useEffect(() => installMobileKeyboardAutoScroll(), []);
+  useEffect(() => installFirstOpenNotificationPrompt(), []);
 
   // Anonymous guest identity & Cloudflare Realtime Online Room state
   const [playerUid] = useState<string>(() => getOrCreatePlayerUid());

@@ -282,8 +282,17 @@ export function installMobileKeyboardAutoScroll(): () => void {
     }, delayMs);
   };
 
+  const isSelfManagedKeyboardTarget = (el: Element | null): boolean =>
+    Boolean(el && typeof el.closest === 'function' && el.closest('[data-keyboard-managed="true"]'));
+
   const handleFocusIn = (event: FocusEvent) => {
     const target = event.target instanceof Element ? event.target : null;
+    if (isSelfManagedKeyboardTarget(target)) {
+      focusedEditable = null;
+      clearAdjustTimer();
+      resetKeyboardInset();
+      return;
+    }
     if (!isEditableKeyboardElement(target)) return;
 
     if (blurTimeoutId !== null) {
@@ -304,6 +313,12 @@ export function installMobileKeyboardAutoScroll(): () => void {
     blurTimeoutId = window.setTimeout(() => {
       blurTimeoutId = null;
       const active = document.activeElement;
+      if (isSelfManagedKeyboardTarget(active)) {
+        focusedEditable = null;
+        clearAdjustTimer();
+        resetKeyboardInset();
+        return;
+      }
       if (isEditableKeyboardElement(active)) {
         focusedEditable = active;
         adjustedElement = null;

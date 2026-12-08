@@ -227,6 +227,7 @@ export const GameTable: React.FC<GameTableProps> = ({
   const [tableThemeId, setTableThemeId] = useState<TableThemeId>(() => getSavedTableTheme());
   const [cardBackId, setCardBackId] = useState<CardBackId>(() => getSavedCardBack());
   const [themeMenuOpen, setThemeMenuOpen] = useState(false);
+  const [audioMenuOpen, setAudioMenuOpen] = useState(false);
   const [viewportWidth, setViewportWidth] = useState(() =>
     typeof window !== 'undefined' ? window.innerWidth : 390
   );
@@ -2301,6 +2302,7 @@ export const GameTable: React.FC<GameTableProps> = ({
       historyOpen ||
       confirmLeaveOpen ||
       themeMenuOpen ||
+      audioMenuOpen ||
       Boolean(pendingPremoveCardId) ||
       match.phase === 'ROUND_SUMMARY' ||
       match.phase === 'GAME_OVER';
@@ -2409,6 +2411,7 @@ export const GameTable: React.FC<GameTableProps> = ({
       onClick={() => {
         if (selectedCardId) setSelectedCardId(null);
         if (themeMenuOpen) setThemeMenuOpen(false);
+        if (audioMenuOpen) setAudioMenuOpen(false);
         if (botMenuOppId) setBotMenuOppId(null);
         if (confirmBotId) setConfirmBotId(null);
       }}
@@ -2497,7 +2500,10 @@ export const GameTable: React.FC<GameTableProps> = ({
           <div className="relative" onClick={(e) => e.stopPropagation()}>
             <button
               type="button"
-              onClick={() => setThemeMenuOpen((v) => !v)}
+              onClick={() => {
+                setAudioMenuOpen(false);
+                setThemeMenuOpen((v) => !v);
+              }}
               aria-label="Personalizza tavolo e dorso carte"
               title="Cambia sfondo del tavolo o dorso delle carte"
               className={`p-1 min-[380px]:p-1.5 sm:p-2 rounded-lg border text-xs cursor-pointer transition-colors ${
@@ -2595,48 +2601,102 @@ export const GameTable: React.FC<GameTableProps> = ({
               {notif.isActive ? <Bell className="w-3.5 h-3.5" /> : <BellOff className="w-3.5 h-3.5" />}
             </button>
           )}
-          <button
-            type="button"
-            onClick={handleToggleAmbient}
-            aria-pressed={ambientEnabled && !muted}
-            aria-label={ambientEnabled ? 'Disattiva audio ambientale' : 'Attiva audio ambientale'}
-            title={ambientEnabled ? 'Onde del mare attive' : 'Attiva onde del mare'}
-            className={`p-1 min-[380px]:p-1.5 sm:p-2 rounded-lg border cursor-pointer transition-colors ${
-              ambientEnabled && !muted
-                ? 'border-[#d4a74a]/60 bg-[#231910] text-[#f5d078]'
-                : 'border-white/12 text-[#d6cbb8] hover:text-white hover:bg-white/5'
-            }`}
-          >
-            <Waves className="w-3.5 h-3.5" />
-          </button>
-          <button
-            type="button"
-            onClick={handleToggleVibration}
-            aria-label={vibrationEnabled ? 'Disattiva vibrazione' : 'Attiva vibrazione'}
-            aria-pressed={vibrationEnabled}
-            title={vibrationEnabled ? 'Vibrazione attiva' : 'Vibrazione disattivata'}
-            className={`sm:hidden p-1 min-[380px]:p-1.5 rounded-lg border cursor-pointer transition-colors ${
-              vibrationEnabled
-                ? 'border-[#d4a74a]/60 bg-[#231910] text-[#f5d078]'
-                : 'border-white/12 text-[#7e725f] hover:text-white hover:bg-white/5'
-            }`}
-          >
-            <Vibrate className="w-3.5 h-3.5" />
-          </button>
-          <button
-            type="button"
-            onClick={toggleMute}
-            aria-pressed={!muted}
-            aria-label={muted ? 'Attiva suoni' : 'Disattiva suoni'}
-            title={muted ? 'Suoni disattivati' : 'Suoni attivi'}
-            className={`p-1 min-[380px]:p-1.5 sm:p-2 rounded-lg border cursor-pointer transition-colors ${
-              !muted
-                ? 'border-[#d4a74a]/60 bg-[#231910] text-[#f5d078]'
-                : 'border-white/12 text-[#d6cbb8] hover:text-white hover:bg-white/5'
-            }`}
-          >
-            {muted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
-          </button>
+          <div className="relative" onClick={(e) => e.stopPropagation()}>
+            <button
+              type="button"
+              onClick={() => {
+                setThemeMenuOpen(false);
+                setAudioMenuOpen((v) => !v);
+              }}
+              data-testid="audio-controls-toggle"
+              aria-expanded={audioMenuOpen}
+              aria-haspopup="menu"
+              aria-label="Opzioni audio, vibrazione e onde"
+              title="Suoni, vibrazione e onde"
+              className={`p-1 min-[380px]:p-1.5 sm:p-2 rounded-lg border cursor-pointer transition-colors ${
+                audioMenuOpen
+                  ? 'border-[#d4a74a] bg-[#241912] text-[#f5d078]'
+                  : !muted
+                    ? 'border-[#d4a74a]/60 bg-[#231910] text-[#f5d078]'
+                    : 'border-white/12 text-[#d6cbb8] hover:text-white hover:bg-white/5'
+              }`}
+            >
+              {muted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
+            </button>
+            {audioMenuOpen && (
+              <div
+                data-testid="audio-controls-popover"
+                role="menu"
+                aria-label="Controlli audio e vibrazione"
+                className="absolute right-0 top-full mt-1.5 w-[178px] z-50 rounded-xl bg-[#19120d] border border-[#d4a74a]/45 p-2 shadow-2xl space-y-1"
+              >
+                <div className="px-2 py-0.5 text-[10px] uppercase tracking-wider text-[#9e8d73] font-semibold">
+                  Audio e Feedback
+                </div>
+                <button
+                  type="button"
+                  role="menuitemcheckbox"
+                  aria-checked={!muted}
+                  onClick={toggleMute}
+                  className={`w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg text-xs text-left cursor-pointer transition-colors whitespace-nowrap ${
+                    !muted
+                      ? 'bg-[#2a1f16] text-[#f5d078] font-semibold'
+                      : 'text-[#e6dac3] hover:bg-white/5'
+                  }`}
+                >
+                  <span className="inline-flex items-center gap-2 min-w-0">
+                    {muted ? (
+                      <VolumeX className="w-3.5 h-3.5 shrink-0" />
+                    ) : (
+                      <Volume2 className="w-3.5 h-3.5 shrink-0" />
+                    )}
+                    <span className="truncate">Suoni</span>
+                  </span>
+                  <span className="text-[10px] font-mono-num uppercase opacity-80">
+                    {muted ? 'Off' : 'On'}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitemcheckbox"
+                  aria-checked={vibrationEnabled}
+                  onClick={handleToggleVibration}
+                  className={`w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg text-xs text-left cursor-pointer transition-colors whitespace-nowrap ${
+                    vibrationEnabled
+                      ? 'bg-[#2a1f16] text-[#f5d078] font-semibold'
+                      : 'text-[#e6dac3] hover:bg-white/5'
+                  }`}
+                >
+                  <span className="inline-flex items-center gap-2 min-w-0">
+                    <Vibrate className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate">Vibrazione</span>
+                  </span>
+                  <span className="text-[10px] font-mono-num uppercase opacity-80">
+                    {vibrationEnabled ? 'On' : 'Off'}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitemcheckbox"
+                  aria-checked={ambientEnabled && !muted}
+                  onClick={handleToggleAmbient}
+                  className={`w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg text-xs text-left cursor-pointer transition-colors whitespace-nowrap ${
+                    ambientEnabled && !muted
+                      ? 'bg-[#2a1f16] text-[#f5d078] font-semibold'
+                      : 'text-[#e6dac3] hover:bg-white/5'
+                  }`}
+                >
+                  <span className="inline-flex items-center gap-2 min-w-0">
+                    <Waves className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate">Onde</span>
+                  </span>
+                  <span className="text-[10px] font-mono-num uppercase opacity-80">
+                    {ambientEnabled && !muted ? 'On' : 'Off'}
+                  </span>
+                </button>
+              </div>
+            )}
+          </div>
           <button
             type="button"
             onClick={(e) => {

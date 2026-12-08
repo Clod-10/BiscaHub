@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { MessageSquare, Send, Smile, X } from 'lucide-react';
 import {
   sendRoomChatMessage,
@@ -12,6 +12,7 @@ import {
   getChatMessageCharCount,
   LIVE_CHAT_COOLDOWN_MS,
   LIVE_CHAT_MAX_LENGTH,
+  LIVE_CHAT_MAX_MESSAGES,
   LIVE_CHAT_QUICK_EMOJIS,
 } from '../utils/liveChat';
 
@@ -23,6 +24,12 @@ interface RoomLiveChatProps {
   currentPlayerName: string;
   hostUid?: string;
   onClose: () => void;
+}
+
+interface MobileViewportLayout {
+  bottomEdgeY: number;
+  maxHeight: number;
+  isCompactKeyboard: boolean;
 }
 
 export const RoomLiveChat: React.FC<RoomLiveChatProps> = ({
@@ -42,8 +49,15 @@ export const RoomLiveChat: React.FC<RoomLiveChatProps> = ({
   const [streamError, setStreamError] = useState<string | null>(null);
   const [lastSentAtMs, setLastSentAtMs] = useState<number>(0);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
+  const [isInputFocused, setIsInputFocused] = useState(false);
+  const [mobileLayout, setMobileLayout] = useState<MobileViewportLayout | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
+
+  const scrollMessagesToBottom = useCallback(() => {
+    if (!listRef.current) return;
+    listRef.current.scrollTop = listRef.current.scrollHeight;
+  }, []);
 
   // Clear local message buffer when switching or leaving rooms
   useEffect(() => {
@@ -52,6 +66,7 @@ export const RoomLiveChat: React.FC<RoomLiveChatProps> = ({
     setSendError(null);
     setStreamError(null);
     setShowEmojis(false);
+    setIsInputFocused(false);
   }, [roomCode, isOnline]);
 
   // Subscribe to room chat messages over the active WebSocket only while drawer is open
@@ -75,6 +90,66 @@ export const RoomLiveChat: React.FC<RoomLiveChatProps> = ({
     };
   }, [isOpen, isOnline, roomCode]);
 
+  // Keep mobile chat drawer anchored cleanly inside the visible viewport above the Android/iOS soft keyboard
+  useEffect(() => {
+    if (!isOpen || typeof window === 'undefined') {
+      setMobileLayout(null);
+      return;
+    }
+
+    const updateMobileViewport = () => {
+      if (window.innerWidth >= 640) {
+        setMobileLayout(null);
+        return;
+      }
+      const vv = window.visualViewport;
+      const vvHeight = Math.round(vv ? vv.height : window.innerHeight);
+      const vvOffsetTop = Math.max(0, Math.round(vv ? vv.offsetTop : 0));
+      const keyboardVisible =
+        window.innerHeight - vvHeight > 70 ||
+        isInputFocused ||
+        document.activeElement === inputRef.current;
+
+      const margin = 8;
+      const topSafeAllowance = keyboardVisible ? 16 : 72;
+      const maxHeight = Math.max(176, Math.min(450, vvHeight - topSafeAllowance));
+      const bottomEdgeY = Math.max(maxHeight + margin, vvOffsetTop + vvHeight - margin);
+
+      setMobileLayout({
+        bottomEdgeY,
+        maxHeight,
+        isCompactKeyboard: keyboardVisible && vvHeight < 460,
+      });
+
+      if (keyboardVisible && vvHeight < 380) {
+        setShowEmojis(false);
+      }
+    };
+
+    updateMobileViewport();
+    const vv = window.visualViewport;
+    window.addEventListener('resize', updateMobileViewport);
+    vv?.addEventListener('resize', updateMobileViewport);
+    vv?.addEventListener('scroll', updateMobileViewport);
+
+    const t1 = window.setTimeout(() => {
+      updateMobileViewport();
+      scrollMessagesToBottom();
+    }, 120);
+    const t2 = window.setTimeout(() => {
+      updateMobileViewport();
+      scrollMessagesToBottom();
+    }, 320);
+
+    return () => {
+      window.clearTimeout(t1);
+      window.clearTimeout(t2);
+      window.removeEventListener('resize', updateMobileViewport);
+      vv?.removeEventListener('resize', updateMobileViewport);
+      vv?.removeEventListener('scroll', updateMobileViewport);
+    };
+  }, [isOpen, isInputFocused, scrollMessagesToBottom]);
+
   // Tick cooldown timer smoothly only while cooldown is active
   const cooldownMs = getChatCooldownRemainingMs(lastSentAtMs, nowMs, LIVE_CHAT_COOLDOWN_MS);
   useEffect(() => {
@@ -85,11 +160,11 @@ export const RoomLiveChat: React.FC<RoomLiveChatProps> = ({
     return () => window.clearInterval(timer);
   }, [isOpen, cooldownMs]);
 
-  // Auto-scroll to latest message when opening or receiving new messages
+  // Auto-scroll to latest message when opening, resizing viewport, or receiving new messages
   useEffect(() => {
-    if (!isOpen || !listRef.current) return;
-    listRef.current.scrollTop = listRef.current.scrollHeight;
-  }, [isOpen, messages.length]);
+    if (!isOpen) return;
+    scrollMessagesToBottom();
+  }, [isOpen, messages.length, mobileLayout?.maxHeight, scrollMessagesToBottom]);
 
   // Close drawer on Escape
   useEffect(() => {
@@ -166,31 +241,46 @@ export const RoomLiveChat: React.FC<RoomLiveChatProps> = ({
     }
   };
 
+  const dynamicMobileStyle: React.CSSProperties | undefined = mobileLayout
+    ? {
+        top: `${mobileLayout.bottomEdgeY}px`,
+        bottom: 'auto',
+        transform: 'translateY(-100%)',
+        maxHeight: `${mobileLayout.maxHeight}px`,
+      }
+    : undefined;
+
   return (
     <aside
       data-testid="room-live-chat-drawer"
-      aria-label="Live Chat della stanza"
+      data-keyboard-managed="true"
+      aria-label="Chat Circo"
       onClick={(e) => e.stopPropagation()}
       onKeyDown={(e) => e.stopPropagation()}
-      className="fixed inset-x-2 bottom-2 sm:inset-x-auto sm:right-4 sm:bottom-4 sm:w-[360px] z-[60] flex flex-col rounded-xl bg-[#140e0a] border border-[#d4a74a]/45 shadow-2xl overflow-hidden max-h-[min(450px,calc(100dvh-4.75rem))]"
+      style={dynamicMobileStyle}
+      className={`fixed inset-x-2 sm:inset-x-auto sm:right-4 sm:bottom-4 sm:w-[360px] z-[60] flex flex-col rounded-xl bg-[#140e0a] border border-[#d4a74a]/45 shadow-2xl overflow-hidden ${
+        mobileLayout ? '' : 'bottom-2 max-h-[min(450px,calc(100dvh-4.75rem))]'
+      }`}
     >
       {/* Header */}
-      <div className="flex items-center justify-between gap-2 px-3.5 py-2.5 border-b border-white/10 bg-[#1b130d] shrink-0">
+      <div className="flex items-center justify-between gap-2 px-3.5 py-2 sm:py-2.5 border-b border-white/10 bg-[#1b130d] shrink-0">
         <div className="flex items-center gap-2 min-w-0">
           <MessageSquare className="w-4 h-4 text-[#d4a74a] shrink-0" />
           <div className="min-w-0">
             <div className="text-xs font-semibold text-[#fdf8ec] truncate">
-              Chat Stanza {roomCode}
+              Chat Circo
             </div>
-            <div className="text-[10px] text-[#9e8d73] truncate">
-              Ultimi 20 messaggi · scompare a fine stanza
-            </div>
+            {!mobileLayout?.isCompactKeyboard && (
+              <div className="text-[10px] text-[#9e8d73] truncate">
+                Ultimi {LIVE_CHAT_MAX_MESSAGES} messaggi · scompare a fine stanza
+              </div>
+            )}
           </div>
         </div>
         <button
           type="button"
           onClick={onClose}
-          aria-label="Chiudi chat della stanza"
+          aria-label="Chiudi Chat Circo"
           className="p-1.5 rounded-lg text-[#cbbba0] hover:text-white hover:bg-white/10 transition-colors cursor-pointer shrink-0"
         >
           <X className="w-4 h-4" />
@@ -200,7 +290,7 @@ export const RoomLiveChat: React.FC<RoomLiveChatProps> = ({
       {/* Messages */}
       <div
         ref={listRef}
-        className="flex-1 min-h-[165px] overflow-y-auto px-3 py-2.5 space-y-2 bg-[#100b08]"
+        className="flex-1 min-h-[60px] sm:min-h-[165px] overflow-y-auto overscroll-contain px-3 py-2 sm:py-2.5 space-y-2 bg-[#100b08]"
       >
         {streamError && (
           <div className="rounded-lg bg-[#2a1212] border border-[#f87171]/35 px-2.5 py-1.5 text-[11px] text-[#fca5a5]">
@@ -209,7 +299,7 @@ export const RoomLiveChat: React.FC<RoomLiveChatProps> = ({
         )}
 
         {messages.length === 0 && !streamError && (
-          <div className="h-full min-h-[120px] flex items-center justify-center text-center px-4 text-xs text-[#8f7e64]">
+          <div className="h-full min-h-[52px] sm:min-h-[120px] flex items-center justify-center text-center px-4 text-xs text-[#8f7e64]">
             Nessun messaggio ancora. Saluta la ciurma o manda un’emoji!
           </div>
         )}
@@ -303,12 +393,14 @@ export const RoomLiveChat: React.FC<RoomLiveChatProps> = ({
             type="text"
             value={draft}
             maxLength={LIVE_CHAT_MAX_LENGTH}
+            onFocus={() => setIsInputFocused(true)}
+            onBlur={() => setIsInputFocused(false)}
             onChange={(e) => {
               setDraft(e.target.value);
               if (sendError) setSendError(null);
             }}
             placeholder="Scrivi in chat..."
-            aria-label="Messaggio chat della stanza"
+            aria-label="Messaggio Chat Circo"
             className="w-full rounded-lg bg-[#100b08] border border-white/15 px-3 py-1.5 text-base sm:text-sm text-[#fdf8ec] placeholder:text-[#7c6d56] focus:outline-none focus:border-[#d4a74a]"
           />
           {charCount > 150 && (

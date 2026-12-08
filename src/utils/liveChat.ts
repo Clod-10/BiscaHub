@@ -1,5 +1,5 @@
 export const LIVE_CHAT_MAX_LENGTH = 200;
-export const LIVE_CHAT_MAX_MESSAGES = 20;
+export const LIVE_CHAT_MAX_MESSAGES = 200;
 export const LIVE_CHAT_COOLDOWN_MS = 2_500;
 
 export const LIVE_CHAT_QUICK_EMOJIS = ['🏴‍☠️', '😂', '🍻', '🦜', '🔥', '💀', '👏', '😱'] as const;

@@ -1,5 +1,5 @@
 name: Build Android APK
-run-name: "BiscaHub APK v1.3.${{ github.run_number }}"
+run-name: "BiscaHub APK v1.3"
 
 on:
   workflow_dispatch:

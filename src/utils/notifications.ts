@@ -1,5 +1,6 @@
 export const NOTIFICATIONS_STORAGE_KEY = 'biscahub_notifications_enabled_v1';
 export const NATIVE_NOTIF_PERM_CACHE_KEY = 'biscahub_native_notif_perm_v1';
+export const NOTIFICATIONS_FIRST_PROMPT_KEY = 'biscahub_notifications_first_prompt_v1';
 export const NOTIFICATIONS_CHANGED_EVENT = 'biscahub-notifications-changed';
 export const NATIVE_NOTIFICATION_CHANNEL_ID = 'biscahub-turns';
 
@@ -338,6 +339,81 @@ export async function requestBrowserNotificationPermission(
   } catch {
     return getBrowserNotificationPermission(win);
   }
+}
+
+export async function requestNotificationsOnFirstOpen(
+  win: NotificationCapableWindow | undefined = getDefaultWin()
+): Promise<BrowserNotificationPermission> {
+  if (!isBrowserNotificationSupported(win)) {
+    return 'unsupported';
+  }
+  try {
+    if (win?.localStorage?.getItem(NOTIFICATIONS_FIRST_PROMPT_KEY) === '1') {
+      return await refreshBrowserNotificationPermission(win);
+    }
+  } catch {
+    // Ignore storage errors
+  }
+
+  const current = await refreshBrowserNotificationPermission(win);
+  try {
+    win?.localStorage?.setItem(NOTIFICATIONS_FIRST_PROMPT_KEY, '1');
+  } catch {
+    // Ignore storage errors
+  }
+
+  if (current === 'granted' || current === 'denied') {
+    return current;
+  }
+
+  const next = await requestBrowserNotificationPermission(win);
+  if (next === 'granted') {
+    saveNotificationsEnabled(true);
+  }
+  return next;
+}
+
+export function installFirstOpenNotificationPrompt(): () => void {
+  if (typeof window === 'undefined') {
+    return () => {};
+  }
+  const win = getDefaultWin();
+  if (!isBrowserNotificationSupported(win)) {
+    return () => {};
+  }
+  try {
+    if (window.localStorage.getItem(NOTIFICATIONS_FIRST_PROMPT_KEY) === '1') {
+      return () => {};
+    }
+  } catch {
+    return () => {};
+  }
+
+  initNativeNotificationLifecycle(win);
+
+  const isNative = Boolean(getCapacitorLocalNotificationsPlugin(win));
+  if (isNative) {
+    const timer = window.setTimeout(() => {
+      void requestNotificationsOnFirstOpen(win);
+    }, 550);
+    return () => window.clearTimeout(timer);
+  }
+
+  // On web browsers, ask on the user's first tap/click so browsers never block the permission dialog
+  let triggered = false;
+  const triggerOnce = () => {
+    if (triggered) return;
+    triggered = true;
+    cleanup();
+    void requestNotificationsOnFirstOpen(win);
+  };
+  const cleanup = () => {
+    window.removeEventListener('pointerdown', triggerOnce, true);
+    window.removeEventListener('keydown', triggerOnce, true);
+  };
+  window.addEventListener('pointerdown', triggerOnce, true);
+  window.addEventListener('keydown', triggerOnce, true);
+  return cleanup;
 }
 
 export async function showBrowserNotification(
