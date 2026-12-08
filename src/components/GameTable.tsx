@@ -2419,19 +2419,19 @@ export const GameTable: React.FC<GameTableProps> = ({
       }}
     >
       {/* Compact Game HUD Header */}
-      <header className="flex items-center justify-between gap-2 sm:gap-4 px-3 sm:px-5 py-2 sm:py-2.5 border-b border-white/10 bg-[#140e0a]">
-        <div className="flex items-center gap-2 min-w-0">
+      <header className="flex items-center justify-between gap-1.5 sm:gap-4 px-2.5 min-[390px]:px-3 sm:px-5 py-2 sm:py-2.5 border-b border-white/10 bg-[#140e0a]">
+        <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 shrink-0">
           <img
             src="/favicon.png"
             alt="BiscaHub"
             className="w-5 h-5 sm:w-6 sm:h-6 rounded-full shrink-0"
           />
-          <span className="hidden sm:inline font-display text-sm sm:text-base font-bold text-[#fdf8ec] whitespace-nowrap">
+          <span className="font-display text-sm sm:text-base font-bold text-[#fdf8ec] whitespace-nowrap">
             BiscaHub
           </span>
         </div>
 
-        <div className="flex items-center gap-1.5 min-[380px]:gap-2 sm:gap-2.5 shrink-0 relative">
+        <div className="flex items-center gap-1 min-[390px]:gap-1.5 sm:gap-2.5 shrink-0 relative">
           {shouldShowRoomLiveChat(isOnline) && onToggleChat && (
             <button
               type="button"

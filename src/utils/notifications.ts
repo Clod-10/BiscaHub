@@ -37,6 +37,17 @@ export interface CapacitorLocalNotificationsPlugin {
   }) => Promise<unknown>;
 }
 
+export interface NativeBackgroundRoomAlertPayload {
+  enabled: boolean;
+  apiBase: string;
+  roomCode: string;
+  uid: string;
+  token: string;
+  status: 'LOBBY' | 'PLAYING';
+  phase: string;
+  isMyTurn: boolean;
+}
+
 export interface CapacitorBiscaNotificationPlugin {
   showNotification?: (options: {
     id: number;
@@ -44,6 +55,10 @@ export interface CapacitorBiscaNotificationPlugin {
     body: string;
   }) => Promise<{ shown?: boolean }>;
   checkNotificationPermission?: () => Promise<{ display?: string }>;
+  setBackgroundRoomAlert?: (
+    options: NativeBackgroundRoomAlertPayload
+  ) => Promise<{ active?: boolean }>;
+  clearBackgroundRoomAlert?: () => Promise<{ active?: boolean }>;
 }
 
 export interface NotificationCapableWindow {
@@ -130,7 +145,7 @@ function writeCachedNativePermission(
 export function isBrowserNotificationSupported(
   win: NotificationCapableWindow | undefined = getDefaultWin()
 ): boolean {
-  if (getCapacitorLocalNotificationsPlugin(win)) {
+  if (getCapacitorLocalNotificationsPlugin(win) || getNativeBiscaNotificationPlugin(win)) {
     return true;
   }
   return Boolean(win && 'Notification' in win && typeof win.Notification !== 'undefined');
@@ -139,7 +154,7 @@ export function isBrowserNotificationSupported(
 export function getBrowserNotificationPermission(
   win: NotificationCapableWindow | undefined = getDefaultWin()
 ): BrowserNotificationPermission {
-  if (getCapacitorLocalNotificationsPlugin(win)) {
+  if (getCapacitorLocalNotificationsPlugin(win) || getNativeBiscaNotificationPlugin(win)) {
     return readCachedNativePermission(win);
   }
   if (!win || !('Notification' in win) || !win.Notification) {
@@ -159,6 +174,31 @@ export function getNativeBiscaNotificationPlugin(
     return plugin && typeof plugin.showNotification === 'function' ? plugin : undefined;
   } catch {
     return undefined;
+  }
+}
+
+export function syncNativeBackgroundRoomAlert(
+  payload: NativeBackgroundRoomAlertPayload,
+  win: NotificationCapableWindow | undefined = getDefaultWin()
+): void {
+  const plugin = getNativeBiscaNotificationPlugin(win);
+  if (!plugin?.setBackgroundRoomAlert) return;
+  try {
+    void Promise.resolve(plugin.setBackgroundRoomAlert(payload)).catch(() => {});
+  } catch {
+    // Ignore native bridge errors
+  }
+}
+
+export function clearNativeBackgroundRoomAlert(
+  win: NotificationCapableWindow | undefined = getDefaultWin()
+): void {
+  const plugin = getNativeBiscaNotificationPlugin(win);
+  if (!plugin?.clearBackgroundRoomAlert) return;
+  try {
+    void Promise.resolve(plugin.clearBackgroundRoomAlert()).catch(() => {});
+  } catch {
+    // Ignore native bridge errors
   }
 }
 

@@ -178,9 +178,9 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
   return (
     <div className="min-h-[100dvh] flex flex-col bg-[#0f0b08] text-[#f5ecd8]">
       {/* Compact Game Shell Header */}
-      <header className="flex items-center justify-between gap-2.5 sm:gap-4 px-3 sm:px-6 py-3 sm:py-3.5 border-b border-white/10 bg-[#140e0a]">
-        <div className="flex flex-col sm:flex-row sm:items-center gap-0.5 sm:gap-2.5 min-w-0">
-          <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
+      <header className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 sm:gap-4 px-3 sm:px-6 py-2.5 sm:py-3.5 border-b border-white/10 bg-[#140e0a]">
+        <div className="flex items-center gap-1.5 sm:gap-2.5 min-w-0">
+          <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
             <img
               src="/favicon.png"
               alt=""
@@ -190,12 +190,12 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
               BiscaHub
             </span>
           </div>
-          <span className="hidden sm:inline text-[#a6957a]" aria-hidden="true">·</span>
-          <span className="text-[11px] sm:text-xs text-[#cbbba0] leading-snug sm:truncate">
+          <span className="text-[#a6957a] shrink-0" aria-hidden="true">·</span>
+          <span className="text-[11px] sm:text-xs text-[#cbbba0] leading-tight truncate min-w-0">
             Sala d’attesa, bevi rum per ingannare il tempo
           </span>
         </div>
-        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+        <div className="flex items-center justify-end gap-1.5 sm:gap-2 shrink-0 w-full sm:w-auto">
           {shouldShowRoomLiveChat(isOnline) && onToggleChat && (
             <button
               type="button"

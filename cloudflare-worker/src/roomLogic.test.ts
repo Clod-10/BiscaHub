@@ -492,4 +492,71 @@ describe('Anti-cheat projection & full server-authoritative match flow', () => {
     assert.equal(snap.offlineUids.includes('pirate_guest_0002'), true);
     assert.equal(snap.offlineUids.includes('pirate_host_0001'), false);
   });
+
+  it('marks guest offline on voluntary mid-game leave and keeps Rientra eligible to reclaim seat', () => {
+    const t0 = 1_700_000_000_000;
+    const { state } = createInitialRoomState({
+      roomCode: 'LEAVE7',
+      hostUid: 'pirate_host_0001',
+      hostName: 'Host',
+      rules: DEFAULT_BISCA_RULES,
+      nowMs: t0,
+    });
+    joinOrRejoinRoom({
+      state,
+      uid: 'pirate_guest_0002',
+      playerName: 'Amico',
+      nowMs: t0 + 100,
+    });
+
+    const connected = new Set(['pirate_host_0001', 'pirate_guest_0002']);
+    const startRes = applyClientAction({
+      state,
+      uid: 'pirate_host_0001',
+      msg: { type: 'start_match' },
+      connectedUids: connected,
+      nowMs: t0 + 200,
+    });
+    assert.equal(startRes.ok, true);
+    assert.equal(state.status, 'PLAYING');
+
+    // Guest voluntarily leaves table during active match
+    const leaveRes = applyClientAction({
+      state,
+      uid: 'pirate_guest_0002',
+      msg: { type: 'leave_game' },
+      connectedUids: connected,
+      nowMs: t0 + 500,
+    });
+    assert.equal(leaveRes.ok, true);
+    if (leaveRes.ok) {
+      assert.equal(leaveRes.broadcastState, true);
+    }
+
+    // Server closes leaving socket and excludes it when building broadcast snapshot
+    connected.delete('pirate_guest_0002');
+    const hostSnap = buildClientRoomSnapshot(state, 'pirate_host_0001', connected, t0 + 500);
+    assert.equal(hostSnap.offlineUids.includes('pirate_guest_0002'), true);
+    assert.equal(hostSnap.offlineUids.includes('pirate_host_0001'), false);
+
+    // Quick rejoin stays eligible while seat is still human
+    const rejoinCheck = evaluateRejoinStatus(state, 'pirate_guest_0002');
+    assert.equal(rejoinCheck.eligible, true);
+    if (rejoinCheck.eligible) {
+      assert.equal(rejoinCheck.status, 'PLAYING');
+      assert.equal(rejoinCheck.playerName, 'Amico');
+    }
+
+    // Reclaiming seat via Rientra (without previous in-memory token) succeeds and clears offline status
+    const rejoinRes = joinOrRejoinRoom({
+      state,
+      uid: 'pirate_guest_0002',
+      playerName: 'Amico',
+      nowMs: t0 + 2_000,
+    });
+    assert.equal(rejoinRes.ok, true);
+    connected.add('pirate_guest_0002');
+    const afterRejoinSnap = buildClientRoomSnapshot(state, 'pirate_host_0001', connected, t0 + 2_000);
+    assert.equal(afterRejoinSnap.offlineUids.includes('pirate_guest_0002'), false);
+  });
 });

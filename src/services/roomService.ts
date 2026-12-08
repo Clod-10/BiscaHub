@@ -112,6 +112,10 @@ function getSessionToken(roomCode: string): string | undefined {
   return roomSessionTokens.get(sanitizeRoomCode(roomCode));
 }
 
+export function getRoomSessionToken(roomCode: string): string | undefined {
+  return getSessionToken(roomCode);
+}
+
 export function clearSessionToken(roomCode: string): void {
   roomSessionTokens.delete(sanitizeRoomCode(roomCode));
 }

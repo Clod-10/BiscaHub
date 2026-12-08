@@ -38,19 +38,24 @@ import { installMobileKeyboardAutoScroll } from './utils/mobileKeyboard';
 import {
   buildMatchStartNotificationPayload,
   buildTurnNotificationPayload,
+  clearNativeBackgroundRoomAlert,
   getBrowserNotificationPermission,
   getSavedNotificationsEnabled,
   installFirstOpenNotificationPrompt,
   isPageCurrentlyHidden,
+  NOTIFICATIONS_CHANGED_EVENT,
   shouldNotifyMatchStarted,
   shouldNotifyMyTurn,
   showBrowserNotification,
+  syncNativeBackgroundRoomAlert,
 } from './utils/notifications';
+import { getRealtimeBaseUrl } from './config/realtime';
 import {
   checkQuickRejoinStatus,
   claimHostTakeover,
   createDebouncedNetworkMonitor,
   createOnlineRoom,
+  getRoomSessionToken,
   isSavedRoomSessionFresh,
   isUserStillRoomMember,
   isValidRoomCode,
@@ -579,6 +584,51 @@ export default function App() {
       void showBrowserNotification(buildMatchStartNotificationPayload(onlineRoom.roomCode));
     }
   }, [isOnline, onlineRoom]);
+
+  // Keep Android native background alert service synced with live room state & notification toggle
+  useEffect(() => {
+    const pushToNative = () => {
+      const currentRoom = onlineRoomRef.current;
+      if (!isOnline || !currentRoom) {
+        clearNativeBackgroundRoomAlert();
+        return;
+      }
+      const token = getRoomSessionToken(currentRoom.roomCode);
+      const matchState = currentRoom.status === 'PLAYING' ? currentRoom.match : null;
+      const phase = matchState?.phase ?? '';
+      if (!token || phase === 'GAME_OVER') {
+        clearNativeBackgroundRoomAlert();
+        return;
+      }
+      const activeSeat = matchState ? matchState.players[matchState.turnIndex] : null;
+      const estServerNow = Date.now() + serverClockOffsetMs;
+      const bidPauseActive = Boolean(
+        currentRoom.bidPauseUntil && estServerNow < currentRoom.bidPauseUntil
+      );
+      const isMyTurn = Boolean(
+        matchState &&
+          (matchState.phase === 'BIDDING' || (matchState.phase === 'PLAYING' && !bidPauseActive)) &&
+          activeSeat?.id === playerUid
+      );
+      syncNativeBackgroundRoomAlert({
+        enabled: getSavedNotificationsEnabled(),
+        apiBase: getRealtimeBaseUrl(),
+        roomCode: currentRoom.roomCode,
+        uid: playerUid,
+        token,
+        status: currentRoom.status,
+        phase,
+        isMyTurn,
+      });
+    };
+
+    pushToNative();
+    if (!isOnline) return;
+    window.addEventListener(NOTIFICATIONS_CHANGED_EVENT, pushToNative);
+    return () => {
+      window.removeEventListener(NOTIFICATIONS_CHANGED_EVENT, pushToNative);
+    };
+  }, [isOnline, onlineRoom, playerUid, serverClockOffsetMs]);
 
   const canStayInOnlineRoom =
     !isOnline || isUserStillRoomMember(onlineRoom, playerUid);
@@ -1148,10 +1198,14 @@ export default function App() {
         }
       } else {
         const codeToLeave = onlineRoomCode;
+        const mySeatName =
+          onlineRoom?.lobbyPlayers.find((p) => p.id === playerUid)?.name ??
+          onlineRoom?.match?.players.find((p) => p.id === playerUid)?.name ??
+          (playerName.trim() || 'Pirata');
+        clearNativeBackgroundRoomAlert();
         void leaveOnlineGame(codeToLeave, playerUid).catch(() => {});
-        clearRoomSession();
-        setSavedSession(null);
-        setVerifiedRejoin(null);
+        // Keep savedSession fresh so "Rientra" immediately appears if the match is still running
+        setSavedSession(saveRoomSession(codeToLeave, mySeatName));
         setOnlineRoomCode(null);
         setOnlineRoom(null);
         setScreen('TITLE');

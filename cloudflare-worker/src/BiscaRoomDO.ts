@@ -276,6 +276,40 @@ export class BiscaRoomDO extends DurableObject<WorkerEnv> {
       return this.jsonResponse(evaluateRejoinStatus(state, uid), 200);
     }
 
+    if (request.method === 'GET' && url.pathname === '/alert-state') {
+      const uid = url.searchParams.get('uid') ?? '';
+      const token = extractBearerToken(request.headers.get('Authorization'));
+      const state = await this.loadState();
+      if (!state) {
+        return this.jsonResponse({ active: false, code: 'NOT_FOUND' }, 404);
+      }
+      if (!verifyMemberToken(state, uid, token)) {
+        return this.jsonResponse({ active: false, code: 'UNAUTHORIZED' }, 403);
+      }
+      const match = state.status === 'PLAYING' ? state.match : null;
+      const phase = match?.phase ?? '';
+      const bidPauseActive = Boolean(state.bidPauseUntil && nowMs < state.bidPauseUntil);
+      const activeSeat = match ? match.players[match.turnIndex] : null;
+      const isMyTurn = Boolean(
+        match &&
+          (match.phase === 'BIDDING' || (match.phase === 'PLAYING' && !bidPauseActive)) &&
+          activeSeat?.id === uid
+      );
+      const active =
+        state.status === 'LOBBY' || (state.status === 'PLAYING' && Boolean(match) && phase !== 'GAME_OVER');
+      return this.jsonResponse(
+        {
+          active,
+          status: state.status,
+          phase,
+          isMyTurn,
+          bidPauseActive,
+          serverNowMs: nowMs,
+        },
+        200
+      );
+    }
+
     if (request.method === 'GET' && url.pathname === '/ws') {
       if (request.headers.get('Upgrade')?.toLowerCase() !== 'websocket') {
         return this.jsonResponse({ code: 'UPGRADE_REQUIRED', message: 'WebSocket richiesto.' }, 426);
@@ -438,7 +472,28 @@ export class BiscaRoomDO extends DurableObject<WorkerEnv> {
       return;
     }
 
-    await this.saveState(result.state);
+    const isVoluntaryLeave =
+      (parsed.type === 'leave_game' && result.state.hostUid !== att.uid) ||
+      (parsed.type === 'leave_room' && state.status === 'LOBBY') ||
+      (parsed.type === 'leave_room' && state.status === 'PLAYING' && result.state.hostUid !== att.uid);
+
+    let excludeSockets: Set<WebSocket> | undefined;
+    if (isVoluntaryLeave) {
+      excludeSockets = new Set<WebSocket>();
+      for (const s of this.ctx.getWebSockets()) {
+        const sAtt = s.deserializeAttachment() as SocketAttachment | null;
+        if (sAtt?.uid === att.uid) {
+          excludeSockets.add(s);
+          try {
+            s.close(1000, 'left');
+          } catch {
+            // Ignore already-closed sockets
+          }
+        }
+      }
+    }
+
+    await this.saveState(result.state, excludeSockets);
 
     if (result.kickedUid) {
       this.closeUserSockets(result.kickedUid, {
@@ -458,7 +513,7 @@ export class BiscaRoomDO extends DurableObject<WorkerEnv> {
     }
 
     if (result.broadcastState) {
-      this.broadcastRoomState(result.state, nowMs);
+      this.broadcastRoomState(result.state, nowMs, excludeSockets);
     }
   }
 
@@ -481,6 +536,9 @@ export class BiscaRoomDO extends DurableObject<WorkerEnv> {
     const changed = handleMemberDisconnected(state, att.uid, remaining, nowMs);
     if (changed) {
       await this.saveState(state, dropped);
+      this.broadcastRoomState(state, nowMs, dropped);
+    } else if (state.memberUids.includes(att.uid) && !remaining.has(att.uid)) {
+      await this.scheduleNextAlarm(state, dropped);
       this.broadcastRoomState(state, nowMs, dropped);
     }
   }

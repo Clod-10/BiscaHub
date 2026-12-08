@@ -97,8 +97,8 @@ export default {
       );
     }
 
-    // Room-scoped routes: /api/rooms/:code/{join|rejoin|ws}
-    const roomMatch = /^\/api\/rooms\/([A-Za-z0-9]{4,12})\/(join|rejoin|ws)$/.exec(url.pathname);
+    // Room-scoped routes: /api/rooms/:code/{join|rejoin|alert-state|ws}
+    const roomMatch = /^\/api\/rooms\/([A-Za-z0-9]{4,12})\/(join|rejoin|alert-state|ws)$/.exec(url.pathname);
     if (!roomMatch) {
       return jsonError('NOT_FOUND', 'Risorsa non trovata.', 404, corsHeaders);
     }
@@ -126,6 +126,18 @@ export default {
       const forwardUrl = new URL('https://room.internal/rejoin');
       forwardUrl.search = url.search;
       const res = await stub.fetch(forwardUrl.toString(), { method: 'GET' });
+      return withCors(res, corsHeaders);
+    }
+
+    if (action === 'alert-state' && request.method === 'GET') {
+      const forwardUrl = new URL('https://room.internal/alert-state');
+      forwardUrl.search = url.search;
+      const res = await stub.fetch(forwardUrl.toString(), {
+        method: 'GET',
+        headers: request.headers.get('Authorization')
+          ? { Authorization: request.headers.get('Authorization')! }
+          : undefined,
+      });
       return withCors(res, corsHeaders);
     }
 
