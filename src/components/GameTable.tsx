@@ -1369,6 +1369,7 @@ export const GameTable: React.FC<GameTableProps> = ({
       localNowMs: nowMs,
       playingPingBlocked,
       isTimedOut: timedOutPlayerIds.has(hostUid),
+      authoritativePresence: true,
     });
   }, [
     isOnline,
@@ -2399,6 +2400,7 @@ export const GameTable: React.FC<GameTableProps> = ({
     playingPingBlocked,
     isTimedOut: timedOutPlayerIds.has(humanPlayer.id),
     isLocalPlayerOffline: isOnline && !isLocalNetworkOnline,
+    authoritativePresence: true,
   });
   const latestSummaryEntry =
     match.phase === 'ROUND_SUMMARY' ? match.history[match.history.length - 1] : undefined;
@@ -2417,39 +2419,19 @@ export const GameTable: React.FC<GameTableProps> = ({
       }}
     >
       {/* Compact Game HUD Header */}
-      <header className="flex items-center justify-between gap-1 sm:gap-2 px-2 sm:px-5 py-2 sm:py-2.5 border-b border-white/10 bg-[#140e0a]">
-        <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
+      <header className="flex items-center justify-between gap-2 sm:gap-4 px-3 sm:px-5 py-2 sm:py-2.5 border-b border-white/10 bg-[#140e0a]">
+        <div className="flex items-center gap-2 min-w-0">
           <img
             src="/favicon.png"
             alt="BiscaHub"
-            className="w-5 h-5 rounded-full shrink-0"
+            className="w-5 h-5 sm:w-6 sm:h-6 rounded-full shrink-0"
           />
           <span className="hidden sm:inline font-display text-sm sm:text-base font-bold text-[#fdf8ec] whitespace-nowrap">
             BiscaHub
           </span>
         </div>
 
-        <div className="flex items-center gap-1 sm:gap-2 text-[11px] sm:text-xs font-mono-num text-[#e7c97f] whitespace-nowrap shrink-0">
-          <span>
-            <span className="hidden sm:inline">Round </span>
-            <span className="sm:hidden">R</span>
-            {match.roundIndex + 1}
-          </span>
-          <span aria-hidden="true">·</span>
-          <span>
-            {cardsCount}
-            <span className="hidden sm:inline"> {cardsCount === 1 ? 'carta' : 'carte'}</span>
-            <span className="sm:hidden">c</span>
-          </span>
-          {isBlindRound && (
-            <>
-              <span aria-hidden="true">·</span>
-              <span className="text-[#f59e0b]">Cieca</span>
-            </>
-          )}
-        </div>
-
-        <div className="flex items-center gap-0.5 min-[380px]:gap-1 sm:gap-1.5 shrink-0 relative">
+        <div className="flex items-center gap-1.5 min-[380px]:gap-2 sm:gap-2.5 shrink-0 relative">
           {shouldShowRoomLiveChat(isOnline) && onToggleChat && (
             <button
               type="button"
@@ -2459,15 +2441,15 @@ export const GameTable: React.FC<GameTableProps> = ({
               }}
               data-testid="gametable-live-chat-toggle"
               aria-pressed={chatOpen}
-              aria-label={chatOpen ? 'Chiudi Live Chat' : 'Apri Live Chat'}
-              title={chatOpen ? 'Chiudi Live Chat' : 'Apri Live Chat'}
-              className={`relative inline-flex items-center gap-1 p-1 min-[380px]:p-1.5 sm:px-2.5 sm:py-1.5 rounded-lg border text-xs cursor-pointer whitespace-nowrap transition-colors ${
+              aria-label={chatOpen ? 'Chiudi Circus LiveChat' : 'Apri Circus LiveChat'}
+              title={chatOpen ? 'Chiudi Circus LiveChat' : 'Apri Circus LiveChat'}
+              className={`relative inline-flex items-center gap-1.5 p-1.5 min-[380px]:p-2 sm:px-3 sm:py-1.5 rounded-lg border text-xs cursor-pointer whitespace-nowrap transition-colors ${
                 chatOpen
                   ? 'border-[#d4a74a] bg-[#241912] text-[#f5d078]'
                   : 'border-white/12 text-[#d6cbb8] hover:text-white hover:bg-white/5'
               }`}
             >
-              <MessageSquare className="w-3.5 h-3.5" />
+              <MessageSquare className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
               <span className="hidden sm:inline">Chat</span>
               {!chatOpen && chatUnreadCount > 0 && (
                 <span
@@ -2483,18 +2465,18 @@ export const GameTable: React.FC<GameTableProps> = ({
             type="button"
             onClick={() => setHistoryOpen(true)}
             aria-label="Apri diario"
-            className="inline-flex items-center gap-1.5 p-1 min-[380px]:p-1.5 sm:px-2.5 sm:py-1.5 rounded-lg border border-white/12 text-xs text-[#d6cbb8] hover:text-white hover:bg-white/5 cursor-pointer whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 p-1.5 min-[380px]:p-2 sm:px-3 sm:py-1.5 rounded-lg border border-white/12 text-xs text-[#d6cbb8] hover:text-white hover:bg-white/5 cursor-pointer whitespace-nowrap"
           >
-            <History className="w-3.5 h-3.5" />
+            <History className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
             <span className="hidden sm:inline">Diario</span>
           </button>
           <button
             type="button"
             onClick={onOpenRules}
             aria-label="Apri regole"
-            className="inline-flex items-center gap-1.5 p-1 min-[380px]:p-1.5 sm:px-2.5 sm:py-1.5 rounded-lg border border-white/12 text-xs text-[#d6cbb8] hover:text-white hover:bg-white/5 cursor-pointer whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 p-1.5 min-[380px]:p-2 sm:px-3 sm:py-1.5 rounded-lg border border-white/12 text-xs text-[#d6cbb8] hover:text-white hover:bg-white/5 cursor-pointer whitespace-nowrap"
           >
-            <BookOpen className="w-3.5 h-3.5" />
+            <BookOpen className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
             <span className="hidden sm:inline">Regole</span>
           </button>
           <div className="relative" onClick={(e) => e.stopPropagation()}>
@@ -2506,13 +2488,13 @@ export const GameTable: React.FC<GameTableProps> = ({
               }}
               aria-label="Personalizza tavolo e dorso carte"
               title="Cambia sfondo del tavolo o dorso delle carte"
-              className={`p-1 min-[380px]:p-1.5 sm:p-2 rounded-lg border text-xs cursor-pointer transition-colors ${
+              className={`p-1.5 min-[380px]:p-2 rounded-lg border text-xs cursor-pointer transition-colors ${
                 themeMenuOpen
                   ? 'border-[#d4a74a] bg-[#241912] text-[#f5d078]'
                   : 'border-white/12 text-[#d6cbb8] hover:text-white hover:bg-white/5'
               }`}
             >
-              <Palette className="w-3.5 h-3.5" />
+              <Palette className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
             </button>
             {themeMenuOpen && (
               <div
@@ -2590,7 +2572,7 @@ export const GameTable: React.FC<GameTableProps> = ({
                     ? 'Avvisi turno attivi (quando cambi scheda o app)'
                     : 'Attiva avvisi turno in background'
               }
-              className={`p-1 min-[380px]:p-1.5 sm:p-2 rounded-lg border cursor-pointer transition-colors ${
+              className={`p-1.5 min-[380px]:p-2 rounded-lg border cursor-pointer transition-colors ${
                 notif.isActive
                   ? 'border-[#d4a74a]/60 bg-[#231910] text-[#f5d078]'
                   : notif.permission === 'denied'
@@ -2598,7 +2580,11 @@ export const GameTable: React.FC<GameTableProps> = ({
                     : 'border-white/12 text-[#d6cbb8] hover:text-white hover:bg-white/5'
               }`}
             >
-              {notif.isActive ? <Bell className="w-3.5 h-3.5" /> : <BellOff className="w-3.5 h-3.5" />}
+              {notif.isActive ? (
+                <Bell className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+              ) : (
+                <BellOff className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+              )}
             </button>
           )}
           <div className="relative" onClick={(e) => e.stopPropagation()}>
@@ -2613,7 +2599,7 @@ export const GameTable: React.FC<GameTableProps> = ({
               aria-haspopup="menu"
               aria-label="Opzioni audio, vibrazione e onde"
               title="Suoni, vibrazione e onde"
-              className={`p-1 min-[380px]:p-1.5 sm:p-2 rounded-lg border cursor-pointer transition-colors ${
+              className={`p-1.5 min-[380px]:p-2 rounded-lg border cursor-pointer transition-colors ${
                 audioMenuOpen
                   ? 'border-[#d4a74a] bg-[#241912] text-[#f5d078]'
                   : !muted
@@ -2621,7 +2607,11 @@ export const GameTable: React.FC<GameTableProps> = ({
                     : 'border-white/12 text-[#d6cbb8] hover:text-white hover:bg-white/5'
               }`}
             >
-              {muted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
+              {muted ? (
+                <VolumeX className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+              ) : (
+                <Volume2 className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+              )}
             </button>
             {audioMenuOpen && (
               <div
@@ -2708,9 +2698,9 @@ export const GameTable: React.FC<GameTableProps> = ({
               }
             }}
             aria-label="Esci dalla partita"
-            className="inline-flex items-center gap-1.5 p-1 min-[380px]:p-1.5 sm:px-2.5 sm:py-1.5 rounded-lg border border-white/12 text-xs text-[#d6cbb8] hover:text-white hover:bg-white/5 cursor-pointer whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 p-1.5 min-[380px]:p-2 sm:px-3 sm:py-1.5 rounded-lg border border-white/12 text-xs text-[#d6cbb8] hover:text-white hover:bg-white/5 cursor-pointer whitespace-nowrap"
           >
-            <LogOut className="w-3.5 h-3.5" />
+            <LogOut className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
             <span className="hidden sm:inline">Esci</span>
           </button>
         </div>
@@ -2792,6 +2782,7 @@ export const GameTable: React.FC<GameTableProps> = ({
                   localNowMs: nowMs,
                   playingPingBlocked,
                   isTimedOut: timedOutPlayerIds.has(opp.id),
+                  authoritativePresence: true,
                 });
                 const activeBubble = getActiveReaction(opp.id);
                 const oppHasPremove =

@@ -302,6 +302,7 @@ interface ActiveRoomConnection {
   reconnectAttempt: number;
   reconnectTimer: ReturnType<typeof setTimeout> | null;
   pingTimer: ReturnType<typeof setInterval> | null;
+  lastServerActivityAt: number;
   callbacks: RoomSubscriptionCallbacks;
   chatMessages: RoomChatMessage[];
   chatSubscribers: Set<ChatSubscriber>;
@@ -447,25 +448,37 @@ async function openRoomWebSocket(conn: ActiveRoomConnection): Promise<void> {
   ws.onopen = () => {
     if (conn.disposed || conn.ws !== ws) return;
     conn.reconnectAttempt = 0;
+    conn.lastServerActivityAt = Date.now();
     conn.callbacks.onConnectionChange?.(true);
     flushPendingMessages(conn);
     if (conn.chatSubscribers.size > 0) {
       sendWsPayload(conn, { type: 'request_chat' });
     }
-    // Periodic JSON heartbeat every 10s so the server detects silently killed mobile apps promptly
+    // Fast 3.5s heartbeat + 7.5s local dead-socket watchdog for instant Cloudflare presence
     conn.pingTimer = setInterval(() => {
-      if (conn.ws === ws && ws.readyState === WebSocket.OPEN) {
+      if (conn.ws !== ws) return;
+      const now = Date.now();
+      if (now - conn.lastServerActivityAt >= 7_500) {
+        cleanupSocketOnly(conn);
+        conn.callbacks.onConnectionChange?.(false);
+        scheduleReconnect(conn);
+        return;
+      }
+      if (ws.readyState === WebSocket.OPEN) {
         try {
           ws.send(JSON.stringify({ type: 'ping' }));
         } catch {
-          // Ignore send failures
+          cleanupSocketOnly(conn);
+          conn.callbacks.onConnectionChange?.(false);
+          scheduleReconnect(conn);
         }
       }
-    }, 10_000);
+    }, 3_500);
   };
 
   ws.onmessage = (event) => {
     if (conn.disposed || conn.ws !== ws) return;
+    conn.lastServerActivityAt = Date.now();
     if (typeof event.data !== 'string') return;
     if (event.data === 'pong') {
       return;
@@ -497,6 +510,17 @@ async function openRoomWebSocket(conn: ActiveRoomConnection): Promise<void> {
         conn.callbacks.onChatMeta?.(msg.chatMeta);
         break;
       }
+      case 'ping':
+        // Server liveness probe: reply immediately even when WebView timers are throttled in background
+        conn.callbacks.onClockOffset?.(msg.serverNowMs - Date.now());
+        if (ws.readyState === WebSocket.OPEN) {
+          try {
+            ws.send(JSON.stringify({ type: 'pong' }));
+          } catch {
+            // Ignore send failure
+          }
+        }
+        break;
       case 'pong':
         conn.callbacks.onClockOffset?.(msg.serverNowMs - Date.now());
         break;
@@ -567,6 +591,7 @@ export function subscribeToOnlineRoom(
     reconnectAttempt: 0,
     reconnectTimer: null,
     pingTimer: null,
+    lastServerActivityAt: Date.now(),
     callbacks,
     chatMessages: [],
     chatSubscribers: new Set(),
@@ -589,6 +614,13 @@ export function subscribeToOnlineRoom(
     }
   };
 
+  const onNetworkOffline = () => {
+    if (conn.disposed) return;
+    cleanupSocketOnly(conn);
+    conn.callbacks.onConnectionChange?.(false);
+    scheduleReconnect(conn);
+  };
+
   const onPageExit = () => {
     if (conn.disposed) return;
     if (conn.ws && (conn.ws.readyState === WebSocket.OPEN || conn.ws.readyState === WebSocket.CONNECTING)) {
@@ -600,11 +632,51 @@ export function subscribeToOnlineRoom(
     }
   };
 
+  let appStateListenerHandle: { remove?: () => Promise<void> } | null = null;
   if (typeof window !== 'undefined') {
     window.addEventListener('online', onVisibleOrOnline);
+    window.addEventListener('offline', onNetworkOffline);
     window.addEventListener('focus', onVisibleOrOnline);
     window.addEventListener('pagehide', onPageExit);
     window.addEventListener('beforeunload', onPageExit);
+
+    // Capacitor Android foreground resume -> immediate sync/reconnect
+    try {
+      const capApp = (
+        window as unknown as {
+          Capacitor?: {
+            isNativePlatform?: () => boolean;
+            Plugins?: {
+              App?: {
+                addListener?: (
+                  event: 'appStateChange',
+                  cb: (state: { isActive: boolean }) => void
+                ) => Promise<{ remove?: () => Promise<void> }> | { remove?: () => Promise<void> };
+              };
+            };
+          };
+        }
+      ).Capacitor?.Plugins?.App;
+      if (capApp?.addListener) {
+        void Promise.resolve(
+          capApp.addListener('appStateChange', (state) => {
+            if (state?.isActive) {
+              onVisibleOrOnline();
+            }
+          })
+        )
+          .then((handle) => {
+            if (conn.disposed) {
+              void handle?.remove?.();
+            } else {
+              appStateListenerHandle = handle ?? null;
+            }
+          })
+          .catch(() => {});
+      }
+    } catch {
+      // Ignore native listener errors
+    }
   }
   if (typeof document !== 'undefined') {
     document.addEventListener('visibilitychange', onVisibleOrOnline);
@@ -618,8 +690,13 @@ export function subscribeToOnlineRoom(
       clearTimeout(conn.reconnectTimer);
       conn.reconnectTimer = null;
     }
+    if (appStateListenerHandle) {
+      void appStateListenerHandle.remove?.();
+      appStateListenerHandle = null;
+    }
     if (typeof window !== 'undefined') {
       window.removeEventListener('online', onVisibleOrOnline);
+      window.removeEventListener('offline', onNetworkOffline);
       window.removeEventListener('focus', onVisibleOrOnline);
       window.removeEventListener('pagehide', onPageExit);
       window.removeEventListener('beforeunload', onPageExit);

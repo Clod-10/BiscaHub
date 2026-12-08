@@ -51,8 +51,9 @@ import {
 export const BID_PAUSE_DURATION_MS = 5_000;
 export const BOT_ACTION_DELAY_MS = 650;
 export const PREMOVE_ACTION_DELAY_MS = 140;
-export const HOST_DISCONNECT_FAILOVER_MS = 8_000;
-export const HEARTBEAT_STALE_MS = 18_000;
+export const HOST_DISCONNECT_FAILOVER_MS = 5_000;
+export const HEARTBEAT_PROBE_MS = 4_000;
+export const HEARTBEAT_STALE_MS = 8_000;
 export const EMPTY_ROOM_CLEANUP_MS = 10 * 60_000;
 export const IDLE_ROOM_TTL_MS = 2 * 60 * 60_000;
 
@@ -763,6 +764,7 @@ export function applyClientAction(params: {
 
   switch (msg.type) {
     case 'ping':
+    case 'pong':
     case 'sync':
     case 'request_chat':
       return { ok: true, state, broadcastState: false };
@@ -1458,9 +1460,15 @@ export function processServerAlarmTick(
   return { state, changed };
 }
 
+export interface SocketLivenessEntry {
+  lastSeenAt: number;
+  probeSentAt?: number;
+}
+
 export function getNextScheduledAlarmMs(
   state: ServerRoomState,
-  connectedUids: ReadonlySet<string>
+  connectedUids: ReadonlySet<string>,
+  socketLiveness?: ReadonlyMap<string, SocketLivenessEntry>
 ): number | null {
   const candidates: number[] = [];
   if (state.bidPauseUntil !== null) candidates.push(state.bidPauseUntil);
@@ -1476,8 +1484,13 @@ export function getNextScheduledAlarmMs(
   } else {
     for (const uid of connectedUids) {
       if (!state.memberUids.includes(uid)) continue;
-      const lastPing = state.playerPings[uid] ?? state.updatedAt;
-      candidates.push(lastPing + HEARTBEAT_STALE_MS);
+      const entry = socketLiveness?.get(uid);
+      const lastPing = entry?.lastSeenAt ?? state.playerPings[uid] ?? state.updatedAt;
+      if (entry && !entry.probeSentAt) {
+        candidates.push(lastPing + HEARTBEAT_PROBE_MS);
+      } else {
+        candidates.push(lastPing + HEARTBEAT_STALE_MS);
+      }
     }
   }
   candidates.push(state.updatedAt + IDLE_ROOM_TTL_MS);

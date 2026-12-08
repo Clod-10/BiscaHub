@@ -56,6 +56,7 @@ export interface RealtimeRoomSnapshot {
 
 export type ClientWsMessage =
   | { type: 'ping' }
+  | { type: 'pong' }
   | { type: 'sync' }
   | { type: 'update_rules'; rules: BiscaRules }
   | { type: 'add_bot'; botName?: string }
@@ -95,6 +96,7 @@ export type ServerWsMessage =
   | { type: 'room_closed'; reason: string }
   | { type: 'kicked'; reason: string; canRejoin?: boolean; kickCount?: number }
   | { type: 'action_error'; code: string; message: string }
+  | { type: 'ping'; serverNowMs: number }
   | { type: 'pong'; serverNowMs: number };
 
 export interface CreateRoomHttpResponse {

@@ -10,14 +10,16 @@ import {
   buildClientRoomSnapshot,
   createInitialRoomState,
   evaluateRejoinStatus,
-  findStaleConnectedUids,
   getNextScheduledAlarmMs,
   handleMemberConnected,
   handleMemberDisconnected,
+  HEARTBEAT_PROBE_MS,
+  HEARTBEAT_STALE_MS,
   joinOrRejoinRoom,
   processServerAlarmTick,
   verifyMemberToken,
   type ServerRoomState,
+  type SocketLivenessEntry,
 } from './roomLogic';
 import {
   extractBearerToken,
@@ -30,6 +32,8 @@ const ROOM_STORAGE_KEY = 'room_state_v1';
 
 interface SocketAttachment {
   uid: string;
+  lastSeenAt?: number;
+  probeSentAt?: number;
 }
 
 export interface WorkerEnv {
@@ -43,7 +47,7 @@ export class BiscaRoomDO extends DurableObject<WorkerEnv> {
 
   constructor(ctx: DurableObjectState, env: WorkerEnv) {
     super(ctx, env);
-    // Answer raw "ping" frames with "pong" without waking the Durable Object from hibernation!
+    // Keep auto-response for legacy raw "ping" frames
     this.ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping', 'pong'));
   }
 
@@ -55,7 +59,45 @@ export class BiscaRoomDO extends DurableObject<WorkerEnv> {
     return this.roomState;
   }
 
-  private async saveState(state: ServerRoomState | null): Promise<void> {
+  private getSocketLivenessMap(
+    state: ServerRoomState,
+    excludeSockets?: ReadonlySet<WebSocket>
+  ): Map<string, SocketLivenessEntry> {
+    const map = new Map<string, SocketLivenessEntry>();
+    for (const ws of this.ctx.getWebSockets()) {
+      if (excludeSockets?.has(ws)) continue;
+      const att = ws.deserializeAttachment() as SocketAttachment | null;
+      if (!att?.uid) continue;
+      const lastSeenAt = att.lastSeenAt ?? state.playerPings[att.uid] ?? state.updatedAt;
+      const existing = map.get(att.uid);
+      if (!existing || lastSeenAt > existing.lastSeenAt) {
+        map.set(att.uid, {
+          lastSeenAt,
+          probeSentAt: att.probeSentAt,
+        });
+      }
+    }
+    return map;
+  }
+
+  private async scheduleNextAlarm(
+    state: ServerRoomState,
+    excludeSockets?: ReadonlySet<WebSocket>
+  ): Promise<void> {
+    const connected = this.getConnectedUidSet(undefined, excludeSockets);
+    const liveness = this.getSocketLivenessMap(state, excludeSockets);
+    const nextAlarm = getNextScheduledAlarmMs(state, connected, liveness);
+    if (nextAlarm !== null) {
+      await this.ctx.storage.setAlarm(Math.max(Date.now() + 25, nextAlarm));
+    } else {
+      await this.ctx.storage.deleteAlarm();
+    }
+  }
+
+  private async saveState(
+    state: ServerRoomState | null,
+    excludeSockets?: ReadonlySet<WebSocket>
+  ): Promise<void> {
     this.roomState = state;
     this.loaded = true;
     if (state === null) {
@@ -64,19 +106,17 @@ export class BiscaRoomDO extends DurableObject<WorkerEnv> {
       return;
     }
     await this.ctx.storage.put(ROOM_STORAGE_KEY, state);
-    const connected = this.getConnectedUidSet();
-    const nextAlarm = getNextScheduledAlarmMs(state, connected);
-    if (nextAlarm !== null) {
-      await this.ctx.storage.setAlarm(Math.max(Date.now() + 25, nextAlarm));
-    } else {
-      await this.ctx.storage.deleteAlarm();
-    }
+    await this.scheduleNextAlarm(state, excludeSockets);
   }
 
-  private getConnectedUidSet(excludeSocket?: WebSocket): Set<string> {
+  private getConnectedUidSet(
+    excludeSocket?: WebSocket,
+    excludeSockets?: ReadonlySet<WebSocket>
+  ): Set<string> {
     const uids = new Set<string>();
     for (const ws of this.ctx.getWebSockets()) {
       if (excludeSocket && ws === excludeSocket) continue;
+      if (excludeSockets?.has(ws)) continue;
       const att = ws.deserializeAttachment() as SocketAttachment | null;
       if (att?.uid) {
         uids.add(att.uid);
@@ -85,17 +125,23 @@ export class BiscaRoomDO extends DurableObject<WorkerEnv> {
     return uids;
   }
 
-  private sendJson(ws: WebSocket, payload: ServerWsMessage): void {
+  private sendJson(ws: WebSocket, payload: ServerWsMessage): boolean {
     try {
       ws.send(JSON.stringify(payload));
+      return true;
     } catch {
-      // Ignore closed sockets
+      return false;
     }
   }
 
-  private broadcastRoomState(state: ServerRoomState, nowMs: number = Date.now()): void {
-    const connected = this.getConnectedUidSet();
+  private broadcastRoomState(
+    state: ServerRoomState,
+    nowMs: number = Date.now(),
+    excludeSockets?: ReadonlySet<WebSocket>
+  ): void {
+    const connected = this.getConnectedUidSet(undefined, excludeSockets);
     for (const ws of this.ctx.getWebSockets()) {
+      if (excludeSockets?.has(ws)) continue;
       const att = ws.deserializeAttachment() as SocketAttachment | null;
       if (!att?.uid) continue;
       const snapshot = buildClientRoomSnapshot(state, att.uid, connected, nowMs);
@@ -251,9 +297,11 @@ export class BiscaRoomDO extends DurableObject<WorkerEnv> {
       const [client, server] = Object.values(pair);
 
       // Close any stale socket belonging to the same user before accepting the new one
+      const superseded = new Set<WebSocket>();
       for (const existingWs of this.ctx.getWebSockets()) {
         const att = existingWs.deserializeAttachment() as SocketAttachment | null;
         if (att?.uid === uid) {
+          superseded.add(existingWs);
           try {
             existingWs.close(1000, 'superseded');
           } catch {
@@ -263,13 +311,13 @@ export class BiscaRoomDO extends DurableObject<WorkerEnv> {
       }
 
       this.ctx.acceptWebSocket(server);
-      server.serializeAttachment({ uid } satisfies SocketAttachment);
+      server.serializeAttachment({ uid, lastSeenAt: nowMs } satisfies SocketAttachment);
 
       handleMemberConnected(state, uid, nowMs);
-      await this.saveState(state);
+      await this.saveState(state, superseded);
 
-      // Broadcast updated presence to everyone (including initial room snapshot to the newly connected client)
-      this.broadcastRoomState(state, nowMs);
+      // Broadcast updated presence to everyone immediately (including initial snapshot to new client)
+      this.broadcastRoomState(state, nowMs, superseded);
 
       const headers = new Headers();
       if (acceptedProtocol) {
@@ -283,14 +331,18 @@ export class BiscaRoomDO extends DurableObject<WorkerEnv> {
 
   async webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): Promise<void> {
     if (typeof message !== 'string') return;
-    if (message === 'ping') {
-      this.sendJson(ws, { type: 'pong', serverNowMs: Date.now() });
-      return;
-    }
-
+    const nowMs = Date.now();
     const att = ws.deserializeAttachment() as SocketAttachment | null;
     if (!att?.uid) {
       ws.close(1008, 'unauthorized');
+      return;
+    }
+
+    // Stamp socket liveness in hibernation-safe attachment (zero SQLite write!)
+    ws.serializeAttachment({ uid: att.uid, lastSeenAt: nowMs } satisfies SocketAttachment);
+
+    if (message === 'ping') {
+      this.sendJson(ws, { type: 'pong', serverNowMs: nowMs });
       return;
     }
 
@@ -307,14 +359,13 @@ export class BiscaRoomDO extends DurableObject<WorkerEnv> {
     }
 
     const state = await this.loadState();
-    const nowMs = Date.now();
     if (!state) {
       this.sendJson(ws, { type: 'room_closed', reason: 'La stanza è stata chiusa dall’host.' });
       ws.close(1000, 'room_closed');
       return;
     }
 
-    if (parsed.type === 'ping') {
+    if (parsed.type === 'ping' || parsed.type === 'pong') {
       const wasOffline = state.offlineUids.includes(att.uid);
       state.playerPings[att.uid] = nowMs;
       if (wasOffline) {
@@ -323,18 +374,23 @@ export class BiscaRoomDO extends DurableObject<WorkerEnv> {
           state.hostFailoverAt = null;
         }
         state.updatedAt = nowMs;
-      }
-      await this.saveState(state);
-      this.sendJson(ws, { type: 'pong', serverNowMs: nowMs });
-      if (wasOffline) {
+        await this.saveState(state);
+        if (parsed.type === 'ping') {
+          this.sendJson(ws, { type: 'pong', serverNowMs: nowMs });
+        }
         this.broadcastRoomState(state, nowMs);
+        return;
+      }
+      await this.scheduleNextAlarm(state);
+      if (parsed.type === 'ping') {
+        this.sendJson(ws, { type: 'pong', serverNowMs: nowMs });
       }
       return;
     }
 
     if (parsed.type === 'sync') {
       state.playerPings[att.uid] = nowMs;
-      await this.saveState(state);
+      await this.scheduleNextAlarm(state);
       const connected = this.getConnectedUidSet();
       this.sendJson(ws, {
         type: 'room_state',
@@ -346,7 +402,7 @@ export class BiscaRoomDO extends DurableObject<WorkerEnv> {
 
     if (parsed.type === 'request_chat') {
       state.playerPings[att.uid] = nowMs;
-      await this.saveState(state);
+      await this.scheduleNextAlarm(state);
       this.sendJson(ws, {
         type: 'chat_history',
         messages: state.messages,
@@ -420,11 +476,12 @@ export class BiscaRoomDO extends DurableObject<WorkerEnv> {
     const state = await this.loadState();
     if (!state) return;
     const nowMs = Date.now();
+    const dropped = new Set<WebSocket>([ws]);
     const remaining = this.getConnectedUidSet(ws);
     const changed = handleMemberDisconnected(state, att.uid, remaining, nowMs);
     if (changed) {
-      await this.saveState(state);
-      this.broadcastRoomState(state, nowMs);
+      await this.saveState(state, dropped);
+      this.broadcastRoomState(state, nowMs, dropped);
     }
   }
 
@@ -432,28 +489,49 @@ export class BiscaRoomDO extends DurableObject<WorkerEnv> {
     const state = await this.loadState();
     if (!state) return;
     const nowMs = Date.now();
-    const connected = this.getConnectedUidSet();
-    let staleDisconnected = false;
-    const staleUids = findStaleConnectedUids(state, connected, nowMs);
-    if (staleUids.length > 0) {
-      const staleSet = new Set(staleUids);
-      for (const uid of staleUids) {
-        connected.delete(uid);
-      }
-      for (const ws of this.ctx.getWebSockets()) {
-        const att = ws.deserializeAttachment() as SocketAttachment | null;
-        if (att?.uid && staleSet.has(att.uid)) {
+    const deadSockets = new Set<WebSocket>();
+    const deadUids = new Set<string>();
+
+    // Active server-side liveness probe (4s) + fast eviction (8s)
+    for (const ws of this.ctx.getWebSockets()) {
+      const att = ws.deserializeAttachment() as SocketAttachment | null;
+      if (!att?.uid || !state.memberUids.includes(att.uid)) continue;
+      const lastSeenAt = att.lastSeenAt ?? state.playerPings[att.uid] ?? state.updatedAt;
+      const elapsed = nowMs - lastSeenAt;
+
+      if (elapsed >= HEARTBEAT_STALE_MS) {
+        deadSockets.add(ws);
+        deadUids.add(att.uid);
+        try {
+          ws.close(1001, 'heartbeat_timeout');
+        } catch {
+          // Ignore already-closed sockets
+        }
+      } else if (elapsed >= HEARTBEAT_PROBE_MS && !att.probeSentAt) {
+        const sent = this.sendJson(ws, { type: 'ping', serverNowMs: nowMs });
+        if (!sent) {
+          deadSockets.add(ws);
+          deadUids.add(att.uid);
           try {
-            ws.close(1001, 'heartbeat_timeout');
+            ws.close(1001, 'heartbeat_probe_failed');
           } catch {
-            // Ignore already-closed sockets
+            // Ignore
           }
+        } else {
+          ws.serializeAttachment({
+            uid: att.uid,
+            lastSeenAt,
+            probeSentAt: nowMs,
+          } satisfies SocketAttachment);
         }
       }
-      for (const uid of staleUids) {
-        if (handleMemberDisconnected(state, uid, connected, nowMs)) {
-          staleDisconnected = true;
-        }
+    }
+
+    const connected = this.getConnectedUidSet(undefined, deadSockets);
+    let staleDisconnected = false;
+    for (const uid of deadUids) {
+      if (handleMemberDisconnected(state, uid, connected, nowMs)) {
+        staleDisconnected = true;
       }
     }
 
@@ -466,9 +544,12 @@ export class BiscaRoomDO extends DurableObject<WorkerEnv> {
       });
       return;
     }
-    await this.saveState(tick.state);
+
     if (tick.changed || staleDisconnected) {
-      this.broadcastRoomState(tick.state, nowMs);
+      await this.saveState(tick.state, deadSockets);
+      this.broadcastRoomState(tick.state, nowMs, deadSockets);
+    } else {
+      await this.scheduleNextAlarm(tick.state, deadSockets);
     }
   }
 }

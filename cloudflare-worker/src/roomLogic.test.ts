@@ -13,6 +13,7 @@ import {
   getNextScheduledAlarmMs,
   handleMemberConnected,
   handleMemberDisconnected,
+  HEARTBEAT_PROBE_MS,
   HEARTBEAT_STALE_MS,
   HOST_DISCONNECT_FAILOVER_MS,
   joinOrRejoinRoom,
@@ -455,15 +456,21 @@ describe('Anti-cheat projection & full server-authoritative match flow', () => {
     handleMemberConnected(state, 'pirate_host_0001', t0 + 200);
     handleMemberConnected(state, 'pirate_guest_0002', t0 + 200);
 
-    // Next alarm must be scheduled at earliest lastPing + HEARTBEAT_STALE_MS
-    const nextAlarm = getNextScheduledAlarmMs(state, connected);
-    assert.equal(nextAlarm, t0 + 200 + HEARTBEAT_STALE_MS);
+    // Next alarm schedules probe at +4s when socketLiveness is tracked
+    const liveness = new Map([
+      ['pirate_host_0001', { lastSeenAt: t0 + 200 }],
+      ['pirate_guest_0002', { lastSeenAt: t0 + 200 }],
+    ]);
+    assert.equal(getNextScheduledAlarmMs(state, connected, liveness), t0 + 200 + HEARTBEAT_PROBE_MS);
 
-    // Host keeps pinging at +10s, guest silently force-kills app (no ping)
-    state.playerPings['pirate_host_0001'] = t0 + 10_200;
-    assert.deepEqual(findStaleConnectedUids(state, connected, t0 + 10_200), []);
+    // Host responds to probe at +4s; guest does not respond
+    state.playerPings['pirate_host_0001'] = t0 + 200 + HEARTBEAT_PROBE_MS;
+    assert.deepEqual(
+      findStaleConnectedUids(state, connected, t0 + 200 + HEARTBEAT_PROBE_MS),
+      []
+    );
 
-    // At +18.2s, guest is detected as stale while host remains healthy
+    // At +8s (HEARTBEAT_STALE_MS), guest is detected as stale while host remains healthy
     const stale = findStaleConnectedUids(state, connected, t0 + 200 + HEARTBEAT_STALE_MS);
     assert.deepEqual(stale, ['pirate_guest_0002']);
 

@@ -397,6 +397,7 @@ export function resolveOnlinePlayerStatus(params: {
   isTimedOut?: boolean;
   isLocalPlayerOffline?: boolean;
   presenceTimeoutMs?: number;
+  authoritativePresence?: boolean;
 }): boolean {
   const {
     isOnline,
@@ -413,11 +414,13 @@ export function resolveOnlinePlayerStatus(params: {
     isTimedOut = false,
     isLocalPlayerOffline = false,
     presenceTimeoutMs = ONLINE_PRESENCE_TIMEOUT_MS,
+    authoritativePresence = false,
   } = params;
 
   if (!isOnline || isBot) return true;
   if (isLocalPlayerOffline) return false;
   if (offlineUids?.includes(playerId)) return false;
+  if (authoritativePresence) return true;
 
   if (
     typeof observedActivityMs === 'number' &&

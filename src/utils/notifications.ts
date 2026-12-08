@@ -37,6 +37,15 @@ export interface CapacitorLocalNotificationsPlugin {
   }) => Promise<unknown>;
 }
 
+export interface CapacitorBiscaNotificationPlugin {
+  showNotification?: (options: {
+    id: number;
+    title: string;
+    body: string;
+  }) => Promise<{ shown?: boolean }>;
+  checkNotificationPermission?: () => Promise<{ display?: string }>;
+}
+
 export interface NotificationCapableWindow {
   Notification?: typeof Notification;
   localStorage?: Storage;
@@ -46,6 +55,7 @@ export interface NotificationCapableWindow {
     isNativePlatform?: () => boolean;
     Plugins?: {
       LocalNotifications?: CapacitorLocalNotificationsPlugin;
+      BiscaUpdater?: CapacitorBiscaNotificationPlugin;
       App?: {
         addListener?: (
           event: 'appStateChange',
@@ -59,6 +69,7 @@ export interface NotificationCapableWindow {
 let nativeChannelCreated = false;
 let nativeLifecycleHooked = false;
 let nativeAppBackgrounded = false;
+const recentNotificationTimestamps = new Map<string, number>();
 
 function getDefaultWin(): NotificationCapableWindow | undefined {
   return typeof window !== 'undefined'
@@ -137,9 +148,36 @@ export function getBrowserNotificationPermission(
   return win.Notification.permission ?? 'default';
 }
 
+export function getNativeBiscaNotificationPlugin(
+  win: NotificationCapableWindow | undefined = getDefaultWin()
+): CapacitorBiscaNotificationPlugin | undefined {
+  try {
+    if (!win?.Capacitor?.isNativePlatform?.()) {
+      return undefined;
+    }
+    const plugin = win.Capacitor.Plugins?.BiscaUpdater;
+    return plugin && typeof plugin.showNotification === 'function' ? plugin : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export async function refreshBrowserNotificationPermission(
   win: NotificationCapableWindow | undefined = getDefaultWin()
 ): Promise<BrowserNotificationPermission> {
+  const biscaNotif = getNativeBiscaNotificationPlugin(win);
+  if (biscaNotif?.checkNotificationPermission) {
+    try {
+      const res = await biscaNotif.checkNotificationPermission();
+      if (res?.display === 'granted' || res?.display === 'denied' || res?.display === 'prompt') {
+        const mapped = mapCapacitorDisplayPermission(res.display);
+        writeCachedNativePermission(mapped, win);
+        return mapped;
+      }
+    } catch {
+      // Fall through to LocalNotifications checkPermissions
+    }
+  }
   const nativePlugin = getCapacitorLocalNotificationsPlugin(win);
   if (nativePlugin?.checkPermissions) {
     try {
@@ -420,32 +458,68 @@ export async function showBrowserNotification(
   payload: LocalNotificationPayload,
   win: NotificationCapableWindow | undefined = getDefaultWin()
 ): Promise<boolean> {
+  const dedupKey = `${payload.tag}|${payload.title}|${payload.body}`;
+  const now = Date.now();
+  const prevShownAt = recentNotificationTimestamps.get(dedupKey);
+  if (prevShownAt && now - prevShownAt < 2_000) {
+    return true;
+  }
+
+  const biscaNotif = getNativeBiscaNotificationPlugin(win);
   const nativePlugin = getCapacitorLocalNotificationsPlugin(win);
-  if (nativePlugin) {
-    if (getBrowserNotificationPermission(win) !== 'granted') {
+
+  if (biscaNotif || nativePlugin) {
+    let perm = getBrowserNotificationPermission(win);
+    if (perm !== 'granted') {
+      perm = await refreshBrowserNotificationPermission(win);
+    }
+    if (perm !== 'granted') {
       return false;
     }
-    try {
-      await ensureNativeNotificationChannel(nativePlugin);
-      const id = payload.tag.startsWith('biscahub-start-') ? 1001 : 1002;
-      await nativePlugin.schedule?.({
-        notifications: [
-          {
-            id,
-            title: payload.title,
-            body: payload.body,
-            channelId: NATIVE_NOTIFICATION_CHANNEL_ID,
-            smallIcon: 'ic_stat_biscahub',
-            largeIcon: 'ic_notif_large',
-            iconColor: '#d4a74a',
-            autoCancel: true,
-          },
-        ],
-      });
-      return true;
-    } catch {
-      return false;
+    const id = payload.tag.startsWith('biscahub-start-') ? 1001 : 1002;
+
+    // 1. Prefer direct native Android NotificationManager (IMPORTANCE_HIGH + sound + vibration + tap-to-open)
+    if (biscaNotif?.showNotification) {
+      try {
+        const res = await biscaNotif.showNotification({
+          id,
+          title: payload.title,
+          body: payload.body,
+        });
+        if (res?.shown) {
+          recentNotificationTimestamps.set(dedupKey, now);
+          return true;
+        }
+      } catch {
+        // Fall through to Capacitor LocalNotifications plugin
+      }
     }
+
+    // 2. Fallback to @capacitor/local-notifications
+    if (nativePlugin) {
+      try {
+        await ensureNativeNotificationChannel(nativePlugin);
+        await nativePlugin.schedule?.({
+          notifications: [
+            {
+              id,
+              title: payload.title,
+              body: payload.body,
+              channelId: NATIVE_NOTIFICATION_CHANNEL_ID,
+              smallIcon: 'ic_stat_biscahub',
+              largeIcon: 'ic_notif_large',
+              iconColor: '#d4a74a',
+              autoCancel: true,
+            },
+          ],
+        });
+        recentNotificationTimestamps.set(dedupKey, now);
+        return true;
+      } catch {
+        return false;
+      }
+    }
+    return false;
   }
 
   if (getBrowserNotificationPermission(win) !== 'granted' || !win?.Notification) {
@@ -463,6 +537,7 @@ export async function showBrowserNotification(
       const reg = await navigator.serviceWorker.getRegistration();
       if (reg && typeof reg.showNotification === 'function') {
         await reg.showNotification(payload.title, options);
+        recentNotificationTimestamps.set(dedupKey, now);
         return true;
       }
     }
@@ -480,6 +555,7 @@ export async function showBrowserNotification(
       }
       notif.close();
     };
+    recentNotificationTimestamps.set(dedupKey, now);
     return true;
   } catch {
     return false;

@@ -37,11 +37,13 @@ import {
 import { installMobileKeyboardAutoScroll } from './utils/mobileKeyboard';
 import {
   buildMatchStartNotificationPayload,
+  buildTurnNotificationPayload,
   getBrowserNotificationPermission,
   getSavedNotificationsEnabled,
   installFirstOpenNotificationPrompt,
   isPageCurrentlyHidden,
   shouldNotifyMatchStarted,
+  shouldNotifyMyTurn,
   showBrowserNotification,
 } from './utils/notifications';
 import {
@@ -211,6 +213,9 @@ export default function App() {
   const [roomError, setRoomError] = useState<string | null>(null);
   const [serverClockOffsetMs, setServerClockOffsetMs] = useState(0);
   const [isNetworkOnline, setIsNetworkOnline] = useState<boolean>(true);
+  const [isWsConnected, setIsWsConnected] = useState<boolean>(true);
+  const prevWsRoomStatusRef = useRef<{ roomCode: string; status: 'LOBBY' | 'PLAYING' } | null>(null);
+  const prevWsMyTurnRef = useRef<boolean>(false);
   const [savedSession, setSavedSession] = useState<SavedRoomSession | null>(() =>
     loadSavedRoomSession()
   );
@@ -371,6 +376,9 @@ export default function App() {
   // Subscribe to active Cloudflare Durable Object room via single WebSocket (game + presence + chat)
   useEffect(() => {
     if (!onlineRoomCode) {
+      setIsWsConnected(true);
+      prevWsRoomStatusRef.current = null;
+      prevWsMyTurnRef.current = false;
       return;
     }
 
@@ -379,12 +387,70 @@ export default function App() {
       playerUid,
       playerNameRef.current || 'Pirata',
       {
-        onState: (room) => {
+        onState: (room, serverNowMs) => {
           if (!isUserStillRoomMember(room, playerUid)) {
             ejectFromOnlineRoom('Sei stato rimosso dalla stanza dall’host.');
             return;
           }
+
+          // Dispatch Android/Web background notifications IMMEDIATELY on WebSocket packet arrival
+          // (never waits for throttled background React effects!)
+          const prevStatus = prevWsRoomStatusRef.current;
+          prevWsRoomStatusRef.current = { roomCode: room.roomCode, status: room.status };
+          const pageHidden = isPageCurrentlyHidden();
+          const notifPerm = getBrowserNotificationPermission();
+          const notifEnabled = getSavedNotificationsEnabled();
+
+          if (
+            prevStatus &&
+            prevStatus.roomCode === room.roomCode &&
+            shouldNotifyMatchStarted({
+              isOnline: true,
+              prevStatus: prevStatus.status,
+              nextStatus: room.status,
+              isPageHidden: pageHidden,
+              permission: notifPerm,
+              enabled: notifEnabled,
+            })
+          ) {
+            void showBrowserNotification(buildMatchStartNotificationPayload(room.roomCode));
+          }
+
+          const matchState = room.status === 'PLAYING' ? room.match : null;
+          const activeSeat = matchState ? matchState.players[matchState.turnIndex] : null;
+          const bidPauseActive = Boolean(
+            room.bidPauseUntil && serverNowMs < room.bidPauseUntil
+          );
+          const isMyTurnNow = Boolean(
+            matchState &&
+              (matchState.phase === 'BIDDING' ||
+                (matchState.phase === 'PLAYING' && !bidPauseActive)) &&
+              activeSeat?.id === playerUid
+          );
+          const wasMyTurn = prevWsMyTurnRef.current;
+          prevWsMyTurnRef.current = isMyTurnNow;
+          if (
+            matchState &&
+            shouldNotifyMyTurn({
+              isOnline: true,
+              isMyTurn: isMyTurnNow,
+              wasMyTurn,
+              isPageHidden: pageHidden,
+              permission: notifPerm,
+              enabled: notifEnabled,
+            })
+          ) {
+            const payload = buildTurnNotificationPayload({
+              roomCode: room.roomCode,
+              phase: matchState.phase,
+            });
+            if (payload) {
+              void showBrowserNotification(payload);
+            }
+          }
+
           setOnlineRoom(room);
+          setIsWsConnected(true);
           setRoomBusy(false);
           networkMonitorRef.current?.handleOnlineSignal();
           setRoomError((prev) =>
@@ -440,6 +506,7 @@ export default function App() {
           setServerClockOffsetMs(offsetMs);
         },
         onConnectionChange: (connected) => {
+          setIsWsConnected(connected);
           if (connected) {
             networkMonitorRef.current?.handleOnlineSignal();
             setRoomError((prev) =>
@@ -1456,7 +1523,7 @@ export default function App() {
           isHost={isHost}
           currentUserId={activeHumanId}
           currentPlayerName={activeHumanName}
-          isLocalNetworkOnline={isNetworkOnline}
+          isLocalNetworkOnline={isNetworkOnline && isWsConnected}
           hostUid={onlineRoom?.hostUid}
           offlineUids={onlineRoom?.offlineUids}
           playingPingBlocked={false}
@@ -1486,7 +1553,7 @@ export default function App() {
           roomCode={activeRoomCode}
           isOnline={isOnline}
           isHost={isHost}
-          isLocalNetworkOnline={isNetworkOnline}
+          isLocalNetworkOnline={isNetworkOnline && isWsConnected}
           hostUid={onlineRoom?.hostUid}
           offlineUids={onlineRoom?.offlineUids}
           playingPingBlocked={false}

@@ -319,6 +319,7 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
                 isLocalPlayerOffline:
                   isOnline && !p.isBot && Boolean(currentUserId) && p.id === currentUserId && !isLocalNetworkOnline,
                 presenceTimeoutMs: LOBBY_PRESENCE_TIMEOUT_MS,
+                authoritativePresence: true,
               });
               return (
                 <div

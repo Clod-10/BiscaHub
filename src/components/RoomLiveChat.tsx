@@ -12,7 +12,6 @@ import {
   getChatMessageCharCount,
   LIVE_CHAT_COOLDOWN_MS,
   LIVE_CHAT_MAX_LENGTH,
-  LIVE_CHAT_MAX_MESSAGES,
   LIVE_CHAT_QUICK_EMOJIS,
 } from '../utils/liveChat';
 
@@ -27,9 +26,8 @@ interface RoomLiveChatProps {
 }
 
 interface MobileViewportLayout {
-  bottomEdgeY: number;
-  maxHeight: number;
-  isCompactKeyboard: boolean;
+  bottomPx: number;
+  maxHeightPx: number;
 }
 
 export const RoomLiveChat: React.FC<RoomLiveChatProps> = ({
@@ -90,7 +88,7 @@ export const RoomLiveChat: React.FC<RoomLiveChatProps> = ({
     };
   }, [isOpen, isOnline, roomCode]);
 
-  // Keep mobile chat drawer anchored cleanly inside the visible viewport above the Android/iOS soft keyboard
+  // Anchor drawer cleanly above the soft keyboard on Android APK (native IME WebView resize) & iOS/mobile browsers
   useEffect(() => {
     if (!isOpen || typeof window === 'undefined') {
       setMobileLayout(null);
@@ -103,22 +101,22 @@ export const RoomLiveChat: React.FC<RoomLiveChatProps> = ({
         return;
       }
       const vv = window.visualViewport;
-      const vvHeight = Math.round(vv ? vv.height : window.innerHeight);
+      const layoutH = window.innerHeight;
+      const vvHeight = Math.round(vv ? vv.height : layoutH);
       const vvOffsetTop = Math.max(0, Math.round(vv ? vv.offsetTop : 0));
+      const keyboardInset = vv ? Math.max(0, Math.round(layoutH - vvHeight - vvOffsetTop)) : 0;
       const keyboardVisible =
-        window.innerHeight - vvHeight > 70 ||
+        keyboardInset > 60 ||
         isInputFocused ||
         document.activeElement === inputRef.current;
 
-      const margin = 8;
-      const topSafeAllowance = keyboardVisible ? 16 : 72;
-      const maxHeight = Math.max(176, Math.min(450, vvHeight - topSafeAllowance));
-      const bottomEdgeY = Math.max(maxHeight + margin, vvOffsetTop + vvHeight - margin);
+      const topSafeAllowance = keyboardVisible ? 16 : 68;
+      const maxHeightPx = Math.max(168, Math.min(450, vvHeight - topSafeAllowance));
+      const bottomPx = keyboardInset + 8;
 
       setMobileLayout({
-        bottomEdgeY,
-        maxHeight,
-        isCompactKeyboard: keyboardVisible && vvHeight < 460,
+        bottomPx,
+        maxHeightPx,
       });
 
       if (keyboardVisible && vvHeight < 380) {
@@ -135,11 +133,11 @@ export const RoomLiveChat: React.FC<RoomLiveChatProps> = ({
     const t1 = window.setTimeout(() => {
       updateMobileViewport();
       scrollMessagesToBottom();
-    }, 120);
+    }, 100);
     const t2 = window.setTimeout(() => {
       updateMobileViewport();
       scrollMessagesToBottom();
-    }, 320);
+    }, 280);
 
     return () => {
       window.clearTimeout(t1);
@@ -164,7 +162,7 @@ export const RoomLiveChat: React.FC<RoomLiveChatProps> = ({
   useEffect(() => {
     if (!isOpen) return;
     scrollMessagesToBottom();
-  }, [isOpen, messages.length, mobileLayout?.maxHeight, scrollMessagesToBottom]);
+  }, [isOpen, messages.length, mobileLayout?.maxHeightPx, scrollMessagesToBottom]);
 
   // Close drawer on Escape
   useEffect(() => {
@@ -243,10 +241,8 @@ export const RoomLiveChat: React.FC<RoomLiveChatProps> = ({
 
   const dynamicMobileStyle: React.CSSProperties | undefined = mobileLayout
     ? {
-        top: `${mobileLayout.bottomEdgeY}px`,
-        bottom: 'auto',
-        transform: 'translateY(-100%)',
-        maxHeight: `${mobileLayout.maxHeight}px`,
+        bottom: `${mobileLayout.bottomPx}px`,
+        maxHeight: `${mobileLayout.maxHeightPx}px`,
       }
     : undefined;
 
@@ -254,7 +250,7 @@ export const RoomLiveChat: React.FC<RoomLiveChatProps> = ({
     <aside
       data-testid="room-live-chat-drawer"
       data-keyboard-managed="true"
-      aria-label="Chat Circo"
+      aria-label="Circus LiveChat"
       onClick={(e) => e.stopPropagation()}
       onKeyDown={(e) => e.stopPropagation()}
       style={dynamicMobileStyle}
@@ -266,21 +262,14 @@ export const RoomLiveChat: React.FC<RoomLiveChatProps> = ({
       <div className="flex items-center justify-between gap-2 px-3.5 py-2 sm:py-2.5 border-b border-white/10 bg-[#1b130d] shrink-0">
         <div className="flex items-center gap-2 min-w-0">
           <MessageSquare className="w-4 h-4 text-[#d4a74a] shrink-0" />
-          <div className="min-w-0">
-            <div className="text-xs font-semibold text-[#fdf8ec] truncate">
-              Chat Circo
-            </div>
-            {!mobileLayout?.isCompactKeyboard && (
-              <div className="text-[10px] text-[#9e8d73] truncate">
-                Ultimi {LIVE_CHAT_MAX_MESSAGES} messaggi · scompare a fine stanza
-              </div>
-            )}
+          <div className="text-xs font-semibold text-[#fdf8ec] truncate">
+            Circus LiveChat
           </div>
         </div>
         <button
           type="button"
           onClick={onClose}
-          aria-label="Chiudi Chat Circo"
+          aria-label="Chiudi Circus LiveChat"
           className="p-1.5 rounded-lg text-[#cbbba0] hover:text-white hover:bg-white/10 transition-colors cursor-pointer shrink-0"
         >
           <X className="w-4 h-4" />
@@ -400,7 +389,7 @@ export const RoomLiveChat: React.FC<RoomLiveChatProps> = ({
               if (sendError) setSendError(null);
             }}
             placeholder="Scrivi in chat..."
-            aria-label="Messaggio Chat Circo"
+            aria-label="Messaggio Circus LiveChat"
             className="w-full rounded-lg bg-[#100b08] border border-white/15 px-3 py-1.5 text-base sm:text-sm text-[#fdf8ec] placeholder:text-[#7c6d56] focus:outline-none focus:border-[#d4a74a]"
           />
           {charCount > 150 && (
