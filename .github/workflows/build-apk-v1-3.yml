@@ -455,6 +455,7 @@ jobs:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          FIREBASE_GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.FIREBASE_GOOGLE_SERVICES_JSON_BASE64 }}
           GITHUB_RUN_NUMBER: ${{ github.run_number }}
         run: |
           if [ -n "$ANDROID_KEYSTORE_BASE64" ] && [ -n "$ANDROID_KEYSTORE_PASSWORD" ] && [ -n "$ANDROID_KEY_ALIAS" ] && [ -n "$ANDROID_KEY_PASSWORD" ]; then
@@ -469,6 +470,22 @@ jobs:
             export SIGNING_KEYSTORE_READY=0
             echo "SIGNING_KEYSTORE_READY=0" >> "$GITHUB_ENV"
             echo "::warning::ANDROID_KEYSTORE_* secrets not configured; falling back to ephemeral debug signing (in-place updates will require uninstalling older debug APKs)."
+          fi
+
+          if [ -n "$FIREBASE_GOOGLE_SERVICES_JSON_BASE64" ]; then
+            if printf '%s' "$FIREBASE_GOOGLE_SERVICES_JSON_BASE64" | sed 's/^[[:space:]]*//' | grep -q '^{'; then
+              printf '%s' "$FIREBASE_GOOGLE_SERVICES_JSON_BASE64" > android/app/google-services.json
+            else
+              printf '%s' "$FIREBASE_GOOGLE_SERVICES_JSON_BASE64" | tr -d '\r\n ' | base64 -d > android/app/google-services.json
+            fi
+            test -s android/app/google-services.json
+            export FCM_READY=1
+            echo "FCM_READY=1" >> "$GITHUB_ENV"
+            echo "Firebase google-services.json loaded from GitHub Secrets (FCM push enabled)."
+          else
+            export FCM_READY=0
+            echo "FCM_READY=0" >> "$GITHUB_ENV"
+            echo "::notice::FIREBASE_GOOGLE_SERVICES_JSON_BASE64 not configured; building APK without Firebase Cloud Messaging (local fallback alerts remain active)."
           fi
 
           node << 'EOF'
@@ -571,6 +588,28 @@ jobs:
             ].join('\n');
             manifest = manifest.replace(/(<\/application>)/, `${receiverXml}\n    $1`);
           }
+          if (process.env.FCM_READY === '1') {
+            // Validate google-services.json parses cleanly before wiring FCM
+            JSON.parse(fs.readFileSync('android/app/google-services.json', 'utf8'));
+            if (!manifest.includes('.BiscaFirebaseMessagingService')) {
+              const fcmServiceXml = [
+                '        <service',
+                '            android:name=".BiscaFirebaseMessagingService"',
+                '            android:exported="false">',
+                '            <intent-filter>',
+                '                <action android:name="com.google.firebase.MESSAGING_EVENT" />',
+                '            </intent-filter>',
+                '        </service>',
+                '        <meta-data',
+                '            android:name="com.google.firebase.messaging.default_notification_icon"',
+                '            android:resource="@drawable/ic_stat_biscahub" />',
+                '        <meta-data',
+                '            android:name="com.google.firebase.messaging.default_notification_color"',
+                '            android:resource="@color/colorAccent" />',
+              ].join('\n');
+              manifest = manifest.replace(/(<\/application>)/, `${fcmServiceXml}\n    $1`);
+            }
+          }
           fs.writeFileSync(manifestPath, manifest);
 
           // 1c. Native in-app APK updater (internal cache download + FileProvider installer + auto-cleanup)
@@ -655,6 +694,7 @@ jobs:
               'import android.content.ClipData;',
               'import android.content.Context;',
               'import android.content.Intent;',
+              'import android.content.SharedPreferences;',
               'import android.content.pm.PackageInstaller;',
               'import android.content.pm.PackageManager;',
               'import android.graphics.Bitmap;',
@@ -682,10 +722,14 @@ jobs:
               'import java.io.InputStream;',
               'import java.io.InputStreamReader;',
               'import java.io.OutputStream;',
+              'import java.lang.reflect.Method;',
+              'import java.lang.reflect.Proxy;',
               'import java.net.HttpURLConnection;',
               'import java.net.URL;',
               'import java.net.URLEncoder;',
               'import java.nio.charset.StandardCharsets;',
+              'import java.util.ArrayList;',
+              'import java.util.List;',
               'import java.util.Locale;',
               'import java.util.concurrent.ExecutorService;',
               'import java.util.concurrent.Executors;',
@@ -696,9 +740,14 @@ jobs:
               '',
               '@CapacitorPlugin(name = "BiscaUpdater")',
               'public class BiscaUpdaterPlugin extends Plugin {',
+              '    private static final String PREFS_PUSH = "biscahub_push_prefs";',
+              '    private static final String PREFS_KEY_FCM_TOKEN = "fcm_token";',
               '    private static final String NOTIF_CHANNEL_ID = "biscahub_alerts_v2";',
-              '    private static final int GAME_ALERT_NOTIF_ID = 1001;',
-              '    private static final long BG_POLL_INTERVAL_MS = 2500L;',
+              '    private static final String NOTIF_GROUP_KEY = "com.biscahub.app.GAME_ALERTS";',
+              '    private static final int GAME_ALERT_SUMMARY_ID = 1000;',
+              '    private static final int GAME_ALERT_CHILD_ID_MIN = 1001;',
+              '    private static final int GAME_ALERT_CHILD_ID_MAX = 1080;',
+              '    private static final long BG_POLL_INTERVAL_MS = 2000L;',
               '    private static final long BG_POLL_MAX_RUNTIME_MS = 10L * 60L * 1000L;',
               '    private static final String UPDATES_DIR_NAME = "updates";',
               '    private static final String UPDATE_APK_NAME = "BiscaHub-update.apk";',
@@ -706,8 +755,67 @@ jobs:
               '    private static final String INITIAL_URL_PREFIX = "https://github.com/Clod-10/BiscaHub/";',
               '    private static final long MIN_VALID_APK_BYTES = 100 * 1024L;',
               '',
+              '    private static volatile boolean appInForeground = false;',
+              '    private static volatile BiscaUpdaterPlugin lastInstance = null;',
               '    private final ExecutorService executor = Executors.newSingleThreadExecutor();',
               '    private final AtomicBoolean downloading = new AtomicBoolean(false);',
+              '',
+              '    @Override',
+              '    public void load() {',
+              '        super.load();',
+              '        lastInstance = this;',
+              '    }',
+              '',
+              '    public static void setAppInForeground(boolean foreground) {',
+              '        appInForeground = foreground;',
+              '    }',
+              '',
+              '    public static boolean isAppInForeground() {',
+              '        return appInForeground;',
+              '    }',
+              '',
+              '    public static boolean isFcmConfigured() {',
+              '        try {',
+              '            Class.forName("com.biscahub.app.BiscaFirebaseMessagingService");',
+              '            Class.forName("com.google.firebase.messaging.FirebaseMessaging");',
+              '            return true;',
+              '        } catch (Throwable ignored) {',
+              '            return false;',
+              '        }',
+              '    }',
+              '',
+              '    public static void onFcmTokenUpdated(Context context, String token) {',
+              '        if (context == null || token == null) return;',
+              '        String trimmed = token.trim();',
+              '        if (trimmed.isEmpty()) return;',
+              '        try {',
+              '            SharedPreferences prefs = context.getApplicationContext()',
+              '                .getSharedPreferences(PREFS_PUSH, Context.MODE_PRIVATE);',
+              '            prefs.edit().putString(PREFS_KEY_FCM_TOKEN, trimmed).apply();',
+              '        } catch (Exception ignored) {',
+              '        }',
+              '        BiscaUpdaterPlugin plugin = lastInstance;',
+              '        if (plugin != null) {',
+              '            try {',
+              '                JSObject payload = new JSObject();',
+              '                payload.put("token", trimmed);',
+              '                plugin.notifyListeners("fcmToken", payload);',
+              '            } catch (Exception ignored) {',
+              '            }',
+              '        }',
+              '    }',
+              '',
+              '    private static String getCachedFcmToken(Context context) {',
+              '        if (context == null) return "";',
+              '        try {',
+              '            SharedPreferences prefs = context.getApplicationContext()',
+              '                .getSharedPreferences(PREFS_PUSH, Context.MODE_PRIVATE);',
+              '            String val = prefs.getString(PREFS_KEY_FCM_TOKEN, "");',
+              '            return val != null ? val.trim() : "";',
+              '        } catch (Exception ignored) {',
+              '            return "";',
+              '        }',
+              '    }',
               '',
               '    public static void cleanupCachedApks(Context context) {',
               '        if (context == null) return;',
@@ -903,12 +1011,27 @@ jobs:
               '    private static final Object NOTIF_DEDUP_LOCK = new Object();',
               '    private static String lastNotifDedupKey = "";',
               '    private static long lastNotifDedupAtMs = 0L;',
+              '    private static final Object NOTIF_GROUP_LOCK = new Object();',
+              '    private static final ArrayList<String> activeAlertLines = new ArrayList<>();',
+              '    private static int nextAlertChildId = GAME_ALERT_CHILD_ID_MIN;',
               '    private static final Object BG_POLL_LOCK = new Object();',
               '    private static ScheduledExecutorService bgPollScheduler = null;',
               '    private static Context bgAppContext = null;',
               '    private static long bgPollStartedAtMs = 0L;',
               '    private static String bgLastStatus = "";',
               '    private static boolean bgLastIsMyTurn = false;',
+              '',
+              '    public static void clearAllGameNotifications(Context context) {',
+              '        synchronized (NOTIF_GROUP_LOCK) {',
+              '            activeAlertLines.clear();',
+              '            nextAlertChildId = GAME_ALERT_CHILD_ID_MIN;',
+              '        }',
+              '        if (context == null) return;',
+              '        try {',
+              '            NotificationManagerCompat.from(context.getApplicationContext()).cancelAll();',
+              '        } catch (Exception ignored) {',
+              '        }',
+              '    }',
               '',
               '    private static boolean isAllowedRealtimeUrl(String rawBase) {',
               '        if (rawBase == null || rawBase.isEmpty()) return false;',
@@ -926,6 +1049,11 @@ jobs:
               '',
               '    public static void startBackgroundAlertIfNeeded(Context context) {',
               '        if (context == null) return;',
+              '        // When Firebase Cloud Messaging is bundled, OS push handles background alerts with zero polling.',
+              '        if (isFcmConfigured()) {',
+              '            stopBackgroundAlert(context);',
+              '            return;',
+              '        }',
               '        RoomAlertConfig cfg = activeRoomAlert;',
               '        if (cfg == null || !cfg.isValid() || !isAllowedRealtimeUrl(cfg.apiBase)) return;',
               '        if (!isNotificationPermissionGrantedStatic(context)) return;',
@@ -941,7 +1069,7 @@ jobs:
               '            bgPollScheduler = Executors.newSingleThreadScheduledExecutor();',
               '            bgPollScheduler.scheduleWithFixedDelay(',
               '                BiscaUpdaterPlugin::pollRoomStateOnce,',
-              '                900L,',
+              '                250L,',
               '                BG_POLL_INTERVAL_MS,',
               '                TimeUnit.MILLISECONDS',
               '            );',
@@ -980,7 +1108,7 @@ jobs:
               '            conn.setRequestProperty("Authorization", "Bearer " + cfg.token);',
               '            conn.setRequestProperty("Accept", "application/json");',
               '            int code = conn.getResponseCode();',
-              '            if (code == 403 || code == 404) {',
+              '            if (code == 403) {',
               '                activeRoomAlert = null;',
               '                stopBackgroundAlert(null);',
               '                return;',
@@ -1009,7 +1137,7 @@ jobs:
               '            if (isMatchStartTransition) {',
               '                showGameAlertNotification(',
               '                    ctx,',
-              '                    GAME_ALERT_NOTIF_ID,',
+              '                    GAME_ALERT_CHILD_ID_MIN,',
               '                    "La tua partita online è iniziata!",',
               '                    "Torna al tuo posto, mozzo!"',
               '                );',
@@ -1021,14 +1149,14 @@ jobs:
               '                if ("BIDDING".equals(nextPhase)) {',
               '                    showGameAlertNotification(',
               '                        ctx,',
-              '                        GAME_ALERT_NOTIF_ID,',
+              '                        GAME_ALERT_CHILD_ID_MIN,',
               '                        "È il tuo turno di dichiarare!",',
               '                        "Quanti anni sull\\u2019Olandese betti?"',
               '                    );',
               '                } else if ("PLAYING".equals(nextPhase)) {',
               '                    showGameAlertNotification(',
               '                        ctx,',
-              '                        GAME_ALERT_NOTIF_ID,',
+              '                        GAME_ALERT_CHILD_ID_MIN,',
               '                        "È il tuo turno!",',
               '                        "Butta una carta e attonna il serpiente!"',
               '                    );',
@@ -1083,11 +1211,13 @@ jobs:
               '        manager.createNotificationChannel(channel);',
               '    }',
               '',
-              '    public static boolean showGameAlertNotification(Context context, int id, String title, String body) {',
+              '    public static boolean showGameAlertNotification(Context context, int requestedId, String title, String body) {',
               '        if (context == null || !isNotificationPermissionGrantedStatic(context)) {',
               '            return false;',
               '        }',
-              '        String dedupKey = id + "|" + title + "|" + body;',
+              '        String safeTitle = title != null ? title : "BiscaHub";',
+              '        String safeBody = body != null ? body : "";',
+              '        String dedupKey = safeTitle + "|" + safeBody;',
               '        long now = System.currentTimeMillis();',
               '        synchronized (NOTIF_DEDUP_LOCK) {',
               '            if (dedupKey.equals(lastNotifDedupKey) && (now - lastNotifDedupAtMs) < 2500L) {',
@@ -1095,6 +1225,20 @@ jobs:
               '            }',
               '            lastNotifDedupKey = dedupKey;',
               '            lastNotifDedupAtMs = now;',
+              '        }',
+              '        int childId;',
+              '        List<String> linesSnapshot;',
+              '        synchronized (NOTIF_GROUP_LOCK) {',
+              '            childId = nextAlertChildId++;',
+              '            if (nextAlertChildId > GAME_ALERT_CHILD_ID_MAX) {',
+              '                nextAlertChildId = GAME_ALERT_CHILD_ID_MIN;',
+              '            }',
+              '            String line = !safeBody.isEmpty() ? (safeTitle + " — " + safeBody) : safeTitle;',
+              '            activeAlertLines.add(line);',
+              '            if (activeAlertLines.size() > 8) {',
+              '                activeAlertLines.remove(0);',
+              '            }',
+              '            linesSnapshot = new ArrayList<>(activeAlertLines);',
               '        }',
               '        try {',
               '            ensureNotificationChannelStatic(context);',
@@ -1106,34 +1250,66 @@ jobs:
               '            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {',
               '                piFlags |= PendingIntent.FLAG_IMMUTABLE;',
               '            }',
-              '            PendingIntent contentIntent = PendingIntent.getActivity(context, id, launchIntent, piFlags);',
+              '            PendingIntent contentIntent = PendingIntent.getActivity(context, childId, launchIntent, piFlags);',
               '',
               '            int smallIconRes = context.getResources().getIdentifier("ic_stat_biscahub", "drawable", context.getPackageName());',
               '            if (smallIconRes == 0) {',
               '                smallIconRes = context.getApplicationInfo().icon;',
               '            }',
+              '            Bitmap largeBmp = null;',
+              '            int largeIconRes = context.getResources().getIdentifier("ic_notif_large", "drawable", context.getPackageName());',
+              '            if (largeIconRes != 0) {',
+              '                largeBmp = BitmapFactory.decodeResource(context.getResources(), largeIconRes);',
+              '            }',
+              '',
               '            NotificationCompat.Builder builder = new NotificationCompat.Builder(context, NOTIF_CHANNEL_ID)',
               '                .setSmallIcon(smallIconRes)',
               '                .setColor(0xFFD4A74A)',
-              '                .setContentTitle(title)',
-              '                .setContentText(body)',
-              '                .setStyle(new NotificationCompat.BigTextStyle().bigText(body))',
+              '                .setContentTitle(safeTitle)',
+              '                .setContentText(safeBody)',
+              '                .setStyle(new NotificationCompat.BigTextStyle().bigText(safeBody))',
               '                .setCategory(NotificationCompat.CATEGORY_MESSAGE)',
               '                .setPriority(NotificationCompat.PRIORITY_HIGH)',
               '                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)',
               '                .setDefaults(NotificationCompat.DEFAULT_ALL)',
+              '                .setGroup(NOTIF_GROUP_KEY)',
+              '                .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_CHILDREN)',
               '                .setAutoCancel(true)',
               '                .setContentIntent(contentIntent);',
-              '',
-              '            int largeIconRes = context.getResources().getIdentifier("ic_notif_large", "drawable", context.getPackageName());',
-              '            if (largeIconRes != 0) {',
-              '                Bitmap largeBmp = BitmapFactory.decodeResource(context.getResources(), largeIconRes);',
-              '                if (largeBmp != null) {',
-              '                    builder.setLargeIcon(largeBmp);',
-              '                }',
+              '            if (largeBmp != null) {',
+              '                builder.setLargeIcon(largeBmp);',
               '            }',
               '',
-              '            NotificationManagerCompat.from(context).notify(id, builder.build());',
+              '            NotificationManagerCompat manager = NotificationManagerCompat.from(context);',
+              '            manager.notify(childId, builder.build());',
+              '',
+              '            // WhatsApp-style collapsible bundle when 2+ alerts are active',
+              '            if (linesSnapshot.size() >= 2) {',
+              '                NotificationCompat.InboxStyle inboxStyle = new NotificationCompat.InboxStyle()',
+              '                    .setBigContentTitle("BiscaHub (" + linesSnapshot.size() + " avvisi)")',
+              '                    .setSummaryText(linesSnapshot.size() + " nuovi avvisi");',
+              '                for (String item : linesSnapshot) {',
+              '                    inboxStyle.addLine(item);',
+              '                }',
+              '                PendingIntent summaryIntent = PendingIntent.getActivity(context, GAME_ALERT_SUMMARY_ID, launchIntent, piFlags);',
+              '                NotificationCompat.Builder summaryBuilder = new NotificationCompat.Builder(context, NOTIF_CHANNEL_ID)',
+              '                    .setSmallIcon(smallIconRes)',
+              '                    .setColor(0xFFD4A74A)',
+              '                    .setContentTitle("BiscaHub")',
+              '                    .setContentText(linesSnapshot.size() + " nuovi avvisi di gioco")',
+              '                    .setNumber(linesSnapshot.size())',
+              '                    .setStyle(inboxStyle)',
+              '                    .setGroup(NOTIF_GROUP_KEY)',
+              '                    .setGroupSummary(true)',
+              '                    .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_CHILDREN)',
+              '                    .setSilent(true)',
+              '                    .setAutoCancel(true)',
+              '                    .setContentIntent(summaryIntent);',
+              '                if (largeBmp != null) {',
+              '                    summaryBuilder.setLargeIcon(largeBmp);',
+              '                }',
+              '                manager.notify(GAME_ALERT_SUMMARY_ID, summaryBuilder.build());',
+              '            }',
               '            return true;',
               '        } catch (Exception e) {',
               '            return false;',
@@ -1198,9 +1374,69 @@ jobs:
               '    }',
               '',
               '    @PluginMethod',
+              '    public void getPushToken(PluginCall call) {',
+              '        Context context = getContext().getApplicationContext();',
+              '        if (!isFcmConfigured()) {',
+              '            JSObject res = new JSObject();',
+              '            res.put("token", "");',
+              '            res.put("fcmReady", false);',
+              '            call.resolve(res);',
+              '            return;',
+              '        }',
+              '        try {',
+              '            Class<?> fmClass = Class.forName("com.google.firebase.messaging.FirebaseMessaging");',
+              '            Class<?> taskClass = Class.forName("com.google.android.gms.tasks.Task");',
+              '            Class<?> onCompleteClass = Class.forName("com.google.android.gms.tasks.OnCompleteListener");',
+              '            Method getInstance = fmClass.getMethod("getInstance");',
+              '            Object fmInstance = getInstance.invoke(null);',
+              '            Method getTokenMethod = fmClass.getMethod("getToken");',
+              '            Object task = getTokenMethod.invoke(fmInstance);',
+              '            Method addOnComplete = taskClass.getMethod("addOnCompleteListener", onCompleteClass);',
+              '            Method isSuccessful = taskClass.getMethod("isSuccessful");',
+              '            Method getResult = taskClass.getMethod("getResult");',
+              '            Object listener = Proxy.newProxyInstance(',
+              '                onCompleteClass.getClassLoader(),',
+              '                new Class<?>[]{ onCompleteClass },',
+              '                (proxy, method, args) -> {',
+              '                    if ("onComplete".equals(method.getName()) && args != null && args.length == 1 && args[0] != null) {',
+              '                        String token = "";',
+              '                        try {',
+              '                            Object completedTask = args[0];',
+              '                            if (Boolean.TRUE.equals(isSuccessful.invoke(completedTask))) {',
+              '                                Object resultObj = getResult.invoke(completedTask);',
+              '                                if (resultObj instanceof String) {',
+              '                                    token = ((String) resultObj).trim();',
+              '                                    if (!token.isEmpty()) {',
+              '                                        onFcmTokenUpdated(context, token);',
+              '                                    }',
+              '                                }',
+              '                            }',
+              '                        } catch (Throwable ignored) {',
+              '                        }',
+              '                        if (token.isEmpty()) {',
+              '                            token = getCachedFcmToken(context);',
+              '                        }',
+              '                        JSObject res = new JSObject();',
+              '                        res.put("token", token);',
+              '                        res.put("fcmReady", true);',
+              '                        call.resolve(res);',
+              '                    }',
+              '                    return null;',
+              '                }',
+              '            );',
+              '            addOnComplete.invoke(task, listener);',
+              '        } catch (Throwable ignored) {',
+              '            JSObject res = new JSObject();',
+              '            res.put("token", getCachedFcmToken(context));',
+              '            res.put("fcmReady", true);',
+              '            call.resolve(res);',
+              '        }',
+              '    }',
+              '',
+              '    @PluginMethod',
               '    public void showNotification(PluginCall call) {',
               '        Context context = getContext().getApplicationContext();',
-              '        int id = call.getInt("id", GAME_ALERT_NOTIF_ID);',
+              '        int id = call.getInt("id", GAME_ALERT_CHILD_ID_MIN);',
               '        String title = call.getString("title", "BiscaHub");',
               '        String body = call.getString("body", "");',
               '        boolean shown = showGameAlertNotification(context, id, title, body);',
@@ -1380,6 +1616,48 @@ jobs:
             ].join('\n')
           );
 
+          if (process.env.FCM_READY === '1') {
+            fs.writeFileSync(
+              `${javaAppDir}/BiscaFirebaseMessagingService.java`,
+              [
+                'package com.biscahub.app;',
+                '',
+                'import com.google.firebase.messaging.FirebaseMessagingService;',
+                'import com.google.firebase.messaging.RemoteMessage;',
+                'import java.util.Map;',
+                '',
+                'public class BiscaFirebaseMessagingService extends FirebaseMessagingService {',
+                '    @Override',
+                '    public void onNewToken(String token) {',
+                '        super.onNewToken(token);',
+                '        BiscaUpdaterPlugin.onFcmTokenUpdated(getApplicationContext(), token);',
+                '    }',
+                '',
+                '    @Override',
+                '    public void onMessageReceived(RemoteMessage remoteMessage) {',
+                '        super.onMessageReceived(remoteMessage);',
+                '        if (remoteMessage == null) return;',
+                '        if (BiscaUpdaterPlugin.isAppInForeground()) return;',
+                '        Map<String, String> data = remoteMessage.getData();',
+                '        if (data == null || data.isEmpty()) return;',
+                '        String title = data.get("title");',
+                '        String body = data.get("body");',
+                '        if ((title == null || title.trim().isEmpty()) && (body == null || body.trim().isEmpty())) {',
+                '            return;',
+                '        }',
+                '        BiscaUpdaterPlugin.showGameAlertNotification(',
+                '            getApplicationContext(),',
+                '            1001,',
+                '            title != null ? title : "BiscaHub",',
+                '            body != null ? body : ""',
+                '        );',
+                '    }',
+                '}',
+                '',
+              ].join('\n')
+            );
+          }
+
           fs.writeFileSync(
             `${javaAppDir}/MainActivity.java`,
             [
@@ -1405,17 +1683,28 @@ jobs:
               '    @Override',
               '    public void onStart() {',
               '        super.onStart();',
+              '        BiscaUpdaterPlugin.setAppInForeground(true);',
               '        BiscaUpdaterPlugin.stopBackgroundAlert(this);',
+              '        BiscaUpdaterPlugin.clearAllGameNotifications(this);',
+              '    }',
+              '',
+              '    @Override',
+              '    public void onResume() {',
+              '        super.onResume();',
+              '        BiscaUpdaterPlugin.setAppInForeground(true);',
+              '        BiscaUpdaterPlugin.clearAllGameNotifications(this);',
               '    }',
               '',
               '    @Override',
               '    public void onStop() {',
               '        super.onStop();',
+              '        BiscaUpdaterPlugin.setAppInForeground(false);',
               '        BiscaUpdaterPlugin.startBackgroundAlertIfNeeded(this);',
               '    }',
               '',
               '    @Override',
               '    public void onDestroy() {',
+              '        BiscaUpdaterPlugin.setAppInForeground(false);',
               '        BiscaUpdaterPlugin.stopBackgroundAlert(this);',
               '        super.onDestroy();',
               '    }',
@@ -1449,7 +1738,19 @@ jobs:
             ].join('\n')
           );
 
-          // 2. Monotonic versionCode & versionName + optional release signingConfig in build.gradle
+          // 2. Monotonic versionCode & versionName + optional release signingConfig + optional FCM in Gradle
+          if (process.env.FCM_READY === '1') {
+            const rootGradlePath = 'android/build.gradle';
+            let rootGradle = fs.readFileSync(rootGradlePath, 'utf8');
+            if (!/com\.google\.gms:google-services/.test(rootGradle)) {
+              rootGradle = rootGradle.replace(
+                /(buildscript\s*\{[\s\S]*?\bdependencies\s*\{)/,
+                "$1\n        classpath 'com.google.gms:google-services:4.4.2'"
+              );
+              fs.writeFileSync(rootGradlePath, rootGradle);
+            }
+          }
+
           const gradlePath = 'android/app/build.gradle';
           let gradle = fs.readFileSync(gradlePath, 'utf8');
           const versionCode = Number(process.env.APP_VERSION_CODE) || Math.max(2, Math.floor(Date.now() / 1000) - 1700000000);
@@ -1485,8 +1786,20 @@ jobs:
             }
           }
 
+          if (process.env.FCM_READY === '1') {
+            if (!/com\.google\.firebase:firebase-messaging/.test(gradle)) {
+              gradle = gradle.replace(
+                /(\bdependencies\s*\{)/,
+                "$1\n    implementation 'com.google.firebase:firebase-messaging:24.1.1'"
+              );
+            }
+            if (!/com\.google\.gms\.google-services/.test(gradle)) {
+              gradle += "\napply plugin: 'com.google.gms.google-services'\n";
+            }
+          }
+
           fs.writeFileSync(gradlePath, gradle);
-          console.log(`Configured Android build: versionCode=${versionCode}, versionName=${versionName}, appCategory=game, isGame=true, releaseSigned=${process.env.SIGNING_KEYSTORE_READY === '1'}`);
+          console.log(`Configured Android build: versionCode=${versionCode}, versionName=${versionName}, appCategory=game, isGame=true, releaseSigned=${process.env.SIGNING_KEYSTORE_READY === '1'}, fcmReady=${process.env.FCM_READY === '1'}`);
           EOF
 
       - name: Verify generated Android icon, splash, and game manifest resources

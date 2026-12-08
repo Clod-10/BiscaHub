@@ -297,11 +297,10 @@ export interface RoomSubscriptionCallbacks {
   onActionError?: (code: string, message: string) => void;
 }
 
-const CLIENT_RAW_PING_INTERVAL_MS = 2_800;
-const CLIENT_JSON_PING_INTERVAL_MS = 8_000;
-const CLIENT_WATCHDOG_TIMEOUT_MS = 5_600;
-const CLIENT_HANDSHAKE_TIMEOUT_MS = 4_500;
-const CLIENT_RESUME_ACK_TIMEOUT_MS = 1_800;
+const CLIENT_HEARTBEAT_INTERVAL_MS = 2_300;
+const CLIENT_WATCHDOG_TIMEOUT_MS = 5_000;
+const CLIENT_HANDSHAKE_TIMEOUT_MS = 4_000;
+const CLIENT_RESUME_ACK_TIMEOUT_MS = 1_500;
 
 interface ActiveRoomConnection {
   roomCode: string;
@@ -316,7 +315,6 @@ interface ActiveRoomConnection {
   handshakeTimer: ReturnType<typeof setTimeout> | null;
   resumeAckTimer: ReturnType<typeof setTimeout> | null;
   lastServerActivityAt: number;
-  lastJsonPingAt: number;
   callbacks: RoomSubscriptionCallbacks;
   chatMessages: RoomChatMessage[];
   chatSubscribers: Set<ChatSubscriber>;
@@ -351,7 +349,6 @@ function sendWsPayload(conn: ActiveRoomConnection, msg: ClientWsMessage): boolea
   if (conn.ws && conn.ws.readyState === WebSocket.OPEN) {
     try {
       conn.ws.send(JSON.stringify(msg));
-      conn.lastJsonPingAt = Date.now();
       return true;
     } catch {
       return false;
@@ -490,18 +487,14 @@ async function openRoomWebSocket(conn: ActiveRoomConnection): Promise<void> {
       clearTimeout(conn.handshakeTimer);
       conn.handshakeTimer = null;
     }
-    const openedAt = Date.now();
     conn.reconnectAttempt = 0;
-    conn.lastServerActivityAt = openedAt;
-    conn.lastJsonPingAt = openedAt;
+    conn.lastServerActivityAt = Date.now();
     conn.callbacks.onConnectionChange?.(true);
     flushPendingMessages(conn);
     if (conn.chatSubscribers.size > 0) {
       sendWsPayload(conn, { type: 'request_chat' });
     }
-    // Dual-tier heartbeat:
-    // - Free raw "ping" every 2.8s (Cloudflare auto-responds "pong" with 0 DO wakeups/writes) + 5.6s local watchdog
-    // - Lightweight JSON { type: 'ping' } every 8s to refresh server liveness attachment (0 storage writes)
+    // Direct 2.3s JSON heartbeat + 5.0s local dead-socket watchdog (matches 5.0s server stale eviction)
     conn.pingTimer = setInterval(() => {
       if (conn.ws !== ws) return;
       const now = Date.now();
@@ -513,19 +506,14 @@ async function openRoomWebSocket(conn: ActiveRoomConnection): Promise<void> {
       }
       if (ws.readyState === WebSocket.OPEN) {
         try {
-          if (now - conn.lastJsonPingAt >= CLIENT_JSON_PING_INTERVAL_MS) {
-            ws.send(JSON.stringify({ type: 'ping' }));
-            conn.lastJsonPingAt = now;
-          } else {
-            ws.send('ping');
-          }
+          ws.send(JSON.stringify({ type: 'ping' }));
         } catch {
           cleanupSocketOnly(conn);
           conn.callbacks.onConnectionChange?.(false);
           scheduleReconnect(conn);
         }
       }
-    }, CLIENT_RAW_PING_INTERVAL_MS);
+    }, CLIENT_HEARTBEAT_INTERVAL_MS);
   };
 
   ws.onmessage = (event) => {
@@ -653,7 +641,6 @@ export function subscribeToOnlineRoom(
     handshakeTimer: null,
     resumeAckTimer: null,
     lastServerActivityAt: Date.now(),
-    lastJsonPingAt: Date.now(),
     callbacks,
     chatMessages: [],
     chatSubscribers: new Set(),
@@ -958,6 +945,20 @@ export async function claimHostTakeover(roomCode: string): Promise<boolean> {
   const conn = getActiveConnForRoom(roomCode);
   if (!conn) return false;
   return sendWsPayload(conn, { type: 'claim_host' });
+}
+
+export function registerRoomPushToken(roomCode: string, token: string): boolean {
+  const clean = token.trim();
+  if (!clean) return false;
+  const conn = getActiveConnForRoom(roomCode);
+  if (!conn) return false;
+  return sendWsPayload(conn, { type: 'register_push_token', token: clean });
+}
+
+export function clearRoomPushToken(roomCode: string): boolean {
+  const conn = getActiveConnForRoom(roomCode);
+  if (!conn) return false;
+  return sendWsPayload(conn, { type: 'clear_push_token' });
 }
 
 // ============================================================================

@@ -8,19 +8,23 @@ import {
 import {
   applyClientAction,
   buildClientRoomSnapshot,
+  captureRoomAlertState,
   createInitialRoomState,
   evaluateRejoinStatus,
+  evaluateRoomPushAlerts,
   getNextScheduledAlarmMs,
   handleMemberConnected,
   handleMemberDisconnected,
-  HEARTBEAT_PROBE_MS,
   HEARTBEAT_STALE_MS,
+  isValidFcmToken,
   joinOrRejoinRoom,
   processServerAlarmTick,
   verifyMemberToken,
+  type RoomPushAlertIntent,
   type ServerRoomState,
   type SocketLivenessEntry,
 } from './roomLogic';
+import { sendFcmDataPush } from './fcm';
 import {
   extractBearerToken,
   extractWsSubprotocolToken,
@@ -39,6 +43,7 @@ interface SocketAttachment {
 export interface WorkerEnv {
   BISCA_ROOMS: DurableObjectNamespace;
   ALLOWED_ORIGINS?: string;
+  FCM_SERVICE_ACCOUNT_JSON?: string;
 }
 
 export class BiscaRoomDO extends DurableObject<WorkerEnv> {
@@ -208,6 +213,42 @@ export class BiscaRoomDO extends DurableObject<WorkerEnv> {
         // Ignore already-closed sockets
       }
     }
+  }
+
+  private dispatchPushAlerts(alerts: RoomPushAlertIntent[]): void {
+    if (alerts.length === 0 || !this.env.FCM_SERVICE_ACCOUNT_JSON) return;
+    const serviceAccountJson = this.env.FCM_SERVICE_ACCOUNT_JSON;
+    this.ctx.waitUntil(
+      (async () => {
+        const invalidUids: string[] = [];
+        await Promise.all(
+          alerts.map(async (alert) => {
+            const res = await sendFcmDataPush(serviceAccountJson, {
+              token: alert.token,
+              title: alert.title,
+              body: alert.body,
+              eventType: alert.eventType,
+              roomCode: alert.roomCode,
+            });
+            if (res.invalidToken) {
+              invalidUids.push(alert.uid);
+            }
+          })
+        );
+        if (invalidUids.length > 0 && this.roomState?.pushTokens) {
+          let removedAny = false;
+          for (const uid of invalidUids) {
+            if (this.roomState.pushTokens[uid]) {
+              delete this.roomState.pushTokens[uid];
+              removedAny = true;
+            }
+          }
+          if (removedAny) {
+            await this.ctx.storage.put(ROOM_STORAGE_KEY, this.roomState);
+          }
+        }
+      })()
+    );
   }
 
   private jsonResponse(body: unknown, status: number = 200): Response {
@@ -473,6 +514,29 @@ export class BiscaRoomDO extends DurableObject<WorkerEnv> {
       return;
     }
 
+    if (parsed.type === 'register_push_token') {
+      state.playerPings[att.uid] = nowMs;
+      if (isValidFcmToken(parsed.token)) {
+        const cleanToken = parsed.token.trim();
+        state.pushTokens = state.pushTokens ?? {};
+        if (state.pushTokens[att.uid] !== cleanToken) {
+          state.pushTokens[att.uid] = cleanToken;
+          await this.ctx.storage.put(ROOM_STORAGE_KEY, state);
+        }
+      }
+      return;
+    }
+
+    if (parsed.type === 'clear_push_token') {
+      state.playerPings[att.uid] = nowMs;
+      if (state.pushTokens && state.pushTokens[att.uid]) {
+        delete state.pushTokens[att.uid];
+        await this.ctx.storage.put(ROOM_STORAGE_KEY, state);
+      }
+      return;
+    }
+
+    const prevAlertState = captureRoomAlertState(state, nowMs);
     const connected = this.getConnectedUidSet();
     const result = applyClientAction({
       state,
@@ -543,6 +607,15 @@ export class BiscaRoomDO extends DurableObject<WorkerEnv> {
     if (result.broadcastState) {
       this.broadcastRoomState(result.state, nowMs, excludeSockets);
     }
+
+    this.dispatchPushAlerts(
+      evaluateRoomPushAlerts({
+        prev: prevAlertState,
+        nextState: result.state,
+        actorUid: att.uid,
+        nowMs,
+      })
+    );
   }
 
   async webSocketClose(ws: WebSocket): Promise<void> {
@@ -579,7 +652,7 @@ export class BiscaRoomDO extends DurableObject<WorkerEnv> {
     const deadSockets = new Set<WebSocket>();
     const deadUids = new Set<string>();
 
-    // Active server-side liveness probe (11s) + fast eviction (14.5s) for ~700+ daily matches on Free Tier
+    // Direct 5.0s server-side stale eviction (zero intermediate probe alarms -> ~480-500 matches/day on Free Tier)
     for (const ws of this.ctx.getWebSockets()) {
       const att = ws.deserializeAttachment() as SocketAttachment | null;
       if (!att?.uid || !state.memberUids.includes(att.uid)) continue;
@@ -594,23 +667,6 @@ export class BiscaRoomDO extends DurableObject<WorkerEnv> {
         } catch {
           // Ignore already-closed sockets
         }
-      } else if (elapsed >= HEARTBEAT_PROBE_MS && !att.probeSentAt) {
-        const sent = this.sendJson(ws, { type: 'ping', serverNowMs: nowMs });
-        if (!sent) {
-          deadSockets.add(ws);
-          deadUids.add(att.uid);
-          try {
-            ws.close(1001, 'heartbeat_probe_failed');
-          } catch {
-            // Ignore
-          }
-        } else {
-          ws.serializeAttachment({
-            uid: att.uid,
-            lastSeenAt,
-            probeSentAt: nowMs,
-          } satisfies SocketAttachment);
-        }
       }
     }
 
@@ -624,6 +680,7 @@ export class BiscaRoomDO extends DurableObject<WorkerEnv> {
       }
     }
 
+    const prevAlertState = captureRoomAlertState(state, nowMs);
     let staleDisconnected = false;
     for (const uid of deadUids) {
       if (handleMemberDisconnected(state, uid, connected, nowMs)) {
@@ -644,6 +701,14 @@ export class BiscaRoomDO extends DurableObject<WorkerEnv> {
     if (tick.changed || staleDisconnected) {
       await this.saveState(tick.state, deadSockets);
       this.broadcastRoomState(tick.state, nowMs, deadSockets);
+      this.dispatchPushAlerts(
+        evaluateRoomPushAlerts({
+          prev: prevAlertState,
+          nextState: tick.state,
+          actorUid: null,
+          nowMs,
+        })
+      );
     } else {
       await this.scheduleNextAlarm(tick.state, deadSockets, false);
     }

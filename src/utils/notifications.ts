@@ -59,6 +59,11 @@ export interface CapacitorBiscaNotificationPlugin {
     options: NativeBackgroundRoomAlertPayload
   ) => Promise<{ active?: boolean }>;
   clearBackgroundRoomAlert?: () => Promise<{ active?: boolean }>;
+  getPushToken?: () => Promise<{ token?: string; fcmReady?: boolean }>;
+  addListener?: (
+    event: 'fcmToken',
+    cb: (data: { token?: string }) => void
+  ) => Promise<{ remove?: () => Promise<void> }>;
 }
 
 export interface NotificationCapableWindow {
@@ -200,6 +205,55 @@ export function clearNativeBackgroundRoomAlert(
   } catch {
     // Ignore native bridge errors
   }
+}
+
+export async function getNativeFcmPushToken(
+  win: NotificationCapableWindow | undefined = getDefaultWin()
+): Promise<string | null> {
+  const plugin = getNativeBiscaNotificationPlugin(win);
+  if (!plugin?.getPushToken) return null;
+  try {
+    const res = await plugin.getPushToken();
+    const token = typeof res?.token === 'string' ? res.token.trim() : '';
+    return token.length >= 20 ? token : null;
+  } catch {
+    return null;
+  }
+}
+
+export function subscribeNativeFcmPushToken(
+  onToken: (token: string) => void,
+  win: NotificationCapableWindow | undefined = getDefaultWin()
+): () => void {
+  const plugin = getNativeBiscaNotificationPlugin(win);
+  if (!plugin?.addListener) return () => {};
+  let removed = false;
+  let handle: { remove?: () => Promise<void> } | null = null;
+  try {
+    void Promise.resolve(
+      plugin.addListener('fcmToken', (data) => {
+        if (removed) return;
+        const token = typeof data?.token === 'string' ? data.token.trim() : '';
+        if (token.length >= 20) {
+          onToken(token);
+        }
+      })
+    )
+      .then((h) => {
+        if (removed) {
+          void h?.remove?.();
+        } else {
+          handle = h ?? null;
+        }
+      })
+      .catch(() => {});
+  } catch {
+    return () => {};
+  }
+  return () => {
+    removed = true;
+    void handle?.remove?.();
+  };
 }
 
 export async function refreshBrowserNotificationPermission(
@@ -453,30 +507,36 @@ export async function requestNotificationsOnFirstOpen(
   return next;
 }
 
-export function installFirstOpenNotificationPrompt(): () => void {
-  if (typeof window === 'undefined') {
+export function installFirstOpenNotificationPrompt(
+  win: NotificationCapableWindow | undefined = getDefaultWin()
+): () => void {
+  if (!win) {
     return () => {};
   }
-  const win = getDefaultWin();
   if (!isBrowserNotificationSupported(win)) {
     return () => {};
   }
+
+  // Always wire native foreground/background tracking & refresh permission on every launch
+  initNativeNotificationLifecycle(win);
+  void refreshBrowserNotificationPermission(win);
+
   try {
-    if (window.localStorage.getItem(NOTIFICATIONS_FIRST_PROMPT_KEY) === '1') {
+    if (win.localStorage?.getItem(NOTIFICATIONS_FIRST_PROMPT_KEY) === '1') {
       return () => {};
     }
   } catch {
     return () => {};
   }
 
-  initNativeNotificationLifecycle(win);
-
-  const isNative = Boolean(getCapacitorLocalNotificationsPlugin(win));
+  const isNative = Boolean(
+    getCapacitorLocalNotificationsPlugin(win) || getNativeBiscaNotificationPlugin(win)
+  );
   if (isNative) {
-    const timer = window.setTimeout(() => {
+    const timer = setTimeout(() => {
       void requestNotificationsOnFirstOpen(win);
     }, 550);
-    return () => window.clearTimeout(timer);
+    return () => clearTimeout(timer);
   }
 
   // On web browsers, ask on the user's first tap/click so browsers never block the permission dialog

@@ -6,9 +6,11 @@ import {
   BID_PAUSE_DURATION_MS,
   BOT_ACTION_DELAY_MS,
   buildClientRoomSnapshot,
+  captureRoomAlertState,
   createInitialRoomState,
   EMPTY_ROOM_CLEANUP_MS,
   evaluateRejoinStatus,
+  evaluateRoomPushAlerts,
   findStaleConnectedUids,
   getNextScheduledAlarmMs,
   handleMemberConnected,
@@ -16,12 +18,14 @@ import {
   HEARTBEAT_PROBE_MS,
   HEARTBEAT_STALE_MS,
   HOST_DISCONNECT_FAILOVER_MS,
+  isValidFcmToken,
   joinOrRejoinRoom,
   PREMOVE_ACTION_DELAY_MS,
   processServerAlarmTick,
   sanitizeMatchForViewer,
   verifyMemberToken,
 } from './roomLogic';
+import { parseFcmServiceAccount } from './fcm';
 import {
   extractBearerToken,
   extractWsSubprotocolToken,
@@ -456,21 +460,22 @@ describe('Anti-cheat projection & full server-authoritative match flow', () => {
     handleMemberConnected(state, 'pirate_host_0001', t0 + 200);
     handleMemberConnected(state, 'pirate_guest_0002', t0 + 200);
 
-    // Next alarm schedules probe at +4s when socketLiveness is tracked
+    // Next alarm schedules direct eviction at +5s (HEARTBEAT_STALE_MS) when socketLiveness is tracked
     const liveness = new Map([
       ['pirate_host_0001', { lastSeenAt: t0 + 200 }],
       ['pirate_guest_0002', { lastSeenAt: t0 + 200 }],
     ]);
-    assert.equal(getNextScheduledAlarmMs(state, connected, liveness), t0 + 200 + HEARTBEAT_PROBE_MS);
+    assert.equal(getNextScheduledAlarmMs(state, connected, liveness), t0 + 200 + HEARTBEAT_STALE_MS);
+    assert.equal(HEARTBEAT_PROBE_MS, HEARTBEAT_STALE_MS);
 
-    // Host responds to probe at +4s; guest does not respond
-    state.playerPings['pirate_host_0001'] = t0 + 200 + HEARTBEAT_PROBE_MS;
+    // Host pings within the 5s window; just before 5s neither player is stale
+    state.playerPings['pirate_host_0001'] = t0 + 200 + HEARTBEAT_STALE_MS - 1_000;
     assert.deepEqual(
-      findStaleConnectedUids(state, connected, t0 + 200 + HEARTBEAT_PROBE_MS),
+      findStaleConnectedUids(state, connected, t0 + 200 + HEARTBEAT_STALE_MS - 1),
       []
     );
 
-    // At +8s (HEARTBEAT_STALE_MS), guest is detected as stale while host remains healthy
+    // At +5s (HEARTBEAT_STALE_MS), silent guest is detected as stale while host remains healthy
     const stale = findStaleConnectedUids(state, connected, t0 + 200 + HEARTBEAT_STALE_MS);
     assert.deepEqual(stale, ['pirate_guest_0002']);
 
@@ -645,5 +650,107 @@ describe('Anti-cheat projection & full server-authoritative match flow', () => {
     const liveness = new Map([['pirate_host_0001', { lastSeenAt: t0 + 5_000 }]]);
     const nextAlarm = getNextScheduledAlarmMs(state, connected, liveness);
     assert.equal(nextAlarm, t0 + 100 + HEARTBEAT_STALE_MS);
+  });
+
+  it('evaluates FCM push alerts on match start (without duplicating first-bid) and on turn transitions, keeping tokens private', () => {
+    const t0 = 1_700_000_000_000;
+    const { state } = createInitialRoomState({
+      roomCode: 'PUSH88',
+      hostUid: 'pirate_host_0001',
+      hostName: 'Host',
+      rules: DEFAULT_BISCA_RULES,
+      nowMs: t0,
+    });
+    joinOrRejoinRoom({ state, uid: 'pirate_guest_0002', playerName: 'Guest', nowMs: t0 + 100 });
+
+    const hostToken = 'fcm_host_token_' + 'a'.repeat(40);
+    const guestToken = 'fcm_guest_token_' + 'b'.repeat(40);
+    assert.equal(isValidFcmToken(hostToken), true);
+    assert.equal(isValidFcmToken('short'), false);
+    assert.equal(isValidFcmToken('bad token with spaces ' + 'c'.repeat(30)), false);
+
+    state.pushTokens = {
+      pirate_host_0001: hostToken,
+      pirate_guest_0002: guestToken,
+    };
+
+    // Client snapshot must NEVER expose private push tokens
+    const connected = new Set(['pirate_host_0001', 'pirate_guest_0002']);
+    const snap = buildClientRoomSnapshot(state, 'pirate_host_0001', connected, t0 + 150) as unknown as Record<string, unknown>;
+    assert.equal('pushTokens' in snap, false);
+
+    // Match start: guest receives match_start ONLY (never duplicate turn_bid even if guest bids first), host (actor) receives none
+    const beforeStart = captureRoomAlertState(state, t0 + 150);
+    const startRes = applyClientAction({
+      state,
+      uid: 'pirate_host_0001',
+      msg: { type: 'start_match' },
+      connectedUids: connected,
+      nowMs: t0 + 200,
+    });
+    assert.equal(startRes.ok, true);
+    const startAlerts = evaluateRoomPushAlerts({
+      prev: beforeStart,
+      nextState: state,
+      actorUid: 'pirate_host_0001',
+      nowMs: t0 + 200,
+    });
+    assert.equal(startAlerts.length, 1);
+    assert.equal(startAlerts[0].uid, 'pirate_guest_0002');
+    assert.equal(startAlerts[0].eventType, 'match_start');
+    assert.equal(startAlerts[0].token, guestToken);
+
+    // Active bidder submits bid -> next bidder receives turn_bid alert
+    assert.ok(state.match);
+    const firstBidderUid = state.match.players[state.match.turnIndex].id;
+    const secondBidderUid = state.match.players[(state.match.turnIndex + 1) % state.match.players.length].id;
+    const beforeBid = captureRoomAlertState(state, t0 + 250);
+    const bidRes = applyClientAction({
+      state,
+      uid: firstBidderUid,
+      msg: {
+        type: 'bid',
+        value: 0,
+        roundIndex: state.match.roundIndex,
+        turnIndex: state.match.turnIndex,
+      },
+      connectedUids: connected,
+      nowMs: t0 + 300,
+    });
+    assert.equal(bidRes.ok, true);
+    const bidAlerts = evaluateRoomPushAlerts({
+      prev: beforeBid,
+      nextState: state,
+      actorUid: firstBidderUid,
+      nowMs: t0 + 300,
+    });
+    assert.equal(bidAlerts.length, 1);
+    assert.equal(bidAlerts[0].uid, secondBidderUid);
+    assert.equal(bidAlerts[0].eventType, 'turn_bid');
+
+    // Leaving room deletes user's push token
+    applyClientAction({
+      state,
+      uid: 'pirate_guest_0002',
+      msg: { type: 'leave_room' },
+      connectedUids: connected,
+      nowMs: t0 + 400,
+    });
+    assert.equal(state.pushTokens?.['pirate_guest_0002'], undefined);
+  });
+
+  it('validates Firebase service account JSON strictly in parseFcmServiceAccount', () => {
+    assert.equal(parseFcmServiceAccount(undefined), null);
+    assert.equal(parseFcmServiceAccount('not-json'), null);
+    assert.equal(parseFcmServiceAccount(JSON.stringify({ project_id: 'demo' })), null);
+    const valid = parseFcmServiceAccount(
+      JSON.stringify({
+        project_id: 'biscahub-prod',
+        client_email: 'firebase-adminsdk@biscahub-prod.iam.gserviceaccount.com',
+        private_key: '-----BEGIN PRIVATE KEY-----\\nABC\\n-----END PRIVATE KEY-----\\n',
+      })
+    );
+    assert.ok(valid);
+    assert.equal(valid.project_id, 'biscahub-prod');
   });
 });

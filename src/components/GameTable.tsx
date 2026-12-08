@@ -2419,8 +2419,8 @@ export const GameTable: React.FC<GameTableProps> = ({
       }}
     >
       {/* Compact Game HUD Header */}
-      <header className="flex items-center justify-between gap-1.5 sm:gap-4 px-2.5 min-[390px]:px-3 sm:px-5 py-2 sm:py-2.5 border-b border-white/10 bg-[#140e0a]">
-        <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 shrink-0">
+      <header className="flex items-center justify-between gap-2 sm:gap-4 px-2.5 min-[390px]:px-3 sm:px-5 py-2 sm:py-2.5 border-b border-white/10 bg-[#140e0a]">
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
           <img
             src="/favicon.png"
             alt="BiscaHub"
@@ -2431,7 +2431,8 @@ export const GameTable: React.FC<GameTableProps> = ({
           </span>
         </div>
 
-        <div className="flex items-center gap-1 min-[390px]:gap-1.5 sm:gap-2.5 shrink-0 relative">
+        <div className="game-header-actions-container flex-1 min-w-0 sm:flex-none">
+          <div className="game-header-actions-row flex items-center justify-end w-full sm:w-auto relative">
           {shouldShowRoomLiveChat(isOnline) && onToggleChat && (
             <button
               type="button"
@@ -2443,13 +2444,13 @@ export const GameTable: React.FC<GameTableProps> = ({
               aria-pressed={chatOpen}
               aria-label={chatOpen ? 'Chiudi Circus LiveChat' : 'Apri Circus LiveChat'}
               title={chatOpen ? 'Chiudi Circus LiveChat' : 'Apri Circus LiveChat'}
-              className={`relative inline-flex items-center gap-1.5 p-1.5 min-[380px]:p-2 sm:px-3 sm:py-1.5 rounded-lg border text-xs cursor-pointer whitespace-nowrap transition-colors ${
+              className={`game-header-action-slot game-header-action-btn relative inline-flex items-center sm:gap-1.5 rounded-lg border text-xs cursor-pointer whitespace-nowrap transition-colors ${
                 chatOpen
                   ? 'border-[#d4a74a] bg-[#241912] text-[#f5d078]'
                   : 'border-white/12 text-[#d6cbb8] hover:text-white hover:bg-white/5'
               }`}
             >
-              <MessageSquare className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+              <MessageSquare className="game-header-action-icon" />
               <span className="hidden sm:inline">Chat</span>
               {!chatOpen && chatUnreadCount > 0 && (
                 <span
@@ -2465,21 +2466,21 @@ export const GameTable: React.FC<GameTableProps> = ({
             type="button"
             onClick={() => setHistoryOpen(true)}
             aria-label="Apri diario"
-            className="inline-flex items-center gap-1.5 p-1.5 min-[380px]:p-2 sm:px-3 sm:py-1.5 rounded-lg border border-white/12 text-xs text-[#d6cbb8] hover:text-white hover:bg-white/5 cursor-pointer whitespace-nowrap"
+            className="game-header-action-slot game-header-action-btn inline-flex items-center sm:gap-1.5 rounded-lg border border-white/12 text-xs text-[#d6cbb8] hover:text-white hover:bg-white/5 cursor-pointer whitespace-nowrap"
           >
-            <History className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+            <History className="game-header-action-icon" />
             <span className="hidden sm:inline">Diario</span>
           </button>
           <button
             type="button"
             onClick={onOpenRules}
             aria-label="Apri regole"
-            className="inline-flex items-center gap-1.5 p-1.5 min-[380px]:p-2 sm:px-3 sm:py-1.5 rounded-lg border border-white/12 text-xs text-[#d6cbb8] hover:text-white hover:bg-white/5 cursor-pointer whitespace-nowrap"
+            className="game-header-action-slot game-header-action-btn inline-flex items-center sm:gap-1.5 rounded-lg border border-white/12 text-xs text-[#d6cbb8] hover:text-white hover:bg-white/5 cursor-pointer whitespace-nowrap"
           >
-            <BookOpen className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+            <BookOpen className="game-header-action-icon" />
             <span className="hidden sm:inline">Regole</span>
           </button>
-          <div className="relative" onClick={(e) => e.stopPropagation()}>
+          <div className="game-header-action-slot relative" onClick={(e) => e.stopPropagation()}>
             <button
               type="button"
               onClick={() => {
@@ -2488,13 +2489,13 @@ export const GameTable: React.FC<GameTableProps> = ({
               }}
               aria-label="Personalizza tavolo e dorso carte"
               title="Cambia sfondo del tavolo o dorso delle carte"
-              className={`p-1.5 min-[380px]:p-2 rounded-lg border text-xs cursor-pointer transition-colors ${
+              className={`game-header-action-btn game-header-action-btn-icon-only w-full sm:w-auto inline-flex items-center rounded-lg border text-xs cursor-pointer transition-colors ${
                 themeMenuOpen
                   ? 'border-[#d4a74a] bg-[#241912] text-[#f5d078]'
                   : 'border-white/12 text-[#d6cbb8] hover:text-white hover:bg-white/5'
               }`}
             >
-              <Palette className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+              <Palette className="game-header-action-icon" />
             </button>
             {themeMenuOpen && (
               <div
@@ -2572,7 +2573,7 @@ export const GameTable: React.FC<GameTableProps> = ({
                     ? 'Avvisi turno attivi (quando cambi scheda o app)'
                     : 'Attiva avvisi turno in background'
               }
-              className={`p-1.5 min-[380px]:p-2 rounded-lg border cursor-pointer transition-colors ${
+              className={`game-header-action-slot game-header-action-btn game-header-action-btn-icon-only inline-flex items-center rounded-lg border cursor-pointer transition-colors ${
                 notif.isActive
                   ? 'border-[#d4a74a]/60 bg-[#231910] text-[#f5d078]'
                   : notif.permission === 'denied'
@@ -2581,13 +2582,13 @@ export const GameTable: React.FC<GameTableProps> = ({
               }`}
             >
               {notif.isActive ? (
-                <Bell className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+                <Bell className="game-header-action-icon" />
               ) : (
-                <BellOff className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+                <BellOff className="game-header-action-icon" />
               )}
             </button>
           )}
-          <div className="relative" onClick={(e) => e.stopPropagation()}>
+          <div className="game-header-action-slot relative" onClick={(e) => e.stopPropagation()}>
             <button
               type="button"
               onClick={() => {
@@ -2599,7 +2600,7 @@ export const GameTable: React.FC<GameTableProps> = ({
               aria-haspopup="menu"
               aria-label="Opzioni audio, vibrazione e onde"
               title="Suoni, vibrazione e onde"
-              className={`p-1.5 min-[380px]:p-2 rounded-lg border cursor-pointer transition-colors ${
+              className={`game-header-action-btn game-header-action-btn-icon-only w-full sm:w-auto inline-flex items-center rounded-lg border cursor-pointer transition-colors ${
                 audioMenuOpen
                   ? 'border-[#d4a74a] bg-[#241912] text-[#f5d078]'
                   : !muted
@@ -2608,9 +2609,9 @@ export const GameTable: React.FC<GameTableProps> = ({
               }`}
             >
               {muted ? (
-                <VolumeX className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+                <VolumeX className="game-header-action-icon" />
               ) : (
-                <Volume2 className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+                <Volume2 className="game-header-action-icon" />
               )}
             </button>
             {audioMenuOpen && (
@@ -2698,11 +2699,12 @@ export const GameTable: React.FC<GameTableProps> = ({
               }
             }}
             aria-label="Esci dalla partita"
-            className="inline-flex items-center gap-1.5 p-1.5 min-[380px]:p-2 sm:px-3 sm:py-1.5 rounded-lg border border-white/12 text-xs text-[#d6cbb8] hover:text-white hover:bg-white/5 cursor-pointer whitespace-nowrap"
+            className="game-header-action-slot game-header-action-btn inline-flex items-center sm:gap-1.5 rounded-lg border border-white/12 text-xs text-[#d6cbb8] hover:text-white hover:bg-white/5 cursor-pointer whitespace-nowrap"
           >
-            <LogOut className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+            <LogOut className="game-header-action-icon" />
             <span className="hidden sm:inline">Esci</span>
           </button>
+          </div>
         </div>
       </header>
 

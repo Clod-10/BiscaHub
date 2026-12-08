@@ -87,7 +87,9 @@ export type ClientWsMessage =
   | { type: 'send_reaction'; emoji: string; text: string }
   | { type: 'send_chat'; text: string }
   | { type: 'request_chat' }
-  | { type: 'claim_host' };
+  | { type: 'claim_host' }
+  | { type: 'register_push_token'; token: string }
+  | { type: 'clear_push_token' };
 
 export type ServerWsMessage =
   | { type: 'room_state'; room: RealtimeRoomSnapshot; serverNowMs: number }

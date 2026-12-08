@@ -40,6 +40,7 @@ import {
   buildTurnNotificationPayload,
   clearNativeBackgroundRoomAlert,
   getBrowserNotificationPermission,
+  getNativeFcmPushToken,
   getSavedNotificationsEnabled,
   installFirstOpenNotificationPrompt,
   isPageCurrentlyHidden,
@@ -47,12 +48,14 @@ import {
   shouldNotifyMatchStarted,
   shouldNotifyMyTurn,
   showBrowserNotification,
+  subscribeNativeFcmPushToken,
   syncNativeBackgroundRoomAlert,
 } from './utils/notifications';
 import { getRealtimeBaseUrl } from './config/realtime';
 import {
   checkQuickRejoinStatus,
   claimHostTakeover,
+  clearRoomPushToken,
   createDebouncedNetworkMonitor,
   createOnlineRoom,
   getRoomSessionToken,
@@ -64,6 +67,7 @@ import {
   leaveOnlineRoom,
   NETWORK_OFFLINE_DEBOUNCE_MS,
   normalizePlayerNameKey,
+  registerRoomPushToken,
   RoomActionError,
   sanitizePlayerName,
   sanitizeRoomCode,
@@ -635,6 +639,39 @@ export default function App() {
       window.removeEventListener(NOTIFICATIONS_CHANGED_EVENT, pushToNative);
     };
   }, [isOnline, onlineRoom, playerUid, serverClockOffsetMs]);
+
+  // Sync native Android Firebase (FCM) push token with the Cloudflare room so background push works with zero fixed notification
+  useEffect(() => {
+    if (!isOnline || !onlineRoomCode || !isWsConnected) return;
+    let cancelled = false;
+
+    const syncFcmToken = async () => {
+      if (!getSavedNotificationsEnabled()) {
+        clearRoomPushToken(onlineRoomCode);
+        return;
+      }
+      const token = await getNativeFcmPushToken();
+      if (!cancelled && token) {
+        registerRoomPushToken(onlineRoomCode, token);
+      }
+    };
+
+    void syncFcmToken();
+    const unsubRefresh = subscribeNativeFcmPushToken((token) => {
+      if (!cancelled && getSavedNotificationsEnabled()) {
+        registerRoomPushToken(onlineRoomCode, token);
+      }
+    });
+    const onNotifPrefChanged = () => {
+      void syncFcmToken();
+    };
+    window.addEventListener(NOTIFICATIONS_CHANGED_EVENT, onNotifPrefChanged);
+    return () => {
+      cancelled = true;
+      unsubRefresh();
+      window.removeEventListener(NOTIFICATIONS_CHANGED_EVENT, onNotifPrefChanged);
+    };
+  }, [isOnline, onlineRoomCode, isWsConnected]);
 
   const canStayInOnlineRoom =
     !isOnline || isUserStillRoomMember(onlineRoom, playerUid);

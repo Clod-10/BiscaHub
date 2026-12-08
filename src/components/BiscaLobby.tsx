@@ -197,85 +197,94 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
             </span>
           </div>
         </div>
-        <div className="flex items-center justify-end gap-1.5 sm:gap-2 shrink-0 w-full sm:w-auto">
-          {shouldShowRoomLiveChat(isOnline) && onToggleChat && (
-            <button
-              type="button"
-              onClick={onToggleChat}
-              data-testid="lobby-live-chat-toggle"
-              aria-pressed={chatOpen}
-              aria-label={chatOpen ? 'Chiudi Live Chat' : 'Apri Live Chat'}
-              className={`relative inline-flex items-center gap-1.5 px-2.5 py-1.5 sm:px-3 sm:py-2 rounded-lg border text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
-                chatOpen
-                  ? 'border-[#d4a74a]/70 bg-[#231910] text-[#f5d078]'
-                  : 'border-white/15 text-[#d6cbb8] hover:text-white hover:bg-white/5'
-              }`}
-            >
-              <MessageSquare className="w-3.5 h-3.5" />
-              <span>Chat</span>
-              {!chatOpen && chatUnreadCount > 0 && (
-                <span
-                  data-testid="lobby-live-chat-unread"
-                  className="inline-flex items-center justify-center min-w-[16px] h-[16px] px-1 rounded-full bg-[#d4a74a] text-[#140e09] text-[10px] font-bold font-mono-num"
-                >
-                  {chatUnreadCount}
-                </span>
-              )}
-            </button>
-          )}
-          {isOnline && notif.supported && (
-            <button
-              type="button"
-              onClick={() => void notif.toggleNotifications()}
-              aria-pressed={notif.isActive}
-              aria-label={
-                notif.permission === 'denied'
-                  ? 'Notifiche bloccate dal browser'
-                  : notif.isActive
-                    ? 'Disattiva avvisi partita e turno'
-                    : 'Attiva avvisi partita e turno'
-              }
-              title={
-                notif.permission === 'denied'
-                  ? 'Notifiche bloccate nelle impostazioni del browser'
-                  : notif.isActive
-                    ? 'Avvisi attivi quando cambi scheda o app'
-                    : 'Ricevi un avviso quando inizia la partita o tocca a te'
-              }
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 sm:px-3 sm:py-2 rounded-lg border text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
-                notif.isActive
-                  ? 'border-[#d4a74a]/60 bg-[#231910] text-[#f5d078]'
-                  : notif.permission === 'denied'
-                    ? 'border-white/10 text-[#7e725f]'
+        <div className="lobby-actions-container w-full sm:w-auto sm:shrink-0">
+          <div className="lobby-actions-row flex items-center justify-end w-full sm:w-auto">
+            {shouldShowRoomLiveChat(isOnline) && onToggleChat && (
+              <button
+                type="button"
+                onClick={onToggleChat}
+                data-testid="lobby-live-chat-toggle"
+                aria-pressed={chatOpen}
+                aria-label={chatOpen ? 'Chiudi Live Chat' : 'Apri Live Chat'}
+                className={`lobby-action-btn relative inline-flex items-center rounded-lg border font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                  chatOpen
+                    ? 'border-[#d4a74a]/70 bg-[#231910] text-[#f5d078]'
                     : 'border-white/15 text-[#d6cbb8] hover:text-white hover:bg-white/5'
-              }`}
+                }`}
+              >
+                <MessageSquare className="lobby-action-icon" />
+                <span>Chat</span>
+                {!chatOpen && chatUnreadCount > 0 && (
+                  <span
+                    data-testid="lobby-live-chat-unread"
+                    className="inline-flex items-center justify-center min-w-[16px] h-[16px] px-1 rounded-full bg-[#d4a74a] text-[#140e09] text-[10px] font-bold font-mono-num"
+                  >
+                    {chatUnreadCount}
+                  </span>
+                )}
+              </button>
+            )}
+            {isOnline && notif.supported && (
+              <button
+                type="button"
+                onClick={() => void notif.toggleNotifications()}
+                aria-pressed={notif.isActive}
+                aria-label={
+                  notif.permission === 'denied'
+                    ? 'Notifiche bloccate dal browser'
+                    : notif.isActive
+                      ? 'Disattiva avvisi partita e turno'
+                      : 'Attiva avvisi partita e turno'
+                }
+                title={
+                  notif.permission === 'denied'
+                    ? 'Notifiche bloccate nelle impostazioni del browser'
+                    : notif.isActive
+                      ? 'Avvisi attivi quando cambi scheda o app'
+                      : 'Ricevi un avviso quando inizia la partita o tocca a te'
+                }
+                className={`lobby-action-btn inline-flex items-center rounded-lg border font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                  notif.isActive
+                    ? 'border-[#d4a74a]/60 bg-[#231910] text-[#f5d078]'
+                    : notif.permission === 'denied'
+                      ? 'border-white/10 text-[#7e725f]'
+                      : 'border-white/15 text-[#d6cbb8] hover:text-white hover:bg-white/5'
+                }`}
+              >
+                {notif.isActive ? (
+                  <Bell className="lobby-action-icon" />
+                ) : (
+                  <BellOff className="lobby-action-icon" />
+                )}
+                <span className="sm:hidden">
+                  {notif.permission === 'denied' ? 'Off' : 'Avvisi'}
+                </span>
+                <span className="hidden sm:inline">
+                  {notif.permission === 'denied'
+                    ? 'Bloccati'
+                    : notif.isActive
+                      ? 'Avvisi on'
+                      : 'Avvisi'}
+                </span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onOpenRules}
+              className="lobby-action-btn inline-flex items-center rounded-lg border border-white/15 font-medium text-[#d6cbb8] hover:text-white hover:bg-white/5 transition-colors cursor-pointer whitespace-nowrap"
             >
-              {notif.isActive ? <Bell className="w-3.5 h-3.5" /> : <BellOff className="w-3.5 h-3.5" />}
-              <span className="hidden sm:inline">
-                {notif.permission === 'denied'
-                  ? 'Bloccati'
-                  : notif.isActive
-                    ? 'Avvisi on'
-                    : 'Avvisi'}
-              </span>
+              <BookOpen className="lobby-action-icon" />
+              <span>Regole</span>
             </button>
-          )}
-          <button
-            type="button"
-            onClick={onOpenRules}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 sm:px-3 sm:py-2 rounded-lg border border-white/15 text-xs font-medium text-[#d6cbb8] hover:text-white hover:bg-white/5 transition-colors cursor-pointer whitespace-nowrap"
-          >
-            <BookOpen className="w-3.5 h-3.5" />
-            Regole
-          </button>
-          <button
-            type="button"
-            onClick={onLeave}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 sm:px-3 sm:py-2 rounded-lg border border-white/15 text-xs font-medium text-[#d6cbb8] hover:text-white hover:bg-white/5 transition-colors cursor-pointer whitespace-nowrap"
-          >
-            <LogOut className="w-3.5 h-3.5" />
-            Esci
-          </button>
+            <button
+              type="button"
+              onClick={onLeave}
+              className="lobby-action-btn inline-flex items-center rounded-lg border border-white/15 font-medium text-[#d6cbb8] hover:text-white hover:bg-white/5 transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <LogOut className="lobby-action-icon" />
+              <span>Esci</span>
+            </button>
+          </div>
         </div>
       </header>
 

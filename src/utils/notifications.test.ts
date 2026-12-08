@@ -5,9 +5,11 @@ import {
   buildTurnNotificationPayload,
   getBrowserNotificationPermission,
   initNativeNotificationLifecycle,
+  installFirstOpenNotificationPrompt,
   isBrowserNotificationSupported,
   NATIVE_NOTIFICATION_CHANNEL_ID,
   NATIVE_NOTIF_PERM_CACHE_KEY,
+  NOTIFICATIONS_FIRST_PROMPT_KEY,
   refreshBrowserNotificationPermission,
   requestBrowserNotificationPermission,
   shouldNotifyMatchStarted,
@@ -278,4 +280,34 @@ test('initNativeNotificationLifecycle survives synchronous throws and non-Promis
     },
   };
   assert.doesNotThrow(() => initNativeNotificationLifecycle(syncHandleWin));
+});
+
+test('installFirstOpenNotificationPrompt still refreshes native permission on subsequent launches', async () => {
+  const storage = createMemoryStorage();
+  storage.setItem(NOTIFICATIONS_FIRST_PROMPT_KEY, '1');
+  let checkCalls = 0;
+
+  const nativeWin: NotificationCapableWindow = {
+    localStorage: storage,
+    Capacitor: {
+      isNativePlatform: () => true,
+      Plugins: {
+        BiscaUpdater: {
+          showNotification: async () => ({ shown: true }),
+          checkNotificationPermission: async () => {
+            checkCalls += 1;
+            return { display: 'granted' };
+          },
+        },
+      },
+    },
+  };
+
+  const cleanup = installFirstOpenNotificationPrompt(nativeWin);
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  cleanup();
+
+  assert.equal(checkCalls, 1);
+  assert.equal(storage.getItem(NATIVE_NOTIF_PERM_CACHE_KEY), 'granted');
+  assert.equal(getBrowserNotificationPermission(nativeWin), 'granted');
 });

@@ -52,8 +52,8 @@ export const BID_PAUSE_DURATION_MS = 5_000;
 export const BOT_ACTION_DELAY_MS = 650;
 export const PREMOVE_ACTION_DELAY_MS = 140;
 export const HOST_DISCONNECT_FAILOVER_MS = 5_000;
-export const HEARTBEAT_PROBE_MS = 11_000;
-export const HEARTBEAT_STALE_MS = 14_500;
+export const HEARTBEAT_PROBE_MS = 5_000;
+export const HEARTBEAT_STALE_MS = 5_000;
 export const EMPTY_ROOM_CLEANUP_MS = 10 * 60_000;
 export const IDLE_ROOM_TTL_MS = 2 * 60 * 60_000;
 
@@ -84,6 +84,7 @@ export interface ServerRoomState {
   rules: BiscaRules;
   match: BiscaMatchState | null;
   memberTokens: Record<string, string>;
+  pushTokens?: Record<string, string>;
   playerPings: Record<string, number>;
   offlineUids: string[];
   kickedUids: string[];
@@ -404,6 +405,7 @@ export function createInitialRoomState(params: {
     rules: normalizedRules,
     match: null,
     memberTokens: { [params.hostUid]: sessionToken },
+    pushTokens: {},
     playerPings: { [params.hostUid]: nowMs },
     offlineUids: [],
     kickedUids: [],
@@ -798,6 +800,8 @@ export function applyClientAction(params: {
     case 'pong':
     case 'sync':
     case 'request_chat':
+    case 'register_push_token':
+    case 'clear_push_token':
       return { ok: true, state, broadcastState: false };
 
     case 'update_rules': {
@@ -868,6 +872,9 @@ export function applyClientAction(params: {
         delete state.playerPings[targetId];
         delete state.reactions[targetId];
         delete state.memberTokens[targetId];
+        if (state.pushTokens) {
+          delete state.pushTokens[targetId];
+        }
         state.pastLobbyMembers = {
           ...(state.pastLobbyMembers ?? {}),
           [targetId]: target.name,
@@ -994,6 +1001,9 @@ export function applyClientAction(params: {
       delete state.playerPings[uid];
       delete state.reactions[uid];
       delete state.memberTokens[uid];
+      if (state.pushTokens) {
+        delete state.pushTokens[uid];
+      }
       if (state.lobbyPlayers.length <= 5 && state.rules.initialCards === 6) {
         state.rules = { ...state.rules, initialCards: 8 };
       }
@@ -1025,6 +1035,9 @@ export function applyClientAction(params: {
       }
       if (!state.offlineUids.includes(uid)) {
         state.offlineUids = [...state.offlineUids, uid];
+      }
+      if (state.pushTokens) {
+        delete state.pushTokens[uid];
       }
       state.updatedAt = nowMs;
       return { ok: true, state, broadcastState: true };
@@ -1523,11 +1536,7 @@ export function getNextScheduledAlarmMs(
       if (!state.memberUids.includes(uid)) continue;
       const entry = socketLiveness?.get(uid);
       const lastPing = entry?.lastSeenAt ?? state.playerPings[uid] ?? state.updatedAt;
-      if (entry && !entry.probeSentAt) {
-        candidates.push(lastPing + HEARTBEAT_PROBE_MS);
-      } else {
-        candidates.push(lastPing + HEARTBEAT_STALE_MS);
-      }
+      candidates.push(lastPing + HEARTBEAT_STALE_MS);
     }
   }
   // Also schedule eviction for any member who joined over HTTP but never completed WS handshake
@@ -1540,6 +1549,119 @@ export function getNextScheduledAlarmMs(
 
   if (candidates.length === 0) return null;
   return Math.min(...candidates);
+}
+
+export function isValidFcmToken(raw: unknown): raw is string {
+  if (typeof raw !== 'string') return false;
+  const trimmed = raw.trim();
+  return trimmed.length >= 20 && trimmed.length <= 512 && /^[A-Za-z0-9:_-]+$/.test(trimmed);
+}
+
+export interface RoomAlertStateSnapshot {
+  status: 'LOBBY' | 'PLAYING';
+  phase: string;
+  activeHumanTurnUid: string | null;
+}
+
+export interface RoomPushAlertIntent {
+  uid: string;
+  token: string;
+  title: string;
+  body: string;
+  eventType: 'match_start' | 'turn_bid' | 'turn_play';
+  roomCode: string;
+}
+
+export function captureRoomAlertState(
+  state: ServerRoomState | null,
+  nowMs: number
+): RoomAlertStateSnapshot | null {
+  if (!state) return null;
+  const match = state.status === 'PLAYING' ? state.match : null;
+  const phase = match?.phase ?? '';
+  const bidPauseActive = Boolean(state.bidPauseUntil && nowMs < state.bidPauseUntil);
+  const activeSeat = match ? match.players[match.turnIndex] : null;
+  const activeHumanTurnUid =
+    match &&
+    activeSeat &&
+    !activeSeat.isBot &&
+    (phase === 'BIDDING' || (phase === 'PLAYING' && !bidPauseActive))
+      ? activeSeat.id
+      : null;
+  return {
+    status: state.status,
+    phase,
+    activeHumanTurnUid,
+  };
+}
+
+export function evaluateRoomPushAlerts(params: {
+  prev: RoomAlertStateSnapshot | null;
+  nextState: ServerRoomState | null;
+  actorUid?: string | null;
+  nowMs: number;
+}): RoomPushAlertIntent[] {
+  const { prev, nextState, actorUid, nowMs } = params;
+  if (!prev || !nextState) return [];
+  const pushTokens = nextState.pushTokens;
+  if (!pushTokens || Object.keys(pushTokens).length === 0) return [];
+
+  const next = captureRoomAlertState(nextState, nowMs);
+  if (!next) return [];
+
+  const alerts: RoomPushAlertIntent[] = [];
+  const isMatchStartTransition = prev.status === 'LOBBY' && next.status === 'PLAYING';
+
+  // 1. Match started: notify all non-host human members with a registered FCM token (no duplicate first-bid alert!)
+  if (isMatchStartTransition) {
+    for (const uid of nextState.memberUids) {
+      if (uid === actorUid) continue;
+      const token = pushTokens[uid];
+      if (!token) continue;
+      alerts.push({
+        uid,
+        token,
+        eventType: 'match_start',
+        roomCode: nextState.roomCode,
+        title: 'La tua partita online è iniziata!',
+        body: 'Torna al tuo posto, mozzo!',
+      });
+    }
+    return alerts;
+  }
+
+  // 2. Active human turn rising edge (BIDDING or PLAYING after any 5s bid pause)
+  if (
+    next.status === 'PLAYING' &&
+    next.activeHumanTurnUid &&
+    next.activeHumanTurnUid !== prev.activeHumanTurnUid &&
+    next.activeHumanTurnUid !== actorUid
+  ) {
+    const token = pushTokens[next.activeHumanTurnUid];
+    if (token) {
+      if (next.phase === 'BIDDING') {
+        alerts.push({
+          uid: next.activeHumanTurnUid,
+          token,
+          eventType: 'turn_bid',
+          roomCode: nextState.roomCode,
+          title: 'È il tuo turno di dichiarare!',
+          body: 'Quanti anni sull’Olandese betti?',
+        });
+      } else if (next.phase === 'PLAYING') {
+        alerts.push({
+          uid: next.activeHumanTurnUid,
+          token,
+          eventType: 'turn_play',
+          roomCode: nextState.roomCode,
+          title: 'È il tuo turno!',
+          body: 'Butta una carta e attonna il serpiente!',
+        });
+      }
+    }
+  }
+
+  return alerts;
 }
 
 /**
