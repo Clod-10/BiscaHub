@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { BookOpen, Bot, Globe, RotateCcw, X } from 'lucide-react';
+import { BookOpen, Bot, Globe, RotateCcw, Smartphone, X } from 'lucide-react';
 import {
   BOT_CREW_ROSTER,
   buildRandomizedBotRoster,
@@ -28,7 +28,12 @@ import {
   shouldPlayHomepageThemeMusic,
   shouldToggleMusicOnKeydown,
 } from './utils/handHelpers';
-import { extractRoomCodeFromUrl } from './utils/pwaHelpers';
+import {
+  buildAndroidAppIntentUrl,
+  detectIsAndroidBrowser,
+  extractRoomCodeFromUrl,
+  resolveShareableOrigin,
+} from './utils/pwaHelpers';
 import { installMobileKeyboardAutoScroll } from './utils/mobileKeyboard';
 import {
   buildMatchStartNotificationPayload,
@@ -173,6 +178,7 @@ export default function App() {
   const [playerName, setPlayerName] = useState('');
   const [joinMode, setJoinMode] = useState<'create' | 'join'>('create');
   const [joinCode, setJoinCode] = useState('');
+  const [deepLinkedCode, setDeepLinkedCode] = useState<string | null>(null);
   const [roomCode, setRoomCode] = useState(() => generateRoomCode());
   const [rules, setRules] = useState<BiscaRules>(DEFAULT_BISCA_RULES);
   const botLobbyQueueRef = useRef<BotCrewMember[]>(buildRandomizedBotRoster());
@@ -642,7 +648,7 @@ export default function App() {
     [playerName, rules]
   );
 
-  // Support ?autostart=1, ?room=CODE, and Capacitor Android App Links / deep links
+  // Support ?autostart=1, ?room=CODE, PWA launchQueue, and Capacitor Android App Links / deep links
   useEffect(() => {
     const applyDeepLinkUrl = (rawUrl: string) => {
       const code = extractRoomCodeFromUrl(rawUrl);
@@ -651,12 +657,34 @@ export default function App() {
       if (!isValidRoomCode(clean)) return;
       setJoinMode('join');
       setJoinCode(clean);
+      setDeepLinkedCode(clean);
+      setRoomError(null);
     };
 
     applyDeepLinkUrl(window.location.href);
     const params = new URLSearchParams(window.location.search);
     if (params.get('autostart') === '1') {
       startQuickMatch('Pirata');
+    }
+
+    // PWA Launch Handler API (captures links tapped while PWA is already open)
+    try {
+      const lq = (
+        window as unknown as {
+          launchQueue?: {
+            setConsumer?: (cb: (launchParams: { targetURL?: string }) => void) => void;
+          };
+        }
+      ).launchQueue;
+      if (lq?.setConsumer) {
+        lq.setConsumer((launchParams) => {
+          if (launchParams?.targetURL) {
+            applyDeepLinkUrl(launchParams.targetURL);
+          }
+        });
+      }
+    } catch {
+      // Ignore browsers without launchQueue
     }
 
     type CapacitorAppPlugin = {
@@ -1263,22 +1291,55 @@ export default function App() {
                   </div>
 
                   {joinMode === 'join' && (
-                    <div>
-                      <label htmlFor="room-code-input" className="block text-xs text-[#cbbba0] mb-1">
-                        Codice stanza
-                      </label>
-                      <input
-                        id="room-code-input"
-                        type="text"
-                        value={joinCode}
-                        onChange={(e) => {
-                          setJoinCode(sanitizeRoomCode(e.target.value));
-                          setRoomError(null);
-                        }}
-                        placeholder="Es. FAKERASCHIO"
-                        maxLength={12}
-                        className="w-full rounded-lg bg-[#100b08] border border-white/15 px-3.5 py-2 text-base sm:text-sm font-mono-num tracking-widest text-[#fdf8ec] focus:outline-none focus:border-[#d4a74a]"
-                      />
+                    <div className="space-y-2.5">
+                      <div>
+                        <label htmlFor="room-code-input" className="block text-xs text-[#cbbba0] mb-1">
+                          Codice stanza
+                        </label>
+                        <input
+                          id="room-code-input"
+                          type="text"
+                          value={joinCode}
+                          onChange={(e) => {
+                            setJoinCode(sanitizeRoomCode(e.target.value));
+                            setRoomError(null);
+                          }}
+                          placeholder="Es. FAKERASCHIO"
+                          maxLength={12}
+                          className="w-full rounded-lg bg-[#100b08] border border-white/15 px-3.5 py-2 text-base sm:text-sm font-mono-num tracking-widest text-[#fdf8ec] focus:outline-none focus:border-[#d4a74a]"
+                        />
+                      </div>
+                      {deepLinkedCode &&
+                        joinCode === deepLinkedCode &&
+                        (() => {
+                          const isNative = Boolean(
+                            typeof window !== 'undefined' &&
+                              (
+                                window as unknown as {
+                                  Capacitor?: { isNativePlatform?: () => boolean };
+                                }
+                              ).Capacitor?.isNativePlatform?.()
+                          );
+                          const isStandalone = Boolean(
+                            typeof window !== 'undefined' &&
+                              (window.matchMedia?.('(display-mode: standalone)')?.matches ||
+                                (navigator as unknown as { standalone?: boolean }).standalone)
+                          );
+                          const isAndroidWeb =
+                            typeof navigator !== 'undefined' &&
+                            detectIsAndroidBrowser(navigator.userAgent, isNative, isStandalone);
+                          if (!isAndroidWeb) return null;
+                          const fallbackUrl = `${resolveShareableOrigin(window.location.origin)}/?room=${encodeURIComponent(deepLinkedCode)}`;
+                          return (
+                            <a
+                              href={buildAndroidAppIntentUrl(deepLinkedCode, fallbackUrl)}
+                              className="w-full inline-flex items-center justify-center gap-2 py-2 px-3 rounded-lg bg-[#231910] border border-[#d4a74a]/45 text-xs font-semibold text-[#f5d078] hover:bg-[#2d2014] transition-colors"
+                            >
+                              <Smartphone className="w-3.5 h-3.5 shrink-0" />
+                              Apri direttamente nell’app BiscaHub
+                            </a>
+                          );
+                        })()}
                     </div>
                   )}
 

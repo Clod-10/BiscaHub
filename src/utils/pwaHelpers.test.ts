@@ -80,6 +80,10 @@ test('buildRoomInviteShareData builds clean invite URL and replaces APK localhos
   const apkShare = buildRoomInviteShareData('https://localhost', 'A7K9P2');
   assert.equal(apkShare.url, `${PUBLIC_APP_ORIGIN}/?room=A7K9P2`);
   assert.equal(resolveShareableOrigin('capacitor://localhost'), PUBLIC_APP_ORIGIN);
+  assert.equal(
+    resolveShareableOrigin('https://ais-pre-abc123.europe-west2.run.app'),
+    PUBLIC_APP_ORIGIN
+  );
 });
 
 test('extractRoomCodeFromUrl and buildAndroidAppIntentUrl handle web, custom scheme, and Android browser detection', () => {

@@ -133,6 +133,31 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
 
   const shareInviteLink = async () => {
     const shareData = buildRoomInviteShareData(window.location.origin, roomCode);
+
+    // 1. Native Android APK share chooser (WhatsApp, Telegram, ecc.)
+    try {
+      const cap = (
+        window as unknown as {
+          Capacitor?: {
+            isNativePlatform?: () => boolean;
+            Plugins?: {
+              BiscaUpdater?: {
+                shareText?: (opts: { title: string; text: string; url: string }) => Promise<{ shared?: boolean }>;
+              };
+            };
+          };
+        }
+      ).Capacitor;
+      if (cap?.isNativePlatform?.() && cap.Plugins?.BiscaUpdater?.shareText) {
+        await cap.Plugins.BiscaUpdater.shareText(shareData);
+        showInviteFeedback('shared');
+        return;
+      }
+    } catch {
+      // Fall through to Web Share API / clipboard fallback
+    }
+
+    // 2. Web Share API (PWA, iOS Safari, Android Chrome)
     if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
       try {
         await navigator.share(shareData);
@@ -144,6 +169,8 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
         }
       }
     }
+
+    // 3. Desktop fallback: copy clean invite link to clipboard
     navigator.clipboard?.writeText(shareData.url).catch(() => {});
     showInviteFeedback('link');
   };
