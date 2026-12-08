@@ -1,5 +1,5 @@
 name: Build Android APK
-run-name: BiscaHub APK
+run-name: BiscaHub APK v1.3 (build #${{ github.run_number }})
 
 on:
   workflow_dispatch:
@@ -50,7 +50,9 @@ jobs:
           GITHUB_RUN_NUMBER: ${{ github.run_number }}
         run: |
           VERSION_CODE="$(node -e 'console.log(Math.max(2, Math.floor(Date.now() / 1000) - 1700000000))')"
-          VERSION_NAME="1.2.${GITHUB_RUN_NUMBER:-1}"
+          PATCH_NUM=$(( ${GITHUB_RUN_NUMBER:-34} - 33 ))
+          if [ "$PATCH_NUM" -lt 1 ]; then PATCH_NUM=1; fi
+          VERSION_NAME="1.3.${PATCH_NUM}"
           echo "APP_VERSION_CODE=$VERSION_CODE" >> "$GITHUB_ENV"
           echo "APP_VERSION_NAME=$VERSION_NAME" >> "$GITHUB_ENV"
           echo "VITE_APP_VERSION=$VERSION_NAME" >> "$GITHUB_ENV"
@@ -551,6 +553,14 @@ jobs:
             ].join('\n');
             manifest = manifest.replace(/(<\/application>)/, `${providerXml}\n    $1`);
           }
+          if (!manifest.includes('.ApkInstallReceiver')) {
+            const receiverXml = [
+              '        <receiver',
+              '            android:name=".ApkInstallReceiver"',
+              '            android:exported="false" />',
+            ].join('\n');
+            manifest = manifest.replace(/(<\/application>)/, `${receiverXml}\n    $1`);
+          }
           fs.writeFileSync(manifestPath, manifest);
 
           // 1c. Native in-app APK updater (internal cache download + FileProvider installer + auto-cleanup)
@@ -583,13 +593,55 @@ jobs:
           );
 
           fs.writeFileSync(
+            `${javaAppDir}/ApkInstallReceiver.java`,
+            [
+              'package com.biscahub.app;',
+              '',
+              'import android.content.BroadcastReceiver;',
+              'import android.content.Context;',
+              'import android.content.Intent;',
+              'import android.content.pm.PackageInstaller;',
+              'import android.os.Build;',
+              '',
+              'public class ApkInstallReceiver extends BroadcastReceiver {',
+              '    public static final String ACTION_INSTALL_STATUS = "com.biscahub.app.ACTION_APK_INSTALL_STATUS";',
+              '',
+              '    @Override',
+              '    public void onReceive(Context context, Intent intent) {',
+              '        if (intent == null) return;',
+              '        int status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE);',
+              '        if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {',
+              '            Intent confirmIntent = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU',
+              '                ? intent.getParcelableExtra(Intent.EXTRA_INTENT, Intent.class)',
+              '                : intent.getParcelableExtra(Intent.EXTRA_INTENT);',
+              '            if (confirmIntent != null) {',
+              '                confirmIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);',
+              '                try {',
+              '                    context.startActivity(confirmIntent);',
+              '                } catch (Exception ignored) {',
+              '                    // Ignored if system UI rejected launch',
+              '                }',
+              '            }',
+              '        } else if (status == PackageInstaller.STATUS_SUCCESS) {',
+              '            BiscaUpdaterPlugin.cleanupCachedApks(context);',
+              '        }',
+              '    }',
+              '}',
+              '',
+            ].join('\n')
+          );
+
+          fs.writeFileSync(
             `${javaAppDir}/BiscaUpdaterPlugin.java`,
             [
               'package com.biscahub.app;',
               '',
               'import android.app.Activity;',
+              'import android.app.PendingIntent;',
+              'import android.content.ClipData;',
               'import android.content.Context;',
               'import android.content.Intent;',
+              'import android.content.pm.PackageInstaller;',
               'import android.net.Uri;',
               'import android.os.Build;',
               'import android.provider.Settings;',
@@ -601,9 +653,11 @@ jobs:
               'import com.getcapacitor.annotation.CapacitorPlugin;',
               'import java.io.BufferedInputStream;',
               'import java.io.File;',
+              'import java.io.FileInputStream;',
               'import java.io.FileOutputStream;',
               'import java.io.IOException;',
               'import java.io.InputStream;',
+              'import java.io.OutputStream;',
               'import java.net.HttpURLConnection;',
               'import java.net.URL;',
               'import java.util.Locale;',
@@ -671,6 +725,48 @@ jobs:
               '        notifyListeners("downloadProgress", payload);',
               '    }',
               '',
+              '    private void installWithPackageInstallerSession(Context context, File apkFile) throws IOException {',
+              '        PackageInstaller packageInstaller = context.getPackageManager().getPackageInstaller();',
+              '        PackageInstaller.SessionParams params =',
+              '            new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);',
+              '        params.setAppPackageName(context.getPackageName());',
+              '        params.setSize(apkFile.length());',
+              '        int sessionId = packageInstaller.createSession(params);',
+              '        boolean committed = false;',
+              '        try (PackageInstaller.Session session = packageInstaller.openSession(sessionId)) {',
+              '            try (InputStream in = new BufferedInputStream(new FileInputStream(apkFile));',
+              '                 OutputStream out = session.openWrite("biscahub-update.apk", 0, apkFile.length())) {',
+              '                byte[] buf = new byte[65536];',
+              '                int len;',
+              '                while ((len = in.read(buf)) != -1) {',
+              '                    out.write(buf, 0, len);',
+              '                }',
+              '                session.fsync(out);',
+              '            }',
+              '            Intent callbackIntent = new Intent(context, ApkInstallReceiver.class);',
+              '            callbackIntent.setAction(ApkInstallReceiver.ACTION_INSTALL_STATUS);',
+              '            int piFlags = PendingIntent.FLAG_UPDATE_CURRENT;',
+              '            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {',
+              '                piFlags |= PendingIntent.FLAG_MUTABLE;',
+              '            }',
+              '            PendingIntent pendingIntent = PendingIntent.getBroadcast(',
+              '                context,',
+              '                sessionId,',
+              '                callbackIntent,',
+              '                piFlags',
+              '            );',
+              '            session.commit(pendingIntent.getIntentSender());',
+              '            committed = true;',
+              '        } finally {',
+              '            if (!committed) {',
+              '                try {',
+              '                    packageInstaller.abandonSession(sessionId);',
+              '                } catch (Exception ignored) {',
+              '                }',
+              '            }',
+              '        }',
+              '    }',
+              '',
               '    private String launchApkInstaller(Context context, File apkFile) {',
               '        if (!apkFile.exists() || apkFile.length() < MIN_VALID_APK_BYTES) {',
               '            return "missing";',
@@ -678,34 +774,32 @@ jobs:
               '        if (!hasInstallPermission(context)) {',
               '            return "needs_permission";',
               '        }',
+              '        try {',
+              '            installWithPackageInstallerSession(context.getApplicationContext(), apkFile);',
+              '            return "installer_opened";',
+              '        } catch (Exception ignored) {',
+              '            // Fall back to standard FileProvider ACTION_VIEW installer on OEMs with restricted sessions',
+              '        }',
               '        Uri apkUri = FileProvider.getUriForFile(',
               '            context,',
               '            context.getPackageName() + ".apkupdate.fileprovider",',
               '            apkFile',
               '        );',
-              '        Intent homeIntent = new Intent(Intent.ACTION_MAIN);',
-              '        homeIntent.addCategory(Intent.CATEGORY_HOME);',
-              '        homeIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);',
               '        Intent installIntent = new Intent(Intent.ACTION_VIEW);',
               '        installIntent.setDataAndType(apkUri, "application/vnd.android.package-archive");',
-              '        installIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);',
-              '        installIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);',
+              '        installIntent.setClipData(ClipData.newRawUri("", apkUri));',
+              '        installIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_GRANT_READ_URI_PERMISSION);',
               '        if (getActivity() != null) {',
               '            final Activity activity = getActivity();',
               '            activity.runOnUiThread(() -> {',
               '                try {',
-              '                    activity.startActivities(new Intent[] { homeIntent, installIntent });',
-              '                } catch (Exception ignored) {',
               '                    activity.startActivity(installIntent);',
+              '                } catch (Exception ignored) {',
+              '                    context.startActivity(installIntent);',
               '                }',
-              '                activity.finishAndRemoveTask();',
               '            });',
               '        } else {',
-              '            try {',
-              '                context.startActivities(new Intent[] { homeIntent, installIntent });',
-              '            } catch (Exception ignored) {',
-              '                context.startActivity(installIntent);',
-              '            }',
+              '            context.startActivity(installIntent);',
               '        }',
               '        return "installer_opened";',
               '    }',
@@ -750,16 +844,18 @@ jobs:
               '',
               '    @PluginMethod',
               '    public void installDownloadedApk(PluginCall call) {',
-              '        Context context = getContext();',
+              '        Context context = getContext().getApplicationContext();',
               '        File apkFile = getReadyApkFile(context);',
-              '        try {',
-              '            String status = launchApkInstaller(context, apkFile);',
-              '            JSObject res = new JSObject();',
-              '            res.put("status", status);',
-              '            call.resolve(res);',
-              '        } catch (Exception e) {',
-              '            call.reject("Impossibile avviare il programma di installazione Android.", e);',
-              '        }',
+              '        executor.execute(() -> {',
+              '            try {',
+              '                String status = launchApkInstaller(context, apkFile);',
+              '                JSObject res = new JSObject();',
+              '                res.put("status", status);',
+              '                call.resolve(res);',
+              '            } catch (Exception e) {',
+              '                call.reject("Impossibile avviare il programma di installazione Android.", e);',
+              '            }',
+              '        });',
               '    }',
               '',
               '    @PluginMethod',
@@ -903,8 +999,8 @@ jobs:
           const gradlePath = 'android/app/build.gradle';
           let gradle = fs.readFileSync(gradlePath, 'utf8');
           const versionCode = Number(process.env.APP_VERSION_CODE) || Math.max(2, Math.floor(Date.now() / 1000) - 1700000000);
-          const runNumber = Number(process.env.GITHUB_RUN_NUMBER || '1') || 1;
-          const versionName = process.env.APP_VERSION_NAME || `1.2.${runNumber}`;
+          const runNumber = Number(process.env.GITHUB_RUN_NUMBER || '34') || 34;
+          const versionName = process.env.APP_VERSION_NAME || `1.3.${Math.max(1, runNumber - 33)}`;
 
           if (!/\bversionCode\s+\d+/.test(gradle)) {
             throw new Error('Could not find versionCode in android/app/build.gradle');
@@ -953,6 +1049,7 @@ jobs:
           test -f android/app/src/main/res/drawable-xxxhdpi/ic_stat_biscahub.png
           test -f android/app/src/main/res/xml/apk_update_paths.xml
           test -f android/app/src/main/java/com/biscahub/app/ApkUpdateFileProvider.java
+          test -f android/app/src/main/java/com/biscahub/app/ApkInstallReceiver.java
           test -f android/app/src/main/java/com/biscahub/app/BiscaUpdaterPlugin.java
           test -f android/app/src/main/java/com/biscahub/app/MainActivity.java
           grep -q 'android:appCategory="game"' android/app/src/main/AndroidManifest.xml
@@ -960,6 +1057,7 @@ jobs:
           grep -q 'android.permission.REQUEST_INSTALL_PACKAGES' android/app/src/main/AndroidManifest.xml
           grep -q 'android.permission.POST_NOTIFICATIONS' android/app/src/main/AndroidManifest.xml
           grep -q 'ApkUpdateFileProvider' android/app/src/main/AndroidManifest.xml
+          grep -q 'ApkInstallReceiver' android/app/src/main/AndroidManifest.xml
 
       - name: Sync Capacitor and build Android APK
         env:
