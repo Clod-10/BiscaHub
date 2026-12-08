@@ -32,7 +32,7 @@ jobs:
 
       - name: Install worker dependencies
         working-directory: cloudflare-worker
-        run: npm install --no-audit --no-fund
+        run: npm install --no-audit --no-fund --legacy-peer-deps
 
       - name: Typecheck worker
         working-directory: cloudflare-worker

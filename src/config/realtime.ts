@@ -6,7 +6,7 @@
  *  - paste your `https://biscahub-realtime.<subdomain>.workers.dev` URL into
  *    `DEFAULT_REALTIME_WORKER_URL` below.
  */
-export const DEFAULT_REALTIME_WORKER_URL = '';
+export const DEFAULT_REALTIME_WORKER_URL = 'https://biscahub-realtime.claudiomuzi1999.workers.dev';
 
 function normalizeBaseUrl(raw: string): string {
   const trimmed = raw.trim();

@@ -1,4 +1,4 @@
-import { BiscaRoomDO } from './BiscaRoomDO';
+import { BiscaRoomDO, type WorkerEnv } from './BiscaRoomDO';
 import {
   buildCorsHeaders,
   generateRandomRoomCode,
@@ -8,11 +8,7 @@ import {
 } from './security';
 
 export { BiscaRoomDO };
-
-export interface Env {
-  BISCA_ROOMS: DurableObjectNamespace;
-  ALLOWED_ORIGINS?: string;
-}
+export type Env = WorkerEnv;
 
 function withCors(response: Response, corsHeaders: Record<string, string>): Response {
   const headers = new Headers(response.headers);

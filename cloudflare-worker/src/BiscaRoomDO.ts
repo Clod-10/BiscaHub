@@ -31,11 +31,16 @@ interface SocketAttachment {
   uid: string;
 }
 
-export class BiscaRoomDO extends DurableObject {
+export interface WorkerEnv {
+  BISCA_ROOMS: DurableObjectNamespace;
+  ALLOWED_ORIGINS?: string;
+}
+
+export class BiscaRoomDO extends DurableObject<WorkerEnv> {
   private roomState: ServerRoomState | null = null;
   private loaded = false;
 
-  constructor(ctx: DurableObjectState, env: unknown) {
+  constructor(ctx: DurableObjectState, env: WorkerEnv) {
     super(ctx, env);
     // Answer raw "ping" frames with "pong" without waking the Durable Object from hibernation!
     this.ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping', 'pong'));
