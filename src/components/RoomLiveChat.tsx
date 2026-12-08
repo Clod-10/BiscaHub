@@ -54,7 +54,7 @@ export const RoomLiveChat: React.FC<RoomLiveChatProps> = ({
     setShowEmojis(false);
   }, [roomCode, isOnline]);
 
-  // Attach Firestore subcollection listener ONLY while drawer is open in an online room
+  // Subscribe to room chat messages over the active WebSocket only while drawer is open
   useEffect(() => {
     if (!isOpen || !isOnline || !roomCode) {
       return;
@@ -66,13 +66,8 @@ export const RoomLiveChat: React.FC<RoomLiveChatProps> = ({
         setStreamError(null);
         setMessages(nextMessages);
       },
-      (err) => {
-        const msg = err instanceof Error ? err.message.toLowerCase() : '';
-        if (msg.includes('permission')) {
-          setStreamError('Chat bloccata dalle regole Firebase: aggiorna firestore.rules.');
-        } else {
-          setStreamError('Connessione chat momentaneamente instabile...');
-        }
+      () => {
+        setStreamError('Connessione chat momentaneamente instabile...');
       }
     );
     return () => {

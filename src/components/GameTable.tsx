@@ -133,6 +133,19 @@ interface VisibleReactionBubble {
   expiresAt: number;
 }
 
+export interface OnlineGameActions {
+  bid: (value: number, roundIndex: number, turnIndex: number) => boolean;
+  playCard: (
+    cardId: string,
+    roundIndex: number,
+    turnIndex: number,
+    aceChoice?: AceDenariChoice
+  ) => boolean;
+  setPremove: (cardId: string, roundIndex: number, aceChoice?: AceDenariChoice) => boolean;
+  clearPremove: (roundIndex: number) => boolean;
+  nextRound: (roundIndex: number) => boolean;
+}
+
 interface GameTableProps {
   match: BiscaMatchState;
   humanId: string;
@@ -147,6 +160,8 @@ interface GameTableProps {
   offlineUids?: readonly string[];
   playingPingBlocked?: boolean;
   serverClockOffsetMs?: number;
+  turnDeadlineAt?: number | null;
+  bidPauseUntil?: number | null;
   roomError?: string | null;
   onDismissRoomError?: () => void;
   reactions?: Record<string, RoomReaction>;
@@ -160,7 +175,10 @@ interface GameTableProps {
   onSendBotReaction?: (botId: string, emoji: string, text: string) => void;
   onConvertPlayerToBot?: (playerId: string) => void;
   onToggleRematchReady?: (ready: boolean) => Promise<void> | void;
-  onMatchTransition: (updater: (current: BiscaMatchState) => BiscaMatchState | null) => Promise<boolean> | void;
+  onlineActions?: OnlineGameActions;
+  onMatchTransition: (
+    updater: (current: BiscaMatchState) => BiscaMatchState | null
+  ) => Promise<boolean> | boolean | void;
   onRestartMatch: () => void;
   onOpenRules: () => void;
   onLeave: () => void;
@@ -180,6 +198,8 @@ export const GameTable: React.FC<GameTableProps> = ({
   offlineUids,
   playingPingBlocked = false,
   serverClockOffsetMs = 0,
+  turnDeadlineAt = null,
+  bidPauseUntil = null,
   roomError = null,
   onDismissRoomError,
   reactions,
@@ -193,6 +213,7 @@ export const GameTable: React.FC<GameTableProps> = ({
   onSendBotReaction,
   onConvertPlayerToBot,
   onToggleRematchReady,
+  onlineActions,
   onMatchTransition,
   onRestartMatch,
   onOpenRules,
@@ -630,11 +651,46 @@ export const GameTable: React.FC<GameTableProps> = ({
     });
   }, [isOnline, isLocalNetworkOnline, humanPlayer.id]);
 
-  // Clear timed-out status & record live activity when a remote player actively makes a manual move
+  // Clear timed-out status, record live activity, & trigger SFX on incoming server match deltas
   useEffect(() => {
     const prev = prevMatchRef.current;
     prevMatchRef.current = match;
     if (prev === match) return;
+
+    if (isOnline) {
+      if (
+        prev.phase === 'TRICK_COMPLETE' &&
+        (match.phase === 'ROUND_SUMMARY' || match.phase === 'GAME_OVER')
+      ) {
+        const humanEntry = match.history[match.history.length - 1]?.results.find(
+          (r) => r.playerId === humanPlayer.id
+        );
+        if (humanEntry && humanEntry.livesDelta < 0) {
+          soundFx.playLifeLost();
+        } else {
+          soundFx.playTrickWin();
+        }
+      } else if (prev.phase === 'PLAYING' && match.phase === 'TRICK_COMPLETE') {
+        soundFx.playTrickWin();
+      } else if (
+        prev.roundIndex === match.roundIndex &&
+        match.tableTrick.length > prev.tableTrick.length
+      ) {
+        const lastPlayed = match.tableTrick[match.tableTrick.length - 1];
+        if (lastPlayed && lastPlayed.playerId !== humanPlayer.id) {
+          soundFx.playCardSnap();
+        }
+      } else if (prev.phase === 'BIDDING' && prev.roundIndex === match.roundIndex) {
+        const remoteBid = match.players.some((nextP) => {
+          if (nextP.id === humanPlayer.id) return false;
+          const prevP = prev.players.find((p) => p.id === nextP.id);
+          return Boolean(prevP && prevP.declaration === null && nextP.declaration !== null);
+        });
+        if (remoteBid) {
+          soundFx.playCardSnap();
+        }
+      }
+    }
 
     const prevTurnKey = `${prev.roundIndex}-${prev.phase}-${prev.turnIndex}-${prev.tableTrick.length}`;
     if (autoPlayedTurnKeysRef.current.has(prevTurnKey)) {
@@ -666,7 +722,7 @@ export const GameTable: React.FC<GameTableProps> = ({
         return changed ? next : current;
       });
     }
-  }, [match]);
+  }, [match, isOnline, humanPlayer.id]);
 
   // Periodic clock for online presence dots, 5s post-dealer pause countdown, & reaction bubbles
   const hasVisibleBubbles = Object.keys(visibleReactions).length > 0;
@@ -880,6 +936,23 @@ export const GameTable: React.FC<GameTableProps> = ({
     const prev = prevPhaseForBidBannerRef.current;
     prevPhaseForBidBannerRef.current = { phase: match.phase, roundIndex: match.roundIndex };
 
+    if (isOnline && match.phase === 'PLAYING' && bidPauseUntil !== null) {
+      const info = computeBidBalanceInfo(match);
+      const localExpiresAt = bidPauseUntil - serverClockOffsetMs;
+      const now = Date.now();
+      if (shouldShowBidBalanceBanner(info.cardsCount) && localExpiresAt > now) {
+        setNowMs(now);
+        setBidBalanceBanner({
+          ...info,
+          roundIndex: match.roundIndex,
+          expiresAt: localExpiresAt,
+        });
+        return;
+      }
+      setBidBalanceBanner(null);
+      return;
+    }
+
     if (
       prev.phase === 'BIDDING' &&
       match.phase === 'PLAYING' &&
@@ -900,10 +973,15 @@ export const GameTable: React.FC<GameTableProps> = ({
       return;
     }
 
-    if (match.phase === 'ROUND_SUMMARY' || match.phase === 'GAME_OVER' || match.phase === 'BIDDING') {
+    if (
+      match.phase === 'ROUND_SUMMARY' ||
+      match.phase === 'GAME_OVER' ||
+      match.phase === 'BIDDING' ||
+      (isOnline && bidPauseUntil === null)
+    ) {
       setBidBalanceBanner(null);
     }
-  }, [match]);
+  }, [match, isOnline, bidPauseUntil, serverClockOffsetMs]);
 
   useEffect(() => {
     if (!bidBalanceBanner) return;
@@ -1190,9 +1268,9 @@ export const GameTable: React.FC<GameTableProps> = ({
     });
   }, [match.phase, match.roundIndex, match.players]);
 
-  // Bot impatient reactions ("JAMOOOO", "Lo zì...") when a human player takes a long time on their turn
+  // Bot impatient reactions ("JAMOOOO", "Lo zì...") when a human player takes a long time on their turn (offline only; server handles online)
   useEffect(() => {
-    if (isOnline && !isHost) return;
+    if (isOnline) return;
     if (
       !activePlayerId ||
       activePlayerIsBot ||
@@ -1234,10 +1312,9 @@ export const GameTable: React.FC<GameTableProps> = ({
     activePlayerIsBot,
   ]);
 
-  // Bot anytime casual "Beers?" reactions at random moments during BIDDING/PLAYING
-  // (approx 1 manual phrase every 2 hands per bot, alternating across hands; independent of auto-bid phrases)
+  // Bot anytime casual "Beers?" reactions at random moments during BIDDING/PLAYING (offline only; server handles online)
   useEffect(() => {
-    if (isOnline && !isHost) return;
+    if (isOnline) return;
     if (match.phase !== 'BIDDING' && match.phase !== 'PLAYING') return;
 
     const delayMs = 2400 + Math.round(Math.random() * 9100);
@@ -1259,9 +1336,9 @@ export const GameTable: React.FC<GameTableProps> = ({
     return () => clearTimeout(timer);
   }, [isOnline, isHost, match.phase, match.roundIndex, beersCycleTick]);
 
-  // Bot trick reactions: Attonnato/Piccionato/Serpiente context phrases
+  // Bot trick reactions: Attonnato/Piccionato/Serpiente context phrases (offline only; server handles online)
   useEffect(() => {
-    if (isOnline && !isHost) return;
+    if (isOnline) return;
     if (match.phase !== 'TRICK_COMPLETE') return;
     if (lastBotTrickReactionKeyRef.current === currentTrickKey) return;
     lastBotTrickReactionKeyRef.current = currentTrickKey;
@@ -1320,10 +1397,21 @@ export const GameTable: React.FC<GameTableProps> = ({
     );
   })();
 
-  // Turn timer countdown (wall-clock accurate even when mobile tabs throttle; skipped during 1-card auto-play)
+  // Turn timer countdown (wall-clock accurate even when mobile tabs throttle; synced to server deadline in online mode)
   useEffect(() => {
     const totalSeconds = match.rules.turnTimerSeconds;
-    setTimerState({ key: turnKey, remaining: totalSeconds });
+    const deadlineMs =
+      isOnline && turnDeadlineAt !== null
+        ? turnDeadlineAt - serverClockOffsetMs
+        : Date.now() + totalSeconds * 1000;
+    const initialRemaining =
+      totalSeconds <= 0 ||
+      isBidPauseActive ||
+      isAutoLastCardTurn ||
+      (match.phase !== 'BIDDING' && match.phase !== 'PLAYING')
+        ? totalSeconds
+        : Math.max(0, Math.min(totalSeconds, Math.ceil((deadlineMs - Date.now()) / 1000)));
+    setTimerState({ key: turnKey, remaining: initialRemaining });
     if (
       totalSeconds <= 0 ||
       isBidPauseActive ||
@@ -1332,9 +1420,11 @@ export const GameTable: React.FC<GameTableProps> = ({
     ) {
       return;
     }
-    const deadlineMs = Date.now() + totalSeconds * 1000;
     const syncRemaining = () => {
-      const nextRemaining = Math.max(0, Math.ceil((deadlineMs - Date.now()) / 1000));
+      const nextRemaining = Math.max(
+        0,
+        Math.min(totalSeconds, Math.ceil((deadlineMs - Date.now()) / 1000))
+      );
       setTimerState((prev) => {
         if (prev.key !== turnKey || prev.remaining === nextRemaining) return prev;
         return { key: prev.key, remaining: nextRemaining };
@@ -1342,7 +1432,16 @@ export const GameTable: React.FC<GameTableProps> = ({
     };
     const interval = setInterval(syncRemaining, 250);
     return () => clearInterval(interval);
-  }, [turnKey, match.phase, match.rules.turnTimerSeconds, isBidPauseActive, isAutoLastCardTurn]);
+  }, [
+    turnKey,
+    match.phase,
+    match.rules.turnTimerSeconds,
+    isBidPauseActive,
+    isAutoLastCardTurn,
+    isOnline,
+    turnDeadlineAt,
+    serverClockOffsetMs,
+  ]);
 
   const activePlayerHasPremove =
     match.phase === 'PLAYING' &&
@@ -1404,8 +1503,9 @@ export const GameTable: React.FC<GameTableProps> = ({
     pendingBotTimersRef.current.add(retryTimer);
   };
 
-  // Enforce automatic fallback when human decision timer hits 0 (with guest backup if host is offline)
+  // Enforce automatic fallback when human decision timer hits 0 (offline only; Cloudflare server drives online timeouts)
   useEffect(() => {
+    if (isOnline) return;
     if (!isTimerExpired) {
       return;
     }
@@ -1542,11 +1642,11 @@ export const GameTable: React.FC<GameTableProps> = ({
     driverRetryTick,
   ]);
 
-  // Automated Bot Turn Driver, 1-card auto-play driver & Trick Clear Driver (Host / offline, plus top-guest backup if Host is offline)
+  // Automated Bot Turn Driver, 1-card auto-play driver & Trick Clear Driver (offline only; Cloudflare server drives online)
   useEffect(() => {
-    const canDriveAsGuestBackup = isOnline && !isHost && isHostOffline && isTopOnlineGuestRef.current;
-    if (isOnline && !isHost && !canDriveAsGuestBackup) return;
-    const backupDelayOffsetMs = canDriveAsGuestBackup ? 2_200 : 0;
+    if (isOnline) return;
+    const canDriveAsGuestBackup = false;
+    const backupDelayOffsetMs = 0;
 
     if (match.phase === 'TRICK_COMPLETE') {
       const expectedRound = match.roundIndex;
@@ -1666,8 +1766,9 @@ export const GameTable: React.FC<GameTableProps> = ({
     driverRetryTick,
   ]);
 
-  // Execute locked premove immediately when that player's turn arrives (disabled on 1-card hands)
+  // Execute locked premove immediately when that player's turn arrives (offline only; Cloudflare server executes online premoves)
   useEffect(() => {
+    if (isOnline) return;
     if (
       match.phase !== 'PLAYING' ||
       isBidPauseActive ||
@@ -1755,6 +1856,13 @@ export const GameTable: React.FC<GameTableProps> = ({
     setKeyboardBidDraft(null);
     setPendingBid({ turnKey: submittedTurnKey, value: n });
     soundFx.playCardSnap();
+    if (isOnline && onlineActions) {
+      const sent = onlineActions.bid(n, expectedRound, expectedTurn);
+      if (!sent) {
+        setPendingBid(null);
+      }
+      return;
+    }
     void Promise.resolve(
       onMatchTransition((current) => {
         if (
@@ -1790,6 +1898,10 @@ export const GameTable: React.FC<GameTableProps> = ({
     const expectedRound = match.roundIndex;
     const expectedTurn = match.turnIndex;
     soundFx.playCardSnap();
+    if (isOnline && onlineActions) {
+      onlineActions.playCard(cardId, expectedRound, expectedTurn);
+      return;
+    }
     onMatchTransition((current) => {
       if (
         current.phase !== 'PLAYING' ||
@@ -1814,6 +1926,10 @@ export const GameTable: React.FC<GameTableProps> = ({
     setAceDraftChoice(null);
     setPendingAceCardId(null);
     soundFx.playCardSnap();
+    if (isOnline && onlineActions) {
+      onlineActions.playCard(id, expectedRound, expectedTurn, choice);
+      return;
+    }
     onMatchTransition((current) => {
       if (
         current.phase !== 'PLAYING' ||
@@ -1866,6 +1982,7 @@ export const GameTable: React.FC<GameTableProps> = ({
 
     const actorId = actorSnapshot.id;
     const expectedRound = matchSnapshot.roundIndex;
+    const expectedTurn = matchSnapshot.turnIndex;
     const opId = ++premoveOpSeqRef.current;
     cancelingPremoveRef.current = false;
     pendingPremoveCardIdRef.current = null;
@@ -1882,6 +1999,18 @@ export const GameTable: React.FC<GameTableProps> = ({
         premove: aceChoice ? { playerId: actorId, cardId: id, aceChoice } : { playerId: actorId, cardId: id },
       });
       soundFx.playCardSelect();
+    }
+
+    if (isOnline && onlineActions) {
+      if (turnIsMineNow) {
+        onlineActions.playCard(id, expectedRound, expectedTurn, aceChoice);
+      } else {
+        const ok = onlineActions.setPremove(id, expectedRound, aceChoice);
+        if (!ok) {
+          setOptimisticPremove((prev) => (prev?.opId === opId ? null : prev));
+        }
+      }
+      return;
     }
 
     const runAttempt = async (attempt: number): Promise<void> => {
@@ -1972,6 +2101,11 @@ export const GameTable: React.FC<GameTableProps> = ({
       premove: null,
     });
     soundFx.playCardSelect();
+    if (isOnline && onlineActions) {
+      onlineActions.clearPremove(expectedRound);
+      cancelingPremoveRef.current = false;
+      return;
+    }
     void Promise.resolve(
       onMatchTransition((current) => {
         if (premoveOpSeqRef.current !== opId) {
@@ -3798,6 +3932,10 @@ export const GameTable: React.FC<GameTableProps> = ({
                 type="button"
                 onClick={() => {
                   const expectedRound = match.roundIndex;
+                  if (isOnline && onlineActions) {
+                    onlineActions.nextRound(expectedRound);
+                    return;
+                  }
                   onMatchTransition((current) => {
                     if (
                       current.phase !== 'ROUND_SUMMARY' ||

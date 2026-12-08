@@ -1,0 +1,120 @@
+import type { AceDenariChoice, BiscaMatchState, BiscaRules } from '../game/biscaEngine';
+import type { RoomChatMetaSnapshot } from '../utils/liveChat';
+
+export interface LobbyPlayer {
+  id: string;
+  name: string;
+  isBot: boolean;
+}
+
+export const REALTIME_WS_SUBPROTOCOL = 'biscahub-v1';
+
+export interface RealtimeRoomReaction {
+  emoji: string;
+  text: string;
+  sentAt: number;
+}
+
+export interface RealtimeBotReaction {
+  botId: string;
+  emoji: string;
+  text: string;
+  sentAt: number;
+}
+
+export interface RealtimeChatMessage {
+  id: string;
+  senderUid: string;
+  senderName: string;
+  text: string;
+  createdAtMs: number;
+}
+
+export interface RealtimeRoomSnapshot {
+  roomCode: string;
+  hostUid: string;
+  hostName: string;
+  status: 'LOBBY' | 'PLAYING';
+  memberUids: string[];
+  lobbyPlayers: LobbyPlayer[];
+  rules: BiscaRules;
+  match: BiscaMatchState | null;
+  hostPingAt: number;
+  playerPings: Record<string, number>;
+  offlineUids: string[];
+  kickedUids: string[];
+  rematchReadyUids: string[];
+  reactions: Record<string, RealtimeRoomReaction>;
+  botReaction?: RealtimeBotReaction;
+  chatMeta: RoomChatMetaSnapshot | null;
+  serverNowMs: number;
+  turnDeadlineAt: number | null;
+  bidPauseUntil: number | null;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export type ClientWsMessage =
+  | { type: 'ping' }
+  | { type: 'sync' }
+  | { type: 'update_rules'; rules: BiscaRules }
+  | { type: 'add_bot'; botName?: string }
+  | { type: 'remove_player'; targetId: string }
+  | { type: 'start_match' }
+  | { type: 'restart_match' }
+  | { type: 'return_to_lobby' }
+  | { type: 'leave_room' }
+  | { type: 'leave_game' }
+  | { type: 'bid'; value: number; roundIndex: number; turnIndex: number }
+  | {
+      type: 'play_card';
+      cardId: string;
+      aceChoice?: AceDenariChoice;
+      roundIndex: number;
+      turnIndex: number;
+    }
+  | {
+      type: 'set_premove';
+      cardId: string;
+      aceChoice?: AceDenariChoice;
+      roundIndex: number;
+    }
+  | { type: 'clear_premove'; roundIndex: number }
+  | { type: 'next_round'; roundIndex: number }
+  | { type: 'convert_to_bot'; targetPlayerId: string }
+  | { type: 'toggle_rematch_ready'; ready: boolean }
+  | { type: 'send_reaction'; emoji: string; text: string }
+  | { type: 'send_chat'; text: string }
+  | { type: 'request_chat' }
+  | { type: 'claim_host' };
+
+export type ServerWsMessage =
+  | { type: 'room_state'; room: RealtimeRoomSnapshot; serverNowMs: number }
+  | { type: 'chat_history'; messages: RealtimeChatMessage[]; serverNowMs: number }
+  | { type: 'chat_message'; message: RealtimeChatMessage; chatMeta: RoomChatMetaSnapshot }
+  | { type: 'room_closed'; reason: string }
+  | { type: 'kicked'; reason: string }
+  | { type: 'action_error'; code: string; message: string }
+  | { type: 'pong'; serverNowMs: number };
+
+export interface CreateRoomHttpResponse {
+  roomCode: string;
+  sessionToken: string;
+  room: RealtimeRoomSnapshot;
+}
+
+export interface JoinRoomHttpResponse {
+  roomCode: string;
+  sessionToken: string;
+  room: RealtimeRoomSnapshot;
+}
+
+export interface RejoinStatusHttpResponse {
+  eligible: boolean;
+  reason?: 'missing' | 'kicked' | 'not-member' | 'game-over' | 'replaced-by-bot';
+  roomCode?: string;
+  status?: 'LOBBY' | 'PLAYING';
+  playerName?: string;
+  playerCount?: number;
+  roundNumber?: number;
+}

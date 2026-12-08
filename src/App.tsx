@@ -1,6 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { BookOpen, Bot, Globe, LogOut, RotateCcw, X } from 'lucide-react';
-import { onAuthStateChanged, signInAnonymously, signOut, type User } from 'firebase/auth';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { BookOpen, Bot, Globe, RotateCcw, X } from 'lucide-react';
 import {
   BOT_CREW_ROSTER,
   buildRandomizedBotRoster,
@@ -8,22 +7,22 @@ import {
   type BotCrewMember,
 } from './data/deck';
 import {
-  convertPlayerToBot,
   createMatch,
   DEFAULT_BISCA_RULES,
+  type AceDenariChoice,
   type BiscaMatchState,
   type BiscaRules,
 } from './game/biscaEngine';
 import { PirateCard, PirateCardBack } from './components/PirateCard';
 import { PirateCompassIcon } from './components/PirateCompassIcon';
 import { BiscaLobby, type LobbyPlayer } from './components/BiscaLobby';
-import { GameTable } from './components/GameTable';
+import { GameTable, type OnlineGameActions } from './components/GameTable';
 import { RulesModal } from './components/RulesModal';
 import { PrivacyModal } from './components/PrivacyModal';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
 import { AppUpdateBanner } from './components/AppUpdateBanner';
 import { LaunchSplash } from './components/LaunchSplash';
-import { auth } from './firebase';
+import { getOrCreatePlayerUid } from './services/playerIdentity';
 import { soundFx } from './utils/sound';
 import {
   shouldPlayHomepageThemeMusic,
@@ -40,56 +39,41 @@ import {
   showBrowserNotification,
 } from './utils/notifications';
 import {
-  checkOnlineRoomMembership,
   checkQuickRejoinStatus,
   claimHostTakeover,
   createDebouncedNetworkMonitor,
   createOnlineRoom,
-  estimateServerClockOffsetMs,
-  FIREBASE_QUOTA_EXHAUSTED_MESSAGE,
-  firestoreTimestampToMillis,
-  GAME_HEARTBEAT_INTERVAL_MS,
-  getHostFailoverTimeoutMs,
-  getHostTakeoverCandidateRank,
-  hostKickOnlinePlayer,
-  hostUpdateOnlineRoom,
-  isQuotaExceededError,
   isSavedRoomSessionFresh,
   isUserStillRoomMember,
   isValidRoomCode,
   joinOnlineRoom,
   leaveOnlineGame,
   leaveOnlineRoom,
-  LOBBY_HEARTBEAT_INTERVAL_MS,
-  markRoomMemberOffline,
-  mergeEffectiveOfflineUids,
-  mergeRoomPresence,
   NETWORK_OFFLINE_DEBOUNCE_MS,
   normalizePlayerNameKey,
-  pingRoomPresence,
   RoomActionError,
   sanitizePlayerName,
   sanitizeRoomCode,
   SAVED_ROOM_TTL_MS,
-  sendMatchPingFallback,
-  sendRoomBotReaction,
+  sendOnlineAddBot,
+  sendOnlineBid,
+  sendOnlineClearPremove,
+  sendOnlineConvertPlayerToBot,
+  sendOnlineNextRound,
+  sendOnlinePlayCard,
+  sendOnlineRemovePlayer,
+  sendOnlineRestartMatch,
+  sendOnlineReturnToLobby,
+  sendOnlineSetPremove,
+  sendOnlineStartMatch,
+  sendOnlineUpdateRules,
   sendRoomReaction,
-  submitOnlineMatchTransition,
   subscribeToOnlineRoom,
-  subscribeToRoomPresence,
   toggleOnlineRematchReady,
   type NetworkDebounceController,
   type OnlineRoomDoc,
   type QuickRejoinEligibility,
-  type RoomPresenceEntry,
 } from './services/roomService';
-import {
-  isRtdbConfigured,
-  markRtdbMemberOffline,
-  pingRtdbRoomPresence,
-  subscribeToRtdbChatMeta,
-  subscribeToRtdbRoomPresence,
-} from './services/rtdbService';
 import { trackUnreadChatMeta } from './utils/liveChat';
 
 type ScreenMode = 'TITLE' | 'LOBBY' | 'PLAYING';
@@ -209,20 +193,15 @@ export default function App() {
 
   useEffect(() => installMobileKeyboardAutoScroll(), []);
 
-  // Firebase Auth & Online Room state
-  const [authUser, setAuthUser] = useState<User | null>(null);
-  const [authReady, setAuthReady] = useState(false);
+  // Anonymous guest identity & Cloudflare Realtime Online Room state
+  const [playerUid] = useState<string>(() => getOrCreatePlayerUid());
   const [onlineRoomCode, setOnlineRoomCode] = useState<string | null>(null);
   const [onlineRoom, setOnlineRoom] = useState<OnlineRoomDoc | null>(null);
-  const [presenceDocs, setPresenceDocs] = useState<Record<string, RoomPresenceEntry>>({});
-  const [rtdbPresenceDocs, setRtdbPresenceDocs] = useState<Record<string, RoomPresenceEntry>>({});
-  const [rtdbFallback, setRtdbFallback] = useState(false);
   const [chatOpen, setChatOpen] = useState(false);
   const [chatUnreadCount, setChatUnreadCount] = useState(0);
   const [roomBusy, setRoomBusy] = useState(false);
   const [roomError, setRoomError] = useState<string | null>(null);
   const [serverClockOffsetMs, setServerClockOffsetMs] = useState(0);
-  const [playingPingBlocked, setPlayingPingBlocked] = useState(false);
   const [isNetworkOnline, setIsNetworkOnline] = useState<boolean>(true);
   const [savedSession, setSavedSession] = useState<SavedRoomSession | null>(() =>
     loadSavedRoomSession()
@@ -238,23 +217,12 @@ export default function App() {
   const chatOpenRef = useRef(chatOpen);
   chatOpenRef.current = chatOpen;
   const chatLastSeenAtRef = useRef<number>(Date.now());
-  const rtdbFallbackRef = useRef(rtdbFallback);
-  rtdbFallbackRef.current = rtdbFallback;
   const [optimisticOnlineRules, setOptimisticOnlineRules] = useState<{
     roomCode: string;
     rules: BiscaRules;
-    seq: number;
   } | null>(null);
   const optimisticOnlineRulesRef = useRef(optimisticOnlineRules);
   optimisticOnlineRulesRef.current = optimisticOnlineRules;
-  const rulesWriteSeqRef = useRef(0);
-  const rulesWriteInFlightRef = useRef(0);
-  const rulesWriteQueueRef = useRef<Promise<void>>(Promise.resolve());
-  const lastMyPingMsRef = useRef<number | null>(null);
-  const lastServerSnapshotAtRef = useRef<number>(0);
-  const lastWatchdogReconnectAtRef = useRef<number>(0);
-  const quotaBackoffUntilRef = useRef<number>(0);
-  const [subReconnectNonce, setSubReconnectNonce] = useState(0);
   const networkMonitorRef = useRef<NetworkDebounceController | null>(null);
 
   useEffect(() => {
@@ -284,28 +252,10 @@ export default function App() {
     };
   }, []);
 
-  // Listen to Firebase Auth state (never pre-fill suggested names)
-  useEffect(() => {
-    const unsub = onAuthStateChanged(auth, (user) => {
-      setAuthUser(user);
-      setAuthReady(true);
-    });
-    return () => unsub();
-  }, []);
-
   // Verify saved room session live whenever user is on TITLE:
   // "Rientra" only stays active if the room still exists, match isn't GAME_OVER,
   // and user wasn't kicked or replaced by a bot.
   useEffect(() => {
-    if (!authReady) return;
-    if (!authUser) {
-      if (savedSession) {
-        clearRoomSession();
-        setSavedSession(null);
-      }
-      setVerifiedRejoin(null);
-      return;
-    }
     if (screen !== 'TITLE' || !savedSession) {
       setVerifiedRejoin(null);
       return;
@@ -323,7 +273,7 @@ export default function App() {
         expireNow();
         return;
       }
-      void checkQuickRejoinStatus(savedSession.roomCode, authUser.uid).then((res) => {
+      void checkQuickRejoinStatus(savedSession.roomCode, playerUid).then((res) => {
         if (cancelled) return;
         if (!isSavedRoomSessionFresh(savedSession.savedAt)) {
           expireNow();
@@ -365,7 +315,7 @@ export default function App() {
       window.removeEventListener('online', onFocusOrOnline);
       document.removeEventListener('visibilitychange', onVisible);
     };
-  }, [authReady, authUser, screen, savedSession]);
+  }, [playerUid, screen, savedSession]);
 
   const ejectFromOnlineRoom = useCallback((message: string) => {
     clearRoomSession();
@@ -375,19 +325,16 @@ export default function App() {
     setOnlineRoomCode(null);
     setChatOpen(false);
     setChatUnreadCount(0);
+    setRoomBusy(false);
     setScreen('TITLE');
     setRoomError(message);
   }, []);
 
   useEffect(() => {
     setOptimisticOnlineRules(null);
-    setPresenceDocs({});
-    setRtdbPresenceDocs({});
-    setRtdbFallback(false);
     setChatOpen(false);
     setChatUnreadCount(0);
     chatLastSeenAtRef.current = Date.now() + serverClockOffsetMs;
-    quotaBackoffUntilRef.current = 0;
   }, [onlineRoomCode]);
 
   const handleToggleChat = useCallback(() => {
@@ -404,196 +351,118 @@ export default function App() {
     });
   }, [serverClockOffsetMs]);
 
-  // Subscribe to active online Firestore room document
+  // Subscribe to active Cloudflare Durable Object room via single WebSocket (game + presence + chat)
   useEffect(() => {
-    if (!authReady || !authUser || !onlineRoomCode) {
-      lastMyPingMsRef.current = null;
-      lastServerSnapshotAtRef.current = 0;
+    if (!onlineRoomCode) {
       return;
     }
 
-    lastMyPingMsRef.current = null;
-    lastServerSnapshotAtRef.current = Date.now();
     const unsubRoom = subscribeToOnlineRoom(
       onlineRoomCode,
-      (room, meta) => {
-        if (
-          !isUserStillRoomMember(room, authUser.uid) &&
-          (!meta.fromCache || Boolean(room.kickedUids?.includes(authUser.uid)))
-        ) {
-          ejectFromOnlineRoom('Sei stato rimosso dalla stanza dall’host.');
-          return;
-        }
-        setOnlineRoom(room);
-        const pendingRules = optimisticOnlineRulesRef.current;
-        if (
-          pendingRules &&
-          pendingRules.roomCode === room.roomCode &&
-          rulesWriteInFlightRef.current === 0 &&
-          !meta.hasPendingWrites
-        ) {
-          const sameRules =
-            room.rules.initialLives === pendingRules.rules.initialLives &&
-            room.rules.initialCards === pendingRules.rules.initialCards &&
-            room.rules.turnTimerSeconds === pendingRules.rules.turnTimerSeconds &&
-            room.rules.botDifficulty === pendingRules.rules.botDifficulty &&
-            Boolean(room.rules.bonusLifeOnBlindWin) ===
-              Boolean(pendingRules.rules.bonusLifeOnBlindWin);
-          if (sameRules) {
-            setOptimisticOnlineRules(null);
+      playerUid,
+      playerNameRef.current || 'Pirata',
+      {
+        onState: (room) => {
+          if (!isUserStillRoomMember(room, playerUid)) {
+            ejectFromOnlineRoom('Sei stato rimosso dalla stanza dall’host.');
+            return;
           }
-        }
-        if (!meta.fromCache) {
-          lastServerSnapshotAtRef.current = Date.now();
+          setOnlineRoom(room);
+          setRoomBusy(false);
           networkMonitorRef.current?.handleOnlineSignal();
           setRoomError((prev) =>
             prev?.startsWith('Connessione instabile') ||
-            prev?.startsWith('Sincronizzazione momentanea') ||
-            prev === FIREBASE_QUOTA_EXHAUSTED_MESSAGE
+            prev?.startsWith('Sincronizzazione momentanea')
               ? null
               : prev
           );
-        }
-        if (!meta.hasPendingWrites && !meta.fromCache) {
-          const myPingMs = firestoreTimestampToMillis(room.playerPings?.[authUser.uid]);
-          if (myPingMs !== null && myPingMs !== lastMyPingMsRef.current) {
-            lastMyPingMsRef.current = myPingMs;
-            setServerClockOffsetMs(myPingMs - Date.now());
-          } else if (lastMyPingMsRef.current === null) {
-            const fallbackOffset = estimateServerClockOffsetMs(room, authUser.uid);
-            if (fallbackOffset !== null) {
-              setServerClockOffsetMs(fallbackOffset);
+
+          const pendingRules = optimisticOnlineRulesRef.current;
+          if (pendingRules && pendingRules.roomCode === room.roomCode) {
+            const sameRules =
+              room.rules.initialLives === pendingRules.rules.initialLives &&
+              room.rules.initialCards === pendingRules.rules.initialCards &&
+              room.rules.turnTimerSeconds === pendingRules.rules.turnTimerSeconds &&
+              room.rules.botDifficulty === pendingRules.rules.botDifficulty &&
+              Boolean(room.rules.bonusLifeOnBlindWin) ===
+                Boolean(pendingRules.rules.bonusLifeOnBlindWin) &&
+              Boolean(room.rules.ghostViewOnEliminated) ===
+                Boolean(pendingRules.rules.ghostViewOnEliminated);
+            if (sameRules) {
+              setOptimisticOnlineRules(null);
             }
           }
-        }
-        const mySeatName =
-          room.lobbyPlayers.find((p) => p.id === authUser.uid)?.name ??
-          (playerNameRef.current.trim() || 'Pirata');
-        if (mySeatName) {
-          setSavedSession(saveRoomSession(room.roomCode, mySeatName));
-        }
-        if (room.status === 'LOBBY') {
-          setScreen('LOBBY');
-        } else if (room.status === 'PLAYING' && room.match) {
-          setRoomError((prev) => (prev === FIREBASE_QUOTA_EXHAUSTED_MESSAGE ? prev : null));
-          setScreen('PLAYING');
-        }
-      },
-      () => {
-        ejectFromOnlineRoom('La stanza è stata chiusa dall’host.');
-      },
-      (err) => {
-        if (isQuotaExceededError(err)) {
-          quotaBackoffUntilRef.current = Date.now() + 60_000;
-          setRoomError(FIREBASE_QUOTA_EXHAUSTED_MESSAGE);
-        } else {
-          setRoomError('Connessione instabile con la stanza. Riconnessione in corso...');
-        }
+
+          const mySeatName =
+            room.lobbyPlayers.find((p) => p.id === playerUid)?.name ??
+            (playerNameRef.current.trim() || 'Pirata');
+          if (mySeatName) {
+            setSavedSession(saveRoomSession(room.roomCode, mySeatName));
+          }
+          if (room.status === 'LOBBY') {
+            setScreen('LOBBY');
+          } else if (room.status === 'PLAYING' && room.match) {
+            setRoomError(null);
+            setScreen('PLAYING');
+          }
+        },
+        onChatMeta: (meta) => {
+          setChatUnreadCount((prevCount) => {
+            const res = trackUnreadChatMeta({
+              isOpen: chatOpenRef.current,
+              meta,
+              currentUserId: playerUid,
+              lastSeenAtMs: chatLastSeenAtRef.current,
+              prevCount,
+            });
+            chatLastSeenAtRef.current = res.nextLastSeenAtMs;
+            return res.nextCount;
+          });
+        },
+        onClockOffset: (offsetMs) => {
+          setServerClockOffsetMs(offsetMs);
+        },
+        onConnectionChange: (connected) => {
+          if (connected) {
+            networkMonitorRef.current?.handleOnlineSignal();
+            setRoomError((prev) =>
+              prev?.startsWith('Connessione instabile') ? null : prev
+            );
+          } else {
+            networkMonitorRef.current?.handleOfflineSignal(true);
+            setRoomError('Connessione instabile con la stanza. Riconnessione in corso...');
+          }
+        },
+        onKicked: (reason) => {
+          ejectFromOnlineRoom(reason);
+        },
+        onClosed: (reason) => {
+          ejectFromOnlineRoom(reason);
+        },
+        onActionError: (_code, message) => {
+          setRoomBusy(false);
+          setOptimisticOnlineRules(null);
+          if (message) {
+            setRoomError(message);
+          }
+        },
       }
     );
 
     return () => {
       unsubRoom();
     };
-  }, [authReady, authUser, onlineRoomCode, subReconnectNonce, ejectFromOnlineRoom]);
-
-  // Subscribe to zero-Firestore-quota RTDB presence (with automatic fallback to Firestore presence subcollection)
-  useEffect(() => {
-    if (!authReady || !authUser || !onlineRoomCode) {
-      setPresenceDocs({});
-      setRtdbPresenceDocs({});
-      return;
-    }
-
-    const useRtdb = isRtdbConfigured() && !rtdbFallback;
-    if (useRtdb) {
-      setPresenceDocs({});
-      const unsubRtdb = subscribeToRtdbRoomPresence({
-        roomCode: onlineRoomCode,
-        uid: authUser.uid,
-        onPresence: (docs) => {
-          setRtdbPresenceDocs(docs);
-          lastServerSnapshotAtRef.current = Date.now();
-          networkMonitorRef.current?.handleOnlineSignal();
-          setPlayingPingBlocked(false);
-          setRoomError((prev) =>
-            prev?.startsWith('Connessione instabile') ||
-            prev === FIREBASE_QUOTA_EXHAUSTED_MESSAGE
-              ? null
-              : prev
-          );
-        },
-        onServerOffsetMs: (offset) => {
-          setServerClockOffsetMs(offset);
-        },
-        onFallbackRequired: () => {
-          setRtdbFallback(true);
-        },
-      });
-      const unsubChatMeta = subscribeToRtdbChatMeta(onlineRoomCode, (meta) => {
-        setChatUnreadCount((prevCount) => {
-          const res = trackUnreadChatMeta({
-            isOpen: chatOpenRef.current,
-            meta,
-            currentUserId: authUser.uid,
-            lastSeenAtMs: chatLastSeenAtRef.current,
-            prevCount,
-          });
-          chatLastSeenAtRef.current = res.nextLastSeenAtMs;
-          return res.nextCount;
-        });
-      });
-      return () => {
-        unsubRtdb();
-        unsubChatMeta();
-      };
-    }
-
-    setRtdbPresenceDocs({});
-    const unsubPresence = subscribeToRoomPresence(
-      onlineRoomCode,
-      (docs, meta) => {
-        setPresenceDocs(docs);
-        if (!meta.fromCache) {
-          lastServerSnapshotAtRef.current = Date.now();
-          networkMonitorRef.current?.handleOnlineSignal();
-          setRoomError((prev) =>
-            prev?.startsWith('Connessione instabile') ||
-            prev === FIREBASE_QUOTA_EXHAUSTED_MESSAGE
-              ? null
-              : prev
-          );
-        }
-        if (!meta.hasPendingWrites && !meta.fromCache) {
-          const myPresenceMs = firestoreTimestampToMillis(docs[authUser.uid]?.lastPingAt);
-          if (myPresenceMs !== null && myPresenceMs !== lastMyPingMsRef.current) {
-            lastMyPingMsRef.current = myPresenceMs;
-            setServerClockOffsetMs(myPresenceMs - Date.now());
-          }
-        }
-      },
-      (err) => {
-        if (isQuotaExceededError(err)) {
-          quotaBackoffUntilRef.current = Date.now() + 60_000;
-          setRoomError(FIREBASE_QUOTA_EXHAUSTED_MESSAGE);
-        }
-      }
-    );
-
-    return () => {
-      unsubPresence();
-    };
-  }, [authReady, authUser, onlineRoomCode, subReconnectNonce, rtdbFallback]);
+  }, [playerUid, onlineRoomCode, ejectFromOnlineRoom]);
 
   // Defensive ejection if onlineRoom state ever loses current user membership
   useEffect(() => {
-    if (!onlineRoomCode || !onlineRoom || !authUser) return;
-    if (!isUserStillRoomMember(onlineRoom, authUser.uid)) {
+    if (!onlineRoomCode || !onlineRoom) return;
+    if (!isUserStillRoomMember(onlineRoom, playerUid)) {
       ejectFromOnlineRoom('Sei stato rimosso dalla stanza dall’host.');
     }
-  }, [onlineRoomCode, onlineRoom, authUser, ejectFromOnlineRoom]);
+  }, [onlineRoomCode, onlineRoom, playerUid, ejectFromOnlineRoom]);
 
-  const isOnline = Boolean(onlineRoomCode && onlineRoom && authUser);
+  const isOnline = Boolean(onlineRoomCode && onlineRoom);
   const prevOnlineRoomStatusRef = useRef<{ roomCode: string; status: 'LOBBY' | 'PLAYING' } | null>(null);
   useEffect(() => {
     if (!isOnline || !onlineRoom) {
@@ -620,9 +489,10 @@ export default function App() {
       void showBrowserNotification(buildMatchStartNotificationPayload(onlineRoom.roomCode));
     }
   }, [isOnline, onlineRoom]);
+
   const canStayInOnlineRoom =
-    !isOnline || isUserStillRoomMember(onlineRoom, authUser?.uid);
-  const isHost = isOnline ? onlineRoom!.hostUid === authUser!.uid : true;
+    !isOnline || isUserStillRoomMember(onlineRoom, playerUid);
+  const isHost = isOnline ? onlineRoom!.hostUid === playerUid : true;
   const activeRules = isOnline
     ? optimisticOnlineRules && optimisticOnlineRules.roomCode === onlineRoom!.roomCode
       ? optimisticOnlineRules.rules
@@ -632,205 +502,21 @@ export default function App() {
   const activeMatch = isOnline ? (onlineRoom!.match ?? null) : match;
   const activeRoomCode = isOnline ? onlineRoom!.roomCode : roomCode;
   const activeHumanId = isOnline
-    ? authUser!.uid
+    ? playerUid
     : (lobbyPlayers[0]?.id ?? 'human-1');
   const activeHumanName = isOnline
-    ? ((onlineRoom!.lobbyPlayers ?? []).find((p) => p.id === authUser!.uid)?.name ??
+    ? ((onlineRoom!.lobbyPlayers ?? []).find((p) => p.id === playerUid)?.name ??
         (playerName.trim() || 'Pirata'))
     : (lobbyPlayers[0]?.name ?? 'Pirata');
 
-  const mergedPresence = mergeRoomPresence({
-    roomPings: onlineRoom?.playerPings,
-    hostPingAt: onlineRoom?.hostPingAt,
-    hostUid: onlineRoom?.hostUid,
-    offlineUids: onlineRoom?.offlineUids,
-    roomUpdatedAt: onlineRoom?.updatedAt,
-    presenceDocs,
-    rtdbPresenceDocs,
-  });
-  const mergedPresenceRef = useRef(mergedPresence);
-  mergedPresenceRef.current = mergedPresence;
-
-  // Presence heartbeat while connected to an online room (routes 3s pings to RTDB when active, Firestore fallback otherwise)
-  const onlineStatus = onlineRoom?.status;
+  // Keep savedAt timestamp fresh while actively connected so 60s quick rejoin stays warm on accidental refresh
   useEffect(() => {
-    if (!authReady || !authUser || !onlineRoomCode) {
-      setPlayingPingBlocked(false);
-      return;
-    }
-    if (onlineStatus !== 'PLAYING') {
-      setPlayingPingBlocked(false);
-    }
-    const useRtdb = isRtdbConfigured() && !rtdbFallback;
-    let lastMatchFallbackPingAt = onlineStatus === 'PLAYING' ? Date.now() : 0;
-    let consecutivePingErrors = 0;
-    const triggerMatchPingFallback = (force: boolean = false) => {
-      if (onlineRoomRef.current?.status !== 'PLAYING') return;
-      if (onlineRoomRef.current?.match?.phase === 'GAME_OVER') return;
-      const now = Date.now();
-      if (!force && now - lastMatchFallbackPingAt < 3_000) return;
-      lastMatchFallbackPingAt = now;
-      void sendMatchPingFallback(onlineRoomCode, authUser.uid);
-    };
-
-    const maybeRecoverStalledSnapshotStream = (maxStaleMs: number = 12_000) => {
-      if (typeof navigator !== 'undefined' && !navigator.onLine) return;
-      const now = Date.now();
-      if (
-        lastServerSnapshotAtRef.current > 0 &&
-        now - lastServerSnapshotAtRef.current > maxStaleMs &&
-        now - lastWatchdogReconnectAtRef.current > 10_000
-      ) {
-        lastWatchdogReconnectAtRef.current = now;
-        setSubReconnectNonce((n) => n + 1);
-      }
-    };
-
-    const sendPing = (forceClearOffline: boolean = false) => {
-      if (typeof navigator !== 'undefined' && !navigator.onLine) {
-        networkMonitorRef.current?.handleOfflineSignal();
-        return;
-      }
-      if (!forceClearOffline && Date.now() < quotaBackoffUntilRef.current) {
-        return;
-      }
-      const isMarkedOfflineInRoom = Boolean(
-        onlineRoomRef.current?.offlineUids?.includes(authUser.uid)
-      );
-      const isMarkedOffline = Boolean(mergedPresenceRef.current.offlineUids.includes(authUser.uid));
-      const hasMatchOfflineMarker = Boolean(
-        onlineRoomRef.current?.match?.awardEvents?.some(
-          (ev) => ev.kind === 'offline' && ev.playerId === authUser.uid
-        )
-      );
-
-      if (useRtdb) {
-        void pingRtdbRoomPresence(onlineRoomCode, authUser.uid).then((rtdbRes) => {
-          if (rtdbRes === 'fallback' || rtdbRes === 'unavailable') {
-            setRtdbFallback(true);
-            return;
-          }
-          if (rtdbRes === 'error') {
-            consecutivePingErrors += 1;
-            if (
-              consecutivePingErrors >= 2 ||
-              (typeof navigator !== 'undefined' && !navigator.onLine)
-            ) {
-              networkMonitorRef.current?.handleOfflineSignal(true);
-            }
-            return;
-          }
-          consecutivePingErrors = 0;
-          setPlayingPingBlocked(false);
-          networkMonitorRef.current?.handleOnlineSignal();
-          setRoomError((prev) => (prev === FIREBASE_QUOTA_EXHAUSTED_MESSAGE ? null : prev));
-          if (isMarkedOfflineInRoom) {
-            void pingRoomPresence(onlineRoomCode, authUser.uid, isHost, true).catch(() => {});
-          }
-          if (hasMatchOfflineMarker) {
-            triggerMatchPingFallback(true);
-          }
-        });
-        return;
-      }
-
-      const shouldClearOffline = forceClearOffline || isMarkedOffline;
-      void pingRoomPresence(onlineRoomCode, authUser.uid, isHost, shouldClearOffline).then(
-        (result) => {
-          if (result === 'quota-exceeded') {
-            quotaBackoffUntilRef.current = Date.now() + 60_000;
-            setRoomError(FIREBASE_QUOTA_EXHAUSTED_MESSAGE);
-            return;
-          }
-          if (result === 'error') {
-            consecutivePingErrors += 1;
-            if (
-              consecutivePingErrors >= 2 ||
-              (typeof navigator !== 'undefined' && !navigator.onLine)
-            ) {
-              networkMonitorRef.current?.handleOfflineSignal(true);
-            }
-            return;
-          }
-          consecutivePingErrors = 0;
-          quotaBackoffUntilRef.current = 0;
-          if (result === 'permission-denied' || result === 'host-only') {
-            if (onlineRoomRef.current?.status === 'PLAYING') {
-              setPlayingPingBlocked(true);
-            }
-            if (result === 'host-only') {
-              networkMonitorRef.current?.handleOnlineSignal();
-            }
-            if (result === 'permission-denied') {
-              triggerMatchPingFallback(forceClearOffline || hasMatchOfflineMarker);
-              void checkOnlineRoomMembership(onlineRoomCode, authUser.uid).then((status) => {
-                if (status === 'member') {
-                  networkMonitorRef.current?.handleOnlineSignal();
-                } else if (status === 'kicked') {
-                  ejectFromOnlineRoom('Sei stato rimosso dalla stanza dall’host.');
-                } else if (status === 'missing') {
-                  ejectFromOnlineRoom('La stanza è stata chiusa dall’host.');
-                }
-              });
-            }
-          } else if (result === 'ok') {
-            setPlayingPingBlocked(false);
-            networkMonitorRef.current?.handleOnlineSignal();
-            setRoomError((prev) => (prev === FIREBASE_QUOTA_EXHAUSTED_MESSAGE ? null : prev));
-            if (hasMatchOfflineMarker) {
-              triggerMatchPingFallback(true);
-            }
-          }
-        }
-      );
-    };
-    sendPing();
-    const heartbeatMs =
-      onlineStatus === 'LOBBY' ? LOBBY_HEARTBEAT_INTERVAL_MS : GAME_HEARTBEAT_INTERVAL_MS;
-    const interval = setInterval(() => {
-      sendPing(false);
-      maybeRecoverStalledSnapshotStream(12_000);
-    }, heartbeatMs);
-    const onVisible = () => {
-      if (document.visibilityState === 'visible') {
-        if (typeof navigator === 'undefined' || navigator.onLine) {
-          networkMonitorRef.current?.handleOnlineSignal();
-        }
-        sendPing(true);
-        maybeRecoverStalledSnapshotStream(6_000);
-      }
-    };
-    const onResume = () => {
-      if (typeof navigator === 'undefined' || navigator.onLine) {
-        networkMonitorRef.current?.handleOnlineSignal();
-      }
-      sendPing(true);
-      maybeRecoverStalledSnapshotStream(6_000);
-    };
-    document.addEventListener('visibilitychange', onVisible);
-    window.addEventListener('focus', onResume);
-    window.addEventListener('pageshow', onResume);
-    window.addEventListener('online', onResume);
-    return () => {
-      clearInterval(interval);
-      document.removeEventListener('visibilitychange', onVisible);
-      window.removeEventListener('focus', onResume);
-      window.removeEventListener('pageshow', onResume);
-      window.removeEventListener('online', onResume);
-    };
-  }, [authReady, authUser, onlineRoomCode, isHost, onlineStatus, rtdbFallback, ejectFromOnlineRoom]);
-
-  // Keep savedAt timestamp fresh while actively connected & signal offline on page close
-  useEffect(() => {
-    if (!isOnline || !onlineRoom || !authUser) return;
-    const activeCode = onlineRoom.roomCode;
-    const activeUid = authUser.uid;
-    let lastUnloadOfflineAt = 0;
+    if (!isOnline || !onlineRoom) return;
     const touchSavedSession = () => {
       const currentRoom = onlineRoomRef.current;
       if (!currentRoom) return;
       const mySeatName =
-        currentRoom.lobbyPlayers.find((p) => p.id === activeUid)?.name ??
+        currentRoom.lobbyPlayers.find((p) => p.id === playerUid)?.name ??
         (playerNameRef.current.trim() || 'Pirata');
       saveRoomSession(currentRoom.roomCode, mySeatName);
     };
@@ -840,125 +526,29 @@ export default function App() {
         touchSavedSession();
       }
     };
-    const onPageShowReset = () => {
-      lastUnloadOfflineAt = 0;
-    };
-    const onPageHide = () => {
-      touchSavedSession();
-      const now = Date.now();
-      if (now - lastUnloadOfflineAt < 2_000) return;
-      lastUnloadOfflineAt = now;
-      if (typeof navigator === 'undefined' || navigator.onLine) {
-        if (isRtdbConfigured() && !rtdbFallbackRef.current) {
-          void markRtdbMemberOffline(activeCode, activeUid);
-        } else {
-          void markRoomMemberOffline(activeCode, activeUid);
-        }
-      }
-    };
-    window.addEventListener('pagehide', onPageHide);
-    window.addEventListener('beforeunload', onPageHide);
-    window.addEventListener('pageshow', onPageShowReset);
+    window.addEventListener('pagehide', touchSavedSession);
     document.addEventListener('visibilitychange', onHide);
     return () => {
       clearInterval(refreshInterval);
-      window.removeEventListener('pagehide', onPageHide);
-      window.removeEventListener('beforeunload', onPageHide);
-      window.removeEventListener('pageshow', onPageShowReset);
+      window.removeEventListener('pagehide', touchSavedSession);
       document.removeEventListener('visibilitychange', onHide);
     };
-  }, [isOnline, onlineRoom?.roomCode, authUser]);
+  }, [isOnline, onlineRoom?.roomCode, playerUid]);
 
-  // Automatic Host failover (11s in Lobby, 12s in Game, accelerated on RTDB onDisconnect offline)
+  // Safety backup host claim if the host stays offline (server also auto-transfers after 8s)
   const onlineHostUid = onlineRoom?.hostUid;
-  const onlineHostPingMs = firestoreTimestampToMillis(mergedPresence.hostPingAt);
   const isHostFlaggedOffline = Boolean(
-    onlineHostUid && mergedPresence.offlineUids.includes(onlineHostUid)
+    onlineHostUid && onlineRoom?.offlineUids?.includes(onlineHostUid)
   );
   useEffect(() => {
-    if (!isOnline || isHost || !onlineRoomCode || !onlineHostUid || !onlineStatus || !authUser) {
+    if (!isOnline || isHost || !onlineRoomCode || !isHostFlaggedOffline) {
       return;
     }
-    if (onlineHostPingMs === null) return;
-
-    const uid = authUser.uid;
-    let disposed = false;
-    let retryTimer: ReturnType<typeof setTimeout> | null = null;
-    let takeoverInFlight = false;
-
-    const getThresholdMs = () => {
-      const room = onlineRoomRef.current;
-      if (!room) return Infinity;
-      const serverNowMs = Date.now() + serverClockOffsetMs;
-      const baseFailoverMs = getHostFailoverTimeoutMs(room.status);
-      const rank = getHostTakeoverCandidateRank({
-        memberUids: room.memberUids,
-        hostUid: room.hostUid,
-        candidateUid: uid,
-        playerPings: mergedPresenceRef.current.playerPings,
-        serverNowMs,
-        status: room.status,
-      });
-      const staggerMs = room.status === 'LOBBY' ? 1_200 : 2_000;
-      const normalThreshold = baseFailoverMs + rank * staggerMs;
-      const isHostOffline = mergedPresenceRef.current.offlineUids.includes(room.hostUid);
-      if (isHostOffline) {
-        return Math.min(normalThreshold, 2_500 + rank * staggerMs);
-      }
-      return normalThreshold;
-    };
-
-    const checkHostTimeout = () => {
-      if (disposed || takeoverInFlight) return;
-      const room = onlineRoomRef.current;
-      if (!room || room.hostUid === uid || !room.memberUids.includes(uid)) return;
-      const currentHostPingMs = firestoreTimestampToMillis(mergedPresenceRef.current.hostPingAt);
-      if (currentHostPingMs === null) return;
-
-      const serverNowMs = Date.now() + serverClockOffsetMs;
-      const isHostOffline = mergedPresenceRef.current.offlineUids.includes(room.hostUid);
-      if (isHostOffline || serverNowMs - currentHostPingMs >= getThresholdMs()) {
-        takeoverInFlight = true;
-        void claimHostTakeover(
-          onlineRoomCode,
-          uid,
-          playerNameRef.current || 'Capitano',
-          serverClockOffsetMs
-        ).then((succeeded) => {
-          takeoverInFlight = false;
-          if (!succeeded && !disposed) {
-            if (retryTimer) clearTimeout(retryTimer);
-            retryTimer = setTimeout(checkHostTimeout, 700);
-          }
-        });
-      }
-    };
-
-    checkHostTimeout();
-    const initialRemaining = Math.max(
-      100,
-      getThresholdMs() - (Date.now() + serverClockOffsetMs - onlineHostPingMs) + 40
-    );
-    const exactTimer = setTimeout(checkHostTimeout, initialRemaining);
-    const checkPeriodMs = 3_000;
-    const interval = setInterval(checkHostTimeout, checkPeriodMs);
-    return () => {
-      disposed = true;
-      clearTimeout(exactTimer);
-      clearInterval(interval);
-      if (retryTimer) clearTimeout(retryTimer);
-    };
-  }, [
-    isOnline,
-    isHost,
-    onlineRoomCode,
-    onlineHostUid,
-    onlineStatus,
-    onlineHostPingMs,
-    isHostFlaggedOffline,
-    authUser,
-    serverClockOffsetMs,
-  ]);
+    const timer = setTimeout(() => {
+      void claimHostTakeover(onlineRoomCode);
+    }, 9_000);
+    return () => clearTimeout(timer);
+  }, [isOnline, isHost, onlineRoomCode, isHostFlaggedOffline]);
 
   // Sync body dataset state for testability and game shell conventions
   useEffect(() => {
@@ -1133,21 +723,6 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const ensureRoomAuth = async (): Promise<User | null> => {
-    if (auth.currentUser) {
-      return auth.currentUser;
-    }
-    try {
-      const cred = await signInAnonymously(auth);
-      return cred.user;
-    } catch {
-      setRoomError(
-        'Impossibile avviare la sessione anonima online. Verifica che il provider Anonimo sia salvato su Firebase.'
-      );
-      return null;
-    }
-  };
-
   const handleOnlineRoomAction = async () => {
     setRoomError(null);
     const trimmedName = playerName.trim().slice(0, 24);
@@ -1168,17 +743,19 @@ export default function App() {
 
     setRoomBusy(true);
     try {
-      const user = await ensureRoomAuth();
-      if (!user) return;
-
       if (joinMode === 'create') {
-        const createdCode = await createOnlineRoom(user.uid, trimmedName, rules);
+        const { roomCode: createdCode, room: createdRoom } = await createOnlineRoom(
+          playerUid,
+          trimmedName,
+          rules
+        );
         setSavedSession(saveRoomSession(createdCode, trimmedName));
+        setOnlineRoom(createdRoom);
         setOnlineRoomCode(createdCode);
         setScreen('LOBBY');
       } else {
         const cleanJoin = sanitizeRoomCode(joinCode);
-        const joinedRoom = await joinOnlineRoom(cleanJoin, user.uid, trimmedName);
+        const joinedRoom = await joinOnlineRoom(cleanJoin, playerUid, trimmedName);
         setSavedSession(saveRoomSession(joinedRoom.roomCode, trimmedName));
         setOnlineRoom(joinedRoom);
         setOnlineRoomCode(joinedRoom.roomCode);
@@ -1208,11 +785,9 @@ export default function App() {
     setJoinCode(savedSession.roomCode);
     setRoomBusy(true);
     try {
-      const user = await ensureRoomAuth();
-      if (!user) return;
       const joinedRoom = await joinOnlineRoom(
         savedSession.roomCode,
-        user.uid,
+        playerUid,
         savedSession.playerName
       );
       setSavedSession(saveRoomSession(joinedRoom.roomCode, savedSession.playerName));
@@ -1270,7 +845,7 @@ export default function App() {
     setScreen('LOBBY');
   };
 
-  const handleUpdateRules = async (nextRules: BiscaRules) => {
+  const handleUpdateRules = (nextRules: BiscaRules) => {
     const normalizedRules: BiscaRules = {
       ...nextRules,
       bonusLifeOnBlindWin:
@@ -1279,69 +854,47 @@ export default function App() {
     };
     if (isOnline && onlineRoomCode) {
       if (!isHost) return;
-      const targetRoomCode = onlineRoomCode;
-      const seq = ++rulesWriteSeqRef.current;
-      rulesWriteInFlightRef.current += 1;
       setRoomError(null);
       setOptimisticOnlineRules({
-        roomCode: targetRoomCode,
+        roomCode: onlineRoomCode,
         rules: normalizedRules,
-        seq,
       });
-
-      const writeTask = rulesWriteQueueRef.current
-        .catch(() => {})
-        .then(async () => {
-          try {
-            await hostUpdateOnlineRoom(targetRoomCode, { rules: normalizedRules });
-          } catch {
-            if (rulesWriteSeqRef.current === seq) {
-              setOptimisticOnlineRules(null);
-              setRoomError('Impossibile aggiornare le opzioni della stanza. Riprova.');
-            }
-          } finally {
-            rulesWriteInFlightRef.current = Math.max(0, rulesWriteInFlightRef.current - 1);
-          }
-        });
-      rulesWriteQueueRef.current = writeTask;
-      await writeTask;
+      const ok = sendOnlineUpdateRules(onlineRoomCode, normalizedRules);
+      if (!ok) {
+        setOptimisticOnlineRules(null);
+        setRoomError('Connessione instabile: impossibile aggiornare le opzioni ora.');
+      }
       return;
     }
     setRules(normalizedRules);
   };
 
-  const handleAddBot = async () => {
+  const handleAddBot = () => {
     if (activeLobbyPlayers.length >= 8) return;
     if (isOnline && !isHost) return;
     const preferredOrder = isOnline ? buildRandomizedBotRoster() : botLobbyQueueRef.current;
     const nextBot = pickNextCrewBot(activeLobbyPlayers, preferredOrder);
-    const nextPlayers: LobbyPlayer[] = [
-      ...activeLobbyPlayers,
-      { id: `bot-${Date.now()}-${Math.floor(Math.random() * 1000)}`, name: nextBot.name, isBot: true },
-    ];
 
     if (isOnline && onlineRoomCode) {
       setRoomError(null);
-      try {
-        await hostUpdateOnlineRoom(onlineRoomCode, { lobbyPlayers: nextPlayers });
-      } catch {
+      if (!sendOnlineAddBot(onlineRoomCode, nextBot.name)) {
         setRoomError('Impossibile aggiungere il bot nella stanza. Riprova.');
       }
       return;
     }
-    setLobbyPlayers(nextPlayers);
+    setLobbyPlayers([
+      ...activeLobbyPlayers,
+      { id: `bot-${Date.now()}-${Math.floor(Math.random() * 1000)}`, name: nextBot.name, isBot: true },
+    ]);
   };
 
-  const handleRemovePlayer = async (id: string) => {
+  const handleRemovePlayer = (id: string) => {
     if (isOnline) {
       if (!isHost || !onlineRoomCode || !onlineRoom || onlineRoom.status !== 'LOBBY') return;
       if (id === onlineRoom.hostUid) return;
       setRoomError(null);
-      try {
-        await rulesWriteQueueRef.current.catch(() => {});
-        setOptimisticOnlineRules(null);
-        await hostKickOnlinePlayer(onlineRoomCode, id);
-      } catch {
+      setOptimisticOnlineRules(null);
+      if (!sendOnlineRemovePlayer(onlineRoomCode, id)) {
         setRoomError('Impossibile rimuovere il giocatore dalla stanza. Riprova.');
       }
       return;
@@ -1355,70 +908,15 @@ export default function App() {
     });
   };
 
-  // Normalize 6-card lobby rule to 8 if a 6th guest leaves cleanly on their own in an online lobby
-  useEffect(() => {
-    if (
-      !isOnline ||
-      !isHost ||
-      !onlineRoomCode ||
-      !onlineRoom ||
-      onlineRoom.status !== 'LOBBY' ||
-      optimisticOnlineRules
-    ) {
-      return;
-    }
-    if (onlineRoom.lobbyPlayers.length <= 5 && onlineRoom.rules.initialCards === 6) {
-      void handleUpdateRules({ ...onlineRoom.rules, initialCards: 8 });
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [
-    isOnline,
-    isHost,
-    onlineRoomCode,
-    onlineRoom?.status,
-    onlineRoom?.lobbyPlayers.length,
-    onlineRoom?.rules.initialCards,
-    optimisticOnlineRules,
-  ]);
-
-  const handleStartFromLobby = async () => {
+  const handleStartFromLobby = () => {
     if (activeLobbyPlayers.length < 2 || roomBusy) return;
     if (isOnline) {
       if (!isHost || !onlineRoomCode) return;
       setRoomError(null);
       setRoomBusy(true);
-      try {
-        await rulesWriteQueueRef.current.catch(() => {});
-        const latestRoom = onlineRoomRef.current;
-        const latestPlayers = latestRoom?.lobbyPlayers ?? activeLobbyPlayers;
-        const pendingRules = optimisticOnlineRulesRef.current;
-        const rawResolvedRules =
-          pendingRules && pendingRules.roomCode === onlineRoomCode
-            ? pendingRules.rules
-            : latestRoom?.rules ?? activeRules;
-        const resolvedRules: BiscaRules =
-          latestPlayers.length <= 2
-            ? { ...rawResolvedRules, bonusLifeOnBlindWin: false }
-            : rawResolvedRules;
-        const freshMatch = createMatch(latestPlayers, resolvedRules, Math.random, {
-          randomizeSeating: true,
-          randomizeDealer: true,
-        });
-        await hostUpdateOnlineRoom(onlineRoomCode, {
-          status: 'PLAYING',
-          match: freshMatch,
-        });
-      } catch (err) {
-        if (
-          err instanceof RoomActionError &&
-          (err.code === 'QUOTA_EXCEEDED' || err.code === 'PERMISSION_DENIED')
-        ) {
-          setRoomError(err.message);
-        } else {
-          setRoomError('Impossibile avviare la partita online. Riprova tra un attimo.');
-        }
-      } finally {
+      if (!sendOnlineStartMatch(onlineRoomCode)) {
         setRoomBusy(false);
+        setRoomError('Impossibile avviare la partita online. Riprova tra un attimo.');
       }
       return;
     }
@@ -1436,29 +934,9 @@ export default function App() {
   };
 
   const handleMatchTransition = useCallback(
-    async (updater: (current: BiscaMatchState) => BiscaMatchState | null): Promise<boolean> => {
-      if (isOnline && onlineRoomCode) {
-        try {
-          await submitOnlineMatchTransition(onlineRoomCode, updater, authUser?.uid);
-          networkMonitorRef.current?.handleOnlineSignal();
-          setRoomError((prev) =>
-            prev?.startsWith('Sincronizzazione momentanea') ||
-            prev === FIREBASE_QUOTA_EXHAUSTED_MESSAGE
-              ? null
-              : prev
-          );
-          return true;
-        } catch (err) {
-          if (err instanceof RoomActionError && err.code === 'QUOTA_EXCEEDED') {
-            quotaBackoffUntilRef.current = Date.now() + 60_000;
-            setRoomError(err.message);
-          } else if (err instanceof RoomActionError && err.code === 'PERMISSION_DENIED') {
-            setRoomError(err.message);
-          } else {
-            setRoomError('Sincronizzazione momentanea non riuscita. Riprova tra un attimo.');
-          }
-          return false;
-        }
+    (updater: (current: BiscaMatchState) => BiscaMatchState | null): boolean => {
+      if (isOnline) {
+        return true;
       }
       setMatch((prev) => {
         if (!prev) return prev;
@@ -1466,91 +944,61 @@ export default function App() {
       });
       return true;
     },
-    [isOnline, onlineRoomCode, authUser?.uid]
+    [isOnline]
   );
+
+  const onlineGameActions = useMemo<OnlineGameActions | undefined>(() => {
+    if (!isOnline || !onlineRoomCode) return undefined;
+    return {
+      bid: (value: number, roundIndex: number, turnIndex: number) =>
+        sendOnlineBid(onlineRoomCode, value, roundIndex, turnIndex),
+      playCard: (
+        cardId: string,
+        roundIndex: number,
+        turnIndex: number,
+        aceChoice?: AceDenariChoice
+      ) => sendOnlinePlayCard(onlineRoomCode, cardId, roundIndex, turnIndex, aceChoice),
+      setPremove: (cardId: string, roundIndex: number, aceChoice?: AceDenariChoice) =>
+        sendOnlineSetPremove(onlineRoomCode, cardId, roundIndex, aceChoice),
+      clearPremove: (roundIndex: number) => sendOnlineClearPremove(onlineRoomCode, roundIndex),
+      nextRound: (roundIndex: number) => sendOnlineNextRound(onlineRoomCode, roundIndex),
+    };
+  }, [isOnline, onlineRoomCode]);
 
   const handleSendReaction = useCallback(
     (emoji: string, text: string) => {
-      if (!isOnline || !onlineRoomCode || !authUser) return;
-      void sendRoomReaction(onlineRoomCode, authUser.uid, emoji, text);
+      if (!isOnline || !onlineRoomCode) return;
+      void sendRoomReaction(onlineRoomCode, playerUid, emoji, text);
     },
-    [isOnline, onlineRoomCode, authUser]
-  );
-
-  const handleSendBotReaction = useCallback(
-    (botId: string, emoji: string, text: string) => {
-      if (!isOnline || !isHost || !onlineRoomCode) return;
-      void sendRoomBotReaction(onlineRoomCode, botId, emoji, text);
-    },
-    [isOnline, isHost, onlineRoomCode]
+    [isOnline, onlineRoomCode, playerUid]
   );
 
   const handleConvertPlayerToBot = useCallback(
     (targetPlayerId: string) => {
-      if (!isOnline || !isHost || !onlineRoomCode || !authUser) return;
-      void submitOnlineMatchTransition(
-        onlineRoomCode,
-        (current) => convertPlayerToBot(current, targetPlayerId),
-        authUser.uid
-      ).catch((err) => {
-        if (err instanceof RoomActionError && err.code === 'QUOTA_EXCEEDED') {
-          quotaBackoffUntilRef.current = Date.now() + 60_000;
-          setRoomError(err.message);
-        } else if (err instanceof RoomActionError && err.code === 'PERMISSION_DENIED') {
-          setRoomError(err.message);
-        } else {
-          setRoomError('Impossibile affidare il posto al bot in questo momento. Riprova.');
-        }
-      });
+      if (!isOnline || !isHost || !onlineRoomCode) return;
+      if (!sendOnlineConvertPlayerToBot(onlineRoomCode, targetPlayerId)) {
+        setRoomError('Impossibile affidare il posto al bot in questo momento. Riprova.');
+      }
     },
-    [isOnline, isHost, onlineRoomCode, authUser]
+    [isOnline, isHost, onlineRoomCode]
   );
 
   const handleToggleRematchReady = useCallback(
     async (ready: boolean) => {
-      if (!isOnline || !onlineRoomCode || !authUser) return;
-      await toggleOnlineRematchReady(onlineRoomCode, authUser.uid, ready);
+      if (!isOnline || !onlineRoomCode) return;
+      await toggleOnlineRematchReady(onlineRoomCode, playerUid, ready);
     },
-    [isOnline, onlineRoomCode, authUser]
+    [isOnline, onlineRoomCode, playerUid]
   );
 
-  const handleRestartMatch = async () => {
+  const handleRestartMatch = () => {
     if (isOnline) {
       if (!isHost || !onlineRoomCode || roomBusy) return;
       setRoomError(null);
       setRoomBusy(true);
-      try {
-        await rulesWriteQueueRef.current.catch(() => {});
-        const latestRoom = onlineRoomRef.current;
-        const latestPlayers = latestRoom?.lobbyPlayers ?? activeLobbyPlayers;
-        const pendingRules = optimisticOnlineRulesRef.current;
-        const rawResolvedRules =
-          pendingRules && pendingRules.roomCode === onlineRoomCode
-            ? pendingRules.rules
-            : latestRoom?.rules ?? activeRules;
-        const resolvedRules: BiscaRules =
-          latestPlayers.length <= 2
-            ? { ...rawResolvedRules, bonusLifeOnBlindWin: false }
-            : rawResolvedRules;
-        const freshMatch = createMatch(latestPlayers, resolvedRules, Math.random, {
-          randomizeSeating: true,
-          randomizeDealer: true,
-        });
-        await hostUpdateOnlineRoom(onlineRoomCode, {
-          status: 'PLAYING',
-          match: freshMatch,
-        });
-      } catch (err) {
-        if (
-          err instanceof RoomActionError &&
-          (err.code === 'QUOTA_EXCEEDED' || err.code === 'PERMISSION_DENIED')
-        ) {
-          setRoomError(err.message);
-        } else {
-          setRoomError('Impossibile avviare una nuova partita online. Riprova tra un attimo.');
-        }
-      } finally {
+      if (!sendOnlineRestartMatch(onlineRoomCode)) {
         setRoomBusy(false);
+        setRoomError('Impossibile avviare una nuova partita online. Riprova tra un attimo.');
       }
       return;
     }
@@ -1567,8 +1015,8 @@ export default function App() {
   };
 
   const handleLeaveLobby = () => {
-    if (isOnline && onlineRoomCode && authUser) {
-      void leaveOnlineRoom(onlineRoomCode, authUser.uid).catch(() => {});
+    if (isOnline && onlineRoomCode) {
+      void leaveOnlineRoom(onlineRoomCode, playerUid).catch(() => {});
       clearRoomSession();
       setSavedSession(null);
       setVerifiedRejoin(null);
@@ -1578,35 +1026,25 @@ export default function App() {
     setScreen('TITLE');
   };
 
-  const handleLeaveGame = async () => {
+  const handleLeaveGame = () => {
     if (isOnline && onlineRoomCode) {
       if (isHost) {
         if (roomBusy) return;
         setRoomError(null);
         setRoomBusy(true);
-        try {
-          await hostUpdateOnlineRoom(onlineRoomCode, {
-            status: 'LOBBY',
-            match: null,
-            offlineUids: [],
-          });
-        } catch {
-          setRoomError('Impossibile tornare in lobby in questo momento. Riprova tra un attimo.');
-        } finally {
+        if (!sendOnlineReturnToLobby(onlineRoomCode)) {
           setRoomBusy(false);
+          setRoomError('Impossibile tornare in lobby in questo momento. Riprova tra un attimo.');
         }
       } else {
         const codeToLeave = onlineRoomCode;
-        const uidToLeave = authUser?.uid;
+        void leaveOnlineGame(codeToLeave, playerUid).catch(() => {});
         clearRoomSession();
         setSavedSession(null);
         setVerifiedRejoin(null);
         setOnlineRoomCode(null);
         setOnlineRoom(null);
         setScreen('TITLE');
-        if (uidToLeave) {
-          void leaveOnlineGame(codeToLeave, uidToLeave).catch(() => {});
-        }
       }
       return;
     }
@@ -1779,22 +1217,6 @@ export default function App() {
                     <label htmlFor="player-name-input" className="block text-xs font-medium text-[#cbbba0]">
                       Il tuo nome, pirata?
                     </label>
-                    {authUser && !authUser.isAnonymous && (
-                      <div className="flex items-center gap-2 text-[11px] text-[#9e8d73]">
-                        <span className="truncate max-w-[140px]">
-                          {authUser.displayName ?? authUser.email}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => void signOut(auth)}
-                          title="Esci dall’account Google"
-                          className="inline-flex items-center gap-1 text-[#d4a74a] hover:text-[#f5d078] cursor-pointer"
-                        >
-                          <LogOut className="w-3 h-3" />
-                          Esci
-                        </button>
-                      </div>
-                    )}
                   </div>
                   <input
                     id="player-name-input"
@@ -1960,9 +1382,7 @@ export default function App() {
           currentPlayerName={activeHumanName}
           isLocalNetworkOnline={isNetworkOnline}
           hostUid={onlineRoom?.hostUid}
-          hostPingAt={mergedPresence.hostPingAt}
-          playerPings={mergedPresence.playerPings}
-          offlineUids={mergedPresence.offlineUids}
+          offlineUids={onlineRoom?.offlineUids}
           playingPingBlocked={false}
           serverClockOffsetMs={serverClockOffsetMs}
           players={activeLobbyPlayers}
@@ -1973,10 +1393,10 @@ export default function App() {
           chatUnreadCount={isOnline ? chatUnreadCount : 0}
           onToggleChat={isOnline ? handleToggleChat : undefined}
           onCloseChat={() => setChatOpen(false)}
-          onUpdateRules={(next) => void handleUpdateRules(next)}
-          onAddBot={() => void handleAddBot()}
-          onRemovePlayer={(id) => void handleRemovePlayer(id)}
-          onStartMatch={() => void handleStartFromLobby()}
+          onUpdateRules={handleUpdateRules}
+          onAddBot={handleAddBot}
+          onRemovePlayer={handleRemovePlayer}
+          onStartMatch={handleStartFromLobby}
           onOpenRules={() => setRulesOpen(true)}
           onLeave={handleLeaveLobby}
         />
@@ -1992,14 +1412,11 @@ export default function App() {
           isHost={isHost}
           isLocalNetworkOnline={isNetworkOnline}
           hostUid={onlineRoom?.hostUid}
-          hostPingAt={mergedPresence.hostPingAt}
-          playerPings={mergedPresence.playerPings}
-          offlineUids={mergeEffectiveOfflineUids(
-            mergedPresence.offlineUids,
-            onlineRoom?.match?.awardEvents
-          )}
-          playingPingBlocked={playingPingBlocked}
+          offlineUids={onlineRoom?.offlineUids}
+          playingPingBlocked={false}
           serverClockOffsetMs={serverClockOffsetMs}
+          turnDeadlineAt={onlineRoom?.turnDeadlineAt ?? null}
+          bidPauseUntil={onlineRoom?.bidPauseUntil ?? null}
           roomError={roomError}
           onDismissRoomError={() => setRoomError(null)}
           reactions={onlineRoom?.reactions}
@@ -2010,9 +1427,9 @@ export default function App() {
           onToggleChat={isOnline ? handleToggleChat : undefined}
           onCloseChat={() => setChatOpen(false)}
           onSendReaction={handleSendReaction}
-          onSendBotReaction={handleSendBotReaction}
           onConvertPlayerToBot={handleConvertPlayerToBot}
           onToggleRematchReady={handleToggleRematchReady}
+          onlineActions={onlineGameActions}
           onMatchTransition={handleMatchTransition}
           onRestartMatch={handleRestartMatch}
           onOpenRules={() => setRulesOpen(true)}

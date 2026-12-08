@@ -15,11 +15,8 @@ import { buildRoomInviteShareData } from '../utils/pwaHelpers';
 import { shouldShowRoomLiveChat } from '../utils/liveChat';
 import { RoomLiveChat } from './RoomLiveChat';
 
-export interface LobbyPlayer {
-  id: string;
-  name: string;
-  isBot: boolean;
-}
+export type { LobbyPlayer } from '../services/realtimeProtocol';
+import type { LobbyPlayer } from '../services/realtimeProtocol';
 
 interface BiscaLobbyProps {
   roomCode: string;

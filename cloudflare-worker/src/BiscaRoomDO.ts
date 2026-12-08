@@ -1,0 +1,425 @@
+import { DurableObject } from 'cloudflare:workers';
+import type { BiscaRules } from '../../src/game/biscaEngine';
+import {
+  REALTIME_WS_SUBPROTOCOL,
+  type ClientWsMessage,
+  type ServerWsMessage,
+} from '../../src/services/realtimeProtocol';
+import {
+  applyClientAction,
+  buildClientRoomSnapshot,
+  createInitialRoomState,
+  evaluateRejoinStatus,
+  getNextScheduledAlarmMs,
+  handleMemberConnected,
+  handleMemberDisconnected,
+  joinOrRejoinRoom,
+  processServerAlarmTick,
+  verifyMemberToken,
+  type ServerRoomState,
+} from './roomLogic';
+import {
+  extractBearerToken,
+  extractWsSubprotocolToken,
+  isValidRoomCode,
+  isValidUserId,
+} from './security';
+
+const ROOM_STORAGE_KEY = 'room_state_v1';
+
+interface SocketAttachment {
+  uid: string;
+}
+
+export class BiscaRoomDO extends DurableObject {
+  private roomState: ServerRoomState | null = null;
+  private loaded = false;
+
+  constructor(ctx: DurableObjectState, env: unknown) {
+    super(ctx, env);
+    // Answer raw "ping" frames with "pong" without waking the Durable Object from hibernation!
+    this.ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping', 'pong'));
+  }
+
+  private async loadState(): Promise<ServerRoomState | null> {
+    if (!this.loaded) {
+      this.roomState = (await this.ctx.storage.get<ServerRoomState>(ROOM_STORAGE_KEY)) ?? null;
+      this.loaded = true;
+    }
+    return this.roomState;
+  }
+
+  private async saveState(state: ServerRoomState | null): Promise<void> {
+    this.roomState = state;
+    this.loaded = true;
+    if (state === null) {
+      await this.ctx.storage.deleteAlarm();
+      await this.ctx.storage.deleteAll();
+      return;
+    }
+    await this.ctx.storage.put(ROOM_STORAGE_KEY, state);
+    const connected = this.getConnectedUidSet();
+    const nextAlarm = getNextScheduledAlarmMs(state, connected);
+    if (nextAlarm !== null) {
+      await this.ctx.storage.setAlarm(Math.max(Date.now() + 25, nextAlarm));
+    } else {
+      await this.ctx.storage.deleteAlarm();
+    }
+  }
+
+  private getConnectedUidSet(excludeSocket?: WebSocket): Set<string> {
+    const uids = new Set<string>();
+    for (const ws of this.ctx.getWebSockets()) {
+      if (excludeSocket && ws === excludeSocket) continue;
+      const att = ws.deserializeAttachment() as SocketAttachment | null;
+      if (att?.uid) {
+        uids.add(att.uid);
+      }
+    }
+    return uids;
+  }
+
+  private sendJson(ws: WebSocket, payload: ServerWsMessage): void {
+    try {
+      ws.send(JSON.stringify(payload));
+    } catch {
+      // Ignore closed sockets
+    }
+  }
+
+  private broadcastRoomState(state: ServerRoomState, nowMs: number = Date.now()): void {
+    const connected = this.getConnectedUidSet();
+    for (const ws of this.ctx.getWebSockets()) {
+      const att = ws.deserializeAttachment() as SocketAttachment | null;
+      if (!att?.uid) continue;
+      const snapshot = buildClientRoomSnapshot(state, att.uid, connected, nowMs);
+      this.sendJson(ws, { type: 'room_state', room: snapshot, serverNowMs: nowMs });
+    }
+  }
+
+  private broadcastMessage(payload: ServerWsMessage): void {
+    const encoded = JSON.stringify(payload);
+    for (const ws of this.ctx.getWebSockets()) {
+      try {
+        ws.send(encoded);
+      } catch {
+        // Ignore closed sockets
+      }
+    }
+  }
+
+  private closeUserSockets(targetUid: string, payload?: ServerWsMessage): void {
+    for (const ws of this.ctx.getWebSockets()) {
+      const att = ws.deserializeAttachment() as SocketAttachment | null;
+      if (att?.uid !== targetUid) continue;
+      if (payload) {
+        this.sendJson(ws, payload);
+      }
+      try {
+        ws.close(1000, 'removed');
+      } catch {
+        // Ignore already-closed sockets
+      }
+    }
+  }
+
+  private closeAllSockets(payload: ServerWsMessage): void {
+    for (const ws of this.ctx.getWebSockets()) {
+      this.sendJson(ws, payload);
+      try {
+        ws.close(1000, 'room_closed');
+      } catch {
+        // Ignore already-closed sockets
+      }
+    }
+  }
+
+  private jsonResponse(body: unknown, status: number = 200): Response {
+    return new Response(JSON.stringify(body), {
+      status,
+      headers: { 'Content-Type': 'application/json; charset=utf-8' },
+    });
+  }
+
+  async fetch(request: Request): Promise<Response> {
+    const url = new URL(request.url);
+    const nowMs = Date.now();
+
+    if (request.method === 'POST' && url.pathname === '/create') {
+      const existing = await this.loadState();
+      if (existing) {
+        return this.jsonResponse({ code: 'ROOM_EXISTS', message: 'Codice stanza già in uso.' }, 409);
+      }
+      let body: {
+        roomCode?: string;
+        hostUid?: string;
+        hostName?: string;
+        rules?: Partial<BiscaRules>;
+      };
+      try {
+        body = (await request.json()) as typeof body;
+      } catch {
+        return this.jsonResponse({ code: 'INVALID_BODY', message: 'Richiesta non valida.' }, 400);
+      }
+      const roomCode = typeof body.roomCode === 'string' ? body.roomCode : '';
+      const hostUid = typeof body.hostUid === 'string' ? body.hostUid : '';
+      const hostName = typeof body.hostName === 'string' ? body.hostName : '';
+      if (!isValidRoomCode(roomCode) || !isValidUserId(hostUid)) {
+        return this.jsonResponse({ code: 'INVALID_CODE', message: 'Parametri stanza non validi.' }, 400);
+      }
+      const { state, sessionToken } = createInitialRoomState({
+        roomCode,
+        hostUid,
+        hostName,
+        rules: body.rules,
+        nowMs,
+      });
+      await this.saveState(state);
+      const snapshot = buildClientRoomSnapshot(state, hostUid, new Set([hostUid]), nowMs);
+      return this.jsonResponse({ roomCode, sessionToken, room: snapshot }, 201);
+    }
+
+    if (request.method === 'POST' && url.pathname === '/join') {
+      const state = await this.loadState();
+      let body: { uid?: string; playerName?: string };
+      try {
+        body = (await request.json()) as typeof body;
+      } catch {
+        return this.jsonResponse({ code: 'INVALID_BODY', message: 'Richiesta non valida.' }, 400);
+      }
+      const uid = typeof body.uid === 'string' ? body.uid : '';
+      const playerName = typeof body.playerName === 'string' ? body.playerName : '';
+      const existingToken = extractBearerToken(request.headers.get('Authorization'));
+      const result = joinOrRejoinRoom({
+        state,
+        uid,
+        playerName,
+        existingToken,
+        nowMs,
+      });
+      if (!result.ok) {
+        return this.jsonResponse(
+          { code: result.code, message: result.message },
+          result.httpStatus ?? 400
+        );
+      }
+      await this.saveState(result.state);
+      this.broadcastRoomState(result.state, nowMs);
+      const connected = this.getConnectedUidSet();
+      connected.add(uid);
+      const snapshot = buildClientRoomSnapshot(result.state, uid, connected, nowMs);
+      return this.jsonResponse({
+        roomCode: result.state.roomCode,
+        sessionToken: result.sessionToken,
+        room: snapshot,
+      });
+    }
+
+    if (request.method === 'GET' && url.pathname === '/rejoin') {
+      const uid = url.searchParams.get('uid') ?? '';
+      if (!isValidUserId(uid)) {
+        return this.jsonResponse({ eligible: false, reason: 'not-member' }, 200);
+      }
+      const state = await this.loadState();
+      return this.jsonResponse(evaluateRejoinStatus(state, uid), 200);
+    }
+
+    if (request.method === 'GET' && url.pathname === '/ws') {
+      if (request.headers.get('Upgrade')?.toLowerCase() !== 'websocket') {
+        return this.jsonResponse({ code: 'UPGRADE_REQUIRED', message: 'WebSocket richiesto.' }, 426);
+      }
+      const uid = url.searchParams.get('uid') ?? '';
+      const { acceptedProtocol, token } = extractWsSubprotocolToken(
+        request.headers.get('Sec-WebSocket-Protocol'),
+        REALTIME_WS_SUBPROTOCOL
+      );
+      const state = await this.loadState();
+      if (!state) {
+        return this.jsonResponse({ code: 'NOT_FOUND', message: 'Stanza chiusa o inesistente.' }, 404);
+      }
+      if (!verifyMemberToken(state, uid, token)) {
+        return this.jsonResponse({ code: 'UNAUTHORIZED', message: 'Sessione non autorizzata.' }, 403);
+      }
+
+      const pair = new WebSocketPair();
+      const [client, server] = Object.values(pair);
+
+      // Close any stale socket belonging to the same user before accepting the new one
+      for (const existingWs of this.ctx.getWebSockets()) {
+        const att = existingWs.deserializeAttachment() as SocketAttachment | null;
+        if (att?.uid === uid) {
+          try {
+            existingWs.close(1000, 'superseded');
+          } catch {
+            // Ignore
+          }
+        }
+      }
+
+      this.ctx.acceptWebSocket(server);
+      server.serializeAttachment({ uid } satisfies SocketAttachment);
+
+      handleMemberConnected(state, uid, nowMs);
+      await this.saveState(state);
+
+      // Broadcast updated presence to everyone (including initial room snapshot to the newly connected client)
+      this.broadcastRoomState(state, nowMs);
+
+      const headers = new Headers();
+      if (acceptedProtocol) {
+        headers.set('Sec-WebSocket-Protocol', acceptedProtocol);
+      }
+      return new Response(null, { status: 101, webSocket: client, headers });
+    }
+
+    return this.jsonResponse({ code: 'NOT_FOUND', message: 'Endpoint non trovato.' }, 404);
+  }
+
+  async webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): Promise<void> {
+    if (typeof message !== 'string') return;
+    if (message === 'ping') {
+      this.sendJson(ws, { type: 'pong', serverNowMs: Date.now() });
+      return;
+    }
+
+    const att = ws.deserializeAttachment() as SocketAttachment | null;
+    if (!att?.uid) {
+      ws.close(1008, 'unauthorized');
+      return;
+    }
+
+    let parsed: ClientWsMessage;
+    try {
+      parsed = JSON.parse(message) as ClientWsMessage;
+    } catch {
+      this.sendJson(ws, {
+        type: 'action_error',
+        code: 'INVALID_ACTION',
+        message: 'Messaggio non valido.',
+      });
+      return;
+    }
+
+    const state = await this.loadState();
+    const nowMs = Date.now();
+    if (!state) {
+      this.sendJson(ws, { type: 'room_closed', reason: 'La stanza è stata chiusa dall’host.' });
+      ws.close(1000, 'room_closed');
+      return;
+    }
+
+    if (parsed.type === 'ping') {
+      this.sendJson(ws, { type: 'pong', serverNowMs: nowMs });
+      return;
+    }
+
+    if (parsed.type === 'sync') {
+      const connected = this.getConnectedUidSet();
+      this.sendJson(ws, {
+        type: 'room_state',
+        room: buildClientRoomSnapshot(state, att.uid, connected, nowMs),
+        serverNowMs: nowMs,
+      });
+      return;
+    }
+
+    if (parsed.type === 'request_chat') {
+      this.sendJson(ws, {
+        type: 'chat_history',
+        messages: state.messages,
+        serverNowMs: nowMs,
+      });
+      return;
+    }
+
+    const connected = this.getConnectedUidSet();
+    const result = applyClientAction({
+      state,
+      uid: att.uid,
+      msg: parsed,
+      connectedUids: connected,
+      nowMs,
+    });
+
+    if (!result.ok) {
+      this.sendJson(ws, {
+        type: 'action_error',
+        code: result.code,
+        message: result.message,
+      });
+      return;
+    }
+
+    if (result.state === null) {
+      await this.saveState(null);
+      this.closeAllSockets({
+        type: 'room_closed',
+        reason: result.closedReason ?? 'La stanza è stata chiusa dall’host.',
+      });
+      return;
+    }
+
+    await this.saveState(result.state);
+
+    if (result.kickedUid) {
+      this.closeUserSockets(result.kickedUid, {
+        type: 'kicked',
+        reason: 'Sei stato rimosso dalla stanza dall’host.',
+      });
+    }
+
+    if (result.newChatMessage && result.state.chatMeta) {
+      this.broadcastMessage({
+        type: 'chat_message',
+        message: result.newChatMessage,
+        chatMeta: result.state.chatMeta,
+      });
+    }
+
+    if (result.broadcastState) {
+      this.broadcastRoomState(result.state, nowMs);
+    }
+  }
+
+  async webSocketClose(ws: WebSocket): Promise<void> {
+    await this.handleSocketDrop(ws);
+  }
+
+  async webSocketError(ws: WebSocket): Promise<void> {
+    await this.handleSocketDrop(ws);
+  }
+
+  private async handleSocketDrop(ws: WebSocket): Promise<void> {
+    const att = ws.deserializeAttachment() as SocketAttachment | null;
+    if (!att?.uid) return;
+    const state = await this.loadState();
+    if (!state) return;
+    const nowMs = Date.now();
+    const remaining = this.getConnectedUidSet(ws);
+    const changed = handleMemberDisconnected(state, att.uid, remaining, nowMs);
+    if (changed) {
+      await this.saveState(state);
+      this.broadcastRoomState(state, nowMs);
+    }
+  }
+
+  async alarm(): Promise<void> {
+    const state = await this.loadState();
+    if (!state) return;
+    const nowMs = Date.now();
+    const connected = this.getConnectedUidSet();
+    const tick = processServerAlarmTick(state, connected, nowMs);
+    if (tick.state === null) {
+      await this.saveState(null);
+      this.closeAllSockets({
+        type: 'room_closed',
+        reason: 'La stanza è stata chiusa per inattività.',
+      });
+      return;
+    }
+    await this.saveState(tick.state);
+    if (tick.changed) {
+      this.broadcastRoomState(tick.state, nowMs);
+    }
+  }
+}

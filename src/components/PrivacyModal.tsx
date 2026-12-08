@@ -90,7 +90,7 @@ export const PrivacyModal: React.FC<PrivacyModalProps> = ({ isOpen, onClose }) =
               4. Sincronizzazione Cloud delle Partite Online
             </h3>
             <p className="text-[#cbbba0]">
-              Le modalità multiplayer si appoggiano all’infrastruttura Google Firebase (autenticazione anonima e database in tempo reale) esclusivamente per trasmettere lo stato delle carte, le dichiarazioni e le reazioni rapide tra i partecipanti collegati al medesimo codice stanza. Non vengono effettuati incroci di dati, statistiche personali permanenti né cessioni a terzi per finalità commerciali.
+              Le modalità multiplayer si appoggiano a stanze effimere in tempo reale su infrastruttura Cloudflare Workers (Durable Objects e WebSocket) esclusivamente per trasmettere lo stato delle carte, le dichiarazioni, la chat temporanea e le reazioni rapide tra i partecipanti collegati al medesimo codice stanza. I dati della stanza vengono eliminati automaticamente al termine o dopo inattività; non vengono effettuati incroci di dati, statistiche personali permanenti né cessioni a terzi per finalità commerciali.
             </p>
           </section>
 

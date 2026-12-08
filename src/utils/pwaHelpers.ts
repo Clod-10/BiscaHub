@@ -49,8 +49,7 @@ export function getDownloadModalContent(
   };
 }
 
-export const PUBLIC_APP_ORIGIN =
-  'https://ais-pre-dwlakp6znj2gqekb6sm3rq-1029291837060.europe-west2.run.app';
+export const PUBLIC_APP_ORIGIN = 'https://biscahub.ai.studio';
 export const ANDROID_APP_PACKAGE_ID = 'com.biscahub.app';
 
 export function resolveShareableOrigin(origin: string): string {

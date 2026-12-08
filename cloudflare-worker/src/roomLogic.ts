@@ -1,0 +1,1504 @@
+import {
+  advanceAfterTrick,
+  boundMatchAwardEventsForFirestore,
+  chooseBotDeclaration,
+  chooseBotPlay,
+  clearMatchPremove,
+  convertPlayerToBot,
+  createMatch,
+  DEFAULT_BISCA_RULES,
+  getCardsForRound,
+  getForbiddenDeclaration,
+  isAceOfDenari,
+  playCard,
+  setMatchPremove,
+  startNextRound,
+  submitDeclaration,
+  type AceDenariChoice,
+  type BiscaMatchState,
+  type BiscaRules,
+  type CardInstance,
+} from '../../src/game/biscaEngine';
+import {
+  chooseAnytimeBeersBotReaction,
+  chooseImpatientBotReaction,
+  evaluateBotTrickReaction,
+} from '../../src/game/botReactions';
+import {
+  LIVE_CHAT_COOLDOWN_MS,
+  LIVE_CHAT_MAX_MESSAGES,
+  sanitizeChatMessageText,
+  type RoomChatMetaSnapshot,
+} from '../../src/utils/liveChat';
+import type {
+  ClientWsMessage,
+  LobbyPlayer,
+  RealtimeBotReaction,
+  RealtimeChatMessage,
+  RealtimeRoomReaction,
+  RealtimeRoomSnapshot,
+  RejoinStatusHttpResponse,
+} from '../../src/services/realtimeProtocol';
+import {
+  constantTimeEqual,
+  generateSessionToken,
+  isValidRoomCode,
+  isValidUserId,
+  normalizePlayerNameKey,
+  sanitizePlayerName,
+} from './security';
+
+export const BID_PAUSE_DURATION_MS = 5_000;
+export const BOT_ACTION_DELAY_MS = 650;
+export const PREMOVE_ACTION_DELAY_MS = 140;
+export const HOST_DISCONNECT_FAILOVER_MS = 8_000;
+export const EMPTY_ROOM_CLEANUP_MS = 10 * 60_000;
+export const IDLE_ROOM_TTL_MS = 2 * 60 * 60_000;
+
+const VALID_LIVES = new Set([1, 2, 3, 5]);
+const VALID_CARDS = new Set([3, 4, 5, 6, 8]);
+const VALID_TIMERS = new Set([0, 15, 20, 30]);
+const VALID_DIFFICULTIES = new Set(['principiante', 'intermedio', 'difficile']);
+
+const BOT_CREW_NAMES = [
+  'Jack Sparrow',
+  'Davy Jones',
+  'Barbossa',
+  'Will Turner',
+  'Pintel',
+  'Ragetti',
+  'Cotton',
+] as const;
+
+export interface ServerRoomState {
+  roomCode: string;
+  hostUid: string;
+  hostName: string;
+  status: 'LOBBY' | 'PLAYING';
+  memberUids: string[];
+  lobbyPlayers: LobbyPlayer[];
+  rules: BiscaRules;
+  match: BiscaMatchState | null;
+  memberTokens: Record<string, string>;
+  playerPings: Record<string, number>;
+  offlineUids: string[];
+  kickedUids: string[];
+  rematchReadyUids: string[];
+  reactions: Record<string, RealtimeRoomReaction>;
+  botReaction?: RealtimeBotReaction;
+  messages: RealtimeChatMessage[];
+  chatMeta: RoomChatMetaSnapshot | null;
+  lastChatSentAtByUid: Record<string, number>;
+  createdAt: number;
+  updatedAt: number;
+  // Server-authoritative schedulers
+  bidPauseUntil: number | null;
+  turnDeadlineAt: number | null;
+  trickAdvanceAt: number | null;
+  nextBotActionAt: number | null;
+  hostFailoverAt: number | null;
+  impatientReactionAt: number | null;
+  impatientTurnKey: string | null;
+  nextBeersAt: number | null;
+  lastManualRoundByBot: Record<string, number>;
+  lastTrickAwardCount: number;
+  lastTrickReactionKey: string | null;
+  allDisconnectedSince: number | null;
+}
+
+export interface RoomActionOutcome {
+  ok: true;
+  state: ServerRoomState | null; // null => room closed & should be destroyed
+  broadcastState?: boolean;
+  kickedUid?: string;
+  closedReason?: string;
+  newChatMessage?: RealtimeChatMessage;
+}
+
+export interface RoomActionFailure {
+  ok: false;
+  code:
+    | 'INVALID_CODE'
+    | 'NOT_FOUND'
+    | 'ALREADY_STARTED'
+    | 'ROOM_FULL'
+    | 'KICKED'
+    | 'DUPLICATE_NAME'
+    | 'UNAUTHORIZED'
+    | 'FORBIDDEN'
+    | 'INVALID_ACTION'
+    | 'COOLDOWN';
+  message: string;
+  httpStatus?: number;
+}
+
+export type RoomResult = RoomActionOutcome | RoomActionFailure;
+
+export function normalizeRules(raw: Partial<BiscaRules> | undefined): BiscaRules {
+  const initialLives =
+    raw && VALID_LIVES.has(Number(raw.initialLives))
+      ? (Number(raw.initialLives) as BiscaRules['initialLives'])
+      : DEFAULT_BISCA_RULES.initialLives;
+  const initialCards =
+    raw && VALID_CARDS.has(Number(raw.initialCards))
+      ? (Number(raw.initialCards) as BiscaRules['initialCards'])
+      : DEFAULT_BISCA_RULES.initialCards;
+  const turnTimerSeconds =
+    raw && VALID_TIMERS.has(Number(raw.turnTimerSeconds))
+      ? (Number(raw.turnTimerSeconds) as BiscaRules['turnTimerSeconds'])
+      : DEFAULT_BISCA_RULES.turnTimerSeconds;
+  const botDifficulty =
+    raw && typeof raw.botDifficulty === 'string' && VALID_DIFFICULTIES.has(raw.botDifficulty)
+      ? (raw.botDifficulty as BiscaRules['botDifficulty'])
+      : DEFAULT_BISCA_RULES.botDifficulty;
+  const bonusLifeOnBlindWin = initialLives > 1 ? Boolean(raw?.bonusLifeOnBlindWin) : false;
+  const ghostViewOnEliminated = Boolean(raw?.ghostViewOnEliminated);
+
+  return {
+    initialLives,
+    initialCards,
+    turnTimerSeconds,
+    botDifficulty,
+    bonusLifeOnBlindWin,
+    ghostViewOnEliminated,
+  };
+}
+
+function hasDuplicateName(
+  players: readonly LobbyPlayer[],
+  candidateName: string,
+  selfUid?: string
+): boolean {
+  const key = normalizePlayerNameKey(candidateName);
+  if (!key) return false;
+  return players.some((p) => p.id !== selfUid && normalizePlayerNameKey(p.name) === key);
+}
+
+function pickNextServerBotName(existing: readonly LobbyPlayer[], preferredName?: string): string {
+  const used = new Set(existing.map((p) => normalizePlayerNameKey(p.name)));
+  if (preferredName) {
+    const clean = sanitizePlayerName(preferredName, '');
+    if (clean && !used.has(normalizePlayerNameKey(clean))) {
+      return clean;
+    }
+  }
+  const hasPintel = used.has('pintel');
+  const hasRagetti = used.has('ragetti');
+  if (hasPintel && !hasRagetti) return 'Ragetti';
+  if (hasRagetti && !hasPintel) return 'Pintel';
+
+  const available = BOT_CREW_NAMES.filter((name) => !used.has(normalizePlayerNameKey(name)));
+  if (available.length > 0) {
+    return available[Math.floor(Math.random() * available.length)];
+  }
+  let counter = existing.length + 1;
+  while (used.has(`corsaro ${counter}`)) {
+    counter += 1;
+  }
+  return `Corsaro ${counter}`;
+}
+
+function getTrickCompleteAdvanceMs(
+  hasLiveStamps: boolean,
+  isFinalTrickOfRound: boolean
+): number {
+  const extraPauseMs = hasLiveStamps ? 2_000 : 0;
+  const baseAdvanceMs = 1_150 + extraPauseMs;
+  return isFinalTrickOfRound ? Math.max(2_000, baseAdvanceMs) : baseAdvanceMs;
+}
+
+function countLiveTrapAwards(match: BiscaMatchState): number {
+  return (match.awardEvents ?? []).filter(
+    (ev) => ev.kind === 'attonnato' || ev.kind === 'piccionato' || ev.kind === 'serpente'
+  ).length;
+}
+
+function computeTurnKey(match: BiscaMatchState): string {
+  return `${match.roundIndex}-${match.phase}-${match.turnIndex}-${match.tableTrick.length}`;
+}
+
+export function refreshMatchSchedules(
+  state: ServerRoomState,
+  nowMs: number,
+  prevPhase?: BiscaMatchState['phase'],
+  prevRoundIndex?: number
+): void {
+  const match = state.match;
+  if (state.status !== 'PLAYING' || !match) {
+    state.bidPauseUntil = null;
+    state.turnDeadlineAt = null;
+    state.trickAdvanceAt = null;
+    state.nextBotActionAt = null;
+    state.impatientReactionAt = null;
+    state.impatientTurnKey = null;
+    state.nextBeersAt = null;
+    return;
+  }
+
+  const cardsCount = getCardsForRound(match.roundIndex, match.roundSequence);
+  const isBlindRound = cardsCount === 1;
+
+  // Trigger 5s post-dealer pause when transitioning BIDDING -> PLAYING on 2+ card rounds
+  if (
+    prevPhase === 'BIDDING' &&
+    match.phase === 'PLAYING' &&
+    prevRoundIndex === match.roundIndex &&
+    !isBlindRound
+  ) {
+    state.bidPauseUntil = nowMs + BID_PAUSE_DURATION_MS;
+  } else if (
+    match.phase === 'BIDDING' ||
+    match.phase === 'ROUND_SUMMARY' ||
+    match.phase === 'GAME_OVER'
+  ) {
+    state.bidPauseUntil = null;
+  } else if (state.bidPauseUntil !== null && nowMs >= state.bidPauseUntil) {
+    state.bidPauseUntil = null;
+  }
+
+  const effectiveStartMs =
+    state.bidPauseUntil !== null && state.bidPauseUntil > nowMs ? state.bidPauseUntil : nowMs;
+
+  if (match.phase === 'TRICK_COMPLETE') {
+    state.turnDeadlineAt = null;
+    state.nextBotActionAt = null;
+    state.impatientReactionAt = null;
+    const allTraps = (match.awardEvents ?? []).filter(
+      (ev): ev is { kind: 'attonnato' | 'piccionato' | 'serpente'; playerId: string; roundNumber: number } =>
+        ev.kind === 'attonnato' || ev.kind === 'piccionato' || ev.kind === 'serpente'
+    );
+    const newlyAdded = allTraps.slice(state.lastTrickAwardCount);
+    const hasLiveStamps = newlyAdded.length > 0;
+    const isFinalTrickOfRound = !match.players.some((p) => !p.eliminated && p.hand.length > 0);
+    const advanceDelayMs = getTrickCompleteAdvanceMs(hasLiveStamps, isFinalTrickOfRound);
+    if (state.trickAdvanceAt === null) {
+      state.trickAdvanceAt = nowMs + advanceDelayMs;
+    }
+
+    // Contextual bot reaction for Attonnato/Piccionato/Serpiente
+    const completedTricks = match.players.reduce((acc, p) => acc + p.tricksWon, 0);
+    const trickKey = `${match.roundIndex}-${completedTricks}`;
+    if (state.lastTrickReactionKey !== trickKey) {
+      state.lastTrickReactionKey = trickKey;
+      const decision = evaluateBotTrickReaction({
+        trickAwards: newlyAdded,
+        players: match.players,
+        allowRandomBeers: false,
+      });
+      if (decision) {
+        state.lastManualRoundByBot[decision.botId] = match.roundIndex;
+        state.botReaction = {
+          botId: decision.botId,
+          emoji: decision.reaction.emoji,
+          text: decision.reaction.text,
+          sentAt: nowMs,
+        };
+      }
+    }
+    return;
+  }
+
+  // Leaving TRICK_COMPLETE resets trick timers and updates baseline trap award count
+  state.trickAdvanceAt = null;
+  state.lastTrickAwardCount = countLiveTrapAwards(match);
+
+  if (match.phase === 'ROUND_SUMMARY' || match.phase === 'GAME_OVER') {
+    state.turnDeadlineAt = null;
+    state.nextBotActionAt = null;
+    state.impatientReactionAt = null;
+    state.nextBeersAt = null;
+    return;
+  }
+
+  const activePlayer = match.players[match.turnIndex];
+  if (!activePlayer) {
+    state.turnDeadlineAt = null;
+    state.nextBotActionAt = null;
+    state.impatientReactionAt = null;
+    return;
+  }
+
+  // Schedule occasional casual Beers? bot phrase during BIDDING/PLAYING
+  const hasAliveBots = match.players.some((p) => p.isBot && !p.eliminated);
+  if (hasAliveBots && state.nextBeersAt === null) {
+    state.nextBeersAt = effectiveStartMs + 3_500 + Math.round(Math.random() * 8_000);
+  } else if (!hasAliveBots) {
+    state.nextBeersAt = null;
+  }
+
+  const isSingleCardPlay = match.phase === 'PLAYING' && activePlayer.hand.length === 1;
+  const isHumanSingleAce =
+    isSingleCardPlay && !activePlayer.isBot && isAceOfDenari(activePlayer.hand[0]);
+  const isAutoLastCard = isSingleCardPlay && !isHumanSingleAce;
+
+  const activePremove =
+    match.phase === 'PLAYING' && !isBlindRound && !isSingleCardPlay && !activePlayer.isBot
+      ? (match.premoves ?? []).find((pm) => pm.playerId === activePlayer.id) ?? null
+      : null;
+
+  if (activePremove && activePlayer.hand.some((c) => c.id === activePremove.cardId)) {
+    state.nextBotActionAt = effectiveStartMs + PREMOVE_ACTION_DELAY_MS;
+    state.turnDeadlineAt = null;
+    state.impatientReactionAt = null;
+    return;
+  }
+
+  if (activePlayer.isBot || isAutoLastCard) {
+    state.nextBotActionAt = effectiveStartMs + BOT_ACTION_DELAY_MS;
+    state.turnDeadlineAt = null;
+    state.impatientReactionAt = null;
+    return;
+  }
+
+  // Human turn
+  state.nextBotActionAt = null;
+  const tKey = computeTurnKey(match);
+  if (match.rules.turnTimerSeconds > 0) {
+    if (state.impatientTurnKey !== tKey || state.turnDeadlineAt === null) {
+      state.turnDeadlineAt = effectiveStartMs + match.rules.turnTimerSeconds * 1000;
+    }
+  } else {
+    state.turnDeadlineAt = null;
+  }
+
+  if (hasAliveBots && state.impatientTurnKey !== tKey) {
+    state.impatientTurnKey = tKey;
+    const impatientDelayMs =
+      match.rules.turnTimerSeconds > 0
+        ? Math.min(11_000, Math.max(7_000, Math.round(match.rules.turnTimerSeconds * 550)))
+        : 11_000;
+    state.impatientReactionAt = effectiveStartMs + impatientDelayMs;
+  } else if (!hasAliveBots) {
+    state.impatientReactionAt = null;
+  }
+}
+
+export function createInitialRoomState(params: {
+  roomCode: string;
+  hostUid: string;
+  hostName: string;
+  rules?: Partial<BiscaRules>;
+  nowMs?: number;
+}): { state: ServerRoomState; sessionToken: string } {
+  const nowMs = params.nowMs ?? Date.now();
+  const cleanName = sanitizePlayerName(params.hostName, 'Capitano');
+  const normalizedRules = normalizeRules(params.rules);
+  const sessionToken = generateSessionToken();
+
+  const state: ServerRoomState = {
+    roomCode: params.roomCode,
+    hostUid: params.hostUid,
+    hostName: cleanName,
+    status: 'LOBBY',
+    memberUids: [params.hostUid],
+    lobbyPlayers: [{ id: params.hostUid, name: cleanName, isBot: false }],
+    rules: normalizedRules,
+    match: null,
+    memberTokens: { [params.hostUid]: sessionToken },
+    playerPings: { [params.hostUid]: nowMs },
+    offlineUids: [],
+    kickedUids: [],
+    rematchReadyUids: [],
+    reactions: {},
+    messages: [],
+    chatMeta: null,
+    lastChatSentAtByUid: {},
+    createdAt: nowMs,
+    updatedAt: nowMs,
+    bidPauseUntil: null,
+    turnDeadlineAt: null,
+    trickAdvanceAt: null,
+    nextBotActionAt: null,
+    hostFailoverAt: null,
+    impatientReactionAt: null,
+    impatientTurnKey: null,
+    nextBeersAt: null,
+    lastManualRoundByBot: {},
+    lastTrickAwardCount: 0,
+    lastTrickReactionKey: null,
+    allDisconnectedSince: null,
+  };
+
+  return { state, sessionToken };
+}
+
+export function verifyMemberToken(
+  state: ServerRoomState | null,
+  uid: string,
+  token: string | null | undefined
+): boolean {
+  if (!state || !token || !isValidUserId(uid)) return false;
+  if (!state.memberUids.includes(uid)) return false;
+  if (state.kickedUids.includes(uid)) return false;
+  const expected = state.memberTokens[uid];
+  if (!expected) return false;
+  return constantTimeEqual(expected, token);
+}
+
+export function joinOrRejoinRoom(params: {
+  state: ServerRoomState | null;
+  uid: string;
+  playerName: string;
+  existingToken?: string | null;
+  nowMs?: number;
+}): { ok: true; state: ServerRoomState; sessionToken: string } | RoomActionFailure {
+  const { state, uid, playerName, existingToken } = params;
+  const nowMs = params.nowMs ?? Date.now();
+  if (!state) {
+    return {
+      ok: false,
+      code: 'NOT_FOUND',
+      message: 'Nessuna stanza trovata con questo codice. Controlla il codice o chiedi all’host di crearla.',
+      httpStatus: 404,
+    };
+  }
+  if (!isValidUserId(uid)) {
+    return {
+      ok: false,
+      code: 'UNAUTHORIZED',
+      message: 'Sessione giocatore non valida.',
+      httpStatus: 401,
+    };
+  }
+
+  const cleanName = sanitizePlayerName(playerName, 'Corsaro');
+  if (state.kickedUids.includes(uid)) {
+    return {
+      ok: false,
+      code: 'KICKED',
+      message: `Sei stato rimosso dalla stanza ${state.roomCode} dall’host e non puoi rientrare.`,
+      httpStatus: 403,
+    };
+  }
+
+  if (state.memberUids.includes(uid)) {
+    // Existing member rejoining
+    if (state.status === 'PLAYING') {
+      if (!state.match || state.match.phase === 'GAME_OVER') {
+        return {
+          ok: false,
+          code: 'ALREADY_STARTED',
+          message: `La partita nella stanza ${state.roomCode} è già terminata.`,
+          httpStatus: 409,
+        };
+      }
+      const seat = state.match.players.find((p) => p.id === uid);
+      if (!seat || seat.isBot) {
+        return {
+          ok: false,
+          code: 'ALREADY_STARTED',
+          message: `La partita nella stanza ${state.roomCode} è già in corso e il tuo posto è stato affidato a un bot.`,
+          httpStatus: 409,
+        };
+      }
+    } else if (!state.lobbyPlayers.some((p) => p.id === uid && !p.isBot)) {
+      return {
+        ok: false,
+        code: 'NOT_FOUND',
+        message: `Il tuo posto nella stanza ${state.roomCode} non è più disponibile.`,
+        httpStatus: 404,
+      };
+    }
+
+    const tokenMatches = Boolean(
+      existingToken &&
+        state.memberTokens[uid] &&
+        constantTimeEqual(state.memberTokens[uid], existingToken)
+    );
+    const seatIsOffline = state.offlineUids.includes(uid);
+    const existingSeatName =
+      state.lobbyPlayers.find((p) => p.id === uid)?.name ??
+      state.match?.players.find((p) => p.id === uid)?.name ??
+      '';
+    const nameMatchesSeat =
+      normalizePlayerNameKey(existingSeatName) === normalizePlayerNameKey(cleanName);
+
+    // Allow reclaiming an offline seat after full page refresh if uid + seat name match,
+    // or immediately if the in-memory token matches.
+    if (!tokenMatches && !(seatIsOffline && nameMatchesSeat)) {
+      // If active socket is still open on same device, issuing a fresh token replaces the stale socket
+      if (!nameMatchesSeat) {
+        return {
+          ok: false,
+          code: 'UNAUTHORIZED',
+          message: 'Sessione non autorizzata per questo posto.',
+          httpStatus: 403,
+        };
+      }
+    }
+
+    const nextToken = tokenMatches && existingToken ? existingToken : generateSessionToken();
+    state.memberTokens[uid] = nextToken;
+    state.offlineUids = state.offlineUids.filter((id) => id !== uid);
+    state.playerPings[uid] = nowMs;
+    state.allDisconnectedSince = null;
+    if (state.hostUid === uid) {
+      state.hostFailoverAt = null;
+    }
+    state.updatedAt = nowMs;
+    return { ok: true, state, sessionToken: nextToken };
+  }
+
+  if (state.status !== 'LOBBY') {
+    return {
+      ok: false,
+      code: 'ALREADY_STARTED',
+      message: `La partita nella stanza ${state.roomCode} è già iniziata.`,
+      httpStatus: 409,
+    };
+  }
+
+  if (state.memberUids.length >= 8 || state.lobbyPlayers.length >= 8) {
+    return {
+      ok: false,
+      code: 'ROOM_FULL',
+      message: `La stanza ${state.roomCode} è già al completo (8/8 pirati).`,
+      httpStatus: 409,
+    };
+  }
+
+  if (hasDuplicateName(state.lobbyPlayers, cleanName, uid)) {
+    return {
+      ok: false,
+      code: 'DUPLICATE_NAME',
+      message: `Nella stanza ${state.roomCode} c’è già un giocatore o bot con il nome "${cleanName}". Scegli un altro nome!`,
+      httpStatus: 409,
+    };
+  }
+
+  const sessionToken = generateSessionToken();
+  state.memberUids = [...state.memberUids, uid];
+  state.lobbyPlayers = [...state.lobbyPlayers, { id: uid, name: cleanName, isBot: false }];
+  state.memberTokens[uid] = sessionToken;
+  state.playerPings[uid] = nowMs;
+  state.offlineUids = state.offlineUids.filter((id) => id !== uid);
+  state.allDisconnectedSince = null;
+  state.updatedAt = nowMs;
+  return { ok: true, state, sessionToken };
+}
+
+export function evaluateRejoinStatus(
+  state: ServerRoomState | null,
+  uid: string
+): RejoinStatusHttpResponse {
+  if (!state) {
+    return { eligible: false, reason: 'missing' };
+  }
+  if (state.kickedUids.includes(uid)) {
+    return { eligible: false, reason: 'kicked' };
+  }
+  if (!state.memberUids.includes(uid)) {
+    return { eligible: false, reason: 'not-member' };
+  }
+  if (state.status === 'PLAYING') {
+    if (!state.match || state.match.phase === 'GAME_OVER') {
+      return { eligible: false, reason: 'game-over' };
+    }
+    const seat = state.match.players.find((p) => p.id === uid);
+    if (!seat) return { eligible: false, reason: 'not-member' };
+    if (seat.isBot) return { eligible: false, reason: 'replaced-by-bot' };
+    return {
+      eligible: true,
+      roomCode: state.roomCode,
+      status: 'PLAYING',
+      playerName: seat.name,
+      playerCount: state.match.players.length,
+      roundNumber: state.match.roundIndex + 1,
+    };
+  }
+
+  const lobbySeat = state.lobbyPlayers.find((p) => p.id === uid && !p.isBot);
+  if (!lobbySeat) {
+    return { eligible: false, reason: 'not-member' };
+  }
+  return {
+    eligible: true,
+    roomCode: state.roomCode,
+    status: 'LOBBY',
+    playerName: lobbySeat.name,
+    playerCount: state.lobbyPlayers.length,
+    roundNumber: 0,
+  };
+}
+
+function pickNextOnlineHostUid(
+  state: ServerRoomState,
+  connectedUids: ReadonlySet<string>,
+  excludeUid: string
+): string | null {
+  const candidates = state.memberUids.filter((uid) => uid !== excludeUid);
+  const onlineCandidate = candidates.find(
+    (uid) => connectedUids.has(uid) && !state.offlineUids.includes(uid)
+  );
+  return onlineCandidate ?? candidates[0] ?? null;
+}
+
+function promoteHost(state: ServerRoomState, nextHostUid: string, nowMs: number): void {
+  state.hostUid = nextHostUid;
+  state.hostName =
+    state.lobbyPlayers.find((p) => p.id === nextHostUid)?.name ??
+    state.match?.players.find((p) => p.id === nextHostUid)?.name ??
+    'Capitano';
+  state.hostFailoverAt = null;
+  state.offlineUids = state.offlineUids.filter((id) => id !== nextHostUid);
+  state.playerPings[nextHostUid] = nowMs;
+  state.updatedAt = nowMs;
+}
+
+export function handleMemberConnected(
+  state: ServerRoomState,
+  uid: string,
+  nowMs: number
+): boolean {
+  if (!state.memberUids.includes(uid)) return false;
+  state.offlineUids = state.offlineUids.filter((id) => id !== uid);
+  state.playerPings[uid] = nowMs;
+  state.allDisconnectedSince = null;
+  if (state.hostUid === uid) {
+    state.hostFailoverAt = null;
+  }
+  state.updatedAt = nowMs;
+  return true;
+}
+
+export function handleMemberDisconnected(
+  state: ServerRoomState,
+  uid: string,
+  remainingConnectedUids: ReadonlySet<string>,
+  nowMs: number
+): boolean {
+  if (!state.memberUids.includes(uid)) return false;
+  if (remainingConnectedUids.has(uid)) {
+    // Another active tab/socket for the same uid is still connected
+    return false;
+  }
+  if (!state.offlineUids.includes(uid)) {
+    state.offlineUids = [...state.offlineUids, uid];
+  }
+  if (state.hostUid === uid && state.memberUids.length > 1) {
+    const hasOtherConnected = state.memberUids.some(
+      (id) => id !== uid && remainingConnectedUids.has(id)
+    );
+    if (hasOtherConnected) {
+      state.hostFailoverAt = nowMs + HOST_DISCONNECT_FAILOVER_MS;
+    }
+  }
+  if (remainingConnectedUids.size === 0) {
+    state.allDisconnectedSince = nowMs;
+  }
+  state.updatedAt = nowMs;
+  return true;
+}
+
+export function applyClientAction(params: {
+  state: ServerRoomState;
+  uid: string;
+  msg: ClientWsMessage;
+  connectedUids: ReadonlySet<string>;
+  nowMs?: number;
+}): RoomResult {
+  const { state, uid, msg, connectedUids } = params;
+  const nowMs = params.nowMs ?? Date.now();
+
+  if (!state.memberUids.includes(uid) || state.kickedUids.includes(uid)) {
+    return {
+      ok: false,
+      code: 'UNAUTHORIZED',
+      message: 'Non fai parte di questa stanza.',
+    };
+  }
+
+  state.playerPings[uid] = nowMs;
+
+  switch (msg.type) {
+    case 'ping':
+    case 'sync':
+    case 'request_chat':
+      return { ok: true, state, broadcastState: false };
+
+    case 'update_rules': {
+      if (state.hostUid !== uid || state.status !== 'LOBBY') {
+        return {
+          ok: false,
+          code: 'FORBIDDEN',
+          message: 'Solo l’host può modificare le regole in lobby.',
+        };
+      }
+      state.rules = normalizeRules(msg.rules);
+      state.updatedAt = nowMs;
+      return { ok: true, state, broadcastState: true };
+    }
+
+    case 'add_bot': {
+      if (state.hostUid !== uid || state.status !== 'LOBBY') {
+        return {
+          ok: false,
+          code: 'FORBIDDEN',
+          message: 'Solo l’host può aggiungere bot in lobby.',
+        };
+      }
+      if (state.lobbyPlayers.length >= 8) {
+        return {
+          ok: false,
+          code: 'ROOM_FULL',
+          message: 'La stanza ha già raggiunto il massimo di 8 pirati.',
+        };
+      }
+      const botName = pickNextServerBotName(state.lobbyPlayers, msg.botName);
+      state.lobbyPlayers = [
+        ...state.lobbyPlayers,
+        { id: `bot-${nowMs}-${Math.floor(Math.random() * 10000)}`, name: botName, isBot: true },
+      ];
+      state.updatedAt = nowMs;
+      return { ok: true, state, broadcastState: true };
+    }
+
+    case 'remove_player': {
+      if (state.hostUid !== uid || state.status !== 'LOBBY') {
+        return {
+          ok: false,
+          code: 'FORBIDDEN',
+          message: 'Solo l’host può rimuovere giocatori in lobby.',
+        };
+      }
+      const targetId = msg.targetId;
+      if (!targetId || targetId === state.hostUid) {
+        return { ok: false, code: 'INVALID_ACTION', message: 'Giocatore non valido.' };
+      }
+      const target = state.lobbyPlayers.find((p) => p.id === targetId);
+      if (!target) {
+        return { ok: true, state, broadcastState: false };
+      }
+      state.lobbyPlayers = state.lobbyPlayers.filter((p) => p.id !== targetId);
+      if (state.lobbyPlayers.length <= 5 && state.rules.initialCards === 6) {
+        state.rules = { ...state.rules, initialCards: 8 };
+      }
+      let kickedUid: string | undefined;
+      if (!target.isBot) {
+        state.memberUids = state.memberUids.filter((id) => id !== targetId);
+        state.offlineUids = state.offlineUids.filter((id) => id !== targetId);
+        state.rematchReadyUids = state.rematchReadyUids.filter((id) => id !== targetId);
+        delete state.playerPings[targetId];
+        delete state.reactions[targetId];
+        delete state.memberTokens[targetId];
+        if (!state.kickedUids.includes(targetId)) {
+          state.kickedUids = [...state.kickedUids.slice(-31), targetId];
+        }
+        kickedUid = targetId;
+      }
+      state.updatedAt = nowMs;
+      return { ok: true, state, broadcastState: true, kickedUid };
+    }
+
+    case 'start_match':
+    case 'restart_match': {
+      if (state.hostUid !== uid) {
+        return {
+          ok: false,
+          code: 'FORBIDDEN',
+          message: 'Solo l’host può avviare la partita.',
+        };
+      }
+      if (state.lobbyPlayers.length < 2) {
+        return {
+          ok: false,
+          code: 'INVALID_ACTION',
+          message: 'Servono almeno 2 pirati per iniziare.',
+        };
+      }
+      const resolvedRules: BiscaRules =
+        state.lobbyPlayers.length <= 2
+          ? { ...state.rules, bonusLifeOnBlindWin: false }
+          : state.rules;
+      state.rules = resolvedRules;
+      state.status = 'PLAYING';
+      state.rematchReadyUids = [];
+      state.reactions = {};
+      state.botReaction = undefined;
+      state.lastManualRoundByBot = {};
+      state.lastTrickAwardCount = 0;
+      state.lastTrickReactionKey = null;
+      state.impatientTurnKey = null;
+      state.nextBeersAt = null;
+      state.match = createMatch(state.lobbyPlayers, resolvedRules, Math.random, {
+        randomizeSeating: true,
+        randomizeDealer: true,
+      });
+      refreshMatchSchedules(state, nowMs);
+      state.updatedAt = nowMs;
+      return { ok: true, state, broadcastState: true };
+    }
+
+    case 'return_to_lobby': {
+      if (state.hostUid !== uid) {
+        return {
+          ok: false,
+          code: 'FORBIDDEN',
+          message: 'Solo l’host può riportare la ciurma in lobby.',
+        };
+      }
+      state.status = 'LOBBY';
+      state.match = null;
+      state.rematchReadyUids = [];
+      state.offlineUids = state.memberUids.filter((id) => !connectedUids.has(id));
+      refreshMatchSchedules(state, nowMs);
+      state.updatedAt = nowMs;
+      return { ok: true, state, broadcastState: true };
+    }
+
+    case 'leave_room': {
+      if (state.status !== 'LOBBY') {
+        return applyClientAction({
+          state,
+          uid,
+          msg: { type: 'leave_game' },
+          connectedUids,
+          nowMs,
+        });
+      }
+      const remainingMembers = state.memberUids.filter((id) => id !== uid);
+      if (remainingMembers.length === 0) {
+        return {
+          ok: true,
+          state: null,
+          closedReason: 'La stanza è stata chiusa dall’host.',
+        };
+      }
+      state.memberUids = remainingMembers;
+      state.lobbyPlayers = state.lobbyPlayers.filter((p) => p.id !== uid);
+      state.offlineUids = state.offlineUids.filter((id) => id !== uid);
+      state.rematchReadyUids = state.rematchReadyUids.filter((id) => id !== uid);
+      delete state.playerPings[uid];
+      delete state.reactions[uid];
+      delete state.memberTokens[uid];
+      if (state.lobbyPlayers.length <= 5 && state.rules.initialCards === 6) {
+        state.rules = { ...state.rules, initialCards: 8 };
+      }
+      if (state.hostUid === uid) {
+        const nextHost = pickNextOnlineHostUid(state, connectedUids, uid) ?? remainingMembers[0];
+        promoteHost(state, nextHost, nowMs);
+      }
+      state.updatedAt = nowMs;
+      return { ok: true, state, broadcastState: true };
+    }
+
+    case 'leave_game': {
+      if (state.status !== 'PLAYING') {
+        return applyClientAction({
+          state,
+          uid,
+          msg: { type: 'leave_room' },
+          connectedUids,
+          nowMs,
+        });
+      }
+      if (state.hostUid === uid) {
+        state.status = 'LOBBY';
+        state.match = null;
+        state.rematchReadyUids = [];
+        refreshMatchSchedules(state, nowMs);
+        state.updatedAt = nowMs;
+        return { ok: true, state, broadcastState: true };
+      }
+      if (!state.offlineUids.includes(uid)) {
+        state.offlineUids = [...state.offlineUids, uid];
+      }
+      state.updatedAt = nowMs;
+      return { ok: true, state, broadcastState: true };
+    }
+
+    case 'bid': {
+      const match = state.match;
+      if (state.status !== 'PLAYING' || !match || match.phase !== 'BIDDING') {
+        return { ok: true, state, broadcastState: false };
+      }
+      if (match.roundIndex !== msg.roundIndex || match.turnIndex !== msg.turnIndex) {
+        return { ok: true, state, broadcastState: false };
+      }
+      if (match.players[match.turnIndex]?.id !== uid) {
+        return { ok: false, code: 'FORBIDDEN', message: 'Non è il tuo turno di dichiarare.' };
+      }
+      const cardsCount = getCardsForRound(match.roundIndex, match.roundSequence);
+      if (!Number.isInteger(msg.value) || msg.value < 0 || msg.value > cardsCount) {
+        return { ok: false, code: 'INVALID_ACTION', message: 'Dichiarazione non valida.' };
+      }
+      const forbidden = getForbiddenDeclaration(match, match.turnIndex);
+      if (forbidden !== null && msg.value === forbidden) {
+        return {
+          ok: false,
+          code: 'INVALID_ACTION',
+          message: `Come mazziere non puoi dichiarare ${forbidden}.`,
+        };
+      }
+      const prevPhase = match.phase;
+      const prevRound = match.roundIndex;
+      state.match = submitDeclaration(match, uid, msg.value);
+      refreshMatchSchedules(state, nowMs, prevPhase, prevRound);
+      state.updatedAt = nowMs;
+      return { ok: true, state, broadcastState: true };
+    }
+
+    case 'play_card': {
+      const match = state.match;
+      if (state.status !== 'PLAYING' || !match || match.phase !== 'PLAYING') {
+        return { ok: true, state, broadcastState: false };
+      }
+      if (state.bidPauseUntil !== null && nowMs < state.bidPauseUntil) {
+        return { ok: true, state, broadcastState: false };
+      }
+      if (match.roundIndex !== msg.roundIndex || match.turnIndex !== msg.turnIndex) {
+        return { ok: true, state, broadcastState: false };
+      }
+      const active = match.players[match.turnIndex];
+      if (!active || active.id !== uid) {
+        return { ok: false, code: 'FORBIDDEN', message: 'Non è il tuo turno.' };
+      }
+      const card = active.hand.find((c) => c.id === msg.cardId);
+      if (!card) {
+        return { ok: false, code: 'INVALID_ACTION', message: 'Carta non presente in mano.' };
+      }
+      const aceChoice: AceDenariChoice | undefined = isAceOfDenari(card)
+        ? msg.aceChoice === 'min'
+          ? 'min'
+          : 'max'
+        : undefined;
+      const prevPhase = match.phase;
+      const prevRound = match.roundIndex;
+      state.match = playCard(match, uid, card.id, aceChoice);
+      state.match.awardEvents = boundMatchAwardEventsForFirestore(state.match.awardEvents ?? []);
+      refreshMatchSchedules(state, nowMs, prevPhase, prevRound);
+      state.updatedAt = nowMs;
+      return { ok: true, state, broadcastState: true };
+    }
+
+    case 'set_premove': {
+      const match = state.match;
+      if (
+        state.status !== 'PLAYING' ||
+        !match ||
+        (match.phase !== 'PLAYING' && match.phase !== 'TRICK_COMPLETE') ||
+        match.roundIndex !== msg.roundIndex
+      ) {
+        return { ok: true, state, broadcastState: false };
+      }
+      const cardsCount = getCardsForRound(match.roundIndex, match.roundSequence);
+      if (cardsCount === 1) {
+        return { ok: true, state, broadcastState: false };
+      }
+      const actor = match.players.find((p) => p.id === uid && !p.eliminated && !p.isBot);
+      if (!actor || !actor.hand.some((c) => c.id === msg.cardId)) {
+        return { ok: true, state, broadcastState: false };
+      }
+      const card = actor.hand.find((c) => c.id === msg.cardId)!;
+      const aceChoice: AceDenariChoice | undefined = isAceOfDenari(card)
+        ? msg.aceChoice === 'min'
+          ? 'min'
+          : 'max'
+        : undefined;
+
+      // If it already became this player's turn (and bid pause is over), play immediately!
+      const bidPauseActive = state.bidPauseUntil !== null && nowMs < state.bidPauseUntil;
+      if (
+        match.phase === 'PLAYING' &&
+        !bidPauseActive &&
+        match.players[match.turnIndex]?.id === uid
+      ) {
+        const prevPhase = match.phase;
+        const prevRound = match.roundIndex;
+        state.match = playCard(match, uid, card.id, aceChoice);
+        state.match.awardEvents = boundMatchAwardEventsForFirestore(state.match.awardEvents ?? []);
+        refreshMatchSchedules(state, nowMs, prevPhase, prevRound);
+        state.updatedAt = nowMs;
+        return { ok: true, state, broadcastState: true };
+      }
+
+      if (actor.hand.length <= 1) {
+        return { ok: true, state, broadcastState: false };
+      }
+      state.match = setMatchPremove(match, uid, card.id, aceChoice);
+      refreshMatchSchedules(state, nowMs);
+      state.updatedAt = nowMs;
+      return { ok: true, state, broadcastState: true };
+    }
+
+    case 'clear_premove': {
+      const match = state.match;
+      if (
+        state.status !== 'PLAYING' ||
+        !match ||
+        (match.phase !== 'PLAYING' && match.phase !== 'TRICK_COMPLETE') ||
+        match.roundIndex !== msg.roundIndex
+      ) {
+        return { ok: true, state, broadcastState: false };
+      }
+      const next = clearMatchPremove(match, uid);
+      if (next === match) {
+        return { ok: true, state, broadcastState: false };
+      }
+      state.match = next;
+      refreshMatchSchedules(state, nowMs);
+      state.updatedAt = nowMs;
+      return { ok: true, state, broadcastState: true };
+    }
+
+    case 'next_round': {
+      const match = state.match;
+      if (
+        state.status !== 'PLAYING' ||
+        !match ||
+        match.phase !== 'ROUND_SUMMARY' ||
+        match.roundIndex !== msg.roundIndex
+      ) {
+        return { ok: true, state, broadcastState: false };
+      }
+      if (state.hostUid !== uid) {
+        return {
+          ok: false,
+          code: 'FORBIDDEN',
+          message: 'Solo l’host può avviare il prossimo round.',
+        };
+      }
+      const prevPhase = match.phase;
+      const prevRound = match.roundIndex;
+      state.match = startNextRound(match);
+      refreshMatchSchedules(state, nowMs, prevPhase, prevRound);
+      state.updatedAt = nowMs;
+      return { ok: true, state, broadcastState: true };
+    }
+
+    case 'convert_to_bot': {
+      const match = state.match;
+      if (state.status !== 'PLAYING' || !match || state.hostUid !== uid) {
+        return {
+          ok: false,
+          code: 'FORBIDDEN',
+          message: 'Solo l’host può affidare un posto al bot.',
+        };
+      }
+      if (msg.targetPlayerId === state.hostUid) {
+        return { ok: false, code: 'INVALID_ACTION', message: 'Non puoi sostituire l’host.' };
+      }
+      const next = convertPlayerToBot(match, msg.targetPlayerId);
+      if (next === match) {
+        return { ok: true, state, broadcastState: false };
+      }
+      state.match = next;
+      refreshMatchSchedules(state, nowMs);
+      state.updatedAt = nowMs;
+      return { ok: true, state, broadcastState: true };
+    }
+
+    case 'toggle_rematch_ready': {
+      if (
+        state.status !== 'PLAYING' ||
+        !state.match ||
+        state.match.phase !== 'GAME_OVER'
+      ) {
+        return { ok: true, state, broadcastState: false };
+      }
+      const set = new Set(state.rematchReadyUids);
+      if (msg.ready) {
+        set.add(uid);
+      } else {
+        set.delete(uid);
+      }
+      state.rematchReadyUids = Array.from(set);
+      state.updatedAt = nowMs;
+      return { ok: true, state, broadcastState: true };
+    }
+
+    case 'send_reaction': {
+      const emoji = typeof msg.emoji === 'string' ? msg.emoji.trim().slice(0, 8) : '';
+      const text = typeof msg.text === 'string' ? msg.text.trim().slice(0, 40) : '';
+      if (!emoji || !text) {
+        return { ok: false, code: 'INVALID_ACTION', message: 'Reazione non valida.' };
+      }
+      state.reactions = {
+        ...state.reactions,
+        [uid]: { emoji, text, sentAt: nowMs },
+      };
+      state.updatedAt = nowMs;
+      return { ok: true, state, broadcastState: true };
+    }
+
+    case 'send_chat': {
+      const cleanText = sanitizeChatMessageText(typeof msg.text === 'string' ? msg.text : '');
+      if (!cleanText) {
+        return { ok: false, code: 'INVALID_ACTION', message: 'Messaggio vuoto.' };
+      }
+      const lastSent = state.lastChatSentAtByUid[uid] ?? 0;
+      if (nowMs - lastSent < LIVE_CHAT_COOLDOWN_MS) {
+        return {
+          ok: false,
+          code: 'COOLDOWN',
+          message: 'Attendi un attimo prima di inviare un altro messaggio.',
+        };
+      }
+      const senderName =
+        state.lobbyPlayers.find((p) => p.id === uid)?.name ??
+        state.match?.players.find((p) => p.id === uid)?.name ??
+        'Pirata';
+      const chatMsg: RealtimeChatMessage = {
+        id: `${nowMs}-${Math.floor(Math.random() * 1_000_000)}`,
+        senderUid: uid,
+        senderName,
+        text: cleanText,
+        createdAtMs: nowMs,
+      };
+      state.lastChatSentAtByUid[uid] = nowMs;
+      state.messages = [...state.messages, chatMsg].slice(-LIVE_CHAT_MAX_MESSAGES);
+      state.chatMeta = { senderUid: uid, lastSentAt: nowMs };
+      state.updatedAt = nowMs;
+      return { ok: true, state, broadcastState: false, newChatMessage: chatMsg };
+    }
+
+    case 'claim_host': {
+      if (state.hostUid === uid) {
+        return { ok: true, state, broadcastState: false };
+      }
+      const hostOnline =
+        connectedUids.has(state.hostUid) && !state.offlineUids.includes(state.hostUid);
+      if (hostOnline) {
+        return { ok: true, state, broadcastState: false };
+      }
+      promoteHost(state, uid, nowMs);
+      return { ok: true, state, broadcastState: true };
+    }
+  }
+}
+
+export function processServerAlarmTick(
+  state: ServerRoomState,
+  connectedUids: ReadonlySet<string>,
+  nowMs: number
+): { state: ServerRoomState | null; changed: boolean } {
+  // 1. Cleanup completely abandoned or idle rooms
+  if (
+    (connectedUids.size === 0 &&
+      state.allDisconnectedSince !== null &&
+      nowMs - state.allDisconnectedSince >= EMPTY_ROOM_CLEANUP_MS) ||
+    nowMs - state.updatedAt >= IDLE_ROOM_TTL_MS
+  ) {
+    return { state: null, changed: true };
+  }
+
+  let changed = false;
+
+  // 2. Host disconnect auto-failover
+  if (
+    state.hostFailoverAt !== null &&
+    nowMs >= state.hostFailoverAt &&
+    !connectedUids.has(state.hostUid)
+  ) {
+    const nextHost = pickNextOnlineHostUid(state, connectedUids, state.hostUid);
+    if (nextHost && connectedUids.has(nextHost)) {
+      promoteHost(state, nextHost, nowMs);
+      changed = true;
+    } else {
+      state.hostFailoverAt = null;
+    }
+  }
+
+  const match = state.match;
+  if (state.status !== 'PLAYING' || !match) {
+    return { state, changed };
+  }
+
+  // 3. Clear expired bid pause banner
+  if (state.bidPauseUntil !== null && nowMs >= state.bidPauseUntil) {
+    state.bidPauseUntil = null;
+    refreshMatchSchedules(state, nowMs);
+    changed = true;
+  }
+
+  // 4. Advance TRICK_COMPLETE
+  if (match.phase === 'TRICK_COMPLETE' && state.trickAdvanceAt !== null && nowMs >= state.trickAdvanceAt) {
+    const prevPhase = match.phase;
+    const prevRound = match.roundIndex;
+    state.trickAdvanceAt = null;
+    state.match = advanceAfterTrick(match);
+    refreshMatchSchedules(state, nowMs, prevPhase, prevRound);
+    state.updatedAt = nowMs;
+    return { state, changed: true };
+  }
+
+  // 5. Bot turns, 1-card auto-play & locked human premoves
+  if (
+    (match.phase === 'BIDDING' || match.phase === 'PLAYING') &&
+    (state.bidPauseUntil === null || nowMs >= state.bidPauseUntil) &&
+    state.nextBotActionAt !== null &&
+    nowMs >= state.nextBotActionAt
+  ) {
+    const active = match.players[match.turnIndex];
+    if (active) {
+      const prevPhase = match.phase;
+      const prevRound = match.roundIndex;
+      const cardsCount = getCardsForRound(match.roundIndex, match.roundSequence);
+      const isBlindRound = cardsCount === 1;
+
+      if (match.phase === 'BIDDING' && active.isBot) {
+        const bid = chooseBotDeclaration(match, active.id);
+        state.match = submitDeclaration(match, active.id, bid);
+        refreshMatchSchedules(state, nowMs, prevPhase, prevRound);
+        state.updatedAt = nowMs;
+        return { state, changed: true };
+      }
+
+      if (match.phase === 'PLAYING') {
+        const pm =
+          !active.isBot && !isBlindRound && active.hand.length > 1
+            ? (match.premoves ?? []).find((entry) => entry.playerId === active.id)
+            : undefined;
+        if (pm && active.hand.some((c) => c.id === pm.cardId)) {
+          state.match = playCard(match, active.id, pm.cardId, pm.aceChoice);
+          state.match.awardEvents = boundMatchAwardEventsForFirestore(state.match.awardEvents ?? []);
+          refreshMatchSchedules(state, nowMs, prevPhase, prevRound);
+          state.updatedAt = nowMs;
+          return { state, changed: true };
+        }
+        if (active.hand.length === 1) {
+          const lastCard = active.hand[0];
+          if (active.isBot || !isAceOfDenari(lastCard)) {
+            const aceChoice: AceDenariChoice | undefined = isAceOfDenari(lastCard)
+              ? (active.declaration ?? 0) > active.tricksWon
+                ? 'max'
+                : 'min'
+              : undefined;
+            state.match = playCard(match, active.id, lastCard.id, aceChoice);
+            state.match.awardEvents = boundMatchAwardEventsForFirestore(state.match.awardEvents ?? []);
+            refreshMatchSchedules(state, nowMs, prevPhase, prevRound);
+            state.updatedAt = nowMs;
+            return { state, changed: true };
+          }
+        }
+        if (active.isBot && active.hand.length > 0) {
+          const move = chooseBotPlay(match, active.id);
+          state.match = playCard(match, active.id, move.cardId, move.aceChoice);
+          state.match.awardEvents = boundMatchAwardEventsForFirestore(state.match.awardEvents ?? []);
+          refreshMatchSchedules(state, nowMs, prevPhase, prevRound);
+          state.updatedAt = nowMs;
+          return { state, changed: true };
+        }
+      }
+    }
+    state.nextBotActionAt = null;
+  }
+
+  // 6. Human decision timeout enforcement
+  if (
+    (match.phase === 'BIDDING' || match.phase === 'PLAYING') &&
+    (state.bidPauseUntil === null || nowMs >= state.bidPauseUntil) &&
+    state.turnDeadlineAt !== null &&
+    nowMs >= state.turnDeadlineAt
+  ) {
+    const active = match.players[match.turnIndex];
+    if (active && !active.isBot) {
+      const prevPhase = match.phase;
+      const prevRound = match.roundIndex;
+      if (match.phase === 'BIDDING') {
+        const autoBid = chooseBotDeclaration(match, active.id);
+        state.match = submitDeclaration(match, active.id, autoBid);
+      } else if (active.hand.length > 0) {
+        if (active.hand.length === 1 && isAceOfDenari(active.hand[0])) {
+          state.match = playCard(match, active.id, active.hand[0].id, 'max');
+        } else {
+          const move = chooseBotPlay(match, active.id);
+          state.match = playCard(match, active.id, move.cardId, move.aceChoice);
+        }
+        state.match.awardEvents = boundMatchAwardEventsForFirestore(state.match.awardEvents ?? []);
+      }
+      refreshMatchSchedules(state, nowMs, prevPhase, prevRound);
+      state.updatedAt = nowMs;
+      return { state, changed: true };
+    }
+  }
+
+  // 7. Impatient bot reaction on slow human turn
+  if (
+    (match.phase === 'BIDDING' || match.phase === 'PLAYING') &&
+    state.impatientReactionAt !== null &&
+    nowMs >= state.impatientReactionAt
+  ) {
+    state.impatientReactionAt = null;
+    const active = match.players[match.turnIndex];
+    if (active && !active.isBot) {
+      const picked = chooseImpatientBotReaction({
+        players: match.players,
+        activePlayerId: active.id,
+      });
+      if (picked) {
+        state.lastManualRoundByBot[picked.botId] = match.roundIndex;
+        state.botReaction = {
+          botId: picked.botId,
+          emoji: picked.reaction.emoji,
+          text: picked.reaction.text,
+          sentAt: nowMs,
+        };
+        state.updatedAt = nowMs;
+        changed = true;
+      }
+    }
+  }
+
+  // 8. Occasional casual "Beers?" bot phrase
+  if (
+    (match.phase === 'BIDDING' || match.phase === 'PLAYING') &&
+    state.nextBeersAt !== null &&
+    nowMs >= state.nextBeersAt
+  ) {
+    state.nextBeersAt = nowMs + 6_000 + Math.round(Math.random() * 8_000);
+    const decision = chooseAnytimeBeersBotReaction({
+      players: match.players,
+      roundIndex: match.roundIndex,
+      lastManualRoundByBot: state.lastManualRoundByBot,
+    });
+    if (decision) {
+      state.lastManualRoundByBot[decision.botId] = match.roundIndex;
+      state.botReaction = {
+        botId: decision.botId,
+        emoji: decision.reaction.emoji,
+        text: decision.reaction.text,
+        sentAt: nowMs,
+      };
+      state.updatedAt = nowMs;
+      changed = true;
+    }
+  }
+
+  return { state, changed };
+}
+
+export function getNextScheduledAlarmMs(
+  state: ServerRoomState,
+  connectedUids: ReadonlySet<string>
+): number | null {
+  const candidates: number[] = [];
+  if (state.bidPauseUntil !== null) candidates.push(state.bidPauseUntil);
+  if (state.trickAdvanceAt !== null) candidates.push(state.trickAdvanceAt);
+  if (state.nextBotActionAt !== null) candidates.push(state.nextBotActionAt);
+  if (state.turnDeadlineAt !== null) candidates.push(state.turnDeadlineAt);
+  if (state.hostFailoverAt !== null) candidates.push(state.hostFailoverAt);
+  if (state.impatientReactionAt !== null) candidates.push(state.impatientReactionAt);
+  if (state.nextBeersAt !== null) candidates.push(state.nextBeersAt);
+
+  if (connectedUids.size === 0 && state.allDisconnectedSince !== null) {
+    candidates.push(state.allDisconnectedSince + EMPTY_ROOM_CLEANUP_MS);
+  }
+  candidates.push(state.updatedAt + IDLE_ROOM_TTL_MS);
+
+  if (candidates.length === 0) return null;
+  return Math.min(...candidates);
+}
+
+/**
+ * Anti-cheat per-viewer state projection:
+ * - Normal rounds: viewer only receives their own real hand; other players' hands are masked.
+ * - 1-card blind rounds: viewer sees opponents' real cards; viewer's OWN card is masked
+ *   UNLESS it's their turn to play and it's Asso di Denari (needed for MAX/MIN choice modal).
+ * - Vista Fantasma: eliminated players receive all real hands when `ghostViewOnEliminated` is enabled.
+ */
+export function sanitizeMatchForViewer(
+  match: BiscaMatchState,
+  viewerUid: string
+): BiscaMatchState {
+  if (match.phase === 'ROUND_SUMMARY' || match.phase === 'GAME_OVER') {
+    return match;
+  }
+
+  const cardsCount = getCardsForRound(match.roundIndex, match.roundSequence);
+  const isBlindRound = cardsCount === 1;
+  const viewer = match.players.find((p) => p.id === viewerUid);
+  const canGhostPeek = Boolean(match.rules.ghostViewOnEliminated && viewer?.eliminated);
+  const activePlayer = match.players[match.turnIndex];
+
+  const maskedPlayers = match.players.map((player, pIdx) => {
+    const isSelf = player.id === viewerUid;
+    let shouldReveal = false;
+
+    if (canGhostPeek) {
+      shouldReveal = true;
+    } else if (isBlindRound) {
+      if (!isSelf) {
+        shouldReveal = true;
+      } else if (
+        match.phase === 'PLAYING' &&
+        activePlayer?.id === viewerUid &&
+        player.hand.length === 1 &&
+        isAceOfDenari(player.hand[0])
+      ) {
+        shouldReveal = true;
+      }
+    } else {
+      shouldReveal = isSelf;
+    }
+
+    if (shouldReveal) {
+      return player;
+    }
+
+    const hiddenHand: CardInstance[] = player.hand.map((_, cIdx) => ({
+      id: `hidden-${pIdx}-${cIdx}`,
+      suit: 'bastoni',
+      rank: 1,
+    }));
+    return { ...player, hand: hiddenHand };
+  });
+
+  // Mask other players' premove card IDs (keep playerId so "Premove pronta" badge works without leaking card!)
+  const maskedPremoves = (match.premoves ?? []).map((pm) =>
+    pm.playerId === viewerUid
+      ? pm
+      : { playerId: pm.playerId, cardId: 'hidden-premove' }
+  );
+
+  return {
+    ...match,
+    players: maskedPlayers,
+    premoves: maskedPremoves,
+  };
+}
+
+export function buildClientRoomSnapshot(
+  state: ServerRoomState,
+  viewerUid: string,
+  connectedUids: ReadonlySet<string>,
+  nowMs: number = Date.now()
+): RealtimeRoomSnapshot {
+  const effectivePings: Record<string, number> = { ...state.playerPings };
+  const effectiveOffline = new Set<string>(state.offlineUids);
+
+  for (const uid of state.memberUids) {
+    if (connectedUids.has(uid)) {
+      effectivePings[uid] = nowMs;
+      effectiveOffline.delete(uid);
+    }
+  }
+
+  return {
+    roomCode: state.roomCode,
+    hostUid: state.hostUid,
+    hostName: state.hostName,
+    status: state.status,
+    memberUids: [...state.memberUids],
+    lobbyPlayers: state.lobbyPlayers.map((p) => ({ ...p })),
+    rules: { ...state.rules },
+    match: state.match ? sanitizeMatchForViewer(state.match, viewerUid) : null,
+    hostPingAt: effectivePings[state.hostUid] ?? state.updatedAt,
+    playerPings: effectivePings,
+    offlineUids: Array.from(effectiveOffline),
+    kickedUids: [...state.kickedUids],
+    rematchReadyUids: [...state.rematchReadyUids],
+    reactions: { ...state.reactions },
+    botReaction: state.botReaction ? { ...state.botReaction } : undefined,
+    chatMeta: state.chatMeta ? { ...state.chatMeta } : null,
+    serverNowMs: nowMs,
+    turnDeadlineAt: state.turnDeadlineAt,
+    bidPauseUntil: state.bidPauseUntil,
+    createdAt: state.createdAt,
+    updatedAt: state.updatedAt,
+  };
+}
+
+export function isValidRoomCodeParam(code: string): boolean {
+  return isValidRoomCode(code);
+}

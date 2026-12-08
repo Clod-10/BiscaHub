@@ -1,0 +1,367 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { DEFAULT_BISCA_RULES } from '../../src/game/biscaEngine';
+import {
+  applyClientAction,
+  BID_PAUSE_DURATION_MS,
+  BOT_ACTION_DELAY_MS,
+  buildClientRoomSnapshot,
+  createInitialRoomState,
+  EMPTY_ROOM_CLEANUP_MS,
+  evaluateRejoinStatus,
+  handleMemberConnected,
+  handleMemberDisconnected,
+  HOST_DISCONNECT_FAILOVER_MS,
+  joinOrRejoinRoom,
+  PREMOVE_ACTION_DELAY_MS,
+  processServerAlarmTick,
+  sanitizeMatchForViewer,
+  verifyMemberToken,
+} from './roomLogic';
+import {
+  extractBearerToken,
+  extractWsSubprotocolToken,
+  isOriginAllowed,
+} from './security';
+
+describe('Cloudflare Worker security helpers', () => {
+  it('enforces strict CORS origin allowlist', () => {
+    assert.equal(isOriginAllowed('https://biscahub.ai.studio'), true);
+    assert.equal(isOriginAllowed('http://localhost:3000'), true);
+    assert.equal(isOriginAllowed('capacitor://localhost'), true);
+    assert.equal(isOriginAllowed('https://preview-123.run.app'), true);
+    assert.equal(isOriginAllowed('https://biscahub-realtime.example.workers.dev'), true);
+    assert.equal(isOriginAllowed('https://evil.example.com'), false);
+    assert.equal(isOriginAllowed(null), false);
+    assert.equal(
+      isOriginAllowed('https://custom.biscahub.it', 'https://custom.biscahub.it'),
+      true
+    );
+  });
+
+  it('extracts WebSocket subprotocol token and Bearer token cleanly', () => {
+    const validHex = 'a'.repeat(48);
+    const ws = extractWsSubprotocolToken(`biscahub-v1, token.${validHex}`, 'biscahub-v1');
+    assert.equal(ws.acceptedProtocol, 'biscahub-v1');
+    assert.equal(ws.token, validHex);
+
+    const invalidWs = extractWsSubprotocolToken('biscahub-v1, token.not-hex!', 'biscahub-v1');
+    assert.equal(invalidWs.token, null);
+
+    assert.equal(extractBearerToken(`Bearer ${validHex}`), validHex);
+    assert.equal(extractBearerToken('Bearer short'), null);
+  });
+});
+
+describe('Cloudflare Worker room lifecycle & lobby rules', () => {
+  it('creates a room, joins a guest, rejects duplicate names, and supports bot addition & kick', () => {
+    const t0 = 1_700_000_000_000;
+    const { state, sessionToken: hostToken } = createInitialRoomState({
+      roomCode: 'PIRATA',
+      hostUid: 'pirate_host_0001',
+      hostName: 'Capitano Jack',
+      rules: DEFAULT_BISCA_RULES,
+      nowMs: t0,
+    });
+
+    assert.equal(verifyMemberToken(state, 'pirate_host_0001', hostToken), true);
+    assert.equal(verifyMemberToken(state, 'pirate_host_0001', '0'.repeat(48)), false);
+
+    // Duplicate name rejected
+    const dup = joinOrRejoinRoom({
+      state,
+      uid: 'pirate_guest_0002',
+      playerName: '  capitano   jack ',
+      nowMs: t0 + 100,
+    });
+    assert.equal(dup.ok, false);
+    if (!dup.ok) assert.equal(dup.code, 'DUPLICATE_NAME');
+
+    // Valid join succeeds
+    const joined = joinOrRejoinRoom({
+      state,
+      uid: 'pirate_guest_0002',
+      playerName: 'Elizabeth',
+      nowMs: t0 + 200,
+    });
+    assert.equal(joined.ok, true);
+    if (!joined.ok) return;
+    assert.equal(verifyMemberToken(state, 'pirate_guest_0002', joined.sessionToken), true);
+    assert.equal(state.lobbyPlayers.length, 2);
+
+    // Non-host cannot add bot or change rules
+    const connected = new Set(['pirate_host_0001', 'pirate_guest_0002']);
+    const guestBotTry = applyClientAction({
+      state,
+      uid: 'pirate_guest_0002',
+      msg: { type: 'add_bot' },
+      connectedUids: connected,
+      nowMs: t0 + 300,
+    });
+    assert.equal(guestBotTry.ok, false);
+
+    // Host adds Pintel, then next auto-bot MUST be Ragetti!
+    const addPintel = applyClientAction({
+      state,
+      uid: 'pirate_host_0001',
+      msg: { type: 'add_bot', botName: 'Pintel' },
+      connectedUids: connected,
+      nowMs: t0 + 400,
+    });
+    assert.equal(addPintel.ok, true);
+
+    const addNext = applyClientAction({
+      state,
+      uid: 'pirate_host_0001',
+      msg: { type: 'add_bot' },
+      connectedUids: connected,
+      nowMs: t0 + 500,
+    });
+    assert.equal(addNext.ok, true);
+    assert.equal(state.lobbyPlayers[state.lobbyPlayers.length - 1].name, 'Ragetti');
+
+    // Host kicks guest -> guest token revoked & cannot rejoin
+    const kickRes = applyClientAction({
+      state,
+      uid: 'pirate_host_0001',
+      msg: { type: 'remove_player', targetId: 'pirate_guest_0002' },
+      connectedUids: connected,
+      nowMs: t0 + 600,
+    });
+    assert.equal(kickRes.ok, true);
+    if (kickRes.ok) assert.equal(kickRes.kickedUid, 'pirate_guest_0002');
+    assert.equal(verifyMemberToken(state, 'pirate_guest_0002', joined.sessionToken), false);
+
+    const rejoinAfterKick = joinOrRejoinRoom({
+      state,
+      uid: 'pirate_guest_0002',
+      playerName: 'Elizabeth',
+      nowMs: t0 + 700,
+    });
+    assert.equal(rejoinAfterKick.ok, false);
+    if (!rejoinAfterKick.ok) assert.equal(rejoinAfterKick.code, 'KICKED');
+    assert.equal(evaluateRejoinStatus(state, 'pirate_guest_0002').reason, 'kicked');
+  });
+
+  it('auto-transfers host on disconnect after 8s and cleans up empty rooms after 10m', () => {
+    const t0 = 1_700_000_000_000;
+    const { state } = createInitialRoomState({
+      roomCode: 'HOST01',
+      hostUid: 'pirate_host_0001',
+      hostName: 'Host',
+      nowMs: t0,
+    });
+    joinOrRejoinRoom({ state, uid: 'pirate_guest_0002', playerName: 'Guest', nowMs: t0 + 100 });
+
+    // Host drops while guest remains connected
+    const remaining = new Set(['pirate_guest_0002']);
+    handleMemberDisconnected(state, 'pirate_host_0001', remaining, t0 + 1_000);
+    assert.equal(state.offlineUids.includes('pirate_host_0001'), true);
+    assert.equal(state.hostFailoverAt, t0 + 1_000 + HOST_DISCONNECT_FAILOVER_MS);
+
+    // Tick before failover deadline -> still original host
+    const earlyTick = processServerAlarmTick(state, remaining, t0 + 5_000);
+    assert.equal(earlyTick.state?.hostUid, 'pirate_host_0001');
+
+    // Tick after failover deadline -> guest promoted to host
+    const failoverTick = processServerAlarmTick(state, remaining, t0 + 9_500);
+    assert.equal(failoverTick.changed, true);
+    assert.equal(failoverTick.state?.hostUid, 'pirate_guest_0002');
+
+    // Last connected player drops -> empty room cleaned up after 10 minutes
+    const emptySet = new Set<string>();
+    handleMemberDisconnected(state, 'pirate_guest_0002', emptySet, t0 + 10_000);
+    const cleanupTick = processServerAlarmTick(
+      state,
+      emptySet,
+      t0 + 10_000 + EMPTY_ROOM_CLEANUP_MS + 1
+    );
+    assert.equal(cleanupTick.state, null);
+  });
+});
+
+describe('Anti-cheat projection & full server-authoritative match flow', () => {
+  it('masks opponents hands in normal rounds and masks own hand in blind round except Asso di Denari on own turn', () => {
+    const t0 = 1_700_000_000_000;
+    const { state } = createInitialRoomState({
+      roomCode: 'SAFE99',
+      hostUid: 'pirate_host_0001',
+      hostName: 'Alice',
+      rules: { ...DEFAULT_BISCA_RULES, initialCards: 3, ghostViewOnEliminated: true },
+      nowMs: t0,
+    });
+    joinOrRejoinRoom({ state, uid: 'pirate_guest_0002', playerName: 'Bob', nowMs: t0 + 50 });
+
+    const connected = new Set(['pirate_host_0001', 'pirate_guest_0002']);
+    const startRes = applyClientAction({
+      state,
+      uid: 'pirate_host_0001',
+      msg: { type: 'start_match' },
+      connectedUids: connected,
+      nowMs: t0 + 100,
+    });
+    assert.equal(startRes.ok, true);
+    assert.ok(state.match);
+
+    // Normal 3-card round: Alice sees own cards, Bob's cards are masked
+    const aliceView = sanitizeMatchForViewer(state.match, 'pirate_host_0001');
+    const aliceSeat = aliceView.players.find((p) => p.id === 'pirate_host_0001')!;
+    const bobSeatInAliceView = aliceView.players.find((p) => p.id === 'pirate_guest_0002')!;
+    assert.equal(aliceSeat.hand.every((c) => !c.id.startsWith('hidden-')), true);
+    assert.equal(bobSeatInAliceView.hand.every((c) => c.id.startsWith('hidden-')), true);
+
+    // Simulate 1-card blind round
+    const blindMatch = structuredClone(state.match);
+    blindMatch.roundSequence = [1];
+    blindMatch.roundIndex = 0;
+    blindMatch.phase = 'PLAYING';
+    const aliceIdx = blindMatch.players.findIndex((p) => p.id === 'pirate_host_0001');
+    const bobIdx = blindMatch.players.findIndex((p) => p.id === 'pirate_guest_0002');
+    blindMatch.players[aliceIdx].hand = [{ id: 'coppe-5', suit: 'coppe', rank: 5 }];
+    blindMatch.players[bobIdx].hand = [{ id: 'denari-1', suit: 'denari', rank: 1 }];
+    blindMatch.turnIndex = bobIdx;
+
+    // Alice sees Bob's real card, her own card is hidden
+    const blindAliceView = sanitizeMatchForViewer(blindMatch, 'pirate_host_0001');
+    assert.equal(blindAliceView.players[aliceIdx].hand[0].id.startsWith('hidden-'), true);
+    assert.equal(blindAliceView.players[bobIdx].hand[0].id, 'denari-1');
+
+    // Bob has Asso di Denari AND it's Bob's turn -> revealed for MAX/MIN choice!
+    const blindBobView = sanitizeMatchForViewer(blindMatch, 'pirate_guest_0002');
+    assert.equal(blindBobView.players[bobIdx].hand[0].id, 'denari-1');
+    assert.equal(blindBobView.players[aliceIdx].hand[0].id, 'coppe-5');
+
+    // Vista Fantasma: eliminated player sees everyone's real hands
+    const ghostMatch = structuredClone(state.match);
+    ghostMatch.players[aliceIdx].eliminated = true;
+    const ghostView = sanitizeMatchForViewer(ghostMatch, 'pirate_host_0001');
+    assert.equal(
+      ghostView.players.every((p) => p.hand.every((c) => !c.id.startsWith('hidden-'))),
+      true
+    );
+  });
+
+  it('runs 5s bid pause, bot turns, locked premove execution, and chat cooldown', () => {
+    let now = 1_700_000_000_000;
+    const { state } = createInitialRoomState({
+      roomCode: 'GAME42',
+      hostUid: 'pirate_host_0001',
+      hostName: 'Claudio',
+      rules: { ...DEFAULT_BISCA_RULES, initialCards: 3, turnTimerSeconds: 15 },
+      nowMs: now,
+    });
+    const connected = new Set(['pirate_host_0001']);
+    applyClientAction({
+      state,
+      uid: 'pirate_host_0001',
+      msg: { type: 'add_bot', botName: 'Barbossa' },
+      connectedUids: connected,
+      nowMs: now + 10,
+    });
+
+    // Test Live Chat + 2.5s server cooldown + 20-message cap
+    const chat1 = applyClientAction({
+      state,
+      uid: 'pirate_host_0001',
+      msg: { type: 'send_chat', text: 'Tutti a bordo!' },
+      connectedUids: connected,
+      nowMs: now + 20,
+    });
+    assert.equal(chat1.ok, true);
+    if (chat1.ok) assert.equal(chat1.newChatMessage?.text, 'Tutti a bordo!');
+
+    const chatCooldown = applyClientAction({
+      state,
+      uid: 'pirate_host_0001',
+      msg: { type: 'send_chat', text: 'Troppo veloce!' },
+      connectedUids: connected,
+      nowMs: now + 500,
+    });
+    assert.equal(chatCooldown.ok, false);
+    if (!chatCooldown.ok) assert.equal(chatCooldown.code, 'COOLDOWN');
+
+    // Start 2-player match (human + bot)
+    now += 3_000;
+    const start = applyClientAction({
+      state,
+      uid: 'pirate_host_0001',
+      msg: { type: 'start_match' },
+      connectedUids: connected,
+      nowMs: now,
+    });
+    assert.equal(start.ok, true);
+    assert.ok(state.match);
+    assert.equal(state.match.phase, 'BIDDING');
+
+    // Drive bidding phase (human bids valid value, server alarm drives bot bid)
+    for (let step = 0; step < 6 && state.match.phase === 'BIDDING'; step++) {
+      const actor = state.match.players[state.match.turnIndex];
+      if (actor.isBot) {
+        now += BOT_ACTION_DELAY_MS + 50;
+        const tick = processServerAlarmTick(state, connected, now);
+        assert.equal(tick.changed, true);
+      } else {
+        const forbidden =
+          state.match.players.filter((p) => p.declaration === null).length === 1
+            ? 3 - state.match.players.reduce((s, p) => s + (p.declaration ?? 0), 0)
+            : -1;
+        const bidVal = forbidden === 1 ? 0 : 1;
+        now += 100;
+        const bidRes = applyClientAction({
+          state,
+          uid: actor.id,
+          msg: {
+            type: 'bid',
+            value: bidVal,
+            roundIndex: state.match.roundIndex,
+            turnIndex: state.match.turnIndex,
+          },
+          connectedUids: connected,
+          nowMs: now,
+        });
+        assert.equal(bidRes.ok, true);
+      }
+    }
+
+    assert.equal(state.match.phase, 'PLAYING');
+    // 5s bid pause banner must be active!
+    assert.ok(state.bidPauseUntil !== null && state.bidPauseUntil > now);
+
+    // If bot is first to play, human can lock a premove during the pause, and server executes it after bot plays
+    const humanSeat = state.match.players.find((p) => p.id === 'pirate_host_0001')!;
+    const firstActor = state.match.players[state.match.turnIndex];
+    if (firstActor.isBot) {
+      const premoveCard = humanSeat.hand[0];
+      const pmRes = applyClientAction({
+        state,
+        uid: humanSeat.id,
+        msg: {
+          type: 'set_premove',
+          cardId: premoveCard.id,
+          roundIndex: state.match.roundIndex,
+        },
+        connectedUids: connected,
+        nowMs: now + 500,
+      });
+      assert.equal(pmRes.ok, true);
+      assert.equal((state.match.premoves ?? []).length, 1);
+
+      // Advance past 5s pause
+      now += BID_PAUSE_DURATION_MS + 100;
+      processServerAlarmTick(state, connected, now);
+      // Bot plays
+      now += BOT_ACTION_DELAY_MS + 50;
+      processServerAlarmTick(state, connected, now);
+      // Human premove auto-executes on server!
+      now += PREMOVE_ACTION_DELAY_MS + 50;
+      processServerAlarmTick(state, connected, now);
+      assert.equal(state.match.phase, 'TRICK_COMPLETE');
+    }
+
+    // Snapshot builds cleanly with connected user online
+    handleMemberConnected(state, 'pirate_host_0001', now);
+    const snap = buildClientRoomSnapshot(state, 'pirate_host_0001', connected, now);
+    assert.equal(snap.offlineUids.includes('pirate_host_0001'), false);
+    assert.equal(snap.roomCode, 'GAME42');
+  });
+});
