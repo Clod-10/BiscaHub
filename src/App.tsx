@@ -294,6 +294,12 @@ export default function App() {
     };
 
     verifySession();
+    // Quick follow-up check handles any brief delay right after leaving a lobby
+    const followUpTimer = setTimeout(() => {
+      if (!cancelled) {
+        verifySession();
+      }
+    }, 400);
     const remainingTtlMs = Math.max(
       0,
       savedSession.savedAt + SAVED_ROOM_TTL_MS - Date.now()
@@ -316,6 +322,7 @@ export default function App() {
 
     return () => {
       cancelled = true;
+      clearTimeout(followUpTimer);
       clearTimeout(expireTimer);
       window.removeEventListener('focus', onFocusOrOnline);
       window.removeEventListener('online', onFocusOrOnline);
@@ -323,10 +330,12 @@ export default function App() {
     };
   }, [playerUid, screen, savedSession]);
 
-  const ejectFromOnlineRoom = useCallback((message: string) => {
-    clearRoomSession();
-    setSavedSession(null);
-    setVerifiedRejoin(null);
+  const ejectFromOnlineRoom = useCallback((message: string, preserveSession = false) => {
+    if (!preserveSession) {
+      clearRoomSession();
+      setSavedSession(null);
+      setVerifiedRejoin(null);
+    }
     setOnlineRoom(null);
     setOnlineRoomCode(null);
     setChatOpen(false);
@@ -439,11 +448,11 @@ export default function App() {
             setRoomError('Connessione instabile con la stanza. Riconnessione in corso...');
           }
         },
-        onKicked: (reason) => {
-          ejectFromOnlineRoom(reason);
+        onKicked: (reason, canRejoin) => {
+          ejectFromOnlineRoom(reason, Boolean(canRejoin));
         },
         onClosed: (reason) => {
-          ejectFromOnlineRoom(reason);
+          ejectFromOnlineRoom(reason, false);
         },
         onActionError: (_code, message) => {
           setRoomBusy(false);
@@ -464,7 +473,13 @@ export default function App() {
   useEffect(() => {
     if (!onlineRoomCode || !onlineRoom) return;
     if (!isUserStillRoomMember(onlineRoom, playerUid)) {
-      ejectFromOnlineRoom('Sei stato rimosso dalla stanza dall’host.');
+      const permanentlyBanned = onlineRoom.kickedUids.includes(playerUid);
+      ejectFromOnlineRoom(
+        permanentlyBanned
+          ? 'Sei stato rimosso 3 volte dalla stanza dall’host e non puoi più rientrare.'
+          : 'Sei stato rimosso dalla stanza dall’host.',
+        !permanentlyBanned
+      );
     }
   }, [onlineRoomCode, onlineRoom, playerUid, ejectFromOnlineRoom]);
 
@@ -1045,9 +1060,7 @@ export default function App() {
   const handleLeaveLobby = () => {
     if (isOnline && onlineRoomCode) {
       void leaveOnlineRoom(onlineRoomCode, playerUid).catch(() => {});
-      clearRoomSession();
-      setSavedSession(null);
-      setVerifiedRejoin(null);
+      // Keep savedSession so "Rientra" stays available if the lobby is still active
       setOnlineRoomCode(null);
       setOnlineRoom(null);
     }

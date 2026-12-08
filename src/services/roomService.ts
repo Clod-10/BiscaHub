@@ -288,7 +288,7 @@ export interface RoomSubscriptionCallbacks {
   onChatMeta?: (meta: RoomChatMetaSnapshot) => void;
   onClockOffset?: (offsetMs: number) => void;
   onConnectionChange?: (connected: boolean) => void;
-  onKicked?: (reason: string) => void;
+  onKicked?: (reason: string, canRejoin?: boolean) => void;
   onClosed?: (reason: string) => void;
   onActionError?: (code: string, message: string) => void;
 }
@@ -414,7 +414,7 @@ async function openRoomWebSocket(conn: ActiveRoomConnection): Promise<void> {
       ) {
         conn.disposed = true;
         if (err.code === 'KICKED') {
-          conn.callbacks.onKicked?.(err.message);
+          conn.callbacks.onKicked?.(err.message, false);
         } else {
           conn.callbacks.onClosed?.(err.message);
         }
@@ -504,7 +504,10 @@ async function openRoomWebSocket(conn: ActiveRoomConnection): Promise<void> {
         conn.disposed = true;
         clearSessionToken(conn.roomCode);
         cleanupSocketOnly(conn);
-        conn.callbacks.onKicked?.(msg.reason || 'Sei stato rimosso dalla stanza dall’host.');
+        conn.callbacks.onKicked?.(
+          msg.reason || 'Sei stato rimosso dalla stanza dall’host.',
+          msg.canRejoin
+        );
         break;
       case 'room_closed':
         conn.disposed = true;

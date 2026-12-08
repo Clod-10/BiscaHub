@@ -70,6 +70,8 @@ const BOT_CREW_NAMES = [
   'Cotton',
 ] as const;
 
+export const MAX_LOBBY_KICKS_BEFORE_BAN = 3;
+
 export interface ServerRoomState {
   roomCode: string;
   hostUid: string;
@@ -83,6 +85,8 @@ export interface ServerRoomState {
   playerPings: Record<string, number>;
   offlineUids: string[];
   kickedUids: string[];
+  kickStrikes: Record<string, number>;
+  pastLobbyMembers: Record<string, string>;
   rematchReadyUids: string[];
   reactions: Record<string, RealtimeRoomReaction>;
   botReaction?: RealtimeBotReaction;
@@ -111,6 +115,9 @@ export interface RoomActionOutcome {
   state: ServerRoomState | null; // null => room closed & should be destroyed
   broadcastState?: boolean;
   kickedUid?: string;
+  kickedReason?: string;
+  kickedCanRejoin?: boolean;
+  kickedCount?: number;
   closedReason?: string;
   newChatMessage?: RealtimeChatMessage;
 }
@@ -398,6 +405,8 @@ export function createInitialRoomState(params: {
     playerPings: { [params.hostUid]: nowMs },
     offlineUids: [],
     kickedUids: [],
+    kickStrikes: {},
+    pastLobbyMembers: { [params.hostUid]: cleanName },
     rematchReadyUids: [],
     reactions: {},
     messages: [],
@@ -466,7 +475,7 @@ export function joinOrRejoinRoom(params: {
     return {
       ok: false,
       code: 'KICKED',
-      message: `Sei stato rimosso dalla stanza ${state.roomCode} dall’host e non puoi rientrare.`,
+      message: `Sei stato rimosso ${MAX_LOBBY_KICKS_BEFORE_BAN} volte dalla stanza ${state.roomCode} dall’host e non puoi più rientrare.`,
       httpStatus: 403,
     };
   }
@@ -569,6 +578,10 @@ export function joinOrRejoinRoom(params: {
   const sessionToken = generateSessionToken();
   state.memberUids = [...state.memberUids, uid];
   state.lobbyPlayers = [...state.lobbyPlayers, { id: uid, name: cleanName, isBot: false }];
+  state.pastLobbyMembers = {
+    ...(state.pastLobbyMembers ?? {}),
+    [uid]: cleanName,
+  };
   state.memberTokens[uid] = sessionToken;
   state.playerPings[uid] = nowMs;
   state.offlineUids = state.offlineUids.filter((id) => id !== uid);
@@ -587,10 +600,10 @@ export function evaluateRejoinStatus(
   if (state.kickedUids.includes(uid)) {
     return { eligible: false, reason: 'kicked' };
   }
-  if (!state.memberUids.includes(uid)) {
-    return { eligible: false, reason: 'not-member' };
-  }
   if (state.status === 'PLAYING') {
+    if (!state.memberUids.includes(uid)) {
+      return { eligible: false, reason: 'not-member' };
+    }
     if (!state.match || state.match.phase === 'GAME_OVER') {
       return { eligible: false, reason: 'game-over' };
     }
@@ -608,17 +621,32 @@ export function evaluateRejoinStatus(
   }
 
   const lobbySeat = state.lobbyPlayers.find((p) => p.id === uid && !p.isBot);
-  if (!lobbySeat) {
-    return { eligible: false, reason: 'not-member' };
+  if (lobbySeat) {
+    return {
+      eligible: true,
+      roomCode: state.roomCode,
+      status: 'LOBBY',
+      playerName: lobbySeat.name,
+      playerCount: state.lobbyPlayers.length,
+      roundNumber: 0,
+    };
   }
-  return {
-    eligible: true,
-    roomCode: state.roomCode,
-    status: 'LOBBY',
-    playerName: lobbySeat.name,
-    playerCount: state.lobbyPlayers.length,
-    roundNumber: 0,
-  };
+
+  // Before the 3rd kick strike, any player who previously entered this lobby
+  // (whether they left voluntarily or were kicked 1–2 times) can quick-rejoin while a seat is open.
+  const pastName = state.pastLobbyMembers?.[uid];
+  if (pastName && state.lobbyPlayers.length < 8) {
+    return {
+      eligible: true,
+      roomCode: state.roomCode,
+      status: 'LOBBY',
+      playerName: pastName,
+      playerCount: state.lobbyPlayers.length,
+      roundNumber: 0,
+    };
+  }
+
+  return { eligible: false, reason: 'not-member' };
 }
 
 function pickNextOnlineHostUid(
@@ -774,6 +802,9 @@ export function applyClientAction(params: {
         state.rules = { ...state.rules, initialCards: 8 };
       }
       let kickedUid: string | undefined;
+      let kickedReason: string | undefined;
+      let kickedCanRejoin: boolean | undefined;
+      let kickedCount: number | undefined;
       if (!target.isBot) {
         state.memberUids = state.memberUids.filter((id) => id !== targetId);
         state.offlineUids = state.offlineUids.filter((id) => id !== targetId);
@@ -781,13 +812,42 @@ export function applyClientAction(params: {
         delete state.playerPings[targetId];
         delete state.reactions[targetId];
         delete state.memberTokens[targetId];
-        if (!state.kickedUids.includes(targetId)) {
-          state.kickedUids = [...state.kickedUids.slice(-31), targetId];
-        }
+        state.pastLobbyMembers = {
+          ...(state.pastLobbyMembers ?? {}),
+          [targetId]: target.name,
+        };
+        const strikesMap = state.kickStrikes ?? {};
+        const nextStrikes = (strikesMap[targetId] ?? 0) + 1;
+        state.kickStrikes = {
+          ...strikesMap,
+          [targetId]: nextStrikes,
+        };
         kickedUid = targetId;
+        kickedCount = nextStrikes;
+        if (nextStrikes >= MAX_LOBBY_KICKS_BEFORE_BAN) {
+          if (!state.kickedUids.includes(targetId)) {
+            state.kickedUids = [...state.kickedUids.slice(-31), targetId];
+          }
+          kickedCanRejoin = false;
+          kickedReason = `Sei stato rimosso ${MAX_LOBBY_KICKS_BEFORE_BAN} volte dalla stanza dall’host e non puoi più rientrare.`;
+        } else {
+          kickedCanRejoin = true;
+          kickedReason =
+            nextStrikes === 1
+              ? 'Sei stato rimosso dalla stanza dall’host (1° avviso: puoi ancora rientrare).'
+              : 'Sei stato rimosso dalla stanza dall’host (2° avviso: alla prossima rimozione non potrai più rientrare).';
+        }
       }
       state.updatedAt = nowMs;
-      return { ok: true, state, broadcastState: true, kickedUid };
+      return {
+        ok: true,
+        state,
+        broadcastState: true,
+        kickedUid,
+        kickedReason,
+        kickedCanRejoin,
+        kickedCount,
+      };
     }
 
     case 'start_match':
@@ -862,6 +922,13 @@ export function applyClientAction(params: {
           ok: true,
           state: null,
           closedReason: 'La stanza è stata chiusa dall’host.',
+        };
+      }
+      const leavingSeat = state.lobbyPlayers.find((p) => p.id === uid && !p.isBot);
+      if (leavingSeat) {
+        state.pastLobbyMembers = {
+          ...(state.pastLobbyMembers ?? {}),
+          [uid]: leavingSeat.name,
         };
       }
       state.memberUids = remainingMembers;

@@ -93,7 +93,7 @@ export type ServerWsMessage =
   | { type: 'chat_history'; messages: RealtimeChatMessage[]; serverNowMs: number }
   | { type: 'chat_message'; message: RealtimeChatMessage; chatMeta: RoomChatMetaSnapshot }
   | { type: 'room_closed'; reason: string }
-  | { type: 'kicked'; reason: string }
+  | { type: 'kicked'; reason: string; canRejoin?: boolean; kickCount?: number }
   | { type: 'action_error'; code: string; message: string }
   | { type: 'pong'; serverNowMs: number };
 

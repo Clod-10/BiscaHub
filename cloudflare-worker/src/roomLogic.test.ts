@@ -120,26 +120,92 @@ describe('Cloudflare Worker room lifecycle & lobby rules', () => {
     assert.equal(addNext.ok, true);
     assert.equal(state.lobbyPlayers[state.lobbyPlayers.length - 1].name, 'Ragetti');
 
-    // Host kicks guest -> guest token revoked & cannot rejoin
-    const kickRes = applyClientAction({
+    // Strike 1: host kicks guest -> token revoked, NOT permanently banned, quick-rejoin works
+    const kick1 = applyClientAction({
       state,
       uid: 'pirate_host_0001',
       msg: { type: 'remove_player', targetId: 'pirate_guest_0002' },
       connectedUids: connected,
       nowMs: t0 + 600,
     });
-    assert.equal(kickRes.ok, true);
-    if (kickRes.ok) assert.equal(kickRes.kickedUid, 'pirate_guest_0002');
+    assert.equal(kick1.ok, true);
+    if (kick1.ok) {
+      assert.equal(kick1.kickedUid, 'pirate_guest_0002');
+      assert.equal(kick1.kickedCanRejoin, true);
+      assert.equal(kick1.kickedCount, 1);
+    }
     assert.equal(verifyMemberToken(state, 'pirate_guest_0002', joined.sessionToken), false);
+    assert.equal(evaluateRejoinStatus(state, 'pirate_guest_0002').eligible, true);
 
-    const rejoinAfterKick = joinOrRejoinRoom({
+    const rejoinAfterKick1 = joinOrRejoinRoom({
+      state,
+      uid: 'pirate_guest_0002',
+      playerName: 'Elizabeth',
+      nowMs: t0 + 650,
+    });
+    assert.equal(rejoinAfterKick1.ok, true);
+
+    // Voluntary leave from lobby -> quick-rejoin still works while lobby stays open
+    const leaveRes = applyClientAction({
+      state,
+      uid: 'pirate_guest_0002',
+      msg: { type: 'leave_room' },
+      connectedUids: connected,
+      nowMs: t0 + 680,
+    });
+    assert.equal(leaveRes.ok, true);
+    assert.equal(evaluateRejoinStatus(state, 'pirate_guest_0002').eligible, true);
+    const rejoinAfterLeave = joinOrRejoinRoom({
       state,
       uid: 'pirate_guest_0002',
       playerName: 'Elizabeth',
       nowMs: t0 + 700,
     });
-    assert.equal(rejoinAfterKick.ok, false);
-    if (!rejoinAfterKick.ok) assert.equal(rejoinAfterKick.code, 'KICKED');
+    assert.equal(rejoinAfterLeave.ok, true);
+
+    // Strike 2: host kicks guest again -> still allowed to rejoin
+    const kick2 = applyClientAction({
+      state,
+      uid: 'pirate_host_0001',
+      msg: { type: 'remove_player', targetId: 'pirate_guest_0002' },
+      connectedUids: connected,
+      nowMs: t0 + 750,
+    });
+    assert.equal(kick2.ok, true);
+    if (kick2.ok) {
+      assert.equal(kick2.kickedCanRejoin, true);
+      assert.equal(kick2.kickedCount, 2);
+    }
+    assert.equal(evaluateRejoinStatus(state, 'pirate_guest_0002').eligible, true);
+    const rejoinAfterKick2 = joinOrRejoinRoom({
+      state,
+      uid: 'pirate_guest_0002',
+      playerName: 'Elizabeth',
+      nowMs: t0 + 800,
+    });
+    assert.equal(rejoinAfterKick2.ok, true);
+
+    // Strike 3: 3rd kick from the same lobby -> permanently banned from rejoining
+    const kick3 = applyClientAction({
+      state,
+      uid: 'pirate_host_0001',
+      msg: { type: 'remove_player', targetId: 'pirate_guest_0002' },
+      connectedUids: connected,
+      nowMs: t0 + 850,
+    });
+    assert.equal(kick3.ok, true);
+    if (kick3.ok) {
+      assert.equal(kick3.kickedCanRejoin, false);
+      assert.equal(kick3.kickedCount, 3);
+    }
+    const rejoinAfterKick3 = joinOrRejoinRoom({
+      state,
+      uid: 'pirate_guest_0002',
+      playerName: 'Elizabeth',
+      nowMs: t0 + 900,
+    });
+    assert.equal(rejoinAfterKick3.ok, false);
+    if (!rejoinAfterKick3.ok) assert.equal(rejoinAfterKick3.code, 'KICKED');
     assert.equal(evaluateRejoinStatus(state, 'pirate_guest_0002').reason, 'kicked');
   });
 

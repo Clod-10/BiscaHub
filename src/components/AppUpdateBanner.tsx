@@ -371,10 +371,17 @@ export const AppUpdateBanner: React.FC = () => {
               aria-valuemax={100}
               aria-valuenow={pct ?? 0}
             >
-              <div
-                className="h-full bg-[#d4a74a] transition-all duration-150"
-                style={{ width: `${pct !== null ? pct : 35}%` }}
-              />
+              {pct !== null ? (
+                <div
+                  className="h-full bg-[#d4a74a] transition-all duration-150"
+                  style={{ width: `${pct}%` }}
+                />
+              ) : (
+                <div
+                  className="h-full bg-[#d4a74a]/45 animate-pulse transition-all duration-300"
+                  style={{ width: progressState.downloadedBytes > 0 ? '100%' : '0%' }}
+                />
+              )}
             </div>
           )}
 

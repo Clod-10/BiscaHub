@@ -369,7 +369,9 @@ export class BiscaRoomDO extends DurableObject<WorkerEnv> {
     if (result.kickedUid) {
       this.closeUserSockets(result.kickedUid, {
         type: 'kicked',
-        reason: 'Sei stato rimosso dalla stanza dall’host.',
+        reason: result.kickedReason ?? 'Sei stato rimosso dalla stanza dall’host.',
+        canRejoin: result.kickedCanRejoin ?? false,
+        kickCount: result.kickedCount,
       });
     }
 
