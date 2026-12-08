@@ -44,6 +44,7 @@ export interface WorkerEnv {
 export class BiscaRoomDO extends DurableObject<WorkerEnv> {
   private roomState: ServerRoomState | null = null;
   private loaded = false;
+  private scheduledAlarmAt: number | null = null;
 
   constructor(ctx: DurableObjectState, env: WorkerEnv) {
     super(ctx, env);
@@ -82,15 +83,37 @@ export class BiscaRoomDO extends DurableObject<WorkerEnv> {
 
   private async scheduleNextAlarm(
     state: ServerRoomState,
-    excludeSockets?: ReadonlySet<WebSocket>
+    excludeSockets?: ReadonlySet<WebSocket>,
+    onlyIfEarlier: boolean = false
   ): Promise<void> {
     const connected = this.getConnectedUidSet(undefined, excludeSockets);
     const liveness = this.getSocketLivenessMap(state, excludeSockets);
     const nextAlarm = getNextScheduledAlarmMs(state, connected, liveness);
+    const nowMs = Date.now();
     if (nextAlarm !== null) {
-      await this.ctx.storage.setAlarm(Math.max(Date.now() + 25, nextAlarm));
+      const targetAt = Math.max(nowMs + 25, nextAlarm);
+      if (
+        onlyIfEarlier &&
+        this.scheduledAlarmAt !== null &&
+        this.scheduledAlarmAt > nowMs &&
+        targetAt >= this.scheduledAlarmAt - 50
+      ) {
+        return;
+      }
+      if (onlyIfEarlier && this.scheduledAlarmAt === null) {
+        const existingAlarm = await this.ctx.storage.getAlarm();
+        if (existingAlarm !== null && existingAlarm > nowMs && targetAt >= existingAlarm - 50) {
+          this.scheduledAlarmAt = existingAlarm;
+          return;
+        }
+      }
+      await this.ctx.storage.setAlarm(targetAt);
+      this.scheduledAlarmAt = targetAt;
     } else {
-      await this.ctx.storage.deleteAlarm();
+      if (this.scheduledAlarmAt !== null) {
+        await this.ctx.storage.deleteAlarm();
+        this.scheduledAlarmAt = null;
+      }
     }
   }
 
@@ -101,12 +124,13 @@ export class BiscaRoomDO extends DurableObject<WorkerEnv> {
     this.roomState = state;
     this.loaded = true;
     if (state === null) {
+      this.scheduledAlarmAt = null;
       await this.ctx.storage.deleteAlarm();
       await this.ctx.storage.deleteAll();
       return;
     }
     await this.ctx.storage.put(ROOM_STORAGE_KEY, state);
-    await this.scheduleNextAlarm(state, excludeSockets);
+    await this.scheduleNextAlarm(state, excludeSockets, true);
   }
 
   private getConnectedUidSet(
@@ -403,11 +427,7 @@ export class BiscaRoomDO extends DurableObject<WorkerEnv> {
       const wasOffline = state.offlineUids.includes(att.uid);
       state.playerPings[att.uid] = nowMs;
       if (wasOffline) {
-        state.offlineUids = state.offlineUids.filter((id) => id !== att.uid);
-        if (state.hostUid === att.uid) {
-          state.hostFailoverAt = null;
-        }
-        state.updatedAt = nowMs;
+        handleMemberConnected(state, att.uid, nowMs);
         await this.saveState(state);
         if (parsed.type === 'ping') {
           this.sendJson(ws, { type: 'pong', serverNowMs: nowMs });
@@ -415,7 +435,8 @@ export class BiscaRoomDO extends DurableObject<WorkerEnv> {
         this.broadcastRoomState(state, nowMs);
         return;
       }
-      await this.scheduleNextAlarm(state);
+      // Zero storage writes on healthy heartbeats: reuse existing room-wide alarm
+      await this.scheduleNextAlarm(state, undefined, true);
       if (parsed.type === 'ping') {
         this.sendJson(ws, { type: 'pong', serverNowMs: nowMs });
       }
@@ -423,8 +444,15 @@ export class BiscaRoomDO extends DurableObject<WorkerEnv> {
     }
 
     if (parsed.type === 'sync') {
+      const wasOffline = state.offlineUids.includes(att.uid);
       state.playerPings[att.uid] = nowMs;
-      await this.scheduleNextAlarm(state);
+      if (wasOffline) {
+        handleMemberConnected(state, att.uid, nowMs);
+        await this.saveState(state);
+        this.broadcastRoomState(state, nowMs);
+        return;
+      }
+      await this.scheduleNextAlarm(state, undefined, true);
       const connected = this.getConnectedUidSet();
       this.sendJson(ws, {
         type: 'room_state',
@@ -436,7 +464,7 @@ export class BiscaRoomDO extends DurableObject<WorkerEnv> {
 
     if (parsed.type === 'request_chat') {
       state.playerPings[att.uid] = nowMs;
-      await this.scheduleNextAlarm(state);
+      await this.scheduleNextAlarm(state, undefined, true);
       this.sendJson(ws, {
         type: 'chat_history',
         messages: state.messages,
@@ -544,13 +572,14 @@ export class BiscaRoomDO extends DurableObject<WorkerEnv> {
   }
 
   async alarm(): Promise<void> {
+    this.scheduledAlarmAt = null;
     const state = await this.loadState();
     if (!state) return;
     const nowMs = Date.now();
     const deadSockets = new Set<WebSocket>();
     const deadUids = new Set<string>();
 
-    // Active server-side liveness probe (4s) + fast eviction (8s)
+    // Active server-side liveness probe (11s) + fast eviction (14.5s) for ~700+ daily matches on Free Tier
     for (const ws of this.ctx.getWebSockets()) {
       const att = ws.deserializeAttachment() as SocketAttachment | null;
       if (!att?.uid || !state.memberUids.includes(att.uid)) continue;
@@ -586,6 +615,15 @@ export class BiscaRoomDO extends DurableObject<WorkerEnv> {
     }
 
     const connected = this.getConnectedUidSet(undefined, deadSockets);
+    // Also detect ghost members who joined via HTTP /create or /join and never opened a WebSocket
+    for (const uid of state.memberUids) {
+      if (connected.has(uid) || state.offlineUids.includes(uid)) continue;
+      const lastPing = state.playerPings[uid] ?? state.updatedAt;
+      if (nowMs - lastPing >= HEARTBEAT_STALE_MS) {
+        deadUids.add(uid);
+      }
+    }
+
     let staleDisconnected = false;
     for (const uid of deadUids) {
       if (handleMemberDisconnected(state, uid, connected, nowMs)) {
@@ -607,7 +645,7 @@ export class BiscaRoomDO extends DurableObject<WorkerEnv> {
       await this.saveState(tick.state, deadSockets);
       this.broadcastRoomState(tick.state, nowMs, deadSockets);
     } else {
-      await this.scheduleNextAlarm(tick.state, deadSockets);
+      await this.scheduleNextAlarm(tick.state, deadSockets, false);
     }
   }
 }

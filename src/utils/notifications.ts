@@ -332,11 +332,13 @@ export function shouldNotifyMyTurn(params: {
   isPageHidden: boolean;
   permission: BrowserNotificationPermission;
   enabled: boolean;
+  isMatchStartTransition?: boolean;
 }): boolean {
   return (
     params.isOnline &&
     params.isMyTurn &&
     !params.wasMyTurn &&
+    !params.isMatchStartTransition &&
     params.isPageHidden &&
     params.permission === 'granted' &&
     params.enabled
@@ -516,7 +518,8 @@ export async function showBrowserNotification(
     if (perm !== 'granted') {
       return false;
     }
-    const id = payload.tag.startsWith('biscahub-start-') ? 1001 : 1002;
+    // Single shared ID so newer game alerts cleanly replace outdated ones instead of piling up
+    const id = 1001;
 
     // 1. Prefer direct native Android NotificationManager (IMPORTANCE_HIGH + sound + vibration + tap-to-open)
     if (biscaNotif?.showNotification) {

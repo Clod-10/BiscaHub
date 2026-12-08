@@ -52,8 +52,8 @@ export const BID_PAUSE_DURATION_MS = 5_000;
 export const BOT_ACTION_DELAY_MS = 650;
 export const PREMOVE_ACTION_DELAY_MS = 140;
 export const HOST_DISCONNECT_FAILOVER_MS = 5_000;
-export const HEARTBEAT_PROBE_MS = 4_000;
-export const HEARTBEAT_STALE_MS = 8_000;
+export const HEARTBEAT_PROBE_MS = 11_000;
+export const HEARTBEAT_STALE_MS = 14_500;
 export const EMPTY_ROOM_CLEANUP_MS = 10 * 60_000;
 export const IDLE_ROOM_TTL_MS = 2 * 60 * 60_000;
 
@@ -651,15 +651,36 @@ export function evaluateRejoinStatus(
   return { eligible: false, reason: 'not-member' };
 }
 
+function isEligibleHumanHostCandidate(state: ServerRoomState, uid: string): boolean {
+  if (!state.memberUids.includes(uid) || state.kickedUids.includes(uid)) return false;
+  if (state.status === 'PLAYING' && state.match) {
+    const seat = state.match.players.find((p) => p.id === uid);
+    return Boolean(seat && !seat.isBot);
+  }
+  return state.lobbyPlayers.some((p) => p.id === uid && !p.isBot);
+}
+
 function pickNextOnlineHostUid(
   state: ServerRoomState,
   connectedUids: ReadonlySet<string>,
   excludeUid: string
 ): string | null {
-  const candidates = state.memberUids.filter((uid) => uid !== excludeUid);
-  const onlineCandidate = candidates.find(
-    (uid) => connectedUids.has(uid) && !state.offlineUids.includes(uid)
+  const candidates = state.memberUids.filter(
+    (uid) => uid !== excludeUid && isEligibleHumanHostCandidate(state, uid)
   );
+  const isOnline = (uid: string) =>
+    connectedUids.has(uid) && !state.offlineUids.includes(uid);
+
+  if (state.status === 'PLAYING' && state.match) {
+    const activeOnline = candidates.find((uid) => {
+      if (!isOnline(uid)) return false;
+      const seat = state.match?.players.find((p) => p.id === uid);
+      return Boolean(seat && !seat.eliminated);
+    });
+    if (activeOnline) return activeOnline;
+  }
+
+  const onlineCandidate = candidates.find(isOnline);
   return onlineCandidate ?? candidates[0] ?? null;
 }
 
@@ -686,6 +707,13 @@ export function handleMemberConnected(
   state.allDisconnectedSince = null;
   if (state.hostUid === uid) {
     state.hostFailoverAt = null;
+  } else if (
+    state.offlineUids.includes(state.hostUid) &&
+    state.hostFailoverAt === null &&
+    isEligibleHumanHostCandidate(state, uid)
+  ) {
+    // Host was already offline with no failover timer (e.g. everyone had briefly dropped); start failover now
+    state.hostFailoverAt = nowMs + HOST_DISCONNECT_FAILOVER_MS;
   }
   state.updatedAt = nowMs;
   return true;
@@ -725,7 +753,10 @@ export function handleMemberDisconnected(
   }
   if (state.hostUid === uid && state.memberUids.length > 1) {
     const hasOtherConnected = state.memberUids.some(
-      (id) => id !== uid && remainingConnectedUids.has(id)
+      (id) =>
+        id !== uid &&
+        remainingConnectedUids.has(id) &&
+        isEligibleHumanHostCandidate(state, id)
     );
     if (hasOtherConnected && state.hostFailoverAt === null) {
       state.hostFailoverAt = nowMs + HOST_DISCONNECT_FAILOVER_MS;
@@ -1248,9 +1279,15 @@ export function applyClientAction(params: {
       if (state.hostUid === uid) {
         return { ok: true, state, broadcastState: false };
       }
+      if (!isEligibleHumanHostCandidate(state, uid)) {
+        return { ok: true, state, broadcastState: false };
+      }
       const hostOnline =
         connectedUids.has(state.hostUid) && !state.offlineUids.includes(state.hostUid);
       if (hostOnline) {
+        return { ok: true, state, broadcastState: false };
+      }
+      if (state.hostFailoverAt !== null && nowMs < state.hostFailoverAt) {
         return { ok: true, state, broadcastState: false };
       }
       promoteHost(state, uid, nowMs);
@@ -1492,6 +1529,12 @@ export function getNextScheduledAlarmMs(
         candidates.push(lastPing + HEARTBEAT_STALE_MS);
       }
     }
+  }
+  // Also schedule eviction for any member who joined over HTTP but never completed WS handshake
+  for (const uid of state.memberUids) {
+    if (connectedUids.has(uid) || state.offlineUids.includes(uid)) continue;
+    const lastPing = state.playerPings[uid] ?? state.updatedAt;
+    candidates.push(lastPing + HEARTBEAT_STALE_MS);
   }
   candidates.push(state.updatedAt + IDLE_ROOM_TTL_MS);
 

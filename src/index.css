@@ -47,12 +47,22 @@
   font-size: clamp(9.5px, 6cqi, 16px);
 }
 
+.lobby-subtitle-container {
+  container-type: inline-size;
+}
+
+.lobby-subtitle-text {
+  font-size: clamp(7.5px, 4.25cqi, 12px);
+}
+
 @media (min-width: 640px) {
-  .mobile-brand-container {
+  .mobile-brand-container,
+  .lobby-subtitle-container {
     container-type: normal;
   }
 
-  .mobile-brand-text {
+  .mobile-brand-text,
+  .lobby-subtitle-text {
     font-size: 0.75rem;
     line-height: 1rem;
   }

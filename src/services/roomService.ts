@@ -297,16 +297,26 @@ export interface RoomSubscriptionCallbacks {
   onActionError?: (code: string, message: string) => void;
 }
 
+const CLIENT_RAW_PING_INTERVAL_MS = 2_800;
+const CLIENT_JSON_PING_INTERVAL_MS = 8_000;
+const CLIENT_WATCHDOG_TIMEOUT_MS = 5_600;
+const CLIENT_HANDSHAKE_TIMEOUT_MS = 4_500;
+const CLIENT_RESUME_ACK_TIMEOUT_MS = 1_800;
+
 interface ActiveRoomConnection {
   roomCode: string;
   uid: string;
   playerName: string;
   ws: WebSocket | null;
+  wsCreatedAt: number;
   disposed: boolean;
   reconnectAttempt: number;
   reconnectTimer: ReturnType<typeof setTimeout> | null;
   pingTimer: ReturnType<typeof setInterval> | null;
+  handshakeTimer: ReturnType<typeof setTimeout> | null;
+  resumeAckTimer: ReturnType<typeof setTimeout> | null;
   lastServerActivityAt: number;
+  lastJsonPingAt: number;
   callbacks: RoomSubscriptionCallbacks;
   chatMessages: RoomChatMessage[];
   chatSubscribers: Set<ChatSubscriber>;
@@ -341,6 +351,7 @@ function sendWsPayload(conn: ActiveRoomConnection, msg: ClientWsMessage): boolea
   if (conn.ws && conn.ws.readyState === WebSocket.OPEN) {
     try {
       conn.ws.send(JSON.stringify(msg));
+      conn.lastJsonPingAt = Date.now();
       return true;
     } catch {
       return false;
@@ -365,11 +376,23 @@ function flushPendingMessages(conn: ActiveRoomConnection): void {
   }
 }
 
+function clearResumeAckTimer(conn: ActiveRoomConnection): void {
+  if (conn.resumeAckTimer !== null) {
+    clearTimeout(conn.resumeAckTimer);
+    conn.resumeAckTimer = null;
+  }
+}
+
 function cleanupSocketOnly(conn: ActiveRoomConnection): void {
   if (conn.pingTimer !== null) {
     clearInterval(conn.pingTimer);
     conn.pingTimer = null;
   }
+  if (conn.handshakeTimer !== null) {
+    clearTimeout(conn.handshakeTimer);
+    conn.handshakeTimer = null;
+  }
+  clearResumeAckTimer(conn);
   if (conn.ws) {
     const oldWs = conn.ws;
     conn.ws = null;
@@ -390,7 +413,7 @@ function cleanupSocketOnly(conn: ActiveRoomConnection): void {
 function scheduleReconnect(conn: ActiveRoomConnection): void {
   if (conn.disposed) return;
   if (conn.reconnectTimer !== null) return;
-  const delayMs = Math.min(6_000, 450 * Math.pow(2, conn.reconnectAttempt));
+  const delayMs = Math.min(4_000, 300 * Math.pow(2, conn.reconnectAttempt));
   conn.reconnectAttempt = Math.min(conn.reconnectAttempt + 1, 5);
   conn.reconnectTimer = setTimeout(() => {
     conn.reconnectTimer = null;
@@ -448,21 +471,41 @@ async function openRoomWebSocket(conn: ActiveRoomConnection): Promise<void> {
   }
 
   conn.ws = ws;
+  conn.wsCreatedAt = Date.now();
+
+  // Guard against mobile networks leaving a dead WebSocket stuck in CONNECTING for 30s+
+  conn.handshakeTimer = setTimeout(() => {
+    conn.handshakeTimer = null;
+    if (conn.disposed || conn.ws !== ws) return;
+    if (ws.readyState === WebSocket.CONNECTING) {
+      cleanupSocketOnly(conn);
+      conn.callbacks.onConnectionChange?.(false);
+      scheduleReconnect(conn);
+    }
+  }, CLIENT_HANDSHAKE_TIMEOUT_MS);
 
   ws.onopen = () => {
     if (conn.disposed || conn.ws !== ws) return;
+    if (conn.handshakeTimer !== null) {
+      clearTimeout(conn.handshakeTimer);
+      conn.handshakeTimer = null;
+    }
+    const openedAt = Date.now();
     conn.reconnectAttempt = 0;
-    conn.lastServerActivityAt = Date.now();
+    conn.lastServerActivityAt = openedAt;
+    conn.lastJsonPingAt = openedAt;
     conn.callbacks.onConnectionChange?.(true);
     flushPendingMessages(conn);
     if (conn.chatSubscribers.size > 0) {
       sendWsPayload(conn, { type: 'request_chat' });
     }
-    // Fast 3.5s heartbeat + 7.5s local dead-socket watchdog for instant Cloudflare presence
+    // Dual-tier heartbeat:
+    // - Free raw "ping" every 2.8s (Cloudflare auto-responds "pong" with 0 DO wakeups/writes) + 5.6s local watchdog
+    // - Lightweight JSON { type: 'ping' } every 8s to refresh server liveness attachment (0 storage writes)
     conn.pingTimer = setInterval(() => {
       if (conn.ws !== ws) return;
       const now = Date.now();
-      if (now - conn.lastServerActivityAt >= 7_500) {
+      if (now - conn.lastServerActivityAt >= CLIENT_WATCHDOG_TIMEOUT_MS) {
         cleanupSocketOnly(conn);
         conn.callbacks.onConnectionChange?.(false);
         scheduleReconnect(conn);
@@ -470,19 +513,25 @@ async function openRoomWebSocket(conn: ActiveRoomConnection): Promise<void> {
       }
       if (ws.readyState === WebSocket.OPEN) {
         try {
-          ws.send(JSON.stringify({ type: 'ping' }));
+          if (now - conn.lastJsonPingAt >= CLIENT_JSON_PING_INTERVAL_MS) {
+            ws.send(JSON.stringify({ type: 'ping' }));
+            conn.lastJsonPingAt = now;
+          } else {
+            ws.send('ping');
+          }
         } catch {
           cleanupSocketOnly(conn);
           conn.callbacks.onConnectionChange?.(false);
           scheduleReconnect(conn);
         }
       }
-    }, 3_500);
+    }, CLIENT_RAW_PING_INTERVAL_MS);
   };
 
   ws.onmessage = (event) => {
     if (conn.disposed || conn.ws !== ws) return;
     conn.lastServerActivityAt = Date.now();
+    clearResumeAckTimer(conn);
     if (typeof event.data !== 'string') return;
     if (event.data === 'pong') {
       return;
@@ -558,8 +607,13 @@ async function openRoomWebSocket(conn: ActiveRoomConnection): Promise<void> {
     if (conn.disposed || conn.ws !== ws) return;
     cleanupSocketOnly(conn);
     conn.callbacks.onConnectionChange?.(false);
-    // If closed cleanly because user was removed/room closed, don't reconnect
-    if (event.reason === 'removed' || event.reason === 'room_closed' || event.reason === 'superseded') {
+    // If closed cleanly because user was removed/room closed/left, don't reconnect
+    if (
+      event.reason === 'removed' ||
+      event.reason === 'room_closed' ||
+      event.reason === 'superseded' ||
+      event.reason === 'left'
+    ) {
       return;
     }
     // Clear cached token after repeated failures so next reconnect refreshes via /join
@@ -591,11 +645,15 @@ export function subscribeToOnlineRoom(
     uid,
     playerName: sanitizePlayerName(playerName, 'Pirata'),
     ws: null,
+    wsCreatedAt: 0,
     disposed: false,
     reconnectAttempt: 0,
     reconnectTimer: null,
     pingTimer: null,
+    handshakeTimer: null,
+    resumeAckTimer: null,
     lastServerActivityAt: Date.now(),
+    lastJsonPingAt: Date.now(),
     callbacks,
     chatMessages: [],
     chatSubscribers: new Set(),
@@ -603,20 +661,52 @@ export function subscribeToOnlineRoom(
   };
   activeConnection = conn;
 
-  const onVisibleOrOnline = () => {
+  const forceImmediateReconnect = () => {
     if (conn.disposed) return;
-    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+    if (conn.reconnectTimer !== null) {
+      clearTimeout(conn.reconnectTimer);
+      conn.reconnectTimer = null;
+    }
+    conn.reconnectAttempt = 0;
+    cleanupSocketOnly(conn);
+    void openRoomWebSocket(conn);
+  };
+
+  const onVisibleOrOnline = (isNetworkRestore: boolean = false) => {
+    if (conn.disposed) return;
+    if (!isNetworkRestore && typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+      return;
+    }
+    const now = Date.now();
     if (conn.ws && conn.ws.readyState === WebSocket.OPEN) {
-      sendWsPayload(conn, { type: 'sync' });
-    } else if (!conn.ws || conn.ws.readyState === WebSocket.CLOSED) {
-      if (conn.reconnectTimer !== null) {
-        clearTimeout(conn.reconnectTimer);
-        conn.reconnectTimer = null;
+      // If socket was silent longer than watchdog while backgrounded, assume half-open TCP and reconnect immediately
+      if (isNetworkRestore || now - conn.lastServerActivityAt >= CLIENT_WATCHDOG_TIMEOUT_MS) {
+        forceImmediateReconnect();
+        return;
       }
-      conn.reconnectAttempt = 0;
-      void openRoomWebSocket(conn);
+      sendWsPayload(conn, { type: 'sync' });
+      // Fast 1.8s resume-ack probe catches silent half-open mobile sockets right away
+      clearResumeAckTimer(conn);
+      const probedWs = conn.ws;
+      conn.resumeAckTimer = setTimeout(() => {
+        conn.resumeAckTimer = null;
+        if (conn.disposed || conn.ws !== probedWs) return;
+        conn.callbacks.onConnectionChange?.(false);
+        forceImmediateReconnect();
+      }, CLIENT_RESUME_ACK_TIMEOUT_MS);
+    } else if (
+      !conn.ws ||
+      conn.ws.readyState === WebSocket.CLOSED ||
+      conn.ws.readyState === WebSocket.CLOSING ||
+      (conn.ws.readyState === WebSocket.CONNECTING &&
+        (isNetworkRestore || now - conn.wsCreatedAt >= 1_500))
+    ) {
+      forceImmediateReconnect();
     }
   };
+
+  const onNetworkOnline = () => onVisibleOrOnline(true);
+  const onForegroundVisible = () => onVisibleOrOnline(false);
 
   const onNetworkOffline = () => {
     if (conn.disposed) return;
@@ -638,9 +728,9 @@ export function subscribeToOnlineRoom(
 
   let appStateListenerHandle: { remove?: () => Promise<void> } | null = null;
   if (typeof window !== 'undefined') {
-    window.addEventListener('online', onVisibleOrOnline);
+    window.addEventListener('online', onNetworkOnline);
     window.addEventListener('offline', onNetworkOffline);
-    window.addEventListener('focus', onVisibleOrOnline);
+    window.addEventListener('focus', onForegroundVisible);
     window.addEventListener('pagehide', onPageExit);
     window.addEventListener('beforeunload', onPageExit);
 
@@ -665,7 +755,7 @@ export function subscribeToOnlineRoom(
         void Promise.resolve(
           capApp.addListener('appStateChange', (state) => {
             if (state?.isActive) {
-              onVisibleOrOnline();
+              onForegroundVisible();
             }
           })
         )
@@ -683,7 +773,7 @@ export function subscribeToOnlineRoom(
     }
   }
   if (typeof document !== 'undefined') {
-    document.addEventListener('visibilitychange', onVisibleOrOnline);
+    document.addEventListener('visibilitychange', onForegroundVisible);
   }
 
   void openRoomWebSocket(conn);
@@ -699,14 +789,14 @@ export function subscribeToOnlineRoom(
       appStateListenerHandle = null;
     }
     if (typeof window !== 'undefined') {
-      window.removeEventListener('online', onVisibleOrOnline);
+      window.removeEventListener('online', onNetworkOnline);
       window.removeEventListener('offline', onNetworkOffline);
-      window.removeEventListener('focus', onVisibleOrOnline);
+      window.removeEventListener('focus', onForegroundVisible);
       window.removeEventListener('pagehide', onPageExit);
       window.removeEventListener('beforeunload', onPageExit);
     }
     if (typeof document !== 'undefined') {
-      document.removeEventListener('visibilitychange', onVisibleOrOnline);
+      document.removeEventListener('visibilitychange', onForegroundVisible);
     }
     cleanupSocketOnly(conn);
     conn.chatSubscribers.clear();

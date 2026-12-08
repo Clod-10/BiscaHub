@@ -559,4 +559,91 @@ describe('Anti-cheat projection & full server-authoritative match flow', () => {
     const afterRejoinSnap = buildClientRoomSnapshot(state, 'pirate_host_0001', connected, t0 + 2_000);
     assert.equal(afterRejoinSnap.offlineUids.includes('pirate_guest_0002'), false);
   });
+
+  it('transfers host in PLAYING after HOST_DISCONNECT_FAILOVER_MS, skips bot-converted seats, and handles late-reconnecting guests', () => {
+    const t0 = 1_700_000_000_000;
+    const { state } = createInitialRoomState({
+      roomCode: 'HOST99',
+      hostUid: 'pirate_host_0001',
+      hostName: 'Host',
+      rules: DEFAULT_BISCA_RULES,
+      nowMs: t0,
+    });
+    joinOrRejoinRoom({ state, uid: 'pirate_guest_0002', playerName: 'Guest2', nowMs: t0 + 50 });
+    joinOrRejoinRoom({ state, uid: 'pirate_guest_0003', playerName: 'Guest3', nowMs: t0 + 60 });
+
+    const connected = new Set(['pirate_host_0001', 'pirate_guest_0002', 'pirate_guest_0003']);
+    const started = applyClientAction({
+      state,
+      uid: 'pirate_host_0001',
+      msg: { type: 'start_match' },
+      connectedUids: connected,
+      nowMs: t0 + 100,
+    });
+    assert.equal(started.ok, true);
+
+    // Host converts Guest2 to a bot during match
+    const converted = applyClientAction({
+      state,
+      uid: 'pirate_host_0001',
+      msg: { type: 'convert_to_bot', targetPlayerId: 'pirate_guest_0002' },
+      connectedUids: connected,
+      nowMs: t0 + 200,
+    });
+    assert.equal(converted.ok, true);
+
+    // Host disconnects during active match -> failover scheduled at +5s
+    connected.delete('pirate_host_0001');
+    const hostDropped = handleMemberDisconnected(state, 'pirate_host_0001', connected, t0 + 1_000);
+    assert.equal(hostDropped, true);
+    assert.equal(state.hostFailoverAt, t0 + 1_000 + HOST_DISCONNECT_FAILOVER_MS);
+
+    // Early claim_host before 5s grace window must NOT steal host prematurely
+    const earlyClaim = applyClientAction({
+      state,
+      uid: 'pirate_guest_0003',
+      msg: { type: 'claim_host' },
+      connectedUids: connected,
+      nowMs: t0 + 1_000 + HOST_DISCONNECT_FAILOVER_MS - 500,
+    });
+    assert.equal(earlyClaim.ok, true);
+    assert.equal(state.hostUid, 'pirate_host_0001');
+
+    // After 5s grace, alarm promotes Guest3 (skipping bot-converted Guest2!)
+    const tick = processServerAlarmTick(
+      state,
+      connected,
+      t0 + 1_000 + HOST_DISCONNECT_FAILOVER_MS
+    );
+    assert.equal(tick.changed, true);
+    assert.equal(state.hostUid, 'pirate_guest_0003');
+
+    // Now test late-reconnecting guest when host dropped while everyone else was offline
+    connected.delete('pirate_guest_0003');
+    connected.delete('pirate_guest_0002');
+    handleMemberDisconnected(state, 'pirate_guest_0003', connected, t0 + 20_000);
+    assert.equal(state.hostFailoverAt, null);
+
+    // Original host (now a human seat) reconnects while new host (Guest3) is still offline
+    handleMemberConnected(state, 'pirate_host_0001', t0 + 22_000);
+    assert.equal(state.hostFailoverAt, t0 + 22_000 + HOST_DISCONNECT_FAILOVER_MS);
+  });
+
+  it('schedules stale eviction alarm for ghost members who joined via HTTP without opening a WebSocket', () => {
+    const t0 = 1_700_000_000_000;
+    const { state } = createInitialRoomState({
+      roomCode: 'GHOST1',
+      hostUid: 'pirate_host_0001',
+      hostName: 'Host',
+      rules: DEFAULT_BISCA_RULES,
+      nowMs: t0,
+    });
+    joinOrRejoinRoom({ state, uid: 'pirate_ghost_0002', playerName: 'Ghost', nowMs: t0 + 100 });
+
+    // Only host opened WS; ghost never opened WS
+    const connected = new Set(['pirate_host_0001']);
+    const liveness = new Map([['pirate_host_0001', { lastSeenAt: t0 + 5_000 }]]);
+    const nextAlarm = getNextScheduledAlarmMs(state, connected, liveness);
+    assert.equal(nextAlarm, t0 + 100 + HEARTBEAT_STALE_MS);
+  });
 });

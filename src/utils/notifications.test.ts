@@ -150,6 +150,19 @@ test('shouldNotifyMyTurn triggers only on rising edge in online hidden tab when 
     }),
     false
   );
+
+  assert.equal(
+    shouldNotifyMyTurn({
+      isOnline: true,
+      isMyTurn: true,
+      wasMyTurn: false,
+      isPageHidden: true,
+      permission: 'granted',
+      enabled: true,
+      isMatchStartTransition: true,
+    }),
+    false
+  );
 });
 
 test('notification payloads distinguish bidding, playing, and match start cleanly without app name', () => {

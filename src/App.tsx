@@ -402,16 +402,21 @@ export default function App() {
           // (never waits for throttled background React effects!)
           const prevStatus = prevWsRoomStatusRef.current;
           prevWsRoomStatusRef.current = { roomCode: room.roomCode, status: room.status };
+          const isMatchStartTransition = Boolean(
+            prevStatus &&
+              prevStatus.roomCode === room.roomCode &&
+              prevStatus.status === 'LOBBY' &&
+              room.status === 'PLAYING'
+          );
           const pageHidden = isPageCurrentlyHidden();
           const notifPerm = getBrowserNotificationPermission();
           const notifEnabled = getSavedNotificationsEnabled();
 
           if (
-            prevStatus &&
-            prevStatus.roomCode === room.roomCode &&
+            isMatchStartTransition &&
             shouldNotifyMatchStarted({
               isOnline: true,
-              prevStatus: prevStatus.status,
+              prevStatus: prevStatus?.status,
               nextStatus: room.status,
               isPageHidden: pageHidden,
               permission: notifPerm,
@@ -443,6 +448,7 @@ export default function App() {
               isPageHidden: pageHidden,
               permission: notifPerm,
               enabled: notifEnabled,
+              isMatchStartTransition,
             })
           ) {
             const payload = buildTurnNotificationPayload({
@@ -675,7 +681,7 @@ export default function App() {
     };
   }, [isOnline, onlineRoom?.roomCode, playerUid]);
 
-  // Safety backup host claim if the host stays offline (server also auto-transfers after 8s)
+  // Safety backup host claim if the host stays offline in lobby or match (server auto-transfers after 5s)
   const onlineHostUid = onlineRoom?.hostUid;
   const isHostFlaggedOffline = Boolean(
     onlineHostUid && onlineRoom?.offlineUids?.includes(onlineHostUid)
@@ -686,7 +692,7 @@ export default function App() {
     }
     const timer = setTimeout(() => {
       void claimHostTakeover(onlineRoomCode);
-    }, 9_000);
+    }, 6_500);
     return () => clearTimeout(timer);
   }, [isOnline, isHost, onlineRoomCode, isHostFlaggedOffline]);
 
