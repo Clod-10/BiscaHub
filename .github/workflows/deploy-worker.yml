@@ -1,4 +1,5 @@
-name: Deploy Cloudflare Realtime Worker
+name: Deploy Server Online (Cloudflare)
+run-name: BiscaHub Server Online
 
 on:
   push:
@@ -13,6 +14,10 @@ on:
       - '.github/workflows/deploy-worker.yml'
   workflow_dispatch:
 
+concurrency:
+  group: deploy-worker-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   deploy:
     name: Deploy BiscaHub Realtime Worker
@@ -20,6 +25,7 @@ jobs:
     permissions:
       contents: read
       deployments: write
+      actions: write
 
     steps:
       - name: Checkout repository
@@ -44,3 +50,13 @@ jobs:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           workingDirectory: cloudflare-worker
+
+      - name: Delete previous workflow runs
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          OLD_IDS="$(gh api --paginate "repos/${{ github.repository }}/actions/workflows/deploy-worker.yml/runs?per_page=100" --jq ".workflow_runs[] | select(.id != ${{ github.run_id }} and .status == \"completed\") | .id")"
+          for id in $OLD_IDS; do
+            gh api -X DELETE "repos/${{ github.repository }}/actions/runs/$id" || true
+          done
