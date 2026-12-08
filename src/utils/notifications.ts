@@ -10,6 +10,7 @@ export interface LocalNotificationPayload {
   title: string;
   body: string;
   tag: string;
+  eventKey?: string;
 }
 
 export interface CapacitorLocalNotificationsPlugin {
@@ -53,6 +54,7 @@ export interface CapacitorBiscaNotificationPlugin {
     id: number;
     title: string;
     body: string;
+    eventKey?: string;
   }) => Promise<{ shown?: boolean }>;
   checkNotificationPermission?: () => Promise<{ display?: string }>;
   setBackgroundRoomAlert?: (
@@ -90,6 +92,19 @@ let nativeChannelCreated = false;
 let nativeLifecycleHooked = false;
 let nativeAppBackgrounded = false;
 const recentNotificationTimestamps = new Map<string, number>();
+const recentNotificationEventKeysByText = new Map<string, string>();
+const recentNotificationEventTimestamps = new Map<string, number>();
+
+const TEXT_DEDUP_WINDOW_MS = 10_000;
+const EVENT_DEDUP_WINDOW_MS = 60_000;
+
+export function normalizeNotificationDedupText(raw: string): string {
+  return raw
+    .replace(/[\u2018\u2019`]/g, "'")
+    .trim()
+    .replace(/\s+/g, ' ')
+    .toLowerCase();
+}
 
 function getDefaultWin(): NotificationCapableWindow | undefined {
   return typeof window !== 'undefined'
@@ -405,26 +420,42 @@ export function buildMatchStartNotificationPayload(roomCode: string): LocalNotif
     title: 'La tua partita online è iniziata!',
     body: 'Torna al tuo posto, mozzo!',
     tag: `biscahub-start-${cleanCode}`,
+    eventKey: `match_start:${cleanCode}`,
   };
 }
 
 export function buildTurnNotificationPayload(params: {
   roomCode?: string | null;
   phase: string;
+  roundIndex?: number;
+  turnIndex?: number;
+  playedCount?: number;
 }): LocalNotificationPayload | null {
   const cleanCode = params.roomCode?.trim() || 'ONLINE';
   if (params.phase === 'BIDDING') {
+    const eventKey =
+      typeof params.roundIndex === 'number' && typeof params.turnIndex === 'number'
+        ? `turn_bid:${cleanCode}:r${params.roundIndex}:t${params.turnIndex}`
+        : undefined;
     return {
       title: 'È il tuo turno di dichiarare!',
-      body: "Quanti anni sull'Olandese betti?",
+      body: 'Quanti anni sull’Olandese betti?',
       tag: `biscahub-turn-${cleanCode}`,
+      ...(eventKey ? { eventKey } : {}),
     };
   }
   if (params.phase === 'PLAYING') {
+    const eventKey =
+      typeof params.roundIndex === 'number' &&
+      typeof params.turnIndex === 'number' &&
+      typeof params.playedCount === 'number'
+        ? `turn_play:${cleanCode}:r${params.roundIndex}:p${params.playedCount}:t${params.turnIndex}`
+        : undefined;
     return {
       title: 'È il tuo turno!',
       body: 'Butta una carta e attonna il serpiente!',
       tag: `biscahub-turn-${cleanCode}`,
+      ...(eventKey ? { eventKey } : {}),
     };
   }
   return null;
@@ -560,12 +591,34 @@ export async function showBrowserNotification(
   payload: LocalNotificationPayload,
   win: NotificationCapableWindow | undefined = getDefaultWin()
 ): Promise<boolean> {
-  const dedupKey = `${payload.tag}|${payload.title}|${payload.body}`;
+  const dedupKey = `${payload.tag}|${normalizeNotificationDedupText(payload.title)}|${normalizeNotificationDedupText(payload.body)}`;
+  const cleanEventKey = payload.eventKey?.trim() || '';
   const now = Date.now();
+  if (cleanEventKey) {
+    const prevEventAt = recentNotificationEventTimestamps.get(cleanEventKey);
+    if (prevEventAt && now - prevEventAt < EVENT_DEDUP_WINDOW_MS) {
+      return true;
+    }
+  }
   const prevShownAt = recentNotificationTimestamps.get(dedupKey);
-  if (prevShownAt && now - prevShownAt < 2_000) {
+  const prevEventForText = recentNotificationEventKeysByText.get(dedupKey) || '';
+  const distinctKnownEvents = Boolean(
+    cleanEventKey && prevEventForText && cleanEventKey !== prevEventForText
+  );
+  if (prevShownAt && now - prevShownAt < TEXT_DEDUP_WINDOW_MS && !distinctKnownEvents) {
+    if (cleanEventKey) {
+      recentNotificationEventTimestamps.set(cleanEventKey, now);
+    }
     return true;
   }
+
+  const recordShown = () => {
+    recentNotificationTimestamps.set(dedupKey, now);
+    recentNotificationEventKeysByText.set(dedupKey, cleanEventKey);
+    if (cleanEventKey) {
+      recentNotificationEventTimestamps.set(cleanEventKey, now);
+    }
+  };
 
   const biscaNotif = getNativeBiscaNotificationPlugin(win);
   const nativePlugin = getCapacitorLocalNotificationsPlugin(win);
@@ -588,9 +641,10 @@ export async function showBrowserNotification(
           id,
           title: payload.title,
           body: payload.body,
+          ...(cleanEventKey ? { eventKey: cleanEventKey } : {}),
         });
         if (res?.shown) {
-          recentNotificationTimestamps.set(dedupKey, now);
+          recordShown();
           return true;
         }
       } catch {
@@ -616,7 +670,7 @@ export async function showBrowserNotification(
             },
           ],
         });
-        recentNotificationTimestamps.set(dedupKey, now);
+        recordShown();
         return true;
       } catch {
         return false;
@@ -640,7 +694,7 @@ export async function showBrowserNotification(
       const reg = await navigator.serviceWorker.getRegistration();
       if (reg && typeof reg.showNotification === 'function') {
         await reg.showNotification(payload.title, options);
-        recentNotificationTimestamps.set(dedupKey, now);
+        recordShown();
         return true;
       }
     }
@@ -658,7 +712,7 @@ export async function showBrowserNotification(
       }
       notif.close();
     };
-    recentNotificationTimestamps.set(dedupKey, now);
+    recordShown();
     return true;
   } catch {
     return false;

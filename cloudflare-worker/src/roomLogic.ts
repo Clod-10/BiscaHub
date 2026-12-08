@@ -1570,16 +1570,17 @@ export interface RoomPushAlertIntent {
   body: string;
   eventType: 'match_start' | 'turn_bid' | 'turn_play';
   roomCode: string;
+  eventKey: string;
 }
 
 export function captureRoomAlertState(
   state: ServerRoomState | null,
-  nowMs: number
+  _nowMs?: number
 ): RoomAlertStateSnapshot | null {
   if (!state) return null;
   const match = state.status === 'PLAYING' ? state.match : null;
   const phase = match?.phase ?? '';
-  const bidPauseActive = Boolean(state.bidPauseUntil && nowMs < state.bidPauseUntil);
+  const bidPauseActive = state.bidPauseUntil !== null;
   const activeSeat = match ? match.players[match.turnIndex] : null;
   const activeHumanTurnUid =
     match &&
@@ -1623,6 +1624,7 @@ export function evaluateRoomPushAlerts(params: {
         token,
         eventType: 'match_start',
         roomCode: nextState.roomCode,
+        eventKey: `match_start:${nextState.roomCode}`,
         title: 'La tua partita online è iniziata!',
         body: 'Torna al tuo posto, mozzo!',
       });
@@ -1633,6 +1635,7 @@ export function evaluateRoomPushAlerts(params: {
   // 2. Active human turn rising edge (BIDDING or PLAYING after any 5s bid pause)
   if (
     next.status === 'PLAYING' &&
+    nextState.match &&
     next.activeHumanTurnUid &&
     next.activeHumanTurnUid !== prev.activeHumanTurnUid &&
     next.activeHumanTurnUid !== actorUid
@@ -1645,6 +1648,7 @@ export function evaluateRoomPushAlerts(params: {
           token,
           eventType: 'turn_bid',
           roomCode: nextState.roomCode,
+          eventKey: `turn_bid:${nextState.roomCode}:r${nextState.match.roundIndex}:t${nextState.match.turnIndex}`,
           title: 'È il tuo turno di dichiarare!',
           body: 'Quanti anni sull’Olandese betti?',
         });
@@ -1654,6 +1658,7 @@ export function evaluateRoomPushAlerts(params: {
           token,
           eventType: 'turn_play',
           roomCode: nextState.roomCode,
+          eventKey: `turn_play:${nextState.roomCode}:r${nextState.match.roundIndex}:p${nextState.match.playedInRound?.length ?? 0}:t${nextState.match.turnIndex}`,
           title: 'È il tuo turno!',
           body: 'Butta una carta e attonna il serpiente!',
         });

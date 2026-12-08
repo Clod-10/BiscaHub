@@ -16,6 +16,7 @@ export interface FcmPushMessage {
   body: string;
   eventType: 'match_start' | 'turn_bid' | 'turn_play';
   roomCode: string;
+  eventKey?: string;
 }
 
 export interface FcmSendResult {
@@ -168,6 +169,7 @@ export async function sendFcmDataPush(
         body: msg.body,
         eventType: msg.eventType,
         roomCode: msg.roomCode,
+        ...(msg.eventKey ? { eventKey: msg.eventKey } : {}),
       },
     },
   };

@@ -116,14 +116,6 @@ import {
   evaluateBotTrickReaction,
 } from '../game/botReactions';
 import { useNotificationControl } from '../hooks/useNotificationControl';
-import {
-  buildTurnNotificationPayload,
-  getBrowserNotificationPermission,
-  getSavedNotificationsEnabled,
-  isPageCurrentlyHidden,
-  shouldNotifyMyTurn,
-  showBrowserNotification,
-} from '../utils/notifications';
 import { createWakeLockController } from '../utils/wakeLock';
 
 interface VisibleReactionBubble {
@@ -795,7 +787,8 @@ export const GameTable: React.FC<GameTableProps> = ({
     };
   }, []);
 
-  // Haptic pulse, discrete audio chime & background notification when turn transitions to the human player (after 5s bid pause)
+  // Haptic pulse & discrete audio chime when turn transitions to the human player (after 5s bid pause).
+  // Background/OS turn notifications are dispatched authoritatively from App.tsx onState + FCM push.
   useEffect(() => {
     const isMyTurn =
       (match.phase === 'BIDDING' || (match.phase === 'PLAYING' && !isBidPauseActive)) &&
@@ -806,24 +799,9 @@ export const GameTable: React.FC<GameTableProps> = ({
       if (vibrationEnabled && isMobileVibrationSupported()) {
         navigator.vibrate([38, 30, 38]);
       }
-      if (
-        shouldNotifyMyTurn({
-          isOnline,
-          isMyTurn,
-          wasMyTurn,
-          isPageHidden: isPageCurrentlyHidden(),
-          permission: getBrowserNotificationPermission(),
-          enabled: getSavedNotificationsEnabled(),
-        })
-      ) {
-        const payload = buildTurnNotificationPayload({ roomCode, phase: match.phase });
-        if (payload) {
-          void showBrowserNotification(payload);
-        }
-      }
     }
     prevIsMyTurnRef.current = isMyTurn;
-  }, [match.phase, activePlayer?.id, humanPlayer.id, vibrationEnabled, isBidPauseActive, isOnline, roomCode]);
+  }, [match.phase, activePlayer?.id, humanPlayer.id, vibrationEnabled, isBidPauseActive]);
 
   // Clear selected card & pending premove modal when no longer applicable or on Escape
   useEffect(() => {

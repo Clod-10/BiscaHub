@@ -698,6 +698,7 @@ describe('Anti-cheat projection & full server-authoritative match flow', () => {
     assert.equal(startAlerts.length, 1);
     assert.equal(startAlerts[0].uid, 'pirate_guest_0002');
     assert.equal(startAlerts[0].eventType, 'match_start');
+    assert.equal(startAlerts[0].eventKey, `match_start:${state.roomCode}`);
     assert.equal(startAlerts[0].token, guestToken);
 
     // Active bidder submits bid -> next bidder receives turn_bid alert
@@ -727,6 +728,54 @@ describe('Anti-cheat projection & full server-authoritative match flow', () => {
     assert.equal(bidAlerts.length, 1);
     assert.equal(bidAlerts[0].uid, secondBidderUid);
     assert.equal(bidAlerts[0].eventType, 'turn_bid');
+    assert.equal(bidAlerts[0].body, 'Quanti anni sull’Olandese betti?');
+    assert.equal(
+      bidAlerts[0].eventKey,
+      `turn_bid:${state.roomCode}:r${state.match.roundIndex}:t${state.match.turnIndex}`
+    );
+
+    // Second bidder completes bidding -> enters 5s bid pause (no turn_play alert yet)
+    const beforeLastBid = captureRoomAlertState(state, t0 + 350);
+    const lastBidRes = applyClientAction({
+      state,
+      uid: secondBidderUid,
+      msg: {
+        type: 'bid',
+        value: 1,
+        roundIndex: state.match.roundIndex,
+        turnIndex: state.match.turnIndex,
+      },
+      connectedUids: connected,
+      nowMs: t0 + 400,
+    });
+    assert.equal(lastBidRes.ok, true);
+    assert.ok(state.bidPauseUntil !== null);
+    const duringPauseAlerts = evaluateRoomPushAlerts({
+      prev: beforeLastBid,
+      nextState: state,
+      actorUid: secondBidderUid,
+      nowMs: t0 + 400,
+    });
+    assert.equal(duringPauseAlerts.length, 0);
+
+    // Alarm clears expired 5s bid pause -> sends exactly one turn_play alert with eventKey
+    const pauseEndMs = state.bidPauseUntil! + 10;
+    const beforePauseEnd = captureRoomAlertState(state, pauseEndMs);
+    const pauseTick = processServerAlarmTick(state, connected, pauseEndMs);
+    assert.equal(pauseTick.changed, true);
+    assert.equal(state.bidPauseUntil, null);
+    const afterPauseAlerts = evaluateRoomPushAlerts({
+      prev: beforePauseEnd,
+      nextState: state,
+      actorUid: null,
+      nowMs: pauseEndMs,
+    });
+    assert.equal(afterPauseAlerts.length, 1);
+    assert.equal(afterPauseAlerts[0].eventType, 'turn_play');
+    assert.equal(
+      afterPauseAlerts[0].eventKey,
+      `turn_play:${state.roomCode}:r${state.match.roundIndex}:p0:t${state.match.turnIndex}`
+    );
 
     // Leaving room deletes user's push token
     applyClientAction({
@@ -734,7 +783,7 @@ describe('Anti-cheat projection & full server-authoritative match flow', () => {
       uid: 'pirate_guest_0002',
       msg: { type: 'leave_room' },
       connectedUids: connected,
-      nowMs: t0 + 400,
+      nowMs: pauseEndMs + 100,
     });
     assert.equal(state.pushTokens?.['pirate_guest_0002'], undefined);
   });

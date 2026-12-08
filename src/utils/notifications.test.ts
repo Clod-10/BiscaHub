@@ -170,21 +170,35 @@ test('shouldNotifyMyTurn triggers only on rising edge in online hidden tab when 
 test('notification payloads distinguish bidding, playing, and match start cleanly without app name', () => {
   const start = buildMatchStartNotificationPayload('PIRATA');
   assert.equal(start.tag, 'biscahub-start-PIRATA');
+  assert.equal(start.eventKey, 'match_start:PIRATA');
   assert.equal(start.title, 'La tua partita online è iniziata!');
   assert.equal(start.body, 'Torna al tuo posto, mozzo!');
   assert.equal(/biscahub/i.test(`${start.title} ${start.body}`), false);
 
-  const bid = buildTurnNotificationPayload({ roomCode: 'PIRATA', phase: 'BIDDING' });
+  const bid = buildTurnNotificationPayload({
+    roomCode: 'PIRATA',
+    phase: 'BIDDING',
+    roundIndex: 2,
+    turnIndex: 1,
+  });
   assert.ok(bid);
   assert.equal(bid.title, 'È il tuo turno di dichiarare!');
-  assert.equal(bid.body, "Quanti anni sull'Olandese betti?");
+  assert.equal(bid.body, 'Quanti anni sull’Olandese betti?');
+  assert.equal(bid.eventKey, 'turn_bid:PIRATA:r2:t1');
   assert.equal(/biscahub/i.test(`${bid.title} ${bid.body}`), false);
   assert.equal(bid.tag, 'biscahub-turn-PIRATA');
 
-  const play = buildTurnNotificationPayload({ roomCode: 'PIRATA', phase: 'PLAYING' });
+  const play = buildTurnNotificationPayload({
+    roomCode: 'PIRATA',
+    phase: 'PLAYING',
+    roundIndex: 2,
+    turnIndex: 1,
+    playedCount: 4,
+  });
   assert.ok(play);
   assert.equal(play.title, 'È il tuo turno!');
   assert.equal(play.body, 'Butta una carta e attonna il serpiente!');
+  assert.equal(play.eventKey, 'turn_play:PIRATA:r2:p4:t1');
   assert.equal(/biscahub/i.test(`${play.title} ${play.body}`), false);
 
   assert.equal(buildTurnNotificationPayload({ roomCode: 'PIRATA', phase: 'TRICK_COMPLETE' }), null);
@@ -310,4 +324,78 @@ test('installFirstOpenNotificationPrompt still refreshes native permission on su
   assert.equal(checkCalls, 1);
   assert.equal(storage.getItem(NATIVE_NOTIF_PERM_CACHE_KEY), 'granted');
   assert.equal(getBrowserNotificationPermission(nativeWin), 'granted');
+});
+
+test('showBrowserNotification deduplicates apostrophe variants and duplicate eventKeys while forwarding eventKey', async () => {
+  const storage = createMemoryStorage();
+  storage.setItem(NATIVE_NOTIF_PERM_CACHE_KEY, 'granted');
+  const shownCalls: Array<{ id: number; title: string; body: string; eventKey?: string }> = [];
+
+  const nativeWin: NotificationCapableWindow = {
+    localStorage: storage,
+    Capacitor: {
+      isNativePlatform: () => true,
+      Plugins: {
+        BiscaUpdater: {
+          showNotification: async (opts) => {
+            shownCalls.push(opts);
+            return { shown: true };
+          },
+        },
+      },
+    },
+  };
+
+  // Same bid turn with curly vs straight apostrophe -> only shown once
+  await showBrowserNotification(
+    {
+      title: 'È il tuo turno di dichiarare!',
+      body: 'Quanti anni sull’Olandese betti?',
+      tag: 'biscahub-turn-DEDUP1',
+      eventKey: 'turn_bid:DEDUP1:r0:t1',
+    },
+    nativeWin
+  );
+  await showBrowserNotification(
+    {
+      title: 'È il tuo turno di dichiarare!',
+      body: "Quanti anni sull'Olandese betti?",
+      tag: 'biscahub-turn-DEDUP1',
+    },
+    nativeWin
+  );
+  await showBrowserNotification(
+    {
+      title: 'È il tuo turno di dichiarare!',
+      body: 'Quanti anni sull’Olandese betti?',
+      tag: 'biscahub-turn-DEDUP1',
+      eventKey: 'turn_bid:DEDUP1:r0:t1',
+    },
+    nativeWin
+  );
+  assert.equal(shownCalls.length, 1);
+  assert.equal(shownCalls[0].eventKey, 'turn_bid:DEDUP1:r0:t1');
+
+  // Distinct play turn with a new eventKey -> allowed through immediately
+  await showBrowserNotification(
+    {
+      title: 'È il tuo turno!',
+      body: 'Butta una carta e attonna il serpiente!',
+      tag: 'biscahub-turn-DEDUP1',
+      eventKey: 'turn_play:DEDUP1:r0:p0:t1',
+    },
+    nativeWin
+  );
+  await showBrowserNotification(
+    {
+      title: 'È il tuo turno!',
+      body: 'Butta una carta e attonna il serpiente!',
+      tag: 'biscahub-turn-DEDUP1',
+      eventKey: 'turn_play:DEDUP1:r0:p2:t1',
+    },
+    nativeWin
+  );
+  assert.equal(shownCalls.length, 3);
+  assert.equal(shownCalls[1].eventKey, 'turn_play:DEDUP1:r0:p0:t1');
+  assert.equal(shownCalls[2].eventKey, 'turn_play:DEDUP1:r0:p2:t1');
 });

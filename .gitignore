@@ -1,7 +1,10 @@
 node_modules/
 build/
 dist/
+dev-dist/
 coverage/
+.aistudio/
+.antigravity/
 .DS_Store
 *.log
 .env*

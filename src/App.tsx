@@ -458,6 +458,9 @@ export default function App() {
             const payload = buildTurnNotificationPayload({
               roomCode: room.roomCode,
               phase: matchState.phase,
+              roundIndex: matchState.roundIndex,
+              turnIndex: matchState.turnIndex,
+              playedCount: matchState.playedInRound?.length ?? 0,
             });
             if (payload) {
               void showBrowserNotification(payload);
@@ -568,32 +571,6 @@ export default function App() {
   }, [onlineRoomCode, onlineRoom, playerUid, ejectFromOnlineRoom]);
 
   const isOnline = Boolean(onlineRoomCode && onlineRoom);
-  const prevOnlineRoomStatusRef = useRef<{ roomCode: string; status: 'LOBBY' | 'PLAYING' } | null>(null);
-  useEffect(() => {
-    if (!isOnline || !onlineRoom) {
-      prevOnlineRoomStatusRef.current = null;
-      return;
-    }
-    const prev = prevOnlineRoomStatusRef.current;
-    prevOnlineRoomStatusRef.current = {
-      roomCode: onlineRoom.roomCode,
-      status: onlineRoom.status,
-    };
-    if (
-      prev &&
-      prev.roomCode === onlineRoom.roomCode &&
-      shouldNotifyMatchStarted({
-        isOnline: true,
-        prevStatus: prev.status,
-        nextStatus: onlineRoom.status,
-        isPageHidden: isPageCurrentlyHidden(),
-        permission: getBrowserNotificationPermission(),
-        enabled: getSavedNotificationsEnabled(),
-      })
-    ) {
-      void showBrowserNotification(buildMatchStartNotificationPayload(onlineRoom.roomCode));
-    }
-  }, [isOnline, onlineRoom]);
 
   // Keep Android native background alert service synced with live room state & notification toggle
   useEffect(() => {
@@ -955,6 +932,7 @@ export default function App() {
           rules
         );
         setSavedSession(saveRoomSession(createdCode, trimmedName));
+        prevWsRoomStatusRef.current = { roomCode: createdRoom.roomCode, status: createdRoom.status };
         setOnlineRoom(createdRoom);
         setOnlineRoomCode(createdCode);
         setScreen('LOBBY');
@@ -962,6 +940,7 @@ export default function App() {
         const cleanJoin = sanitizeRoomCode(joinCode);
         const joinedRoom = await joinOnlineRoom(cleanJoin, playerUid, trimmedName);
         setSavedSession(saveRoomSession(joinedRoom.roomCode, trimmedName));
+        prevWsRoomStatusRef.current = { roomCode: joinedRoom.roomCode, status: joinedRoom.status };
         setOnlineRoom(joinedRoom);
         setOnlineRoomCode(joinedRoom.roomCode);
         setScreen(joinedRoom.status === 'PLAYING' && joinedRoom.match ? 'PLAYING' : 'LOBBY');
@@ -996,6 +975,7 @@ export default function App() {
         savedSession.playerName
       );
       setSavedSession(saveRoomSession(joinedRoom.roomCode, savedSession.playerName));
+      prevWsRoomStatusRef.current = { roomCode: joinedRoom.roomCode, status: joinedRoom.status };
       setOnlineRoom(joinedRoom);
       setOnlineRoomCode(joinedRoom.roomCode);
       setScreen(joinedRoom.status === 'PLAYING' && joinedRoom.match ? 'PLAYING' : 'LOBBY');

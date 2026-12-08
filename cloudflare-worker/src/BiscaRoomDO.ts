@@ -229,6 +229,7 @@ export class BiscaRoomDO extends DurableObject<WorkerEnv> {
               body: alert.body,
               eventType: alert.eventType,
               roomCode: alert.roomCode,
+              eventKey: alert.eventKey,
             });
             if (res.invalidToken) {
               invalidUids.push(alert.uid);
