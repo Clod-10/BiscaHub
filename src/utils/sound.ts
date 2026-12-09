@@ -34,19 +34,46 @@ function getHomepageThemeVolume(): number {
   return isMobileAudioDevice() ? HOMEPAGE_THEME_VOLUME_MOBILE : HOMEPAGE_THEME_VOLUME_DESKTOP;
 }
 
+const AUDIO_MUTED_KEY = 'biscahub_audio_muted_v1';
+const AUDIO_MUSIC_KEY = 'biscahub_homepage_music_v1';
+const AUDIO_AMBIENT_KEY = 'biscahub_ambient_waves_v1';
+
+function readBoolPref(key: string, fallback: boolean): boolean {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return fallback;
+    const raw = window.localStorage.getItem(key);
+    if (raw === '1') return true;
+    if (raw === '0') return false;
+  } catch {
+    // Ignore storage restrictions
+  }
+  return fallback;
+}
+
+function writeBoolPref(key: string, value: boolean): void {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.setItem(key, value ? '1' : '0');
+    }
+  } catch {
+    // Ignore storage restrictions
+  }
+}
+
 class SoundEngine {
   private ctx: AudioContext | null = null;
   private unlocked = false;
-  public muted = false;
+  public muted = readBoolPref(AUDIO_MUTED_KEY, false);
 
   private ambientNodes: AudioNode[] = [];
   private ambientStops: (() => void)[] = [];
-  // Waves always start disabled; sound effects start enabled.
-  public ambientEnabled = false;
+  private ambientNoiseBuffer: AudioBuffer | null = null;
+  // Waves default disabled; persisted once toggled by the user.
+  public ambientEnabled = readBoolPref(AUDIO_AMBIENT_KEY, false);
 
   // Real "He's a Pirate" homepage theme state (Web Audio GainNode guarantees uniform low volume on iOS/Android/Desktop)
   public homepageActive = false;
-  public homepageMusicEnabled = true;
+  public homepageMusicEnabled = readBoolPref(AUDIO_MUSIC_KEY, true);
   private themeAudio: HTMLAudioElement | null = null;
   private themeSource: AudioBufferSourceNode | null = null;
   private themeGain: GainNode | null = null;
@@ -70,10 +97,11 @@ class SoundEngine {
     if (typeof window !== 'undefined') {
       const unlock = () => {
         this.unlocked = true;
-        if (this.ctx && this.ctx.state === 'suspended' && !this.isAppHidden()) {
-          this.ctx.resume().catch(() => {});
-        }
         if (!this.isAppHidden()) {
+          if (!this.ctx && !this.muted) {
+            this.ensureCtx();
+          }
+          this.resumeContextIfNeeded();
           if (this.ambientEnabled && !this.muted) {
             this.startAmbient();
           }
@@ -81,9 +109,12 @@ class SoundEngine {
             this.startHomepageTheme();
           }
         }
-        window.removeEventListener('pointerdown', unlock, true);
-        window.removeEventListener('keydown', unlock, true);
-        window.removeEventListener('touchstart', unlock, true);
+        // Only detach unlock listeners once an AudioContext has actually been created
+        if (this.ctx) {
+          window.removeEventListener('pointerdown', unlock, true);
+          window.removeEventListener('keydown', unlock, true);
+          window.removeEventListener('touchstart', unlock, true);
+        }
       };
       window.addEventListener('pointerdown', unlock, { capture: true, passive: true });
       window.addEventListener('keydown', unlock, { capture: true, passive: true });
@@ -134,11 +165,18 @@ class SoundEngine {
     }
   }
 
-  private resumeAfterForeground() {
-    if (this.muted || this.isAppHidden()) return;
-    if (this.ctx && this.ctx.state === 'suspended') {
+  private resumeContextIfNeeded() {
+    if (!this.ctx) return;
+    // Handle both standard 'suspended' and iOS Safari 'interrupted' AudioContext states
+    const st = this.ctx.state as string;
+    if (st === 'suspended' || st === 'interrupted') {
       this.ctx.resume().catch(() => {});
     }
+  }
+
+  private resumeAfterForeground() {
+    if (this.muted || this.isAppHidden()) return;
+    this.resumeContextIfNeeded();
     if (this.ambientEnabled) {
       this.startAmbient();
     }
@@ -150,13 +188,20 @@ class SoundEngine {
   private preloadHomepageThemeRaw(): Promise<ArrayBuffer | null> {
     if (this.themeRawPromise) return this.themeRawPromise;
     if (typeof fetch === 'undefined') {
-      this.themeRawPromise = Promise.resolve(null);
-      return this.themeRawPromise;
+      return Promise.resolve(null);
     }
-    this.themeRawPromise = fetch(HOMEPAGE_THEME_URL, { cache: 'no-store' })
+    const pending = fetch(HOMEPAGE_THEME_URL)
       .then((res) => (res.ok ? res.arrayBuffer() : null))
-      .catch(() => null);
-    return this.themeRawPromise;
+      .catch(() => null)
+      .then((buf) => {
+        if (!buf && this.themeRawPromise === pending) {
+          // Allow future retries after transient offline failure
+          this.themeRawPromise = null;
+        }
+        return buf;
+      });
+    this.themeRawPromise = pending;
+    return pending;
   }
 
   private hasGestureActivation(): boolean {
@@ -182,9 +227,7 @@ class SoundEngine {
         this.ctx = new AudioCtx();
       }
     }
-    if (this.ctx && this.ctx.state === 'suspended') {
-      this.ctx.resume().catch(() => {});
-    }
+    this.resumeContextIfNeeded();
     return this.ctx;
   }
 
@@ -199,6 +242,7 @@ class SoundEngine {
 
   toggleHomepageMusic(): boolean {
     this.homepageMusicEnabled = !this.homepageMusicEnabled;
+    writeBoolPref(AUDIO_MUSIC_KEY, this.homepageMusicEnabled);
     if (this.homepageMusicEnabled && this.homepageActive && !this.muted && !this.isAppHidden()) {
       this.unlocked = true;
       this.startHomepageTheme();
@@ -366,28 +410,32 @@ class SoundEngine {
     const ctx = this.ensureCtx();
     if (!ctx) return;
 
-    // 8-second pink/brown noise buffer for natural non-repeating wave motion
-    const length = ctx.sampleRate * 8;
-    const buffer = ctx.createBuffer(1, length, ctx.sampleRate);
-    const data = buffer.getChannelData(0);
-    let b0 = 0;
-    let b1 = 0;
-    let b2 = 0;
-    let b3 = 0;
-    let b4 = 0;
-    let b5 = 0;
-    let b6 = 0;
-    for (let i = 0; i < length; i++) {
-      const white = Math.random() * 2 - 1;
-      b0 = 0.99886 * b0 + white * 0.0555179;
-      b1 = 0.99332 * b1 + white * 0.0750759;
-      b2 = 0.96900 * b2 + white * 0.1538520;
-      b3 = 0.86650 * b3 + white * 0.3104856;
-      b4 = 0.55000 * b4 + white * 0.5329522;
-      b5 = -0.7616 * b5 - white * 0.0168980;
-      const pink = b0 + b1 + b2 + b3 + b4 + b5 + b6 + white * 0.5362;
-      b6 = white * 0.115926;
-      data[i] = Math.max(-1, Math.min(1, pink * 0.11));
+    // 8-second pink/brown noise buffer cached once per AudioContext to avoid main-thread spikes on toggle
+    let buffer = this.ambientNoiseBuffer;
+    if (!buffer || buffer.sampleRate !== ctx.sampleRate) {
+      const length = ctx.sampleRate * 8;
+      buffer = ctx.createBuffer(1, length, ctx.sampleRate);
+      const data = buffer.getChannelData(0);
+      let b0 = 0;
+      let b1 = 0;
+      let b2 = 0;
+      let b3 = 0;
+      let b4 = 0;
+      let b5 = 0;
+      let b6 = 0;
+      for (let i = 0; i < length; i++) {
+        const white = Math.random() * 2 - 1;
+        b0 = 0.99886 * b0 + white * 0.0555179;
+        b1 = 0.99332 * b1 + white * 0.0750759;
+        b2 = 0.96900 * b2 + white * 0.1538520;
+        b3 = 0.86650 * b3 + white * 0.3104856;
+        b4 = 0.55000 * b4 + white * 0.5329522;
+        b5 = -0.7616 * b5 - white * 0.0168980;
+        const pink = b0 + b1 + b2 + b3 + b4 + b5 + b6 + white * 0.5362;
+        b6 = white * 0.115926;
+        data[i] = Math.max(-1, Math.min(1, pink * 0.11));
+      }
+      this.ambientNoiseBuffer = buffer;
     }
 
     const masterGain = ctx.createGain();
@@ -496,6 +544,7 @@ class SoundEngine {
   }
 
   stopPokemonCry() {
+    this.cryRequestToken += 1;
     if (this.cryDelayTimer !== null) {
       clearTimeout(this.cryDelayTimer);
       this.cryDelayTimer = null;
@@ -522,6 +571,7 @@ class SoundEngine {
 
   setMuted(nextMuted: boolean) {
     this.muted = nextMuted;
+    writeBoolPref(AUDIO_MUTED_KEY, nextMuted);
     if (nextMuted) {
       this.stopAmbient();
       this.stopHomepageTheme();
@@ -538,6 +588,7 @@ class SoundEngine {
 
   toggleAmbient(): boolean {
     this.ambientEnabled = !this.ambientEnabled;
+    writeBoolPref(AUDIO_AMBIENT_KEY, this.ambientEnabled);
     if (this.ambientEnabled && !this.muted && !this.isAppHidden()) {
       this.unlocked = true;
       this.startAmbient();
@@ -610,8 +661,8 @@ class SoundEngine {
     }
     const targetVolume = THEME_SOUND_VOLUMES[themeId] ?? DEFAULT_THEME_SOUND_VOLUME;
     this.unlocked = true;
-    const myToken = ++this.cryRequestToken;
     this.stopPokemonCry();
+    const myToken = ++this.cryRequestToken;
 
     const ctx = this.ensureCtx();
     const delayMs = themeId === 'upisdown' ? 500 : 0;
@@ -658,7 +709,7 @@ class SoundEngine {
   }
 
   private playCryAudioElement(cryUrl: string, volume: number) {
-    if (typeof Audio === 'undefined' || this.muted) return;
+    if (typeof Audio === 'undefined' || this.muted || this.isAppHidden()) return;
     let cry = this.cryCache.get(cryUrl);
     if (!cry) {
       cry = new Audio(cryUrl);
@@ -676,6 +727,36 @@ class SoundEngine {
     const playPromise = cry.play();
     if (playPromise && typeof playPromise.catch === 'function') {
       playPromise.catch(() => {});
+    }
+  }
+
+  playShipBell(subtle: boolean = false) {
+    const ctx = this.ensureCtx();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const strikes = subtle ? [0] : [0, 0.24];
+    const partials = [
+      { freq: 880, amp: 0.14, decay: 0.95 },
+      { freq: 1760, amp: 0.08, decay: 0.65 },
+      { freq: 2490, amp: 0.055, decay: 0.45 },
+      { freq: 3420, amp: 0.03, decay: 0.3 },
+    ];
+    const masterScale = subtle ? 0.5 : 1.0;
+
+    for (const offset of strikes) {
+      const t0 = now + offset;
+      for (const p of partials) {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(p.freq, t0);
+        gain.gain.setValueAtTime(0.0001, t0);
+        gain.gain.linearRampToValueAtTime(p.amp * masterScale, t0 + 0.008);
+        gain.gain.exponentialRampToValueAtTime(0.0001, t0 + p.decay);
+        osc.connect(gain).connect(ctx.destination);
+        osc.start(t0);
+        osc.stop(t0 + p.decay + 0.02);
+      }
     }
   }
 

@@ -20,6 +20,9 @@ import {
   HOST_DISCONNECT_FAILOVER_MS,
   isValidFcmToken,
   joinOrRejoinRoom,
+  MAX_HUMAN_REACTIONS_PER_ROUND,
+  NUDGE_COOLDOWN_MS,
+  NUDGE_ELIGIBLE_AFTER_MS,
   PREMOVE_ACTION_DELAY_MS,
   processServerAlarmTick,
   sanitizeMatchForViewer,
@@ -801,5 +804,280 @@ describe('Anti-cheat projection & full server-authoritative match flow', () => {
     );
     assert.ok(valid);
     assert.equal(valid.project_id, 'biscahub-prod');
+  });
+
+  it('prevents seat hijacking without reclaimSecret, preserves turn timer on premove, hides armadio before GAME_OVER, and enforces convert_to_bot', () => {
+    const t0 = 1_700_000_000_000;
+    const hostSecret = 'a'.repeat(48);
+    const guestSecret = 'b'.repeat(48);
+    const attackerSecret = 'c'.repeat(48);
+
+    const { state } = createInitialRoomState({
+      roomCode: 'SEC777',
+      hostUid: 'pirate_host_0001',
+      hostName: 'Capitano',
+      rules: { ...DEFAULT_BISCA_RULES, turnTimerSeconds: 20 },
+      reclaimSecret: hostSecret,
+      nowMs: t0,
+    });
+    const guestJoin = joinOrRejoinRoom({
+      state,
+      uid: 'pirate_guest_0002',
+      playerName: 'Mozzo',
+      reclaimSecret: guestSecret,
+      nowMs: t0 + 50,
+    });
+    assert.equal(guestJoin.ok, true);
+
+    // Attacker trying to hijack guest's seat by uid with wrong secret MUST be rejected
+    const hijack = joinOrRejoinRoom({
+      state,
+      uid: 'pirate_guest_0002',
+      playerName: 'Mozzo',
+      reclaimSecret: attackerSecret,
+      nowMs: t0 + 100,
+    });
+    assert.equal(hijack.ok, false);
+    if (!hijack.ok) {
+      assert.equal(hijack.code, 'UNAUTHORIZED');
+    }
+
+    // Legitimate guest reclaiming with matching reclaimSecret succeeds
+    const validReclaim = joinOrRejoinRoom({
+      state,
+      uid: 'pirate_guest_0002',
+      playerName: 'Mozzo',
+      reclaimSecret: guestSecret,
+      nowMs: t0 + 150,
+    });
+    assert.equal(validReclaim.ok, true);
+
+    // Register push token for guest so we can verify convert_to_bot clears it
+    const connected = new Set(['pirate_host_0001', 'pirate_guest_0002']);
+    state.pushTokens = {
+      pirate_guest_0002: 'fcm_guest_token_' + 'x'.repeat(40),
+    };
+    assert.ok(state.pushTokens?.['pirate_guest_0002']);
+
+    // Start match and finish bidding to reach PLAYING
+    applyClientAction({
+      state,
+      uid: 'pirate_host_0001',
+      msg: { type: 'start_match' },
+      connectedUids: connected,
+      nowMs: t0 + 200,
+    });
+    assert.ok(state.match);
+    // Inject an armadio award event mid-match and verify sanitizer hides it until GAME_OVER
+    state.match.awardEvents.push({ kind: 'armadio', playerId: 'pirate_host_0001', roundNumber: 1 });
+    const midSnap = sanitizeMatchForViewer(state.match, 'pirate_guest_0002');
+    assert.equal(midSnap.awardEvents.some((e) => e.kind === 'armadio'), false);
+
+    // Complete bidding for both humans
+    const b1 = state.match.players[state.match.turnIndex].id;
+    applyClientAction({
+      state,
+      uid: b1,
+      msg: { type: 'bid', value: 0, roundIndex: state.match.roundIndex, turnIndex: state.match.turnIndex },
+      connectedUids: connected,
+      nowMs: t0 + 300,
+    });
+    const b2 = state.match.players[state.match.turnIndex].id;
+    applyClientAction({
+      state,
+      uid: b2,
+      msg: { type: 'bid', value: 1, roundIndex: state.match.roundIndex, turnIndex: state.match.turnIndex },
+      connectedUids: connected,
+      nowMs: t0 + 400,
+    });
+    const playStartMs = state.bidPauseUntil! + 10;
+    processServerAlarmTick(state, connected, playStartMs);
+    assert.equal(state.match.phase, 'PLAYING');
+    const deadlineBeforePremove = state.turnDeadlineAt;
+    assert.ok(deadlineBeforePremove !== null);
+
+    // Non-active human sets premove -> turnDeadlineAt must NOT reset
+    const activeUid = state.match.players[state.match.turnIndex].id;
+    const waitingUid = activeUid === 'pirate_host_0001' ? 'pirate_guest_0002' : 'pirate_host_0001';
+    const waitingPlayer = state.match.players.find((p) => p.id === waitingUid)!;
+    const premoveRes = applyClientAction({
+      state,
+      uid: waitingUid,
+      msg: { type: 'set_premove', cardId: waitingPlayer.hand[0].id, expectedRound: state.match.roundIndex },
+      connectedUids: connected,
+      nowMs: playStartMs + 3_000,
+    });
+    assert.equal(premoveRes.ok, true);
+    assert.equal(state.turnDeadlineAt, deadlineBeforePremove);
+
+    // Convert guest to bot -> push token deleted, hand hidden from converted uid, and actions rejected
+    const convRes = applyClientAction({
+      state,
+      uid: 'pirate_host_0001',
+      msg: { type: 'convert_to_bot', targetPlayerId: 'pirate_guest_0002' },
+      connectedUids: connected,
+      nowMs: playStartMs + 4_000,
+    });
+    assert.equal(convRes.ok, true);
+    if (convRes.ok) {
+      assert.equal(convRes.convertedUid, 'pirate_guest_0002');
+    }
+    assert.equal(state.pushTokens?.['pirate_guest_0002'], undefined);
+    const convertedView = sanitizeMatchForViewer(state.match, 'pirate_guest_0002');
+    const guestInView = convertedView.players.find((p) => p.id === 'pirate_guest_0002')!;
+    assert.equal(guestInView.hand.every((c) => c.id.startsWith('hidden-')), true);
+
+    // On GAME_OVER, armadio award event is revealed cleanly
+    state.match.phase = 'GAME_OVER';
+    const endSnap = sanitizeMatchForViewer(state.match, 'pirate_host_0001');
+    assert.equal(endSnap.awardEvents.some((e) => e.kind === 'armadio'), true);
+  });
+
+  it('allows up to 3 human quick reactions per round and supports Suona la Campana (nudge_turn) with 12s delay and 20s cooldown', () => {
+    const t0 = 1_700_000_000_000;
+    const { state } = createInitialRoomState({
+      roomCode: 'BELL88',
+      hostUid: 'pirate_host_0001',
+      hostName: 'Capitano',
+      rules: DEFAULT_BISCA_RULES,
+      nowMs: t0,
+    });
+    joinOrRejoinRoom({ state, uid: 'pirate_guest_0002', playerName: 'Ciurma', nowMs: t0 + 50 });
+    const connected = new Set(['pirate_host_0001', 'pirate_guest_0002']);
+
+    // Register FCM tokens for both players to verify turn_nudge push dispatch
+    state.pushTokens = {
+      pirate_host_0001: 'fcm_host_token_' + 'h'.repeat(40),
+      pirate_guest_0002: 'fcm_guest_token_' + 'g'.repeat(40),
+    };
+
+    const matchStartMs = t0 + 100;
+    applyClientAction({
+      state,
+      uid: 'pirate_host_0001',
+      msg: { type: 'start_match' },
+      connectedUids: connected,
+      nowMs: matchStartMs,
+    });
+    assert.ok(state.match);
+
+    // 3 quick reactions allowed in same round, 4th rejected
+    for (let i = 0; i < MAX_HUMAN_REACTIONS_PER_ROUND; i++) {
+      const res = applyClientAction({
+        state,
+        uid: 'pirate_host_0001',
+        msg: { type: 'send_reaction', emoji: '🦜', text: 'Attonnato!' },
+        connectedUids: connected,
+        nowMs: matchStartMs + 500 + i * 100,
+      });
+      assert.equal(res.ok, true);
+    }
+    const snap3 = buildClientRoomSnapshot(state, 'pirate_host_0001', connected, matchStartMs + 900);
+    assert.equal(snap3.reactionCountsThisRound?.['pirate_host_0001'], 3);
+
+    const fourth = applyClientAction({
+      state,
+      uid: 'pirate_host_0001',
+      msg: { type: 'send_reaction', emoji: '🍺', text: 'Beers?' },
+      connectedUids: connected,
+      nowMs: matchStartMs + 1_000,
+    });
+    assert.equal(fourth.ok, false);
+
+    // Reset happens automatically when roundIndex changes
+    state.match.roundIndex += 1;
+    const nextRoundReaction = applyClientAction({
+      state,
+      uid: 'pirate_host_0001',
+      msg: { type: 'send_reaction', emoji: '🍺', text: 'Beers?' },
+      connectedUids: connected,
+      nowMs: matchStartMs + 1_100,
+    });
+    assert.equal(nextRoundReaction.ok, true);
+
+    // Ship bell nudge: too early (< 12s) fails
+    const activeUid = state.match.players[state.match.turnIndex].id;
+    const nudgerUid = activeUid === 'pirate_host_0001' ? 'pirate_guest_0002' : 'pirate_host_0001';
+    const earlyNudge = applyClientAction({
+      state,
+      uid: nudgerUid,
+      msg: { type: 'nudge_turn' },
+      connectedUids: connected,
+      nowMs: matchStartMs + NUDGE_ELIGIBLE_AFTER_MS - 1_000,
+    });
+    assert.equal(earlyNudge.ok, false);
+
+    // Active player cannot nudge themselves (silent no-op, no nudgeEvent)
+    const selfNudge = applyClientAction({
+      state,
+      uid: activeUid,
+      msg: { type: 'nudge_turn' },
+      connectedUids: connected,
+      nowMs: matchStartMs + NUDGE_ELIGIBLE_AFTER_MS + 500,
+    });
+    assert.equal(selfNudge.ok, true);
+    if (selfNudge.ok) {
+      assert.equal(selfNudge.broadcastState, false);
+      assert.equal(selfNudge.nudgeEvent, undefined);
+    }
+
+    // Waiting player nudges after 12s -> succeeds with nudgeEvent + FCM push alert
+    const nudgeAt = matchStartMs + NUDGE_ELIGIBLE_AFTER_MS + 500;
+    const nudgeOk = applyClientAction({
+      state,
+      uid: nudgerUid,
+      msg: { type: 'nudge_turn' },
+      connectedUids: connected,
+      nowMs: nudgeAt,
+    });
+    assert.equal(nudgeOk.ok, true);
+    if (nudgeOk.ok) {
+      assert.equal(nudgeOk.nudgeEvent?.targetUid, activeUid);
+      assert.equal(nudgeOk.nudgeEvent?.fromUid, nudgerUid);
+      assert.equal(nudgeOk.extraPushAlerts?.length, 1);
+      assert.equal(nudgeOk.extraPushAlerts?.[0].eventType, 'turn_nudge');
+      assert.equal(nudgeOk.extraPushAlerts?.[0].uid, activeUid);
+    }
+
+    // Immediate second nudge blocked during 20s cooldown
+    const duringCooldown = applyClientAction({
+      state,
+      uid: nudgerUid,
+      msg: { type: 'nudge_turn' },
+      connectedUids: connected,
+      nowMs: nudgeAt + NUDGE_COOLDOWN_MS - 1_000,
+    });
+    assert.equal(duringCooldown.ok, false);
+
+    // Succeeds again after 20s cooldown
+    const afterCooldown = applyClientAction({
+      state,
+      uid: nudgerUid,
+      msg: { type: 'nudge_turn' },
+      connectedUids: connected,
+      nowMs: nudgeAt + NUDGE_COOLDOWN_MS + 100,
+    });
+    assert.equal(afterCooldown.ok, true);
+
+    // Rematch emits fresh match_start eventKey (different matchSeq)
+    state.match.phase = 'GAME_OVER';
+    const beforeRematch = captureRoomAlertState(state, nudgeAt + NUDGE_COOLDOWN_MS + 200);
+    const rematchRes = applyClientAction({
+      state,
+      uid: 'pirate_host_0001',
+      msg: { type: 'start_match' },
+      connectedUids: connected,
+      nowMs: nudgeAt + NUDGE_COOLDOWN_MS + 300,
+    });
+    assert.equal(rematchRes.ok, true);
+    const rematchAlerts = evaluateRoomPushAlerts({
+      prev: beforeRematch,
+      nextState: state,
+      actorUid: 'pirate_host_0001',
+      nowMs: nudgeAt + NUDGE_COOLDOWN_MS + 300,
+    });
+    assert.equal(rematchAlerts.length, 1);
+    assert.equal(rematchAlerts[0].eventType, 'match_start');
+    assert.notEqual(rematchAlerts[0].eventKey, `match_start:${state.roomCode}`);
   });
 });

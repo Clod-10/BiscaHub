@@ -90,17 +90,10 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
 }) => {
   const [inviteFeedback, setInviteFeedback] = useState<'code' | 'shared' | 'link' | null>(null);
   const feedbackTimerRef = useRef<number | null>(null);
-  const [nowMs, setNowMs] = useState(() => Date.now());
   const canEdit = !isOnline || isHost;
   const hasBots = players.some((p) => p.isBot);
   const canEditBotDifficulty = canEdit && hasBots;
   const notif = useNotificationControl();
-
-  useEffect(() => {
-    if (!isOnline) return;
-    const interval = setInterval(() => setNowMs(Date.now()), 500);
-    return () => clearInterval(interval);
-  }, [isOnline]);
 
   useEffect(() => {
     return () => {
@@ -205,11 +198,19 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
                 onClick={onToggleChat}
                 data-testid="lobby-live-chat-toggle"
                 aria-pressed={chatOpen}
-                aria-label={chatOpen ? 'Chiudi Live Chat' : 'Apri Live Chat'}
-                className={`lobby-action-btn relative inline-flex items-center rounded-lg border font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                aria-label={
+                  chatOpen
+                    ? 'Chiudi Live Chat'
+                    : chatUnreadCount > 0
+                      ? `Apri Live Chat (${chatUnreadCount} nuovi messaggi)`
+                      : 'Apri Live Chat'
+                }
+                className={`lobby-action-btn relative inline-flex items-center rounded-lg border font-medium transition-all cursor-pointer whitespace-nowrap ${
                   chatOpen
                     ? 'border-[#d4a74a]/70 bg-[#231910] text-[#f5d078]'
-                    : 'border-white/15 text-[#d6cbb8] hover:text-white hover:bg-white/5'
+                    : chatUnreadCount > 0
+                      ? 'border-[#f5c451] bg-gradient-to-r from-[#452a0c] via-[#5c3911] to-[#452a0c] text-[#fef08a] shadow-[0_0_16px_rgba(245,196,81,0.45)] animate-chat-unread'
+                      : 'border-white/15 text-[#d6cbb8] hover:text-white hover:bg-white/5'
                 }`}
               >
                 <MessageSquare className="lobby-action-icon" />
@@ -217,7 +218,7 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
                 {!chatOpen && chatUnreadCount > 0 && (
                   <span
                     data-testid="lobby-live-chat-unread"
-                    className="inline-flex items-center justify-center min-w-[16px] h-[16px] px-1 rounded-full bg-[#d4a74a] text-[#140e09] text-[10px] font-bold font-mono-num"
+                    className="inline-flex items-center justify-center min-w-[16px] h-[16px] px-1 rounded-full bg-[#fbbf24] text-[#140e09] text-[10px] font-bold font-mono-num ring-1 ring-[#fef3c7]/60"
                   >
                     {chatUnreadCount}
                   </span>
@@ -325,7 +326,7 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
                 hostPingAt,
                 playerPings,
                 offlineUids,
-                serverNowMs: nowMs + serverClockOffsetMs,
+                serverNowMs: serverClockOffsetMs,
                 playingPingBlocked,
                 isLocalPlayerOffline:
                   isOnline && !p.isBot && Boolean(currentUserId) && p.id === currentUserId && !isLocalNetworkOnline,

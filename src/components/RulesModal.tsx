@@ -1,9 +1,18 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { Award, X } from 'lucide-react';
 import { buildRoundSequence, PIRATE_AWARD_DEFINITIONS, type BiscaRules } from '../game/biscaEngine';
 import { ALL_RANKS } from '../data/deck';
 import { PirateCard } from './PirateCard';
 import { SuitEmblem } from './SuitArtwork';
+
+const SUITS_ORDER = ['denari', 'coppe', 'spade', 'bastoni'] as const;
+const SUIT_TITLES: Record<(typeof SUITS_ORDER)[number], string> = {
+  denari: 'Denari',
+  coppe: 'Coppe',
+  spade: 'Spade',
+  bastoni: 'Bastoni',
+};
+const RANK_LABELS = ['1° Più forte', '2° Seme', '3° Seme', '4° Più debole'];
 
 interface RulesModalProps {
   isOpen: boolean;
@@ -18,18 +27,23 @@ export const RulesModal: React.FC<RulesModalProps> = ({
   rules,
   playerCount = 4,
 }) => {
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [isOpen, onClose]);
+
   if (!isOpen) return null;
 
-  const suitsOrder = ['denari', 'coppe', 'spade', 'bastoni'] as const;
-
-  const suitTitles: Record<(typeof suitsOrder)[number], string> = {
-    denari: 'Denari',
-    coppe: 'Coppe',
-    spade: 'Spade',
-    bastoni: 'Bastoni',
-  };
-
-  const rankLabels = ['1° Più forte', '2° Seme', '3° Seme', '4° Più debole'];
+  const suitsOrder = SUITS_ORDER;
+  const suitTitles = SUIT_TITLES;
+  const rankLabels = RANK_LABELS;
   const sequence = buildRoundSequence(rules.initialCards, playerCount);
   const effectiveStart = sequence[0] ?? rules.initialCards;
 
@@ -39,8 +53,12 @@ export const RulesModal: React.FC<RulesModalProps> = ({
       role="dialog"
       aria-modal="true"
       aria-labelledby="rules-modal-title"
+      onClick={onClose}
     >
-      <div className="w-full max-w-3xl max-h-[88vh] overflow-y-auto rounded-xl bg-[#19120d] border border-[#d4a74a]/30 shadow-2xl p-6 text-[#f5ecd8]">
+      <div
+        className="w-full max-w-3xl max-h-[88vh] overflow-y-auto rounded-xl bg-[#19120d] border border-[#d4a74a]/30 shadow-2xl p-6 text-[#f5ecd8]"
+        onClick={(e) => e.stopPropagation()}
+      >
         <div className="flex items-start justify-between gap-4 pb-4 border-b border-white/10">
           <div>
             <h2 id="rules-modal-title" className="font-display text-2xl font-bold text-[#fdf8ec]">

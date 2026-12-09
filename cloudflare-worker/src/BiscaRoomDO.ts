@@ -30,9 +30,13 @@ import {
   extractWsSubprotocolToken,
   isValidRoomCode,
   isValidUserId,
+  MAX_HTTP_BODY_BYTES,
+  MAX_WS_MESSAGE_BYTES,
 } from './security';
 
 const ROOM_STORAGE_KEY = 'room_state_v1';
+const WS_RATE_WINDOW_MS = 5_000;
+const WS_RATE_MAX_ACTIONS = 25;
 
 interface SocketAttachment {
   uid: string;
@@ -50,6 +54,7 @@ export class BiscaRoomDO extends DurableObject<WorkerEnv> {
   private roomState: ServerRoomState | null = null;
   private loaded = false;
   private scheduledAlarmAt: number | null = null;
+  private wsRateBuckets = new WeakMap<WebSocket, { windowStartMs: number; count: number }>();
 
   constructor(ctx: DurableObjectState, env: WorkerEnv) {
     super(ctx, env);
@@ -215,12 +220,25 @@ export class BiscaRoomDO extends DurableObject<WorkerEnv> {
     }
   }
 
+  private checkWsRateLimit(ws: WebSocket, nowMs: number): boolean {
+    const existing = this.wsRateBuckets.get(ws);
+    if (!existing || nowMs - existing.windowStartMs >= WS_RATE_WINDOW_MS) {
+      this.wsRateBuckets.set(ws, { windowStartMs: nowMs, count: 1 });
+      return true;
+    }
+    if (existing.count >= WS_RATE_MAX_ACTIONS) {
+      return false;
+    }
+    existing.count += 1;
+    return true;
+  }
+
   private dispatchPushAlerts(alerts: RoomPushAlertIntent[]): void {
     if (alerts.length === 0 || !this.env.FCM_SERVICE_ACCOUNT_JSON) return;
     const serviceAccountJson = this.env.FCM_SERVICE_ACCOUNT_JSON;
     this.ctx.waitUntil(
       (async () => {
-        const invalidUids: string[] = [];
+        const invalidTokens: Array<{ uid: string; token: string }> = [];
         await Promise.all(
           alerts.map(async (alert) => {
             const res = await sendFcmDataPush(serviceAccountJson, {
@@ -232,14 +250,15 @@ export class BiscaRoomDO extends DurableObject<WorkerEnv> {
               eventKey: alert.eventKey,
             });
             if (res.invalidToken) {
-              invalidUids.push(alert.uid);
+              invalidTokens.push({ uid: alert.uid, token: alert.token });
             }
           })
         );
-        if (invalidUids.length > 0 && this.roomState?.pushTokens) {
+        if (invalidTokens.length > 0 && this.roomState?.pushTokens) {
           let removedAny = false;
-          for (const uid of invalidUids) {
-            if (this.roomState.pushTokens[uid]) {
+          for (const { uid, token } of invalidTokens) {
+            // Only delete if the stored token still matches the rejected token (avoid deleting a freshly refreshed token!)
+            if (this.roomState.pushTokens[uid] === token) {
               delete this.roomState.pushTokens[uid];
               removedAny = true;
             }
@@ -268,20 +287,35 @@ export class BiscaRoomDO extends DurableObject<WorkerEnv> {
       if (existing) {
         return this.jsonResponse({ code: 'ROOM_EXISTS', message: 'Codice stanza già in uso.' }, 409);
       }
-      let body: {
+      let rawText: string;
+      try {
+        rawText = await request.text();
+      } catch {
+        return this.jsonResponse({ code: 'INVALID_BODY', message: 'Richiesta non valida.' }, 400);
+      }
+      if (rawText.length > MAX_HTTP_BODY_BYTES) {
+        return this.jsonResponse({ code: 'PAYLOAD_TOO_LARGE', message: 'Richiesta troppo grande.' }, 413);
+      }
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(rawText);
+      } catch {
+        return this.jsonResponse({ code: 'INVALID_BODY', message: 'Richiesta non valida.' }, 400);
+      }
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        return this.jsonResponse({ code: 'INVALID_BODY', message: 'Richiesta non valida.' }, 400);
+      }
+      const body = parsed as {
         roomCode?: string;
         hostUid?: string;
         hostName?: string;
         rules?: Partial<BiscaRules>;
+        reclaimSecret?: string;
       };
-      try {
-        body = (await request.json()) as typeof body;
-      } catch {
-        return this.jsonResponse({ code: 'INVALID_BODY', message: 'Richiesta non valida.' }, 400);
-      }
       const roomCode = typeof body.roomCode === 'string' ? body.roomCode : '';
       const hostUid = typeof body.hostUid === 'string' ? body.hostUid : '';
       const hostName = typeof body.hostName === 'string' ? body.hostName : '';
+      const reclaimSecret = typeof body.reclaimSecret === 'string' ? body.reclaimSecret : null;
       if (!isValidRoomCode(roomCode) || !isValidUserId(hostUid)) {
         return this.jsonResponse({ code: 'INVALID_CODE', message: 'Parametri stanza non validi.' }, 400);
       }
@@ -290,6 +324,7 @@ export class BiscaRoomDO extends DurableObject<WorkerEnv> {
         hostUid,
         hostName,
         rules: body.rules,
+        reclaimSecret,
         nowMs,
       });
       await this.saveState(state);
@@ -299,20 +334,35 @@ export class BiscaRoomDO extends DurableObject<WorkerEnv> {
 
     if (request.method === 'POST' && url.pathname === '/join') {
       const state = await this.loadState();
-      let body: { uid?: string; playerName?: string };
+      let rawText: string;
       try {
-        body = (await request.json()) as typeof body;
+        rawText = await request.text();
       } catch {
         return this.jsonResponse({ code: 'INVALID_BODY', message: 'Richiesta non valida.' }, 400);
       }
+      if (rawText.length > MAX_HTTP_BODY_BYTES) {
+        return this.jsonResponse({ code: 'PAYLOAD_TOO_LARGE', message: 'Richiesta troppo grande.' }, 413);
+      }
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(rawText);
+      } catch {
+        return this.jsonResponse({ code: 'INVALID_BODY', message: 'Richiesta non valida.' }, 400);
+      }
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        return this.jsonResponse({ code: 'INVALID_BODY', message: 'Richiesta non valida.' }, 400);
+      }
+      const body = parsed as { uid?: string; playerName?: string; reclaimSecret?: string };
       const uid = typeof body.uid === 'string' ? body.uid : '';
       const playerName = typeof body.playerName === 'string' ? body.playerName : '';
+      const reclaimSecret = typeof body.reclaimSecret === 'string' ? body.reclaimSecret : null;
       const existingToken = extractBearerToken(request.headers.get('Authorization'));
       const result = joinOrRejoinRoom({
         state,
         uid,
         playerName,
         existingToken,
+        reclaimSecret,
         nowMs,
       });
       if (!result.ok) {
@@ -389,7 +439,7 @@ export class BiscaRoomDO extends DurableObject<WorkerEnv> {
       if (!state) {
         return this.jsonResponse({ code: 'NOT_FOUND', message: 'Stanza chiusa o inesistente.' }, 404);
       }
-      if (!verifyMemberToken(state, uid, token)) {
+      if (acceptedProtocol !== REALTIME_WS_SUBPROTOCOL || !verifyMemberToken(state, uid, token)) {
         return this.jsonResponse({ code: 'UNAUTHORIZED', message: 'Sessione non autorizzata.' }, 403);
       }
 
@@ -413,8 +463,16 @@ export class BiscaRoomDO extends DurableObject<WorkerEnv> {
       this.ctx.acceptWebSocket(server);
       server.serializeAttachment({ uid, lastSeenAt: nowMs } satisfies SocketAttachment);
 
+      const needsPersist =
+        state.offlineUids.includes(uid) ||
+        state.allDisconnectedSince !== null ||
+        (state.hostUid === uid && state.hostFailoverAt !== null);
       handleMemberConnected(state, uid, nowMs);
-      await this.saveState(state, superseded);
+      if (needsPersist) {
+        await this.saveState(state, superseded);
+      } else {
+        await this.scheduleNextAlarm(state, superseded, true);
+      }
 
       // Broadcast updated presence to everyone immediately (including initial snapshot to new client)
       this.broadcastRoomState(state, nowMs, superseded);
@@ -431,6 +489,14 @@ export class BiscaRoomDO extends DurableObject<WorkerEnv> {
 
   async webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): Promise<void> {
     if (typeof message !== 'string') return;
+    if (message.length > MAX_WS_MESSAGE_BYTES) {
+      this.sendJson(ws, {
+        type: 'action_error',
+        code: 'PAYLOAD_TOO_LARGE',
+        message: 'Messaggio troppo grande.',
+      });
+      return;
+    }
     const nowMs = Date.now();
     const att = ws.deserializeAttachment() as SocketAttachment | null;
     if (!att?.uid) {
@@ -441,14 +507,9 @@ export class BiscaRoomDO extends DurableObject<WorkerEnv> {
     // Stamp socket liveness in hibernation-safe attachment (zero SQLite write!)
     ws.serializeAttachment({ uid: att.uid, lastSeenAt: nowMs } satisfies SocketAttachment);
 
-    if (message === 'ping') {
-      this.sendJson(ws, { type: 'pong', serverNowMs: nowMs });
-      return;
-    }
-
-    let parsed: ClientWsMessage;
+    let parsedRaw: unknown;
     try {
-      parsed = JSON.parse(message) as ClientWsMessage;
+      parsedRaw = JSON.parse(message);
     } catch {
       this.sendJson(ws, {
         type: 'action_error',
@@ -457,6 +518,15 @@ export class BiscaRoomDO extends DurableObject<WorkerEnv> {
       });
       return;
     }
+    if (!parsedRaw || typeof parsedRaw !== 'object' || Array.isArray(parsedRaw)) {
+      this.sendJson(ws, {
+        type: 'action_error',
+        code: 'INVALID_ACTION',
+        message: 'Messaggio non valido.',
+      });
+      return;
+    }
+    const parsed = parsedRaw as ClientWsMessage;
 
     const state = await this.loadState();
     if (!state) {
@@ -537,6 +607,15 @@ export class BiscaRoomDO extends DurableObject<WorkerEnv> {
       return;
     }
 
+    if (!this.checkWsRateLimit(ws, nowMs)) {
+      this.sendJson(ws, {
+        type: 'action_error',
+        code: 'COOLDOWN',
+        message: 'Troppe azioni ravvicinate. Attendi un attimo.',
+      });
+      return;
+    }
+
     const prevAlertState = captureRoomAlertState(state, nowMs);
     const connected = this.getConnectedUidSet();
     const result = applyClientAction({
@@ -584,9 +663,23 @@ export class BiscaRoomDO extends DurableObject<WorkerEnv> {
           }
         }
       }
+      const remainingConnected = this.getConnectedUidSet(undefined, excludeSockets);
+      if (remainingConnected.size === 0 && result.state.allDisconnectedSince === null) {
+        result.state.allDisconnectedSince = nowMs;
+      }
     }
 
-    await this.saveState(result.state, excludeSockets);
+    const hasStateChange = Boolean(
+      result.broadcastState ||
+        result.newChatMessage ||
+        result.kickedUid ||
+        result.convertedUid ||
+        result.nudgeEvent ||
+        isVoluntaryLeave
+    );
+    if (hasStateChange) {
+      await this.saveState(result.state, excludeSockets);
+    }
 
     if (result.kickedUid) {
       this.closeUserSockets(result.kickedUid, {
@@ -594,6 +687,14 @@ export class BiscaRoomDO extends DurableObject<WorkerEnv> {
         reason: result.kickedReason ?? 'Sei stato rimosso dalla stanza dall’host.',
         canRejoin: result.kickedCanRejoin ?? false,
         kickCount: result.kickedCount,
+      });
+    }
+
+    if (result.convertedUid) {
+      this.closeUserSockets(result.convertedUid, {
+        type: 'kicked',
+        reason: 'Il tuo posto è stato affidato a un bot dall’host.',
+        canRejoin: false,
       });
     }
 
@@ -605,18 +706,31 @@ export class BiscaRoomDO extends DurableObject<WorkerEnv> {
       });
     }
 
+    if (result.nudgeEvent) {
+      this.broadcastMessage({
+        type: 'turn_nudge',
+        targetUid: result.nudgeEvent.targetUid,
+        targetName: result.nudgeEvent.targetName,
+        fromUid: result.nudgeEvent.fromUid,
+        fromName: result.nudgeEvent.fromName,
+        sentAt: result.nudgeEvent.sentAt,
+      });
+    }
+
     if (result.broadcastState) {
       this.broadcastRoomState(result.state, nowMs, excludeSockets);
     }
 
-    this.dispatchPushAlerts(
-      evaluateRoomPushAlerts({
-        prev: prevAlertState,
-        nextState: result.state,
-        actorUid: att.uid,
-        nowMs,
-      })
-    );
+    const transitionAlerts = evaluateRoomPushAlerts({
+      prev: prevAlertState,
+      nextState: result.state,
+      actorUid: att.uid,
+      nowMs,
+    });
+    const combinedAlerts = result.extraPushAlerts
+      ? [...transitionAlerts, ...result.extraPushAlerts]
+      : transitionAlerts;
+    this.dispatchPushAlerts(combinedAlerts);
   }
 
   async webSocketClose(ws: WebSocket): Promise<void> {

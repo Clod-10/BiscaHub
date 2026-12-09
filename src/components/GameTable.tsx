@@ -4,6 +4,7 @@ import {
   Award,
   Bell,
   BellOff,
+  BellRing,
   BookOpen,
   Bot,
   Check,
@@ -108,6 +109,7 @@ import {
   resolveOnlinePlayerStatus,
   type RoomBotReaction,
   type RoomReaction,
+  type RoomTurnNudgePayload,
 } from '../services/roomService';
 import {
   chooseAnytimeBeersBotReaction,
@@ -152,8 +154,14 @@ interface GameTableProps {
   offlineUids?: readonly string[];
   playingPingBlocked?: boolean;
   serverClockOffsetMs?: number;
+  turnStartedAt?: number | null;
   turnDeadlineAt?: number | null;
   bidPauseUntil?: number | null;
+  lastNudgeAt?: number | null;
+  reactionCountsThisRound?: Record<string, number>;
+  activeTurnNudge?: RoomTurnNudgePayload | null;
+  onNudgeTurn?: () => void;
+  rulesOpen?: boolean;
   roomError?: string | null;
   onDismissRoomError?: () => void;
   reactions?: Record<string, RoomReaction>;
@@ -190,8 +198,14 @@ export const GameTable: React.FC<GameTableProps> = ({
   offlineUids,
   playingPingBlocked = false,
   serverClockOffsetMs = 0,
+  turnStartedAt = null,
   turnDeadlineAt = null,
   bidPauseUntil = null,
+  lastNudgeAt = null,
+  reactionCountsThisRound,
+  activeTurnNudge = null,
+  onNudgeTurn,
+  rulesOpen = false,
   roomError = null,
   onDismissRoomError,
   reactions,
@@ -269,7 +283,22 @@ export const GameTable: React.FC<GameTableProps> = ({
   const [sortMode, setSortMode] = useState<HandSortMode>('deal');
   const [reactionsOpen, setReactionsOpen] = useState(false);
   const [visibleReactions, setVisibleReactions] = useState<Record<string, VisibleReactionBubble>>({});
-  const [lastSentTrickKey, setLastSentTrickKey] = useState<string | null>(null);
+  const [humanRoundReactions, setHumanRoundReactions] = useState<{ roundIndex: number; count: number }>({
+    roundIndex: match.roundIndex,
+    count: 0,
+  });
+  const [nudgeBanner, setNudgeBanner] = useState<{
+    key: string;
+    isForMe: boolean;
+    message: string;
+  } | null>(null);
+  const [nudgeBellFlash, setNudgeBellFlash] = useState(false);
+  const [localNudgeSentAt, setLocalNudgeSentAt] = useState<number | null>(null);
+  const lastHandledNudgeAtRef = useRef<number>(0);
+  const localTurnStartRef = useRef<{ turnKey: string; startedAt: number }>({
+    turnKey: '',
+    startedAt: Date.now(),
+  });
   const [confirmBotId, setConfirmBotId] = useState<string | null>(null);
   const [botMenuOppId, setBotMenuOppId] = useState<string | null>(null);
   const [confirmLeaveOpen, setConfirmLeaveOpen] = useState(false);
@@ -492,7 +521,26 @@ export const GameTable: React.FC<GameTableProps> = ({
 
   const completedTricksInRound = match.players.reduce((acc, p) => acc + p.tricksWon, 0);
   const currentTrickKey = `${match.roundIndex}-${completedTricksInRound}`;
-  const reactionLockedThisTrick = isOnline && lastSentTrickKey === currentTrickKey;
+
+  const MAX_HUMAN_REACTIONS_PER_ROUND = 3;
+  const NUDGE_ELIGIBLE_AFTER_MS = 12_000;
+  const NUDGE_COOLDOWN_MS = 20_000;
+
+  const localRoundReactionCount =
+    humanRoundReactions.roundIndex === match.roundIndex ? humanRoundReactions.count : 0;
+  const serverRoundReactionCount = isOnline
+    ? reactionCountsThisRound?.[humanPlayer.id] ?? 0
+    : 0;
+  const usedReactionsThisRound = Math.max(localRoundReactionCount, serverRoundReactionCount);
+  const remainingReactionsThisRound = Math.max(
+    0,
+    MAX_HUMAN_REACTIONS_PER_ROUND - usedReactionsThisRound
+  );
+  const reactionLockedThisRound = remainingReactionsThisRound <= 0;
+
+  if (localTurnStartRef.current.turnKey !== turnKey) {
+    localTurnStartRef.current = { turnKey, startedAt: Date.now() };
+  }
 
   const resolvedTrickWinnerId = useMemo(() => {
     if (match.lastTrickWinnerId) return match.lastTrickWinnerId;
@@ -533,18 +581,47 @@ export const GameTable: React.FC<GameTableProps> = ({
         prevBidRoundRef.current = null;
         piccionatoFlightSigRef.current = null;
         setPiccionatoParrotFlight(null);
+        setHumanRoundReactions({ roundIndex: 0, count: 0 });
       }
     } else {
       initializedFreshMatchRef.current = false;
     }
   }, [isAtFreshMatchStart]);
 
-  // Close reactions drawer automatically if locked for current online trick
+  // Close reactions drawer automatically if all 3 round reactions have been used
   useEffect(() => {
-    if (reactionLockedThisTrick && reactionsOpen) {
+    if (reactionLockedThisRound && reactionsOpen) {
       setReactionsOpen(false);
     }
-  }, [reactionLockedThisTrick, reactionsOpen]);
+  }, [reactionLockedThisRound, reactionsOpen]);
+
+  // Handle incoming online "Suona la Campana!" nudge events
+  useEffect(() => {
+    if (!activeTurnNudge || activeTurnNudge.sentAt <= lastHandledNudgeAtRef.current) return;
+    lastHandledNudgeAtRef.current = activeTurnNudge.sentAt;
+    const isForMe = activeTurnNudge.targetUid === humanPlayer.id;
+    soundFx.playShipBell(!isForMe);
+    if (isForMe && vibrationEnabled && isMobileVibrationSupported()) {
+      navigator.vibrate([90, 70, 130]);
+    }
+    setNudgeBanner({
+      key: `nudge-${activeTurnNudge.sentAt}`,
+      isForMe,
+      message: isForMe
+        ? `${activeTurnNudge.fromName} ha suonato la campana — tocca a te!`
+        : `${activeTurnNudge.fromName} ha suonato la campana per ${activeTurnNudge.targetName}`,
+    });
+    if (isForMe) {
+      setNudgeBellFlash(true);
+    }
+    const timer = window.setTimeout(() => {
+      setNudgeBanner((prev) => (prev?.key === `nudge-${activeTurnNudge.sentAt}` ? null : prev));
+      if (isForMe) {
+        setNudgeBellFlash(false);
+      }
+    }, isForMe ? 3800 : 3000);
+    return () => window.clearTimeout(timer);
+  }, [activeTurnNudge, humanPlayer.id, vibrationEnabled]);
 
   // Track remote heartbeat pings embedded in match.awardEvents (used when PLAYING playerPings is blocked)
   useEffect(() => {
@@ -717,13 +794,23 @@ export const GameTable: React.FC<GameTableProps> = ({
     }
   }, [match, isOnline, humanPlayer.id]);
 
-  // Periodic clock for online presence dots, 5s post-dealer pause countdown, & reaction bubbles
+  // Periodic clock ONLY when actually needed (5s bid pause, active reaction bubbles, or online bell eligibility/cooldown)
   const hasVisibleBubbles = Object.keys(visibleReactions).length > 0;
+  const isWaitingOtherHumanOnline = Boolean(
+    isOnline &&
+      onNudgeTurn &&
+      (match.phase === 'BIDDING' || (match.phase === 'PLAYING' && !isBidPauseActive)) &&
+      activePlayer &&
+      !activePlayer.isBot &&
+      !activePlayer.eliminated &&
+      activePlayer.id !== humanPlayer.id
+  );
   useEffect(() => {
-    if (!isOnline && !hasVisibleBubbles && !isBidPauseActive) return;
+    if (!hasVisibleBubbles && !isBidPauseActive && !isWaitingOtherHumanOnline) return;
+    const tickMs = isBidPauseActive || hasVisibleBubbles ? 500 : 1000;
     const interval = setInterval(() => {
       const now = Date.now();
-      if (isOnline || isBidPauseActive) {
+      if (isBidPauseActive || isWaitingOtherHumanOnline) {
         setNowMs(now);
       }
       if (hasVisibleBubbles) {
@@ -740,9 +827,9 @@ export const GameTable: React.FC<GameTableProps> = ({
           return changed ? next : prev;
         });
       }
-    }, 500);
+    }, tickMs);
     return () => clearInterval(interval);
-  }, [isOnline, hasVisibleBubbles, isBidPauseActive]);
+  }, [hasVisibleBubbles, isBidPauseActive, isWaitingOtherHumanOnline]);
 
   // Play audio chime + subtle haptic when Legge Ivan or Blind Bonus triggers on round summary
   useEffect(() => {
@@ -900,6 +987,8 @@ export const GameTable: React.FC<GameTableProps> = ({
         }
         setPendingPremoveCardId(null);
         setThemeMenuOpen(false);
+        setAudioMenuOpen(false);
+        setHistoryOpen(false);
         setShowLastTrick(false);
         setConfirmLeaveOpen(false);
         setConfirmBotId(null);
@@ -2193,11 +2282,12 @@ export const GameTable: React.FC<GameTableProps> = ({
   };
 
   const handlePickReaction = (emoji: string, text: string) => {
-    if (isOnline && lastSentTrickKey === currentTrickKey) return;
+    if (reactionLockedThisRound) return;
     setReactionsOpen(false);
-    if (isOnline) {
-      setLastSentTrickKey(currentTrickKey);
-    }
+    setHumanRoundReactions((prev) => ({
+      roundIndex: match.roundIndex,
+      count: (prev.roundIndex === match.roundIndex ? prev.count : 0) + 1,
+    }));
     const now = Date.now();
     setVisibleReactions((prev) => ({
       ...prev,
@@ -2212,6 +2302,12 @@ export const GameTable: React.FC<GameTableProps> = ({
     if (isOnline && onSendReaction) {
       onSendReaction(emoji, text);
     }
+  };
+
+  const handleRingShipBell = () => {
+    if (!isWaitingOtherHumanOnline || !onNudgeTurn) return;
+    setLocalNudgeSentAt(Date.now());
+    onNudgeTurn();
   };
 
   const getActiveReaction = (playerId: string): { emoji: string; text: string; key: string } | null => {
@@ -2239,6 +2335,24 @@ export const GameTable: React.FC<GameTableProps> = ({
     [opponents.length]
   );
   const activeTableTheme = getTableThemeConfig(tableThemeId);
+  const isLightTableTheme =
+    tableThemeId === 'togepi' || tableThemeId === 'jigglypuff' || tableThemeId === 'upisdown';
+  const estServerNowMs = nowMs + serverClockOffsetMs;
+  const effectiveTurnStartServerMs =
+    turnStartedAt ?? localTurnStartRef.current.startedAt + serverClockOffsetMs;
+  const turnElapsedMs = Math.max(0, estServerNowMs - effectiveTurnStartServerMs);
+  const effectiveLastNudgeMs = Math.max(
+    lastNudgeAt ?? 0,
+    localNudgeSentAt ? localNudgeSentAt + serverClockOffsetMs : 0
+  );
+  const nudgeCooldownLeftMs =
+    effectiveLastNudgeMs > 0
+      ? Math.max(0, NUDGE_COOLDOWN_MS - (estServerNowMs - effectiveLastNudgeMs))
+      : 0;
+  const nudgeCooldownSecLeft = Math.ceil(nudgeCooldownLeftMs / 1000);
+  const showShipBellButton = Boolean(
+    isWaitingOtherHumanOnline && turnElapsedMs >= NUDGE_ELIGIBLE_AFTER_MS
+  );
   const displayedHand = useMemo(() => {
     const filtered =
       humanLockedPremove && (match.phase === 'PLAYING' || match.phase === 'TRICK_COMPLETE')
@@ -2278,6 +2392,7 @@ export const GameTable: React.FC<GameTableProps> = ({
   keyboardActionHandlerRef.current = (e: KeyboardEvent) => {
     const targetEl = e.target as HTMLElement | null;
     const modalBlocked =
+      rulesOpen ||
       historyOpen ||
       confirmLeaveOpen ||
       themeMenuOpen ||
@@ -2320,8 +2435,10 @@ export const GameTable: React.FC<GameTableProps> = ({
         confirmAceChoice(action.choice);
         break;
       case 'cancel_ace':
-        setAceDraftChoice(null);
-        setPendingAceCardId(null);
+        if (!isActiveHumanSingleAceChoice) {
+          setAceDraftChoice(null);
+          setPendingAceCardId(null);
+        }
         break;
       case 'select_bid_draft':
         setKeyboardBidDraft(action.value);
@@ -2420,12 +2537,26 @@ export const GameTable: React.FC<GameTableProps> = ({
               }}
               data-testid="gametable-live-chat-toggle"
               aria-pressed={chatOpen}
-              aria-label={chatOpen ? 'Chiudi Circus LiveChat' : 'Apri Circus LiveChat'}
-              title={chatOpen ? 'Chiudi Circus LiveChat' : 'Apri Circus LiveChat'}
-              className={`game-header-action-slot game-header-action-btn relative inline-flex items-center sm:gap-1.5 rounded-lg border text-xs cursor-pointer whitespace-nowrap transition-colors ${
+              aria-label={
+                chatOpen
+                  ? 'Chiudi Circus LiveChat'
+                  : chatUnreadCount > 0
+                    ? `Apri Circus LiveChat (${chatUnreadCount} nuovi messaggi)`
+                    : 'Apri Circus LiveChat'
+              }
+              title={
+                chatOpen
+                  ? 'Chiudi Circus LiveChat'
+                  : chatUnreadCount > 0
+                    ? `${chatUnreadCount} nuovi messaggi in LiveChat`
+                    : 'Apri Circus LiveChat'
+              }
+              className={`game-header-action-slot game-header-action-btn relative inline-flex items-center sm:gap-1.5 rounded-lg border text-xs cursor-pointer whitespace-nowrap transition-all ${
                 chatOpen
                   ? 'border-[#d4a74a] bg-[#241912] text-[#f5d078]'
-                  : 'border-white/12 text-[#d6cbb8] hover:text-white hover:bg-white/5'
+                  : chatUnreadCount > 0
+                    ? 'border-[#f5c451] bg-gradient-to-r from-[#452a0c] via-[#5c3911] to-[#452a0c] text-[#fef08a] shadow-[0_0_16px_rgba(245,196,81,0.45)] animate-chat-unread'
+                    : 'border-white/12 text-[#d6cbb8] hover:text-white hover:bg-white/5'
               }`}
             >
               <MessageSquare className="game-header-action-icon" />
@@ -2433,7 +2564,7 @@ export const GameTable: React.FC<GameTableProps> = ({
               {!chatOpen && chatUnreadCount > 0 && (
                 <span
                   data-testid="gametable-live-chat-unread"
-                  className="absolute -top-1 -right-1 min-w-[15px] h-[15px] px-1 rounded-full bg-[#d4a74a] text-[#140e09] text-[9px] font-bold font-mono-num flex items-center justify-center shadow"
+                  className="absolute -top-1 -right-1 min-w-[15px] h-[15px] px-1 rounded-full bg-[#fbbf24] text-[#140e09] text-[9px] font-bold font-mono-num flex items-center justify-center shadow ring-1 ring-[#fef3c7]/60"
                 >
                   {chatUnreadCount}
                 </span>
@@ -2746,7 +2877,7 @@ export const GameTable: React.FC<GameTableProps> = ({
                       ? 'right-0 lg:right-auto lg:left-1/2 lg:-translate-x-1/2'
                       : 'left-1/2 -translate-x-1/2';
                 const isTurn =
-                  (match.phase === 'BIDDING' || match.phase === 'PLAYING') &&
+                  (match.phase === 'BIDDING' || (match.phase === 'PLAYING' && !isBidPauseActive)) &&
                   activePlayer?.id === opp.id;
                 const isDealer = match.players[match.dealerIndex]?.id === opp.id;
                 const isOppOnline = resolveOnlinePlayerStatus({
@@ -2795,6 +2926,20 @@ export const GameTable: React.FC<GameTableProps> = ({
 
                     <div className="relative group/opp w-full min-w-0 lg:w-auto">
                       <div
+                        role={canManageOppBot ? 'button' : undefined}
+                        tabIndex={canManageOppBot ? 0 : undefined}
+                        onKeyDown={
+                          canManageOppBot
+                            ? (e) => {
+                                if (e.key === 'Enter' || e.key === ' ') {
+                                  e.preventDefault();
+                                  e.stopPropagation();
+                                  setConfirmBotId(null);
+                                  setBotMenuOppId((prev) => (prev === opp.id ? null : opp.id));
+                                }
+                              }
+                            : undefined
+                        }
                         onClick={
                           canManageOppBot
                             ? (e) => {
@@ -2815,11 +2960,11 @@ export const GameTable: React.FC<GameTableProps> = ({
                           oppLayout.compactDesktop
                             ? 'lg:min-w-[116px] xl:min-w-[144px]'
                             : 'lg:min-w-[156px]'
-                        } transition-opacity ${
+                        } transition-all duration-200 ${
                           opp.eliminated ? 'opacity-40' : ''
                         } ${canManageOppBot ? 'cursor-pointer' : ''} ${
                           isTurn
-                            ? 'bg-[#1a130d]/95 border-[#d4a74a] shadow-[0_0_18px_rgba(212,167,74,0.3)]'
+                            ? 'bg-gradient-to-br from-[#5c3d11]/95 via-[#432b0b]/95 to-[#2b1a07]/95 border-[#f8cf6a] ring-1 ring-[#f8cf6a]/55 shadow-[0_0_24px_rgba(245,196,81,0.52)] animate-turn-glow'
                             : isOnline && !opp.isBot && !isOppOnline && !opp.eliminated
                               ? 'bg-[#1b0e0e]/90 border-[#f87171]/65'
                               : 'bg-[#120d0a]/85 border-white/10'
@@ -2838,7 +2983,21 @@ export const GameTable: React.FC<GameTableProps> = ({
                             {opp.isBot && isOnline && (
                               <Bot className="w-3 h-3 text-[#d4a74a] shrink-0" aria-hidden="true" />
                             )}
-                            <span className="font-semibold text-[#fdf8ec] truncate">{opp.name}</span>
+                            <span
+                              className={`font-semibold truncate ${
+                                isTurn ? 'text-[#fef3c7]' : 'text-[#fdf8ec]'
+                              }`}
+                            >
+                              {opp.name}
+                            </span>
+                            {isTurn && (
+                              <span
+                                data-testid={`opponent-turn-badge-${opp.id}`}
+                                className="hidden sm:inline-flex items-center px-1.5 py-0.2 rounded-full bg-[#f5c451]/25 border border-[#f8cf6a]/60 text-[9px] font-bold uppercase tracking-wider text-[#fef08a] shrink-0"
+                              >
+                                Turno
+                              </span>
+                            )}
                           </div>
                           {isDealer && (
                             <span
@@ -3037,7 +3196,31 @@ export const GameTable: React.FC<GameTableProps> = ({
                 </div>
               )}
 
-              <div className="text-center">
+              {nudgeBanner && (
+                <div
+                  key={nudgeBanner.key}
+                  role="status"
+                  aria-live="polite"
+                  data-testid="turn-nudge-banner"
+                  className={`animate-card-enter inline-flex items-center gap-2 rounded-full px-3.5 py-1.5 text-xs font-semibold shadow-2xl border ${
+                    nudgeBanner.isForMe
+                      ? 'bg-gradient-to-r from-[#58370c] via-[#754911] to-[#58370c] border-[#fde047]/85 text-[#fef9c3] shadow-[0_0_24px_rgba(250,204,21,0.5)]'
+                      : 'bg-[#1d140c]/95 border-[#d4a74a]/65 text-[#f5d078]'
+                  }`}
+                >
+                  <BellRing className="w-4 h-4 text-[#fde047] animate-bell-swing shrink-0" />
+                  <span>{nudgeBanner.message}</span>
+                </div>
+              )}
+
+              <div
+                aria-live="polite"
+                className={`text-center ${
+                  isLightTableTheme
+                    ? 'rounded-xl bg-[#140e0a]/75 border border-[#d4a74a]/30 px-3 py-1.5 shadow-lg'
+                    : ''
+                }`}
+              >
                 {match.phase === 'BIDDING' && (
                   <div className="drop-shadow-[0_1px_3px_rgba(0,0,0,0.8)]">
                     <div className="text-xs sm:text-base font-semibold text-[#fdf8ec]">
@@ -3093,6 +3276,44 @@ export const GameTable: React.FC<GameTableProps> = ({
                         </span>
                       </div>
                     )}
+                  </div>
+                )}
+                {showShipBellButton && activePlayer && (
+                  <div className="mt-1.5 flex justify-center">
+                    <button
+                      type="button"
+                      data-testid="ship-bell-nudge-button"
+                      disabled={nudgeCooldownSecLeft > 0}
+                      onClick={handleRingShipBell}
+                      aria-label={
+                        nudgeCooldownSecLeft > 0
+                          ? `Campana in ricarica (${nudgeCooldownSecLeft}s)`
+                          : `Suona la campana per svegliare ${activePlayer.name}`
+                      }
+                      title={
+                        nudgeCooldownSecLeft > 0
+                          ? `Puoi risuonare la campana tra ${nudgeCooldownSecLeft}s`
+                          : `Invia un avviso sonoro/push a ${activePlayer.name}`
+                      }
+                      className={`group inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[11px] sm:text-xs font-semibold border transition-all ${
+                        nudgeCooldownSecLeft > 0
+                          ? 'bg-[#1a130c]/85 border-white/15 text-[#9e8d73] cursor-not-allowed'
+                          : 'bg-gradient-to-b from-[#5c3c13] via-[#3c250b] to-[#231507] border-[#f5c451]/85 text-[#fef08a] shadow-[0_4px_16px_rgba(245,196,81,0.35),inset_0_1px_0_rgba(254,243,199,0.35)] hover:from-[#704917] hover:via-[#4c2f0e] hover:border-[#fde047] active:scale-95 cursor-pointer'
+                      }`}
+                    >
+                      <BellRing
+                        className={`w-3.5 h-3.5 shrink-0 ${
+                          nudgeCooldownSecLeft > 0
+                            ? 'text-[#7e725f]'
+                            : 'text-[#fde047] animate-bell-swing'
+                        }`}
+                      />
+                      <span>
+                        {nudgeCooldownSecLeft > 0
+                          ? `Campana (${nudgeCooldownSecLeft}s)`
+                          : `Suona la campana a ${activePlayer.name}`}
+                      </span>
+                    </button>
                   </div>
                 )}
                 {match.phase === 'TRICK_COMPLETE' && (
@@ -3255,7 +3476,15 @@ export const GameTable: React.FC<GameTableProps> = ({
         </div>
 
         {/* Bottom Player Dock */}
-        <section className="relative rounded-2xl bg-[#16100c] border border-[#d4a74a]/25 p-2 sm:p-4 space-y-2 sm:space-y-4">
+        <section
+          className={`relative rounded-2xl border p-2 sm:p-4 space-y-2 sm:space-y-4 transition-all duration-200 ${
+            nudgeBellFlash
+              ? 'bg-gradient-to-b from-[#3d260a] via-[#21160a] to-[#16100c] border-[#fde047] shadow-[0_-6px_30px_rgba(250,204,21,0.42)]'
+              : isHumanTurnToBid || canHumanPlayNow
+                ? 'bg-gradient-to-b from-[#0f2f23] via-[#141d18] to-[#140e0a] border-[#34d399]/75 shadow-[0_-6px_28px_rgba(16,185,129,0.28)]'
+                : 'bg-[#16100c] border-[#d4a74a]/25'
+          }`}
+        >
           {(() => {
             const myBubble = getActiveReaction(humanPlayer.id);
             if (!myBubble) return null;
@@ -3273,19 +3502,27 @@ export const GameTable: React.FC<GameTableProps> = ({
           {reactionsOpen && (
             <div
               data-testid="reactions-drawer"
-              className="rounded-xl bg-[#1d140e] border border-[#d4a74a]/40 p-2 flex flex-wrap gap-1.5 justify-center"
+              className="rounded-xl bg-[#1d140e] border border-[#d4a74a]/40 p-2 space-y-1.5"
             >
-              {PIRATE_QUICK_REACTIONS.map((item) => (
-                <button
-                  key={item.text}
-                  type="button"
-                  onClick={() => handlePickReaction(item.emoji, item.text)}
-                  className="inline-flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-lg bg-[#120d0a] border border-white/10 text-xs font-medium text-[#fdf8ec] hover:border-[#d4a74a]/60 hover:bg-[#2a1d14] transition-colors cursor-pointer whitespace-nowrap"
-                >
-                  <span>{item.emoji}</span>
-                  <span>{item.text}</span>
-                </button>
-              ))}
+              <div className="text-[10px] font-mono-num text-[#cbbba0] text-center">
+                Frasi rimaste questo round:{' '}
+                <strong className="text-[#f5d078]">
+                  {remainingReactionsThisRound}/{MAX_HUMAN_REACTIONS_PER_ROUND}
+                </strong>
+              </div>
+              <div className="flex flex-wrap gap-1.5 justify-center">
+                {PIRATE_QUICK_REACTIONS.map((item) => (
+                  <button
+                    key={item.text}
+                    type="button"
+                    onClick={() => handlePickReaction(item.emoji, item.text)}
+                    className="inline-flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-lg bg-[#120d0a] border border-white/10 text-xs font-medium text-[#fdf8ec] hover:border-[#d4a74a]/60 hover:bg-[#2a1d14] transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    <span>{item.emoji}</span>
+                    <span>{item.text}</span>
+                  </button>
+                ))}
+              </div>
             </div>
           )}
 
@@ -3336,10 +3573,13 @@ export const GameTable: React.FC<GameTableProps> = ({
             <div className="flex flex-col gap-1.5 w-full min-w-0 xl:w-auto xl:shrink-0">
               <div className="flex items-center gap-1.5 sm:gap-2 w-full min-w-0 xl:w-auto justify-between xl:justify-start">
               <div
-                className={`flex-1 min-w-0 xl:flex-initial rounded-xl px-2.5 py-2 sm:px-3.5 sm:py-2.5 border flex items-center justify-between xl:justify-start gap-2 sm:gap-2.5 text-xs ${
-                  isHumanTurnToBid || canHumanPlayNow
-                    ? 'bg-[#11241a] border-[#34d399]/60 shadow-[0_0_20px_rgba(16,185,129,0.2)]'
-                    : 'bg-[#110c09] border-white/10'
+                data-testid="human-player-info-box"
+                className={`flex-1 min-w-0 xl:flex-initial rounded-xl px-2.5 py-2 sm:px-3.5 sm:py-2.5 border flex items-center justify-between xl:justify-start gap-2 sm:gap-2.5 text-xs transition-all duration-200 ${
+                  nudgeBellFlash
+                    ? 'bg-gradient-to-r from-[#5c3a0f] via-[#754b14] to-[#52330c] border-[#fde047] ring-2 ring-[#facc15]/75 shadow-[0_0_28px_rgba(250,204,21,0.58)]'
+                    : isHumanTurnToBid || canHumanPlayNow
+                      ? 'bg-gradient-to-r from-[#0e5239] via-[#136949] to-[#0c4430] border-[#5eead4] ring-2 ring-[#34d399]/70 shadow-[0_0_26px_rgba(52,211,153,0.52)] animate-turn-glow'
+                      : 'bg-[#110c09] border-white/10'
                 }`}
               >
                 <div className="min-w-0">
@@ -3352,8 +3592,16 @@ export const GameTable: React.FC<GameTableProps> = ({
                         title={isHumanOnline ? 'Online' : 'Offline'}
                       />
                     )}
-                    <span className="truncate max-w-[160px] sm:max-w-[180px]">{humanPlayer.name}</span>
+                    <span className="truncate max-w-[140px] sm:max-w-[180px]">{humanPlayer.name}</span>
                     <span className="text-[#d4a74a] text-[11px] sm:text-xs font-normal shrink-0">(Tu)</span>
+                    {(isHumanTurnToBid || canHumanPlayNow) && (
+                      <span
+                        data-testid="human-turn-pill"
+                        className="inline-flex items-center px-1.5 py-0.5 rounded-full bg-[#34d399]/25 border border-[#6ee7b7]/75 text-[9px] sm:text-[10px] font-bold uppercase tracking-wider text-[#d1fae5] shrink-0"
+                      >
+                        Tocca a te
+                      </span>
+                    )}
                     {match.players[match.dealerIndex]?.id === humanPlayer.id && (
                       <span
                         title="Mazziere di questo round"
@@ -3456,17 +3704,17 @@ export const GameTable: React.FC<GameTableProps> = ({
 
               <button
                 type="button"
-                disabled={reactionLockedThisTrick}
+                disabled={reactionLockedThisRound}
                 onClick={() => setReactionsOpen((v) => !v)}
                 aria-expanded={reactionsOpen}
-                aria-label="Invia frase pirata"
+                aria-label={`Invia frase pirata (${remainingReactionsThisRound} rimaste questo round)`}
                 title={
-                  reactionLockedThisTrick
-                    ? 'Hai già mandato una frase per questa presa'
-                    : 'Invia una frase al tavolo'
+                  reactionLockedThisRound
+                    ? `Hai usato tutte le ${MAX_HUMAN_REACTIONS_PER_ROUND} frasi di questo round`
+                    : `Invia una frase al tavolo (${remainingReactionsThisRound}/${MAX_HUMAN_REACTIONS_PER_ROUND} rimaste)`
                 }
                 className={`inline-flex items-center gap-1.5 px-2.5 py-2 sm:px-2.5 sm:py-2.5 rounded-xl border text-xs font-medium transition-colors shrink-0 ${
-                  reactionLockedThisTrick
+                  reactionLockedThisRound
                     ? 'bg-[#110c09] border-white/5 text-[#6d5f4b] cursor-not-allowed'
                     : reactionsOpen
                       ? 'bg-[#d4a74a] text-[#140e09] border-[#d4a74a] cursor-pointer'
@@ -3475,7 +3723,12 @@ export const GameTable: React.FC<GameTableProps> = ({
               >
                 <MessageCircle className="w-4 h-4" />
                 <span className="hidden sm:inline">
-                  {reactionLockedThisTrick ? 'Usata' : 'Frasi'}
+                  {reactionLockedThisRound
+                    ? '0/3'
+                    : `Frasi (${remainingReactionsThisRound})`}
+                </span>
+                <span className="sm:hidden font-mono-num text-[10px]">
+                  {remainingReactionsThisRound}
                 </span>
               </button>
             </div>

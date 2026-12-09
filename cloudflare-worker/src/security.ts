@@ -1,3 +1,6 @@
+export const MAX_HTTP_BODY_BYTES = 8_192;
+export const MAX_WS_MESSAGE_BYTES = 8_192;
+
 const DEFAULT_ALLOWED_ORIGINS = new Set<string>([
   'https://biscahub.ai.studio',
   'http://localhost:3000',
@@ -20,7 +23,11 @@ export function isOriginAllowed(origin: string | null, extraOriginsCsv?: string)
     if (parsed.protocol === 'https:' && parsed.hostname.endsWith('.ai.studio')) {
       return true;
     }
-    if (parsed.protocol === 'https:' && parsed.hostname.endsWith('.workers.dev')) {
+    if (
+      parsed.protocol === 'https:' &&
+      parsed.hostname.endsWith('.workers.dev') &&
+      parsed.hostname.startsWith('biscahub')
+    ) {
       return true;
     }
   } catch {
@@ -88,13 +95,41 @@ export function isValidUserId(uid: string): boolean {
   return /^[a-zA-Z0-9_-]{4,128}$/.test(uid);
 }
 
+export function createCryptoRng(): () => number {
+  return () => {
+    const buf = new Uint32Array(2);
+    crypto.getRandomValues(buf);
+    // 53-bit uniform double in [0, 1)
+    const high = buf[0] >>> 5; // 27 bits
+    const low = buf[1] >>> 6; // 26 bits
+    return (high * 67108864 + low) / 9007199254740992;
+  };
+}
+
+export function isValidReclaimSecret(secret: unknown): secret is string {
+  return typeof secret === 'string' && /^[a-f0-9]{24,128}$/i.test(secret);
+}
+
+export function stripUnsafeUnicode(raw: string): string {
+  return raw
+    .replace(/[\u0000-\u001F\u007F]/g, '')
+    .replace(/[\u200B\u200C\u200E\u200F\u202A-\u202E\u2060-\u206F\uFEFF]/g, '');
+}
+
+export function sliceCodePoints(raw: string, maxChars: number): string {
+  return Array.from(raw).slice(0, maxChars).join('');
+}
+
 export function sanitizePlayerName(raw: string, fallback: string = 'Pirata'): string {
-  const trimmed = raw.trim().replace(/\s+/g, ' ').slice(0, 24);
+  if (typeof raw !== 'string') return fallback;
+  const cleaned = stripUnsafeUnicode(raw).trim().replace(/\s+/g, ' ');
+  const trimmed = sliceCodePoints(cleaned, 24).trim();
   return trimmed || fallback;
 }
 
 export function normalizePlayerNameKey(name: string): string {
-  return name.trim().replace(/\s+/g, ' ').toLowerCase();
+  if (typeof name !== 'string') return '';
+  return stripUnsafeUnicode(name).trim().replace(/\s+/g, ' ').toLowerCase();
 }
 
 export function generateRandomRoomCode(): string {

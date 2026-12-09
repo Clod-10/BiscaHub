@@ -55,6 +55,7 @@ jobs:
           echo "APP_VERSION_NAME=$VERSION_NAME" >> "$GITHUB_ENV"
           echo "VITE_APP_VERSION=$VERSION_NAME" >> "$GITHUB_ENV"
           npm install --legacy-peer-deps
+          npm run lint
           VITE_APP_VERSION="$VERSION_NAME" npm run build
 
       - name: Prepare Capacitor Android project
@@ -1141,7 +1142,7 @@ jobs:
               '            conn.setRequestProperty("Authorization", "Bearer " + cfg.token);',
               '            conn.setRequestProperty("Accept", "application/json");',
               '            int code = conn.getResponseCode();',
-              '            if (code == 403) {',
+              '            if (code == 403 || code == 404 || code == 410) {',
               '                activeRoomAlert = null;',
               '                stopBackgroundAlert(null);',
               '                return;',

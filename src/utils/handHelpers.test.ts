@@ -555,6 +555,28 @@ test('resolveGameTableKeyAction enforces 2-step confirmation for bids, cards, an
     }),
     { type: 'noop' }
   );
+  // Focused buttons/links retain native Enter/Space activation
+  assert.deepEqual(
+    resolveGameTableKeyAction({
+      ...baseParams,
+      targetTagName: 'BUTTON',
+      canPlayOrPremove: true,
+      interactiveCardIds: ['denari-1'],
+      selectedCardId: 'denari-1',
+      key: 'Enter',
+    }),
+    { type: 'noop' }
+  );
+  assert.deepEqual(
+    resolveGameTableKeyAction({
+      ...baseParams,
+      targetTagName: 'A',
+      isHumanTurnToBid: true,
+      keyboardBidDraft: 1,
+      key: ' ',
+    }),
+    { type: 'noop' }
+  );
 
   // Bidding: first press selects draft (never auto-submits), second press OR Enter submits
   assert.deepEqual(

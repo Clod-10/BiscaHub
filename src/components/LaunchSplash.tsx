@@ -13,7 +13,6 @@ export const LaunchSplash: React.FC = () => {
         return 'done';
       }
       if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
-        window.sessionStorage.setItem(SPLASH_SESSION_KEY, '1');
         return 'done';
       }
     } catch {
@@ -123,7 +122,7 @@ export const LaunchSplash: React.FC = () => {
               <img
                 src={appIconImg}
                 alt="BiscaHub"
-                decoding="sync"
+                decoding="async"
                 className="w-full h-full object-cover"
               />
               {/* Translucent gold light sheen */}

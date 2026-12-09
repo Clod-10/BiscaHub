@@ -22,6 +22,23 @@ export const PWAInstallButton: React.FC = () => {
     };
   }, []);
 
+  useEffect(() => {
+    if (!showDownloadModal) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (modalCloseTimerRef.current !== null) {
+          window.clearTimeout(modalCloseTimerRef.current);
+          modalCloseTimerRef.current = null;
+        }
+        setShowDownloadModal(false);
+        setDownloadStarted(false);
+        setIosShareTriggered(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [showDownloadModal]);
+
   const closeModal = () => {
     if (modalCloseTimerRef.current !== null) {
       window.clearTimeout(modalCloseTimerRef.current);

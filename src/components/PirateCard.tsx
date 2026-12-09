@@ -103,7 +103,7 @@ const FRAME_PALETTES: Record<
   },
 };
 
-export const PirateCardBack: React.FC<PirateCardBackProps> = ({
+export const PirateCardBack: React.FC<PirateCardBackProps> = React.memo(({
   size = 'md',
   backId,
   className = '',
@@ -227,7 +227,7 @@ export const PirateCardBack: React.FC<PirateCardBackProps> = ({
       )}
     </div>
   );
-};
+});
 
 // Pip grid coordinates (x%, y%) inside the card body for ranks 1..7
 const PIP_LAYOUTS: Record<number, { x: number; y: number; flip?: boolean }[]> = {
@@ -339,7 +339,7 @@ interface PirateCardProps {
   className?: string;
 }
 
-export const PirateCard: React.FC<PirateCardProps> = ({
+export const PirateCard: React.FC<PirateCardProps> = React.memo(({
   suit,
   rank,
   size = 'md',
@@ -360,6 +360,12 @@ export const PirateCard: React.FC<PirateCardProps> = ({
     y: 0,
     rot: 0,
   });
+
+  useEffect(() => {
+    setImgError(false);
+    setAceImgError(false);
+    setSpriteError(false);
+  }, [suit, rank]);
   const pointerStartRef = useRef<{
     x: number;
     y: number;
@@ -425,7 +431,9 @@ export const PirateCard: React.FC<PirateCardProps> = ({
       if (next.active) {
         setDragOffset({ x: next.x, y: next.y, rot: next.rot });
       } else {
-        setDragOffset({ x: 0, y: 0, rot: 0 });
+        setDragOffset((prev) =>
+          prev.x === 0 && prev.y === 0 && prev.rot === 0 ? prev : { x: 0, y: 0, rot: 0 }
+        );
       }
     };
 
@@ -567,8 +575,12 @@ export const PirateCard: React.FC<PirateCardProps> = ({
       <SuitEmblem suit={suit} className={cls} />
     );
 
+  const isInteractive = Boolean(onClick || onSwipePlay);
+
   const content = (
     <div
+      role={!isInteractive ? 'img' : undefined}
+      aria-label={!isInteractive ? def.label : undefined}
       className={`relative select-none rounded-xl overflow-hidden border border-[#7c5c2e]/85 shadow-[0_8px_20px_rgba(0,0,0,0.55)] transition-transform duration-150 ${SIZE_CLASSES[size]} ${ringClass} ${className}`}
       style={{
         background:
@@ -592,6 +604,7 @@ export const PirateCard: React.FC<PirateCardProps> = ({
       {/* Bottom-right inverted index (1-7 cards only so figure nameplate stays clean) */}
       {!isSmall && !def.isFigure && (
         <div
+          aria-hidden="true"
           className={`absolute bottom-1.5 right-1.5 z-30 flex flex-col items-center leading-none rotate-180 ${indexColor}`}
         >
           <span className={`font-display font-bold ${size === 'xl' ? 'text-lg' : 'text-xs'}`}>
@@ -718,7 +731,7 @@ export const PirateCard: React.FC<PirateCardProps> = ({
     </div>
   );
 
-  if (onClick || onSwipePlay) {
+  if (isInteractive) {
     return (
       <button
         type="button"
@@ -728,6 +741,7 @@ export const PirateCard: React.FC<PirateCardProps> = ({
         onPointerDown={handlePointerDown}
         disabled={disabled}
         aria-label={def.label}
+        aria-pressed={highlight === 'selected'}
         style={{
           touchAction: !disabled ? 'pan-x' : undefined,
           transform:
@@ -745,4 +759,4 @@ export const PirateCard: React.FC<PirateCardProps> = ({
   }
 
   return content;
-};
+});

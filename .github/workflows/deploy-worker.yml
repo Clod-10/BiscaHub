@@ -34,7 +34,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
 
       - name: Install worker dependencies
         working-directory: cloudflare-worker
@@ -43,6 +43,10 @@ jobs:
       - name: Typecheck worker
         working-directory: cloudflare-worker
         run: npm run typecheck
+
+      - name: Run worker unit tests
+        working-directory: cloudflare-worker
+        run: npm test
 
       - name: Deploy to Cloudflare Workers
         uses: cloudflare/wrangler-action@v3

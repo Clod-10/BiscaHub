@@ -123,7 +123,9 @@ export function boundMatchAwardEventsForFirestore(
     }
   }
 
-  const keptReal = realAwards.slice(-maxLen);
+  // Never discard real game awards (attonnato, piccionato, serpente, armadio, armadio_a_parete):
+  // dropping them breaks final badge counts and live trap stamp tracking in long matches.
+  const keptReal = realAwards;
   let remaining = Math.max(0, maxLen - keptReal.length);
 
   const takeLatest = (list: MatchAwardEvent[], cap: number): MatchAwardEvent[] => {
@@ -261,7 +263,7 @@ export function isAceOfDenari(card: CardInstance): boolean {
 export function getEffectiveCardScore(played: PlayedCard): number {
   const { card, aceChoice } = played;
   if (isAceOfDenari(card)) {
-    const resolvedChoice: AceDenariChoice = aceChoice ?? 'max';
+    const resolvedChoice: AceDenariChoice = aceChoice === 'min' ? 'min' : 'max';
     return resolvedChoice === 'max' ? 10000 : -10000;
   }
   const rankPower = STANDARD_RANK_POWER[card.rank];
@@ -282,7 +284,7 @@ const SUIT_BASE_INDEX: Record<EngineSuit, number> = {
  */
 export function getCardHierarchyIndex(played: PlayedCard): number {
   if (isAceOfDenari(played.card)) {
-    return (played.aceChoice ?? 'max') === 'max' ? 40 : 0;
+    return played.aceChoice === 'min' ? 0 : 40;
   }
   if (played.card.suit === 'denari') {
     return 30 + (played.card.rank - 1);
@@ -1515,10 +1517,24 @@ export function computeMatchStandings(state: BiscaMatchState): PlayerStanding[] 
     return a.totalErrors - b.totalErrors;
   });
 
-  return rawList.map((item, idx) => ({
-    ...item,
-    rank: idx + 1,
-  }));
+  let prevRank = 1;
+  return rawList.map((item, idx) => {
+    const prev = idx > 0 ? rawList[idx - 1] : null;
+    const isTie = Boolean(
+      prev &&
+        prev.isWinner === item.isWinner &&
+        prev.eliminated === item.eliminated &&
+        prev.lives === item.lives &&
+        prev.survivedRounds === item.survivedRounds &&
+        prev.totalErrors === item.totalErrors
+    );
+    const rank = idx === 0 ? 1 : isTie ? prevRank : idx + 1;
+    prevRank = rank;
+    return {
+      ...item,
+      rank,
+    };
+  });
 }
 
 export function getFinalStandingsAwardSuffix(award: PirateAward): string | null {

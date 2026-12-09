@@ -677,6 +677,9 @@ export function resolveGameTableKeyAction(params: {
   if (upperTag === 'INPUT' || upperTag === 'TEXTAREA' || upperTag === 'SELECT') {
     return { type: 'noop' };
   }
+  if ((upperTag === 'BUTTON' || upperTag === 'A') && (key === 'Enter' || key === ' ')) {
+    return { type: 'noop' };
+  }
   if (modalBlocked) {
     return { type: 'noop' };
   }

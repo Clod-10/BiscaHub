@@ -48,8 +48,11 @@ export interface RealtimeRoomSnapshot {
   botReaction?: RealtimeBotReaction;
   chatMeta: RoomChatMetaSnapshot | null;
   serverNowMs: number;
+  turnStartedAt?: number | null;
   turnDeadlineAt: number | null;
   bidPauseUntil: number | null;
+  lastNudgeAt?: number | null;
+  reactionCountsThisRound?: Record<string, number>;
   createdAt: number;
   updatedAt: number;
 }
@@ -85,6 +88,7 @@ export type ClientWsMessage =
   | { type: 'convert_to_bot'; targetPlayerId: string }
   | { type: 'toggle_rematch_ready'; ready: boolean }
   | { type: 'send_reaction'; emoji: string; text: string }
+  | { type: 'nudge_turn' }
   | { type: 'send_chat'; text: string }
   | { type: 'request_chat' }
   | { type: 'claim_host' }
@@ -98,6 +102,14 @@ export type ServerWsMessage =
   | { type: 'room_closed'; reason: string }
   | { type: 'kicked'; reason: string; canRejoin?: boolean; kickCount?: number }
   | { type: 'action_error'; code: string; message: string }
+  | {
+      type: 'turn_nudge';
+      targetUid: string;
+      targetName: string;
+      fromUid: string;
+      fromName: string;
+      sentAt: number;
+    }
   | { type: 'ping'; serverNowMs: number }
   | { type: 'pong'; serverNowMs: number };
 

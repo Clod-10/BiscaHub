@@ -77,6 +77,7 @@ import {
   sendOnlineClearPremove,
   sendOnlineConvertPlayerToBot,
   sendOnlineNextRound,
+  sendOnlineNudgeTurn,
   sendOnlinePlayCard,
   sendOnlineRemovePlayer,
   sendOnlineRestartMatch,
@@ -90,6 +91,7 @@ import {
   type NetworkDebounceController,
   type OnlineRoomDoc,
   type QuickRejoinEligibility,
+  type RoomTurnNudgePayload,
 } from './services/roomService';
 import { trackUnreadChatMeta } from './utils/liveChat';
 
@@ -218,6 +220,7 @@ export default function App() {
   const [onlineRoom, setOnlineRoom] = useState<OnlineRoomDoc | null>(null);
   const [chatOpen, setChatOpen] = useState(false);
   const [chatUnreadCount, setChatUnreadCount] = useState(0);
+  const [activeTurnNudge, setActiveTurnNudge] = useState<RoomTurnNudgePayload | null>(null);
   const [roomBusy, setRoomBusy] = useState(false);
   const [roomError, setRoomError] = useState<string | null>(null);
   const [serverClockOffsetMs, setServerClockOffsetMs] = useState(0);
@@ -547,6 +550,9 @@ export default function App() {
           if (message) {
             setRoomError(message);
           }
+        },
+        onTurnNudge: (nudge) => {
+          setActiveTurnNudge(nudge);
         },
       }
     );
@@ -1084,13 +1090,11 @@ export default function App() {
       }
       return;
     }
-    setLobbyPlayers((prev) => {
-      const next = prev.filter((p) => p.id !== id);
-      if (next.length <= 5 && rules.initialCards === 6) {
-        setRules((r) => (r.initialCards === 6 ? { ...r, initialCards: 8 } : r));
-      }
-      return next;
-    });
+    const next = lobbyPlayers.filter((p) => p.id !== id);
+    setLobbyPlayers(next);
+    if (next.length <= 5 && rules.initialCards === 6) {
+      setRules((r) => (r.initialCards === 6 ? { ...r, initialCards: 8 } : r));
+    }
   };
 
   const handleStartFromLobby = () => {
@@ -1635,8 +1639,16 @@ export default function App() {
           offlineUids={onlineRoom?.offlineUids}
           playingPingBlocked={false}
           serverClockOffsetMs={serverClockOffsetMs}
+          turnStartedAt={onlineRoom?.turnStartedAt ?? null}
           turnDeadlineAt={onlineRoom?.turnDeadlineAt ?? null}
           bidPauseUntil={onlineRoom?.bidPauseUntil ?? null}
+          lastNudgeAt={onlineRoom?.lastNudgeAt ?? null}
+          reactionCountsThisRound={onlineRoom?.reactionCountsThisRound}
+          activeTurnNudge={activeTurnNudge}
+          onNudgeTurn={
+            isOnline && onlineRoomCode ? () => void sendOnlineNudgeTurn(onlineRoomCode) : undefined
+          }
+          rulesOpen={rulesOpen}
           roomError={roomError}
           onDismissRoomError={() => setRoomError(null)}
           reactions={onlineRoom?.reactions}

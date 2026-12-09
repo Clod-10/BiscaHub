@@ -41,21 +41,39 @@ import type {
 } from '../../src/services/realtimeProtocol';
 import {
   constantTimeEqual,
+  createCryptoRng,
   generateSessionToken,
+  isValidReclaimSecret,
   isValidRoomCode,
   isValidUserId,
   normalizePlayerNameKey,
   sanitizePlayerName,
+  sliceCodePoints,
+  stripUnsafeUnicode,
 } from './security';
 
 export const BID_PAUSE_DURATION_MS = 5_000;
 export const BOT_ACTION_DELAY_MS = 650;
 export const PREMOVE_ACTION_DELAY_MS = 140;
 export const HOST_DISCONNECT_FAILOVER_MS = 5_000;
-export const HEARTBEAT_PROBE_MS = 5_000;
-export const HEARTBEAT_STALE_MS = 5_000;
+export const HEARTBEAT_PROBE_MS = 12_000;
+export const HEARTBEAT_STALE_MS = 12_000;
 export const EMPTY_ROOM_CLEANUP_MS = 10 * 60_000;
 export const IDLE_ROOM_TTL_MS = 2 * 60 * 60_000;
+export const MAX_HUMAN_REACTIONS_PER_ROUND = 3;
+export const NUDGE_ELIGIBLE_AFTER_MS = 12_000;
+export const NUDGE_COOLDOWN_MS = 20_000;
+const MAX_TRACKED_AUX_MAP_ENTRIES = 64;
+
+function pruneRecordToLimit<T>(record: Record<string, T>, maxEntries: number): Record<string, T> {
+  const keys = Object.keys(record);
+  if (keys.length <= maxEntries) return record;
+  const trimmed: Record<string, T> = {};
+  for (const k of keys.slice(-maxEntries)) {
+    trimmed[k] = record[k];
+  }
+  return trimmed;
+}
 
 const VALID_LIVES = new Set([1, 2, 3, 5]);
 const VALID_CARDS = new Set([3, 4, 5, 6, 8]);
@@ -84,6 +102,7 @@ export interface ServerRoomState {
   rules: BiscaRules;
   match: BiscaMatchState | null;
   memberTokens: Record<string, string>;
+  memberSecrets?: Record<string, string>;
   pushTokens?: Record<string, string>;
   playerPings: Record<string, number>;
   offlineUids: string[];
@@ -92,25 +111,39 @@ export interface ServerRoomState {
   pastLobbyMembers: Record<string, string>;
   rematchReadyUids: string[];
   reactions: Record<string, RealtimeRoomReaction>;
+  reactionUsageRoundIndex?: number;
+  reactionCountsByUid?: Record<string, number>;
   botReaction?: RealtimeBotReaction;
   messages: RealtimeChatMessage[];
   chatMeta: RoomChatMetaSnapshot | null;
   lastChatSentAtByUid: Record<string, number>;
   createdAt: number;
   updatedAt: number;
+  matchSeq?: number;
   // Server-authoritative schedulers
   bidPauseUntil: number | null;
+  turnStartedAt?: number | null;
   turnDeadlineAt: number | null;
   trickAdvanceAt: number | null;
   nextBotActionAt: number | null;
   hostFailoverAt: number | null;
   impatientReactionAt: number | null;
   impatientTurnKey: string | null;
+  activeTurnKey?: string | null;
+  lastNudgeAt?: number | null;
   nextBeersAt: number | null;
   lastManualRoundByBot: Record<string, number>;
   lastTrickAwardCount: number;
   lastTrickReactionKey: string | null;
   allDisconnectedSince: number | null;
+}
+
+export interface TurnNudgeEvent {
+  targetUid: string;
+  targetName: string;
+  fromUid: string;
+  fromName: string;
+  sentAt: number;
 }
 
 export interface RoomActionOutcome {
@@ -121,8 +154,11 @@ export interface RoomActionOutcome {
   kickedReason?: string;
   kickedCanRejoin?: boolean;
   kickedCount?: number;
+  convertedUid?: string;
   closedReason?: string;
   newChatMessage?: RealtimeChatMessage;
+  nudgeEvent?: TurnNudgeEvent;
+  extraPushAlerts?: RoomPushAlertIntent[];
 }
 
 export interface RoomActionFailure {
@@ -236,11 +272,13 @@ export function refreshMatchSchedules(
   const match = state.match;
   if (state.status !== 'PLAYING' || !match) {
     state.bidPauseUntil = null;
+    state.turnStartedAt = null;
     state.turnDeadlineAt = null;
     state.trickAdvanceAt = null;
     state.nextBotActionAt = null;
     state.impatientReactionAt = null;
     state.impatientTurnKey = null;
+    state.activeTurnKey = null;
     state.nextBeersAt = null;
     return;
   }
@@ -270,9 +308,11 @@ export function refreshMatchSchedules(
     state.bidPauseUntil !== null && state.bidPauseUntil > nowMs ? state.bidPauseUntil : nowMs;
 
   if (match.phase === 'TRICK_COMPLETE') {
+    state.turnStartedAt = null;
     state.turnDeadlineAt = null;
     state.nextBotActionAt = null;
     state.impatientReactionAt = null;
+    state.activeTurnKey = null;
     const allTraps = (match.awardEvents ?? []).filter(
       (ev): ev is { kind: 'attonnato' | 'piccionato' | 'serpente'; playerId: string; roundNumber: number } =>
         ev.kind === 'attonnato' || ev.kind === 'piccionato' || ev.kind === 'serpente'
@@ -313,18 +353,22 @@ export function refreshMatchSchedules(
   state.lastTrickAwardCount = countLiveTrapAwards(match);
 
   if (match.phase === 'ROUND_SUMMARY' || match.phase === 'GAME_OVER') {
+    state.turnStartedAt = null;
     state.turnDeadlineAt = null;
     state.nextBotActionAt = null;
     state.impatientReactionAt = null;
+    state.activeTurnKey = null;
     state.nextBeersAt = null;
     return;
   }
 
   const activePlayer = match.players[match.turnIndex];
   if (!activePlayer) {
+    state.turnStartedAt = null;
     state.turnDeadlineAt = null;
     state.nextBotActionAt = null;
     state.impatientReactionAt = null;
+    state.activeTurnKey = null;
     return;
   }
 
@@ -348,23 +392,34 @@ export function refreshMatchSchedules(
 
   if (activePremove && activePlayer.hand.some((c) => c.id === activePremove.cardId)) {
     state.nextBotActionAt = effectiveStartMs + PREMOVE_ACTION_DELAY_MS;
+    state.turnStartedAt = null;
     state.turnDeadlineAt = null;
     state.impatientReactionAt = null;
+    state.activeTurnKey = null;
     return;
   }
 
   if (activePlayer.isBot || isAutoLastCard) {
     state.nextBotActionAt = effectiveStartMs + BOT_ACTION_DELAY_MS;
+    state.turnStartedAt = null;
     state.turnDeadlineAt = null;
     state.impatientReactionAt = null;
+    state.activeTurnKey = null;
     return;
   }
 
   // Human turn
   state.nextBotActionAt = null;
   const tKey = computeTurnKey(match);
+  const isNewHumanTurn = state.activeTurnKey !== tKey;
+  if (isNewHumanTurn) {
+    state.activeTurnKey = tKey;
+    state.turnStartedAt = effectiveStartMs;
+  } else if (state.turnStartedAt == null) {
+    state.turnStartedAt = effectiveStartMs;
+  }
   if (match.rules.turnTimerSeconds > 0) {
-    if (state.impatientTurnKey !== tKey || state.turnDeadlineAt === null) {
+    if (isNewHumanTurn || state.turnDeadlineAt === null) {
       state.turnDeadlineAt = effectiveStartMs + match.rules.turnTimerSeconds * 1000;
     }
   } else {
@@ -388,12 +443,17 @@ export function createInitialRoomState(params: {
   hostUid: string;
   hostName: string;
   rules?: Partial<BiscaRules>;
+  reclaimSecret?: string | null;
   nowMs?: number;
 }): { state: ServerRoomState; sessionToken: string } {
   const nowMs = params.nowMs ?? Date.now();
   const cleanName = sanitizePlayerName(params.hostName, 'Capitano');
   const normalizedRules = normalizeRules(params.rules);
   const sessionToken = generateSessionToken();
+  const memberSecrets: Record<string, string> = {};
+  if (isValidReclaimSecret(params.reclaimSecret)) {
+    memberSecrets[params.hostUid] = params.reclaimSecret;
+  }
 
   const state: ServerRoomState = {
     roomCode: params.roomCode,
@@ -405,6 +465,7 @@ export function createInitialRoomState(params: {
     rules: normalizedRules,
     match: null,
     memberTokens: { [params.hostUid]: sessionToken },
+    memberSecrets,
     pushTokens: {},
     playerPings: { [params.hostUid]: nowMs },
     offlineUids: [],
@@ -413,18 +474,24 @@ export function createInitialRoomState(params: {
     pastLobbyMembers: { [params.hostUid]: cleanName },
     rematchReadyUids: [],
     reactions: {},
+    reactionUsageRoundIndex: -1,
+    reactionCountsByUid: {},
     messages: [],
     chatMeta: null,
     lastChatSentAtByUid: {},
     createdAt: nowMs,
     updatedAt: nowMs,
+    matchSeq: 0,
     bidPauseUntil: null,
+    turnStartedAt: null,
     turnDeadlineAt: null,
     trickAdvanceAt: null,
     nextBotActionAt: null,
     hostFailoverAt: null,
     impatientReactionAt: null,
     impatientTurnKey: null,
+    activeTurnKey: null,
+    lastNudgeAt: null,
     nextBeersAt: null,
     lastManualRoundByBot: {},
     lastTrickAwardCount: 0,
@@ -453,9 +520,10 @@ export function joinOrRejoinRoom(params: {
   uid: string;
   playerName: string;
   existingToken?: string | null;
+  reclaimSecret?: string | null;
   nowMs?: number;
 }): { ok: true; state: ServerRoomState; sessionToken: string } | RoomActionFailure {
-  const { state, uid, playerName, existingToken } = params;
+  const { state, uid, playerName, existingToken, reclaimSecret } = params;
   const nowMs = params.nowMs ?? Date.now();
   if (!state) {
     return {
@@ -518,6 +586,12 @@ export function joinOrRejoinRoom(params: {
         state.memberTokens[uid] &&
         constantTimeEqual(state.memberTokens[uid], existingToken)
     );
+    const storedSecret = state.memberSecrets?.[uid];
+    const secretMatches = Boolean(
+      storedSecret &&
+        isValidReclaimSecret(reclaimSecret) &&
+        constantTimeEqual(storedSecret, reclaimSecret)
+    );
     const seatIsOffline = state.offlineUids.includes(uid);
     const existingSeatName =
       state.lobbyPlayers.find((p) => p.id === uid)?.name ??
@@ -526,18 +600,29 @@ export function joinOrRejoinRoom(params: {
     const nameMatchesSeat =
       normalizePlayerNameKey(existingSeatName) === normalizePlayerNameKey(cleanName);
 
-    // Allow reclaiming an offline seat after full page refresh if uid + seat name match,
-    // or immediately if the in-memory token matches.
-    if (!tokenMatches && !(seatIsOffline && nameMatchesSeat)) {
-      // If active socket is still open on same device, issuing a fresh token replaces the stale socket
-      if (!nameMatchesSeat) {
-        return {
-          ok: false,
-          code: 'UNAUTHORIZED',
-          message: 'Sessione non autorizzata per questo posto.',
-          httpStatus: 403,
-        };
-      }
+    // Proof of seat ownership:
+    // 1. Valid in-memory session token, OR
+    // 2. Matching private device reclaimSecret (never broadcast to other players), OR
+    // 3. Legacy fallback ONLY when no reclaimSecret was ever registered AND seat is offline with matching name.
+    const authorized =
+      tokenMatches ||
+      secretMatches ||
+      (!storedSecret && seatIsOffline && nameMatchesSeat);
+
+    if (!authorized) {
+      return {
+        ok: false,
+        code: 'UNAUTHORIZED',
+        message: 'Sessione non autorizzata per questo posto.',
+        httpStatus: 403,
+      };
+    }
+
+    if (!storedSecret && isValidReclaimSecret(reclaimSecret)) {
+      state.memberSecrets = {
+        ...(state.memberSecrets ?? {}),
+        [uid]: reclaimSecret,
+      };
     }
 
     const nextToken = tokenMatches && existingToken ? existingToken : generateSessionToken();
@@ -582,11 +667,20 @@ export function joinOrRejoinRoom(params: {
   const sessionToken = generateSessionToken();
   state.memberUids = [...state.memberUids, uid];
   state.lobbyPlayers = [...state.lobbyPlayers, { id: uid, name: cleanName, isBot: false }];
-  state.pastLobbyMembers = {
-    ...(state.pastLobbyMembers ?? {}),
-    [uid]: cleanName,
-  };
+  state.pastLobbyMembers = pruneRecordToLimit(
+    {
+      ...(state.pastLobbyMembers ?? {}),
+      [uid]: cleanName,
+    },
+    MAX_TRACKED_AUX_MAP_ENTRIES
+  );
   state.memberTokens[uid] = sessionToken;
+  if (isValidReclaimSecret(reclaimSecret)) {
+    state.memberSecrets = {
+      ...(state.memberSecrets ?? {}),
+      [uid]: reclaimSecret,
+    };
+  }
   state.playerPings[uid] = nowMs;
   state.offlineUids = state.offlineUids.filter((id) => id !== uid);
   state.allDisconnectedSince = null;
@@ -832,7 +926,10 @@ export function applyClientAction(params: {
           message: 'La stanza ha già raggiunto il massimo di 8 pirati.',
         };
       }
-      const botName = pickNextServerBotName(state.lobbyPlayers, msg.botName);
+      const botName = pickNextServerBotName(
+        state.lobbyPlayers,
+        typeof msg.botName === 'string' ? msg.botName : undefined
+      );
       state.lobbyPlayers = [
         ...state.lobbyPlayers,
         { id: `bot-${nowMs}-${Math.floor(Math.random() * 10000)}`, name: botName, isBot: true },
@@ -872,19 +969,28 @@ export function applyClientAction(params: {
         delete state.playerPings[targetId];
         delete state.reactions[targetId];
         delete state.memberTokens[targetId];
+        if (state.memberSecrets) {
+          delete state.memberSecrets[targetId];
+        }
         if (state.pushTokens) {
           delete state.pushTokens[targetId];
         }
-        state.pastLobbyMembers = {
-          ...(state.pastLobbyMembers ?? {}),
-          [targetId]: target.name,
-        };
+        state.pastLobbyMembers = pruneRecordToLimit(
+          {
+            ...(state.pastLobbyMembers ?? {}),
+            [targetId]: target.name,
+          },
+          MAX_TRACKED_AUX_MAP_ENTRIES
+        );
         const strikesMap = state.kickStrikes ?? {};
         const nextStrikes = (strikesMap[targetId] ?? 0) + 1;
-        state.kickStrikes = {
-          ...strikesMap,
-          [targetId]: nextStrikes,
-        };
+        state.kickStrikes = pruneRecordToLimit(
+          {
+            ...strikesMap,
+            [targetId]: nextStrikes,
+          },
+          MAX_TRACKED_AUX_MAP_ENTRIES
+        );
         kickedUid = targetId;
         kickedCount = nextStrikes;
         if (nextStrikes >= MAX_LOBBY_KICKS_BEFORE_BAN) {
@@ -935,15 +1041,21 @@ export function applyClientAction(params: {
           : state.rules;
       state.rules = resolvedRules;
       state.status = 'PLAYING';
+      state.matchSeq = (state.matchSeq ?? 0) + 1;
       state.rematchReadyUids = [];
       state.reactions = {};
+      state.reactionUsageRoundIndex = 0;
+      state.reactionCountsByUid = {};
       state.botReaction = undefined;
       state.lastManualRoundByBot = {};
       state.lastTrickAwardCount = 0;
       state.lastTrickReactionKey = null;
       state.impatientTurnKey = null;
+      state.activeTurnKey = null;
+      state.turnStartedAt = null;
+      state.lastNudgeAt = null;
       state.nextBeersAt = null;
-      state.match = createMatch(state.lobbyPlayers, resolvedRules, Math.random, {
+      state.match = createMatch(state.lobbyPlayers, resolvedRules, createCryptoRng(), {
         randomizeSeating: true,
         randomizeDealer: true,
       });
@@ -1051,7 +1163,8 @@ export function applyClientAction(params: {
       if (match.roundIndex !== msg.roundIndex || match.turnIndex !== msg.turnIndex) {
         return { ok: true, state, broadcastState: false };
       }
-      if (match.players[match.turnIndex]?.id !== uid) {
+      const activeBidder = match.players[match.turnIndex];
+      if (!activeBidder || activeBidder.isBot || activeBidder.id !== uid) {
         return { ok: false, code: 'FORBIDDEN', message: 'Non è il tuo turno di dichiarare.' };
       }
       const cardsCount = getCardsForRound(match.roundIndex, match.roundSequence);
@@ -1086,7 +1199,7 @@ export function applyClientAction(params: {
         return { ok: true, state, broadcastState: false };
       }
       const active = match.players[match.turnIndex];
-      if (!active || active.id !== uid) {
+      if (!active || active.isBot || active.id !== uid) {
         return { ok: false, code: 'FORBIDDEN', message: 'Non è il tuo turno.' };
       }
       const card = active.hand.find((c) => c.id === msg.cardId);
@@ -1132,13 +1245,14 @@ export function applyClientAction(params: {
           : 'max'
         : undefined;
 
-      // If it already became this player's turn (and bid pause is over), play immediately!
+      // If it already became this player's turn:
+      // - if bid pause is over, play immediately;
+      // - if bid pause is still active, no-op safely instead of throwing in setMatchPremove.
       const bidPauseActive = state.bidPauseUntil !== null && nowMs < state.bidPauseUntil;
-      if (
-        match.phase === 'PLAYING' &&
-        !bidPauseActive &&
-        match.players[match.turnIndex]?.id === uid
-      ) {
+      if (match.phase === 'PLAYING' && match.players[match.turnIndex]?.id === uid) {
+        if (bidPauseActive) {
+          return { ok: true, state, broadcastState: false };
+        }
         const prevPhase = match.phase;
         const prevRound = match.roundIndex;
         state.match = playCard(match, uid, card.id, aceChoice);
@@ -1196,7 +1310,9 @@ export function applyClientAction(params: {
       }
       const prevPhase = match.phase;
       const prevRound = match.roundIndex;
-      state.match = startNextRound(match);
+      state.match = startNextRound(match, createCryptoRng());
+      state.reactionUsageRoundIndex = state.match.roundIndex;
+      state.reactionCountsByUid = {};
       refreshMatchSchedules(state, nowMs, prevPhase, prevRound);
       state.updatedAt = nowMs;
       return { ok: true, state, broadcastState: true };
@@ -1219,9 +1335,12 @@ export function applyClientAction(params: {
         return { ok: true, state, broadcastState: false };
       }
       state.match = next;
+      if (state.pushTokens) {
+        delete state.pushTokens[msg.targetPlayerId];
+      }
       refreshMatchSchedules(state, nowMs);
       state.updatedAt = nowMs;
-      return { ok: true, state, broadcastState: true };
+      return { ok: true, state, broadcastState: true, convertedUid: msg.targetPlayerId };
     }
 
     case 'toggle_rematch_ready': {
@@ -1244,10 +1363,36 @@ export function applyClientAction(params: {
     }
 
     case 'send_reaction': {
-      const emoji = typeof msg.emoji === 'string' ? msg.emoji.trim().slice(0, 8) : '';
-      const text = typeof msg.text === 'string' ? msg.text.trim().slice(0, 40) : '';
+      const emoji =
+        typeof msg.emoji === 'string'
+          ? sliceCodePoints(stripUnsafeUnicode(msg.emoji).trim(), 8)
+          : '';
+      const text =
+        typeof msg.text === 'string'
+          ? sliceCodePoints(stripUnsafeUnicode(msg.text).trim().replace(/\s+/g, ' '), 40)
+          : '';
       if (!emoji || !text) {
         return { ok: false, code: 'INVALID_ACTION', message: 'Reazione non valida.' };
+      }
+      if (state.status === 'PLAYING' && state.match) {
+        const roundIdx = state.match.roundIndex;
+        if (state.reactionUsageRoundIndex !== roundIdx) {
+          state.reactionUsageRoundIndex = roundIdx;
+          state.reactionCountsByUid = {};
+        }
+        const counts = state.reactionCountsByUid ?? {};
+        const used = counts[uid] ?? 0;
+        if (used >= MAX_HUMAN_REACTIONS_PER_ROUND) {
+          return {
+            ok: false,
+            code: 'COOLDOWN',
+            message: `Hai già usato tutte le ${MAX_HUMAN_REACTIONS_PER_ROUND} frasi di questo round.`,
+          };
+        }
+        state.reactionCountsByUid = {
+          ...counts,
+          [uid]: used + 1,
+        };
       }
       state.reactions = {
         ...state.reactions,
@@ -1255,6 +1400,73 @@ export function applyClientAction(params: {
       };
       state.updatedAt = nowMs;
       return { ok: true, state, broadcastState: true };
+    }
+
+    case 'nudge_turn': {
+      const match = state.match;
+      if (
+        state.status !== 'PLAYING' ||
+        !match ||
+        (match.phase !== 'BIDDING' && match.phase !== 'PLAYING')
+      ) {
+        return { ok: true, state, broadcastState: false };
+      }
+      const bidPauseActive = state.bidPauseUntil !== null && nowMs < state.bidPauseUntil;
+      if (match.phase === 'PLAYING' && bidPauseActive) {
+        return { ok: true, state, broadcastState: false };
+      }
+      const active = match.players[match.turnIndex];
+      if (!active || active.isBot || active.eliminated || active.id === uid) {
+        return { ok: true, state, broadcastState: false };
+      }
+      const turnStartedAt = state.turnStartedAt ?? state.updatedAt;
+      if (nowMs - turnStartedAt < NUDGE_ELIGIBLE_AFTER_MS) {
+        return {
+          ok: false,
+          code: 'COOLDOWN',
+          message: 'Attendi ancora qualche secondo prima di suonare la campana.',
+        };
+      }
+      if (state.lastNudgeAt && nowMs - state.lastNudgeAt < NUDGE_COOLDOWN_MS) {
+        return {
+          ok: false,
+          code: 'COOLDOWN',
+          message: 'La campana è appena stata suonata, attendi un attimo.',
+        };
+      }
+      const fromName =
+        state.lobbyPlayers.find((p) => p.id === uid)?.name ??
+        match.players.find((p) => p.id === uid)?.name ??
+        'Un pirata';
+      state.lastNudgeAt = nowMs;
+      const nudgeEvent: TurnNudgeEvent = {
+        targetUid: active.id,
+        targetName: active.name,
+        fromUid: uid,
+        fromName,
+        sentAt: nowMs,
+      };
+      const targetToken = state.pushTokens?.[active.id];
+      const extraPushAlerts: RoomPushAlertIntent[] | undefined = targetToken
+        ? [
+            {
+              uid: active.id,
+              token: targetToken,
+              eventType: 'turn_nudge',
+              roomCode: state.roomCode,
+              eventKey: `turn_nudge:${state.roomCode}:${nowMs}`,
+              title: '⚓ La ciurma ti aspetta!',
+              body: `${fromName} ha suonato la campana: tocca a te!`,
+            },
+          ]
+        : undefined;
+      return {
+        ok: true,
+        state,
+        broadcastState: true,
+        nudgeEvent,
+        extraPushAlerts,
+      };
     }
 
     case 'send_chat': {
@@ -1274,14 +1486,24 @@ export function applyClientAction(params: {
         state.lobbyPlayers.find((p) => p.id === uid)?.name ??
         state.match?.players.find((p) => p.id === uid)?.name ??
         'Pirata';
+      const chatId =
+        typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+          ? crypto.randomUUID()
+          : `${nowMs}-${Math.floor(createCryptoRng()() * 1_000_000)}`;
       const chatMsg: RealtimeChatMessage = {
-        id: `${nowMs}-${Math.floor(Math.random() * 1_000_000)}`,
+        id: chatId,
         senderUid: uid,
         senderName,
         text: cleanText,
         createdAtMs: nowMs,
       };
-      state.lastChatSentAtByUid[uid] = nowMs;
+      state.lastChatSentAtByUid = pruneRecordToLimit(
+        {
+          ...state.lastChatSentAtByUid,
+          [uid]: nowMs,
+        },
+        MAX_TRACKED_AUX_MAP_ENTRIES
+      );
       state.messages = [...state.messages, chatMsg].slice(-LIVE_CHAT_MAX_MESSAGES);
       state.chatMeta = { senderUid: uid, lastSentAt: nowMs };
       state.updatedAt = nowMs;
@@ -1303,8 +1525,18 @@ export function applyClientAction(params: {
       if (state.hostFailoverAt !== null && nowMs < state.hostFailoverAt) {
         return { ok: true, state, broadcastState: false };
       }
+      if (state.hostFailoverAt === null && !state.offlineUids.includes(state.hostUid)) {
+        const lastHostPing = state.playerPings[state.hostUid] ?? state.updatedAt;
+        if (nowMs - lastHostPing < HOST_DISCONNECT_FAILOVER_MS) {
+          return { ok: true, state, broadcastState: false };
+        }
+      }
       promoteHost(state, uid, nowMs);
       return { ok: true, state, broadcastState: true };
+    }
+
+    default: {
+      return { ok: false, code: 'INVALID_ACTION', message: 'Azione non riconosciuta.' };
     }
   }
 }
@@ -1568,7 +1800,7 @@ export interface RoomPushAlertIntent {
   token: string;
   title: string;
   body: string;
-  eventType: 'match_start' | 'turn_bid' | 'turn_play';
+  eventType: 'match_start' | 'turn_bid' | 'turn_play' | 'turn_nudge';
   roomCode: string;
   eventKey: string;
 }
@@ -1611,10 +1843,17 @@ export function evaluateRoomPushAlerts(params: {
   if (!next) return [];
 
   const alerts: RoomPushAlertIntent[] = [];
-  const isMatchStartTransition = prev.status === 'LOBBY' && next.status === 'PLAYING';
+  const isMatchStartTransition =
+    (prev.status === 'LOBBY' && next.status === 'PLAYING') ||
+    (prev.phase === 'GAME_OVER' && next.status === 'PLAYING' && next.phase !== 'GAME_OVER');
 
-  // 1. Match started: notify all non-host human members with a registered FCM token (no duplicate first-bid alert!)
+  // 1. Match started (or rematch started from GAME_OVER): notify all non-host human members with a registered FCM token
   if (isMatchStartTransition) {
+    const matchSeq = nextState.matchSeq ?? 1;
+    const startEventKey =
+      matchSeq > 1
+        ? `match_start:${nextState.roomCode}:${matchSeq}`
+        : `match_start:${nextState.roomCode}`;
     for (const uid of nextState.memberUids) {
       if (uid === actorUid) continue;
       const token = pushTokens[uid];
@@ -1624,7 +1863,7 @@ export function evaluateRoomPushAlerts(params: {
         token,
         eventType: 'match_start',
         roomCode: nextState.roomCode,
-        eventKey: `match_start:${nextState.roomCode}`,
+        eventKey: startEventKey,
         title: 'La tua partita online è iniziata!',
         body: 'Torna al tuo posto, mozzo!',
       });
@@ -1680,18 +1919,32 @@ export function sanitizeMatchForViewer(
   match: BiscaMatchState,
   viewerUid: string
 ): BiscaMatchState {
-  if (match.phase === 'ROUND_SUMMARY' || match.phase === 'GAME_OVER') {
+  // Never leak hidden dealt-hand badges (armadio / armadio_a_parete) before GAME_OVER
+  const sanitizedAwards =
+    match.phase === 'GAME_OVER'
+      ? match.awardEvents
+      : (match.awardEvents ?? []).filter(
+          (ev) => ev.kind !== 'armadio' && ev.kind !== 'armadio_a_parete'
+        );
+
+  if (match.phase === 'GAME_OVER') {
     return match;
+  }
+  if (match.phase === 'ROUND_SUMMARY') {
+    return {
+      ...match,
+      awardEvents: sanitizedAwards,
+    };
   }
 
   const cardsCount = getCardsForRound(match.roundIndex, match.roundSequence);
   const isBlindRound = cardsCount === 1;
-  const viewer = match.players.find((p) => p.id === viewerUid);
+  const viewer = match.players.find((p) => p.id === viewerUid && !p.isBot);
   const canGhostPeek = Boolean(match.rules.ghostViewOnEliminated && viewer?.eliminated);
   const activePlayer = match.players[match.turnIndex];
 
   const maskedPlayers = match.players.map((player, pIdx) => {
-    const isSelf = player.id === viewerUid;
+    const isSelf = player.id === viewerUid && !player.isBot;
     let shouldReveal = false;
 
     if (canGhostPeek) {
@@ -1702,6 +1955,7 @@ export function sanitizeMatchForViewer(
       } else if (
         match.phase === 'PLAYING' &&
         activePlayer?.id === viewerUid &&
+        !activePlayer.isBot &&
         player.hand.length === 1 &&
         isAceOfDenari(player.hand[0])
       ) {
@@ -1734,6 +1988,7 @@ export function sanitizeMatchForViewer(
     ...match,
     players: maskedPlayers,
     premoves: maskedPremoves,
+    awardEvents: sanitizedAwards,
   };
 }
 
@@ -1753,6 +2008,15 @@ export function buildClientRoomSnapshot(
     }
   }
 
+  const currentRoundIdx = state.match?.roundIndex ?? -1;
+  const reactionCountsThisRound =
+    state.status === 'PLAYING' &&
+    state.match &&
+    state.reactionUsageRoundIndex === currentRoundIdx &&
+    state.reactionCountsByUid
+      ? { ...state.reactionCountsByUid }
+      : {};
+
   return {
     roomCode: state.roomCode,
     hostUid: state.hostUid,
@@ -1771,8 +2035,11 @@ export function buildClientRoomSnapshot(
     botReaction: state.botReaction ? { ...state.botReaction } : undefined,
     chatMeta: state.chatMeta ? { ...state.chatMeta } : null,
     serverNowMs: nowMs,
+    turnStartedAt: state.turnStartedAt ?? null,
     turnDeadlineAt: state.turnDeadlineAt,
     bidPauseUntil: state.bidPauseUntil,
+    lastNudgeAt: state.lastNudgeAt ?? null,
+    reactionCountsThisRound,
     createdAt: state.createdAt,
     updatedAt: state.updatedAt,
   };

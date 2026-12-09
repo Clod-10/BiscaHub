@@ -114,10 +114,11 @@ export const RoomLiveChat: React.FC<RoomLiveChatProps> = ({
       const maxHeightPx = Math.max(168, Math.min(450, vvHeight - topSafeAllowance));
       const bottomPx = keyboardInset + 8;
 
-      setMobileLayout({
-        bottomPx,
-        maxHeightPx,
-      });
+      setMobileLayout((prev) =>
+        prev && prev.bottomPx === bottomPx && prev.maxHeightPx === maxHeightPx
+          ? prev
+          : { bottomPx, maxHeightPx }
+      );
 
       if (keyboardVisible && vvHeight < 380) {
         setShowEmojis(false);
@@ -148,15 +149,16 @@ export const RoomLiveChat: React.FC<RoomLiveChatProps> = ({
     };
   }, [isOpen, isInputFocused, scrollMessagesToBottom]);
 
-  // Tick cooldown timer smoothly only while cooldown is active
+  // Tick cooldown timer smoothly only while cooldown is active (avoid interval teardown every 250ms)
   const cooldownMs = getChatCooldownRemainingMs(lastSentAtMs, nowMs, LIVE_CHAT_COOLDOWN_MS);
+  const isCoolingDown = cooldownMs > 0;
   useEffect(() => {
-    if (!isOpen || cooldownMs <= 0) return;
+    if (!isOpen || !isCoolingDown) return;
     const timer = window.setInterval(() => {
       setNowMs(Date.now());
     }, 250);
     return () => window.clearInterval(timer);
-  }, [isOpen, cooldownMs]);
+  }, [isOpen, isCoolingDown]);
 
   // Auto-scroll to latest message when opening, resizing viewport, or receiving new messages
   useEffect(() => {
@@ -279,10 +281,16 @@ export const RoomLiveChat: React.FC<RoomLiveChatProps> = ({
       {/* Messages */}
       <div
         ref={listRef}
+        role="log"
+        aria-live="polite"
+        aria-relevant="additions"
         className="flex-1 min-h-[60px] sm:min-h-[165px] overflow-y-auto overscroll-contain px-3 py-2 sm:py-2.5 space-y-2 bg-[#100b08]"
       >
         {streamError && (
-          <div className="rounded-lg bg-[#2a1212] border border-[#f87171]/35 px-2.5 py-1.5 text-[11px] text-[#fca5a5]">
+          <div
+            role="alert"
+            className="rounded-lg bg-[#2a1212] border border-[#f87171]/35 px-2.5 py-1.5 text-[11px] text-[#fca5a5]"
+          >
             {streamError}
           </div>
         )}

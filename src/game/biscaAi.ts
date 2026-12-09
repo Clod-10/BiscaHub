@@ -902,10 +902,20 @@ export function chooseSmartBotDeclaration(
   const candidateLimit = difficulty === 'difficile' ? rlScores.length : 3;
   const topCandidates = rlScores.slice(0, candidateLimit);
   const unseenSorted = [...unseen].sort((a, b) => cardScore(a, 'max') - cardScore(b, 'max'));
-  const rollouts = difficulty === 'difficile' ? 160 : difficulty === 'intermedio' ? 36 : 20;
+  const isCloudflareWorkerRuntime =
+    typeof navigator !== 'undefined' && navigator.userAgent === 'Cloudflare-Workers';
+  const baseRollouts = difficulty === 'difficile' ? 160 : difficulty === 'intermedio' ? 36 : 20;
+  // On Cloudflare Workers Free Tier (10ms CPU limit), bound worst-case candidate*rollout work safely
+  const rollouts = isCloudflareWorkerRuntime
+    ? Math.max(
+        12,
+        Math.min(
+          baseRollouts,
+          Math.floor(240 / Math.max(1, topCandidates.length * Math.max(1, bot.hand.length / 4)))
+        )
+      )
+    : baseRollouts;
   const conditioning = difficulty === 'difficile' ? 2.8 : difficulty === 'intermedio' ? 2.2 : 1.5;
-  const maxUnseenBase =
-    unseenSorted.length > 0 ? cardScore(unseenSorted[unseenSorted.length - 1], 'max') : -1;
 
   const seedStr = `bid:${state.roundIndex}:${botId}:${bot.hand.map((c) => c.id).join(',')}:${othersDeclared}:${Math.floor(rng() * 1e6)}`;
   const simRng = createMulberry32(hashSeed(seedStr));
@@ -925,19 +935,29 @@ export function chooseSmartBotDeclaration(
         : 1;
     weightSum += worldW;
 
+    // Compute leader's max unseen opponent card accurately (excluding leader's own hand)
+    const leaderHand = hands[actualLeadIdx];
+    let leaderMaxUnseen = -1;
+    for (let p = 0; p < hands.length; p++) {
+      if (p === actualLeadIdx || state.players[p].eliminated) continue;
+      const oppHand = hands[p];
+      for (let k = 0; k < oppHand.length; k++) {
+        const sc = cardScore(oppHand[k], 'max');
+        if (sc > leaderMaxUnseen) leaderMaxUnseen = sc;
+      }
+    }
+
     for (const cand of topCandidates) {
       const b = cand.bid;
       const decls = [...baseDecls];
       decls[botIdx] = b;
 
-      const simHands = hands.map((h) => [...h]);
-      const leaderHand = simHands[actualLeadIdx];
       const leadMove = pickPlayoutMove(
         leaderHand,
         decls[actualLeadIdx],
         0,
         [],
-        maxUnseenBase,
+        leaderMaxUnseen,
         true,
         decls.some(
           (d, idx) => idx !== actualLeadIdx && !state.players[idx].eliminated && d > 0
@@ -948,7 +968,7 @@ export function chooseSmartBotDeclaration(
         state,
         actualLeadIdx,
         botIdx,
-        simHands,
+        hands,
         decls,
         leadMove,
         false
@@ -1009,7 +1029,10 @@ function scoreCandidatesWithDmcQNet(
   return candidates.map((cand) => {
     const handAfterMove = bot.hand.filter((c) => c.id !== cand.card.id);
     const effScore = cardScore(cand.card, cand.aceChoice ?? 'max');
-    const willWinNow = state.tableTrick.length === 0 || effScore > currentBestTableScore;
+    const isLeadingMinAce =
+      state.tableTrick.length === 0 && isAceDenari(cand.card) && cand.aceChoice === 'min';
+    const willWinNow =
+      !isLeadingMinAce && (state.tableTrick.length === 0 || effScore > currentBestTableScore);
     const tricksNeededAfterMove =
       declared - bot.tricksWon - (remainingOppsToAct === 0 && willWinNow ? 1 : 0);
 
@@ -1445,7 +1468,9 @@ export function chooseSmartBotPlay(
     ? scoreCandidatesWithDmcQNet(state, botIdx, candidates, unseenSorted, currentBestScore)
     : [];
 
-  const rollouts = isDifficile
+  const isCloudflareWorkerRuntime =
+    typeof navigator !== 'undefined' && navigator.userAgent === 'Cloudflare-Workers';
+  const baseRollouts = isDifficile
     ? legal.length <= 3
       ? 140
       : 130
@@ -1456,8 +1481,17 @@ export function chooseSmartBotPlay(
       : legal.length <= 3
         ? 36
         : 28;
+  const rollouts = isCloudflareWorkerRuntime
+    ? Math.max(
+        14,
+        Math.min(
+          baseRollouts,
+          Math.floor(240 / Math.max(1, candidates.length * Math.max(1, legal.length / 4)))
+        )
+      )
+    : baseRollouts;
   const conditioning = isDifficile ? 2.6 : isIntermedio ? 2.2 : 1.5;
-  const leafLimit = isDifficile ? 32 : 16;
+  const leafLimit = isDifficile ? Math.min(32, rollouts) : Math.min(16, rollouts);
 
   const tableKey = state.tableTrick.map((t) => `${t.playerId}:${t.card.id}`).join('|');
   const seedStr = `play:${state.roundIndex}:${state.playedInRound?.length ?? 0}:${botId}:${bot.hand.map((c) => c.id).join(',')}:${declared}:${bot.tricksWon}:${tableKey}`;
@@ -1468,6 +1502,15 @@ export function chooseSmartBotPlay(
   const rlPlayCounts = new Array<number>(candidates.length).fill(0);
   let totalWorldWeight = 0;
 
+  // In PLAYING phase all declarations are already known; avoid recomputing inside every rollout
+  const allDeclarationsKnown = state.players.every((p) => p.eliminated || p.declaration !== null);
+  const knownDecls = allDeclarationsKnown
+    ? state.players.map((p) => (p.eliminated ? 0 : p.declaration ?? 0))
+    : null;
+  if (knownDecls) {
+    knownDecls[botIdx] = declared;
+  }
+
   // Non-clairvoyant Information-Set 2-Ply Expectimax only at 3 cards (2 remaining cards branch cleanly)
   const useInfoSet2Ply = isDifficile && legal.length === 3;
   const wonBuckets = useInfoSet2Ply ? candidates.map(() => new Map<string, number>()) : [];
@@ -1475,8 +1518,10 @@ export function chooseSmartBotPlay(
 
   for (let w = 0; w < rollouts; w++) {
     const hands = sampleOpponentHands(state, botIdx, unseenSorted, simRng, conditioning);
-    const decls = estimateImplicitDeclarationsFast(state, hands, unseenSorted);
-    decls[botIdx] = declared;
+    const decls = knownDecls ?? estimateImplicitDeclarationsFast(state, hands, unseenSorted);
+    if (!knownDecls) {
+      decls[botIdx] = declared;
+    }
 
     const worldW = isDifficile ? computeWorldLikelihood(state, botIdx, hands, unseenSorted) : 1;
     totalWorldWeight += worldW;

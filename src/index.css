@@ -407,10 +407,66 @@
   animation: splash-glow-breathe 2s ease-in-out infinite;
 }
 
+@keyframes bell-swing {
+  0%, 100% {
+    transform: rotate(0deg);
+  }
+  15% {
+    transform: rotate(16deg);
+  }
+  30% {
+    transform: rotate(-14deg);
+  }
+  45% {
+    transform: rotate(10deg);
+  }
+  60% {
+    transform: rotate(-6deg);
+  }
+  75% {
+    transform: rotate(3deg);
+  }
+}
+
+@keyframes turn-glow-breathe {
+  0%, 100% {
+    opacity: 0.92;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+@keyframes chat-unread-beacon {
+  0%, 100% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(1.04);
+  }
+}
+
+.animate-bell-swing {
+  transform-origin: 50% 15%;
+  animation: bell-swing 1.6s ease-in-out infinite;
+}
+
+.animate-turn-glow {
+  animation: turn-glow-breathe 2s ease-in-out infinite;
+}
+
+.animate-chat-unread {
+  animation: chat-unread-beacon 2.4s ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
+  }
+  .animate-emote-pop {
+    animation: none !important;
+    opacity: 1 !important;
   }
 }

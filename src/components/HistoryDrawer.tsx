@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { X } from 'lucide-react';
 import type { RoundHistoryEntry } from '../game/biscaEngine';
 
@@ -8,7 +8,19 @@ interface HistoryDrawerProps {
   history: RoundHistoryEntry[];
 }
 
-export const HistoryDrawer: React.FC<HistoryDrawerProps> = ({ isOpen, onClose, history }) => {
+export const HistoryDrawer: React.FC<HistoryDrawerProps> = React.memo(({ isOpen, onClose, history }) => {
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [isOpen, onClose]);
+
   if (!isOpen) return null;
 
   return (
@@ -116,4 +128,4 @@ export const HistoryDrawer: React.FC<HistoryDrawerProps> = ({ isOpen, onClose, h
       </div>
     </div>
   );
-};
+});

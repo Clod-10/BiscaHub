@@ -23,7 +23,8 @@ export function usePWAInstall() {
     );
 
     const onBeforeInstall = (e: Event) => {
-      e.preventDefault();
+      // Keep browser's native PWA install prompt available in the address bar
+      // while still exposing the event if a caller wants to invoke install().
       setDeferredPrompt(e as BeforeInstallPromptEvent);
     };
 

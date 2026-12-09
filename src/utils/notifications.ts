@@ -72,6 +72,8 @@ export interface NotificationCapableWindow {
   Notification?: typeof Notification;
   localStorage?: Storage;
   dispatchEvent?: (event: Event) => boolean;
+  addEventListener?: (type: string, listener: EventListenerOrEventListenerObject, options?: boolean | AddEventListenerOptions) => void;
+  removeEventListener?: (type: string, listener: EventListenerOrEventListenerObject, options?: boolean | EventListenerOptions) => void;
   focus?: () => void;
   Capacitor?: {
     isNativePlatform?: () => boolean;
@@ -571,6 +573,15 @@ export function installFirstOpenNotificationPrompt(
   }
 
   // On web browsers, ask on the user's first tap/click so browsers never block the permission dialog
+  const targetWin =
+    typeof win.addEventListener === 'function' && typeof win.removeEventListener === 'function'
+      ? win
+      : typeof window !== 'undefined'
+        ? window
+        : undefined;
+  if (!targetWin) {
+    return () => {};
+  }
   let triggered = false;
   const triggerOnce = () => {
     if (triggered) return;
@@ -579,11 +590,11 @@ export function installFirstOpenNotificationPrompt(
     void requestNotificationsOnFirstOpen(win);
   };
   const cleanup = () => {
-    window.removeEventListener('pointerdown', triggerOnce, true);
-    window.removeEventListener('keydown', triggerOnce, true);
+    targetWin.removeEventListener?.('pointerdown', triggerOnce, true);
+    targetWin.removeEventListener?.('keydown', triggerOnce, true);
   };
-  window.addEventListener('pointerdown', triggerOnce, true);
-  window.addEventListener('keydown', triggerOnce, true);
+  targetWin.addEventListener?.('pointerdown', triggerOnce, true);
+  targetWin.addEventListener?.('keydown', triggerOnce, true);
   return cleanup;
 }
 
@@ -613,6 +624,21 @@ export async function showBrowserNotification(
   }
 
   const recordShown = () => {
+    if (recentNotificationTimestamps.size > 64) {
+      for (const [k, ts] of recentNotificationTimestamps.entries()) {
+        if (now - ts >= TEXT_DEDUP_WINDOW_MS) {
+          recentNotificationTimestamps.delete(k);
+          recentNotificationEventKeysByText.delete(k);
+        }
+      }
+    }
+    if (recentNotificationEventTimestamps.size > 64) {
+      for (const [k, ts] of recentNotificationEventTimestamps.entries()) {
+        if (now - ts >= EVENT_DEDUP_WINDOW_MS) {
+          recentNotificationEventTimestamps.delete(k);
+        }
+      }
+    }
     recentNotificationTimestamps.set(dedupKey, now);
     recentNotificationEventKeysByText.set(dedupKey, cleanEventKey);
     if (cleanEventKey) {

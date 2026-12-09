@@ -26,6 +26,8 @@ test('sanitizeChatMessageText trims newlines/extra spaces and clamps at 200 Unic
   const longEmojiText = '🏴‍☠️'.repeat(50) + 'x'.repeat(210);
   const cleaned = sanitizeChatMessageText(longEmojiText);
   assert.equal(getChatMessageCharCount(cleaned), LIVE_CHAT_MAX_LENGTH);
+  assert.ok(cleaned.startsWith('🏴‍☠️'), 'ZWJ pirate flag emoji must stay intact');
+  assert.equal(sanitizeChatMessageText('Ciao\u200B\u202Eciurma\uFEFF'), 'Ciaociurma');
   assert.equal(LIVE_CHAT_MAX_LENGTH, 200);
   assert.equal(LIVE_CHAT_MAX_MESSAGES, 200);
   assert.ok(LIVE_CHAT_QUICK_EMOJIS.includes('🏴‍☠️'));
@@ -102,6 +104,7 @@ test('trackUnreadChatMeta increments only for new messages from others while cha
 test('formatChatTimestamp formats HH:MM safely and ignores invalid timestamps', () => {
   assert.equal(formatChatTimestamp(null), '');
   assert.equal(formatChatTimestamp(0), '');
+  assert.equal(formatChatTimestamp(1e20), '');
   const formatted = formatChatTimestamp(Date.UTC(2026, 0, 15, 14, 5));
   assert.match(formatted, /^\d{2}:\d{2}$/);
 });

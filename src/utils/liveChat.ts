@@ -14,9 +14,13 @@ export function shouldShowRoomLiveChat(isOnline: boolean): boolean {
 }
 
 export function sanitizeChatMessageText(raw: string): string {
-  const collapsed = raw.replace(/\r?\n+/g, ' ').replace(/\s+/g, ' ').trim();
-  if (!collapsed) return '';
-  return Array.from(collapsed).slice(0, LIVE_CHAT_MAX_LENGTH).join('');
+  const cleaned = raw
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F\u200B\u200C\u200E\u200F\u202A-\u202E\u2060-\u206F\uFEFF]/g, '')
+    .replace(/\r?\n+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!cleaned) return '';
+  return Array.from(cleaned).slice(0, LIVE_CHAT_MAX_LENGTH).join('');
 }
 
 export function getChatMessageCharCount(text: string): number {
@@ -58,6 +62,9 @@ export function formatChatTimestamp(value: number | null | undefined): string {
   }
   try {
     const d = new Date(value);
+    if (Number.isNaN(d.getTime())) {
+      return '';
+    }
     const hh = String(d.getHours()).padStart(2, '0');
     const mm = String(d.getMinutes()).padStart(2, '0');
     return `${hh}:${mm}`;

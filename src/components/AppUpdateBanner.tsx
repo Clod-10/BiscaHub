@@ -58,13 +58,26 @@ type UpdateUiPhase =
   | 'error';
 
 const CHECK_COOLDOWN_MS = 5 * 60 * 1000;
+const FAILED_CHECK_COOLDOWN_MS = 30 * 1000;
+const DISMISSED_UPDATE_SESSION_KEY = 'biscahub_dismissed_update_v1';
+
+function readDismissedUpdateVersion(): string | null {
+  try {
+    if (typeof sessionStorage === 'undefined') return null;
+    return sessionStorage.getItem(DISMISSED_UPDATE_SESSION_KEY);
+  } catch {
+    return null;
+  }
+}
 
 export const AppUpdateBanner: React.FC = () => {
   const [updateInfo, setUpdateInfo] = useState<{
     currentVersion: string;
     remote: LatestApkReleaseInfo;
   } | null>(null);
-  const [dismissedVersion, setDismissedVersion] = useState<string | null>(null);
+  const [dismissedVersion, setDismissedVersion] = useState<string | null>(() =>
+    readDismissedUpdateVersion()
+  );
   const [phase, setPhase] = useState<UpdateUiPhase>('available');
   const [progressState, setProgressState] = useState<{
     progress: number;
@@ -74,8 +87,16 @@ export const AppUpdateBanner: React.FC = () => {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [downloadNonce, setDownloadNonce] = useState(() => Date.now());
   const lastCheckAtRef = useRef<number>(0);
+  const mountedRef = useRef<boolean>(true);
   const phaseRef = useRef<UpdateUiPhase>('available');
   phaseRef.current = phase;
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   let bridge: CapacitorBridgeWindow['Capacitor'] | undefined;
   let isNativeCapacitor = false;
@@ -126,7 +147,12 @@ export const AppUpdateBanner: React.FC = () => {
     }
 
     const remote = await fetchLatestApkRelease();
-    if (!remote) return;
+    if (!mountedRef.current) return;
+    if (!remote) {
+      // Allow a retry sooner than 5 min after a transient network error
+      lastCheckAtRef.current = Date.now() - (CHECK_COOLDOWN_MS - FAILED_CHECK_COOLDOWN_MS);
+      return;
+    }
 
     if (isRemoteReleaseNewer(currentVersion, currentBuildCode, remote)) {
       setUpdateInfo({ currentVersion, remote });
@@ -286,6 +312,11 @@ export const AppUpdateBanner: React.FC = () => {
     if (!updateInfo) return;
     if (phase === 'downloading') return;
     setDismissedVersion(updateInfo.remote.version);
+    try {
+      sessionStorage.setItem(DISMISSED_UPDATE_SESSION_KEY, updateInfo.remote.version);
+    } catch {
+      // Ignore storage errors
+    }
     void updaterPlugin?.cleanupCachedApks?.().catch(() => {});
   };
 

@@ -65,10 +65,10 @@ export const PrivacyModal: React.FC<PrivacyModalProps> = ({ isOpen, onClose }) =
 
           <section>
             <h3 className="font-display text-base font-semibold text-[#e7c97f] mb-1.5">
-              2. Dati Personali e Sessioni Anonime
+              2. Dati Personali e Identificativo Anonimo
             </h3>
             <p className="text-[#cbbba0]">
-              Il sito non richiede creazione di account né raccoglie nome reale, indirizzo email, numero di telefono o altri dati personali identificativi. Per il gioco online viene generato automaticamente un identificativo tecnico anonimo e temporaneo, necessario unicamente a distinguere i giocatori nella stessa stanza; il nickname visualizzato al tavolo è scelto liberamente dall’utente e utilizzato solo per la durata della partita.
+              Il sito e l’app non richiedono creazione di account né raccolgono nome reale, indirizzo email, numero di telefono o altri dati personali identificativi. Per il gioco online viene generato localmente un identificativo tecnico anonimo e una chiave segreta di riconnessione salvati sul dispositivo, necessari unicamente a proteggere il tuo posto in stanza; il nickname visualizzato al tavolo è scelto liberamente dall’utente.
             </p>
           </section>
 
@@ -76,10 +76,10 @@ export const PrivacyModal: React.FC<PrivacyModalProps> = ({ isOpen, onClose }) =
 
           <section>
             <h3 className="font-display text-base font-semibold text-[#e7c97f] mb-1.5">
-              3. Cookie e Memoria Locale del Browser
+              3. Cookie e Memoria Locale del Dispositivo
             </h3>
             <p className="text-[#cbbba0]">
-              BiscaHub non utilizza cookie di profilazione, analytics pubblicitari o sistemi di tracciamento di terze parti. Nel browser possono essere salvate esclusivamente informazioni tecniche locali (<code className="text-[#e7c97f]">localStorage</code>) strettamente funzionali all’esperienza di gioco, come il codice dell’ultima stanza per permettere il rientro dopo un eventuale aggiornamento della pagina.
+              BiscaHub non utilizza cookie di profilazione, analytics pubblicitari o sistemi di tracciamento di terze parti. Sul dispositivo vengono salvate esclusivamente preferenze tecniche locali (<code className="text-[#e7c97f]">localStorage</code>, <code className="text-[#e7c97f]">sessionStorage</code> e, su app Android, <code className="text-[#e7c97f]">SharedPreferences</code>) strettamente funzionali all’esperienza di gioco: tema scelto, impostazioni audio e notifiche, identificativo anonimo di sessione e codice dell’ultima stanza per permettere il rientro rapido.
             </p>
           </section>
 
@@ -87,10 +87,13 @@ export const PrivacyModal: React.FC<PrivacyModalProps> = ({ isOpen, onClose }) =
 
           <section>
             <h3 className="font-display text-base font-semibold text-[#e7c97f] mb-1.5">
-              4. Sincronizzazione Cloud delle Partite Online
+              4. Sincronizzazione Online, Notifiche Push e Aggiornamenti App
             </h3>
             <p className="text-[#cbbba0]">
-              Le modalità multiplayer si appoggiano a stanze effimere in tempo reale su infrastruttura Cloudflare Workers (Durable Objects e WebSocket) esclusivamente per trasmettere lo stato delle carte, le dichiarazioni, la chat temporanea e le reazioni rapide tra i partecipanti collegati al medesimo codice stanza. I dati della stanza vengono eliminati automaticamente al termine o dopo inattività; non vengono effettuati incroci di dati, statistiche personali permanenti né cessioni a terzi per finalità commerciali.
+              Le modalità multiplayer si appoggiano a stanze effimere in tempo reale su infrastruttura Cloudflare Workers (Durable Objects e WebSocket) esclusivamente per trasmettere lo stato delle carte, le dichiarazioni, la chat temporanea e le reazioni rapide tra i partecipanti collegati al medesimo codice stanza. Le stanze vengono eliminate automaticamente dopo inattività (10 minuti se vuote, 2 ore se inattive).
+            </p>
+            <p className="text-[#cbbba0] mt-2">
+              Sull’app Android, se autorizzi le notifiche, viene utilizzato Google Firebase Cloud Messaging (FCM) con il solo token tecnico del dispositivo per avvisarti quando inizia la partita, tocca a te o la ciurma suona la campana (puoi disattivarle in qualsiasi momento dall’icona campanella in app o dalle impostazioni Android). Inoltre l’app Android consulta l’API pubblica di GitHub Releases per verificare la disponibilità di nuove versioni APK. Non vengono effettuati incroci di dati, profilazioni né cessioni a terzi per finalità commerciali.
             </p>
           </section>
 

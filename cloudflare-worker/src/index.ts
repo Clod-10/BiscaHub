@@ -4,6 +4,7 @@ import {
   generateRandomRoomCode,
   isOriginAllowed,
   isValidRoomCode,
+  MAX_HTTP_BODY_BYTES,
   sanitizeRoomCode,
 } from './security';
 
@@ -68,12 +69,35 @@ export default {
 
     // POST /api/rooms — create a new room with a collision-free code
     if (request.method === 'POST' && url.pathname === '/api/rooms') {
-      let body: Record<string, unknown>;
+      const contentLen = Number(request.headers.get('Content-Length') ?? '0');
+      if (Number.isFinite(contentLen) && contentLen > MAX_HTTP_BODY_BYTES) {
+        return jsonError('PAYLOAD_TOO_LARGE', 'Richiesta troppo grande.', 413, corsHeaders);
+      }
+      let rawText: string;
       try {
-        body = (await request.json()) as Record<string, unknown>;
+        rawText = await request.text();
+      } catch {
+        return jsonError('INVALID_BODY', 'Richiesta non leggibile.', 400, corsHeaders);
+      }
+      if (rawText.length > MAX_HTTP_BODY_BYTES) {
+        return jsonError('PAYLOAD_TOO_LARGE', 'Richiesta troppo grande.', 413, corsHeaders);
+      }
+      let parsedBody: unknown;
+      try {
+        parsedBody = JSON.parse(rawText);
       } catch {
         return jsonError('INVALID_BODY', 'Richiesta JSON non valida.', 400, corsHeaders);
       }
+      if (!parsedBody || typeof parsedBody !== 'object' || Array.isArray(parsedBody)) {
+        return jsonError('INVALID_BODY', 'Richiesta JSON non valida.', 400, corsHeaders);
+      }
+      const body = parsedBody as Record<string, unknown>;
+      const allowlistedPayload = {
+        hostUid: body.hostUid,
+        hostName: body.hostName,
+        rules: body.rules,
+        ...(typeof body.reclaimSecret === 'string' ? { reclaimSecret: body.reclaimSecret } : {}),
+      };
 
       for (let attempt = 0; attempt < 6; attempt++) {
         const roomCode = generateRandomRoomCode();
@@ -81,7 +105,7 @@ export default {
         const res = await stub.fetch('https://room.internal/create', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ ...body, roomCode }),
+          body: JSON.stringify({ ...allowlistedPayload, roomCode }),
         });
         if (res.status === 409) {
           continue;
@@ -142,6 +166,19 @@ export default {
     }
 
     if (action === 'join' && request.method === 'POST') {
+      const contentLen = Number(request.headers.get('Content-Length') ?? '0');
+      if (Number.isFinite(contentLen) && contentLen > MAX_HTTP_BODY_BYTES) {
+        return jsonError('PAYLOAD_TOO_LARGE', 'Richiesta troppo grande.', 413, corsHeaders);
+      }
+      let rawText: string;
+      try {
+        rawText = await request.text();
+      } catch {
+        return jsonError('INVALID_BODY', 'Richiesta non leggibile.', 400, corsHeaders);
+      }
+      if (rawText.length > MAX_HTTP_BODY_BYTES) {
+        return jsonError('PAYLOAD_TOO_LARGE', 'Richiesta troppo grande.', 413, corsHeaders);
+      }
       const res = await stub.fetch('https://room.internal/join', {
         method: 'POST',
         headers: {
@@ -150,7 +187,7 @@ export default {
             ? { Authorization: request.headers.get('Authorization')! }
             : {}),
         },
-        body: request.body,
+        body: rawText,
       });
       return withCors(res, corsHeaders);
     }

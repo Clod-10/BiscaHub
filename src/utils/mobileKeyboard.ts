@@ -128,7 +128,7 @@ function isTouchOrCompactEnvironment(): boolean {
   const isCoarsePointer =
     typeof window.matchMedia === 'function' &&
     window.matchMedia('(pointer: coarse)').matches;
-  return isCoarsePointer || window.innerWidth <= 768;
+  return isCoarsePointer;
 }
 
 function findScrollableAncestor(element: HTMLElement): HTMLElement | null {
@@ -155,6 +155,8 @@ export function installMobileKeyboardAutoScroll(): () => void {
   let focusedEditable: HTMLElement | null = null;
   let adjustedElement: HTMLElement | null = null;
   let currentInsetPx = 0;
+  let lastAppliedMetricsInsetPx = 0;
+  let sawReportedKeyboardShrink = false;
   let adjustTimerId: number | null = null;
   let blurTimeoutId: number | null = null;
   let paddingContainer: HTMLElement | null = null;
@@ -178,6 +180,8 @@ export function installMobileKeyboardAutoScroll(): () => void {
 
   const resetKeyboardInset = () => {
     currentInsetPx = 0;
+    lastAppliedMetricsInsetPx = 0;
+    sawReportedKeyboardShrink = false;
     rootStyle.setProperty('--keyboard-inset', '0px');
     if (paddingContainer) {
       paddingContainer.style.paddingBottom = previousContainerPaddingBottom;
@@ -187,9 +191,9 @@ export function installMobileKeyboardAutoScroll(): () => void {
     adjustedElement = null;
   };
 
-  const applySettledScrollAdjustment = (targetEl: HTMLElement) => {
+  const applySettledScrollAdjustment = (targetEl: HTMLElement, force = false) => {
     if (!document.contains(targetEl) || document.activeElement !== targetEl) return;
-    if (adjustedElement === targetEl) return;
+    if (!force && adjustedElement === targetEl) return;
 
     const vv = window.visualViewport;
     const metrics = computeKeyboardMetrics({
@@ -201,6 +205,7 @@ export function installMobileKeyboardAutoScroll(): () => void {
     });
 
     if (!metrics.keyboardActive) return;
+    lastAppliedMetricsInsetPx = metrics.keyboardInsetPx;
 
     const scrollableAncestor = findScrollableAncestor(targetEl);
     if (scrollableAncestor) {
@@ -274,11 +279,11 @@ export function installMobileKeyboardAutoScroll(): () => void {
     }
   };
 
-  const scheduleSettledAdjustment = (targetEl: HTMLElement, delayMs: number) => {
+  const scheduleSettledAdjustment = (targetEl: HTMLElement, delayMs: number, force = false) => {
     clearAdjustTimer();
     adjustTimerId = window.setTimeout(() => {
       adjustTimerId = null;
-      applySettledScrollAdjustment(targetEl);
+      applySettledScrollAdjustment(targetEl, force);
     }, delayMs);
   };
 
@@ -338,8 +343,18 @@ export function installMobileKeyboardAutoScroll(): () => void {
       : 0;
 
     if (focusedEditable && document.activeElement === focusedEditable) {
-      if (reportedInset > 48 && adjustedElement !== focusedEditable) {
-        scheduleSettledAdjustment(focusedEditable, 90);
+      if (reportedInset > 48) {
+        sawReportedKeyboardShrink = true;
+        if (
+          adjustedElement !== focusedEditable ||
+          Math.abs(reportedInset - lastAppliedMetricsInsetPx) > 24
+        ) {
+          scheduleSettledAdjustment(focusedEditable, 90, true);
+        }
+      } else if (sawReportedKeyboardShrink) {
+        // Soft keyboard dismissed (e.g. Android Back button) while input remained focused
+        clearAdjustTimer();
+        resetKeyboardInset();
       }
       return;
     }
@@ -352,11 +367,13 @@ export function installMobileKeyboardAutoScroll(): () => void {
   document.addEventListener('focusin', handleFocusIn, true);
   document.addEventListener('focusout', handleFocusOut, true);
   window.visualViewport?.addEventListener('resize', handleViewportResize);
+  window.visualViewport?.addEventListener('scroll', handleViewportResize);
 
   return () => {
     document.removeEventListener('focusin', handleFocusIn, true);
     document.removeEventListener('focusout', handleFocusOut, true);
     window.visualViewport?.removeEventListener('resize', handleViewportResize);
+    window.visualViewport?.removeEventListener('scroll', handleViewportResize);
     if (blurTimeoutId !== null) {
       window.clearTimeout(blurTimeoutId);
     }

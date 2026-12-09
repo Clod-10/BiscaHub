@@ -2393,3 +2393,50 @@ test('ghostViewOnEliminated defaults to false and persists when enabled', () => 
   );
   assert.equal(matchEnabled.rules.ghostViewOnEliminated, true);
 });
+
+test('boundMatchAwardEventsForFirestore preserves all real awards across long matches and computeMatchStandings assigns shared ranks on ties', () => {
+  const manyReal = Array.from({ length: 130 }, (_, idx) => ({
+    kind: 'attonnato' as const,
+    playerId: 'p0',
+    roundNumber: idx + 1,
+    direction: 'up' as const,
+  }));
+  const bounded = boundMatchAwardEventsForFirestore(manyReal, 100);
+  assert.equal(bounded.length, 130);
+
+  const match = createMatch(
+    [
+      { id: 'p0', name: 'Jack', isBot: false },
+      { id: 'p1', name: 'Will', isBot: true },
+      { id: 'p2', name: 'Gibbs', isBot: true },
+    ],
+    DEFAULT_BISCA_RULES
+  );
+  // Simulate co-winners (p0 and p1 survive round 1 and both finish with 1 life; p2 eliminated in round 1)
+  const standings = computeMatchStandings({
+    ...match,
+    phase: 'GAME_OVER',
+    winnerIds: ['p0', 'p1'],
+    players: [
+      { ...match.players[0], lives: 1, eliminated: false },
+      { ...match.players[1], lives: 1, eliminated: false },
+      { ...match.players[2], lives: 0, eliminated: true },
+    ],
+    history: [
+      {
+        roundNumber: 1,
+        cardsCount: 3,
+        isBlind: false,
+        leggeIvanTriggered: false,
+        results: [
+          { playerId: 'p0', name: 'Jack', declared: 1, won: 1, livesDelta: 0, livesAfter: 1, eliminatedNow: false, revivedByLeggeIvan: false },
+          { playerId: 'p1', name: 'Will', declared: 1, won: 1, livesDelta: 0, livesAfter: 1, eliminatedNow: false, revivedByLeggeIvan: false },
+          { playerId: 'p2', name: 'Gibbs', declared: 1, won: 0, livesDelta: -1, livesAfter: 0, eliminatedNow: true, revivedByLeggeIvan: false },
+        ],
+      },
+    ],
+  });
+  assert.equal(standings[0].rank, 1);
+  assert.equal(standings[1].rank, 1);
+  assert.equal(standings[2].rank, 3);
+});

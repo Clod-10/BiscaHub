@@ -19,6 +19,7 @@ import {
 } from './realtimeProtocol';
 import type { QuickRejoinEligibility } from './presence';
 import { LIVE_CHAT_MAX_MESSAGES, type RoomChatMetaSnapshot } from '../utils/liveChat';
+import { getOrCreatePlayerReclaimSecret } from './playerIdentity';
 
 export {
   collectIncomingReactions,
@@ -132,6 +133,7 @@ function mapServerErrorCode(raw?: string): RoomActionErrorCode {
     case 'NOT_FOUND':
       return 'NOT_FOUND';
     case 'FULL':
+    case 'ROOM_FULL':
       return 'FULL';
     case 'ALREADY_STARTED':
       return 'ALREADY_STARTED';
@@ -198,6 +200,7 @@ export async function createOnlineRoom(
   rules: BiscaRules
 ): Promise<{ roomCode: string; room: OnlineRoomDoc }> {
   const cleanName = sanitizePlayerName(hostName, 'Capitano');
+  const reclaimSecret = getOrCreatePlayerReclaimSecret();
   const data = await fetchJsonWithTimeout<CreateRoomHttpResponse>('/api/rooms', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -205,6 +208,7 @@ export async function createOnlineRoom(
       hostUid,
       hostName: cleanName,
       rules,
+      reclaimSecret,
     }),
   });
   setSessionToken(data.roomCode, data.sessionToken);
@@ -225,6 +229,7 @@ export async function joinOnlineRoom(
   }
   const cleanName = sanitizePlayerName(playerName, 'Pirata');
   const existingToken = getSessionToken(code);
+  const reclaimSecret = getOrCreatePlayerReclaimSecret();
   const data = await fetchJsonWithTimeout<JoinRoomHttpResponse>(`/api/rooms/${code}/join`, {
     method: 'POST',
     headers: {
@@ -234,6 +239,7 @@ export async function joinOnlineRoom(
     body: JSON.stringify({
       uid,
       playerName: cleanName,
+      reclaimSecret,
     }),
   });
   setSessionToken(data.roomCode, data.sessionToken);
@@ -287,6 +293,14 @@ interface ChatSubscriber {
   onError?: (err: unknown) => void;
 }
 
+export interface RoomTurnNudgePayload {
+  targetUid: string;
+  targetName: string;
+  fromUid: string;
+  fromName: string;
+  sentAt: number;
+}
+
 export interface RoomSubscriptionCallbacks {
   onState: (room: OnlineRoomDoc, serverNowMs: number) => void;
   onChatMeta?: (meta: RoomChatMetaSnapshot) => void;
@@ -295,12 +309,22 @@ export interface RoomSubscriptionCallbacks {
   onKicked?: (reason: string, canRejoin?: boolean) => void;
   onClosed?: (reason: string) => void;
   onActionError?: (code: string, message: string) => void;
+  onTurnNudge?: (nudge: RoomTurnNudgePayload) => void;
 }
 
-const CLIENT_HEARTBEAT_INTERVAL_MS = 2_300;
-const CLIENT_WATCHDOG_TIMEOUT_MS = 5_000;
-const CLIENT_HANDSHAKE_TIMEOUT_MS = 4_000;
-const CLIENT_RESUME_ACK_TIMEOUT_MS = 1_500;
+// Tuned for zero online/offline flicker on mobile & desktop:
+// 4.0s client heartbeat vs 12.0s server eviction (3 full heartbeat cycles margin!) and 14.0s client watchdog.
+const CLIENT_HEARTBEAT_INTERVAL_MS = 4_000;
+const CLIENT_WATCHDOG_TIMEOUT_MS = 14_000;
+const CLIENT_HANDSHAKE_TIMEOUT_MS = 6_000;
+const CLIENT_RESUME_ACK_TIMEOUT_MS = 3_500;
+const PENDING_MESSAGE_TTL_MS = 3_000;
+const CLOCK_OFFSET_DEADBAND_MS = 150;
+
+interface QueuedClientMessage {
+  msg: ClientWsMessage;
+  queuedAt: number;
+}
 
 interface ActiveRoomConnection {
   roomCode: string;
@@ -308,6 +332,7 @@ interface ActiveRoomConnection {
   playerName: string;
   ws: WebSocket | null;
   wsCreatedAt: number;
+  connectSeq: number;
   disposed: boolean;
   reconnectAttempt: number;
   reconnectTimer: ReturnType<typeof setTimeout> | null;
@@ -315,13 +340,43 @@ interface ActiveRoomConnection {
   handshakeTimer: ReturnType<typeof setTimeout> | null;
   resumeAckTimer: ReturnType<typeof setTimeout> | null;
   lastServerActivityAt: number;
+  lastPingSentAt: number | null;
+  smoothedClockOffsetMs: number | null;
+  lastEmittedClockOffsetMs: number | null;
   callbacks: RoomSubscriptionCallbacks;
   chatMessages: RoomChatMessage[];
   chatSubscribers: Set<ChatSubscriber>;
-  pendingMessages: ClientWsMessage[];
+  pendingMessages: QueuedClientMessage[];
 }
 
 let activeConnection: ActiveRoomConnection | null = null;
+
+function updateSmoothedClockOffset(
+  conn: ActiveRoomConnection,
+  serverNowMs: number,
+  rttMs?: number
+): void {
+  const now = Date.now();
+  // Ignore outlier samples with severe RTT spikes when we already have an estimate
+  if (typeof rttMs === 'number' && rttMs > 2_500 && conn.smoothedClockOffsetMs !== null) {
+    return;
+  }
+  const halfRtt = typeof rttMs === 'number' && rttMs >= 0 ? Math.min(rttMs / 2, 1_250) : 0;
+  const sample = serverNowMs + halfRtt - now;
+  const nextSmoothed =
+    conn.smoothedClockOffsetMs === null
+      ? sample
+      : conn.smoothedClockOffsetMs * 0.8 + sample * 0.2;
+  conn.smoothedClockOffsetMs = nextSmoothed;
+  const rounded = Math.round(nextSmoothed);
+  if (
+    conn.lastEmittedClockOffsetMs === null ||
+    Math.abs(rounded - conn.lastEmittedClockOffsetMs) >= CLOCK_OFFSET_DEADBAND_MS
+  ) {
+    conn.lastEmittedClockOffsetMs = rounded;
+    conn.callbacks.onClockOffset?.(rounded);
+  }
+}
 
 function notifyChatSubscribers(conn: ActiveRoomConnection): void {
   const copy = [...conn.chatMessages];
@@ -355,18 +410,27 @@ function sendWsPayload(conn: ActiveRoomConnection, msg: ClientWsMessage): boolea
     }
   }
   // Queue non-ephemeral messages briefly if socket is mid-handshake
-  if (msg.type !== 'ping' && msg.type !== 'sync' && conn.pendingMessages.length < 10) {
-    conn.pendingMessages.push(msg);
+  if (
+    msg.type !== 'ping' &&
+    msg.type !== 'sync' &&
+    msg.type !== 'nudge_turn' &&
+    conn.pendingMessages.length < 10
+  ) {
+    conn.pendingMessages.push({ msg, queuedAt: Date.now() });
   }
   return false;
 }
 
 function flushPendingMessages(conn: ActiveRoomConnection): void {
   if (!conn.ws || conn.ws.readyState !== WebSocket.OPEN) return;
+  const now = Date.now();
   const queued = conn.pendingMessages.splice(0, conn.pendingMessages.length);
-  for (const msg of queued) {
+  for (const item of queued) {
+    if (now - item.queuedAt > PENDING_MESSAGE_TTL_MS) {
+      continue;
+    }
     try {
-      conn.ws.send(JSON.stringify(msg));
+      conn.ws.send(JSON.stringify(item.msg));
     } catch {
       break;
     }
@@ -409,9 +473,15 @@ function cleanupSocketOnly(conn: ActiveRoomConnection): void {
 
 function scheduleReconnect(conn: ActiveRoomConnection): void {
   if (conn.disposed) return;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    // Pause retry storm while browser reports offline; window 'online' event will resume immediately
+    return;
+  }
   if (conn.reconnectTimer !== null) return;
-  const delayMs = Math.min(4_000, 300 * Math.pow(2, conn.reconnectAttempt));
-  conn.reconnectAttempt = Math.min(conn.reconnectAttempt + 1, 5);
+  const baseDelayMs = Math.min(16_000, 400 * Math.pow(2, conn.reconnectAttempt));
+  // Full jitter (50%..100%) prevents synchronized reconnection storms across all players
+  const delayMs = Math.round(baseDelayMs * (0.5 + Math.random() * 0.5));
+  conn.reconnectAttempt = Math.min(conn.reconnectAttempt + 1, 6);
   conn.reconnectTimer = setTimeout(() => {
     conn.reconnectTimer = null;
     if (!conn.disposed) {
@@ -422,20 +492,27 @@ function scheduleReconnect(conn: ActiveRoomConnection): void {
 
 async function openRoomWebSocket(conn: ActiveRoomConnection): Promise<void> {
   if (conn.disposed || !isRealtimeConfigured()) return;
+  const mySeq = ++conn.connectSeq;
   cleanupSocketOnly(conn);
 
   let token = getSessionToken(conn.roomCode);
   if (!token) {
     try {
       const rejoined = await joinOnlineRoom(conn.roomCode, conn.uid, conn.playerName);
-      if (conn.disposed) return;
+      if (conn.disposed || conn.connectSeq !== mySeq) return;
       conn.callbacks.onState(rejoined, rejoined.serverNowMs);
       token = getSessionToken(conn.roomCode);
     } catch (err) {
-      if (conn.disposed) return;
+      if (conn.disposed || conn.connectSeq !== mySeq) return;
       if (
         err instanceof RoomActionError &&
-        (err.code === 'NOT_FOUND' || err.code === 'KICKED' || err.code === 'ALREADY_STARTED')
+        (err.code === 'NOT_FOUND' ||
+          err.code === 'KICKED' ||
+          err.code === 'ALREADY_STARTED' ||
+          err.code === 'UNAUTHORIZED' ||
+          err.code === 'PERMISSION_DENIED' ||
+          err.code === 'DUPLICATE_NAME' ||
+          err.code === 'FULL')
       ) {
         conn.disposed = true;
         if (err.code === 'KICKED') {
@@ -451,7 +528,7 @@ async function openRoomWebSocket(conn: ActiveRoomConnection): Promise<void> {
     }
   }
 
-  if (!token || conn.disposed) return;
+  if (!token || conn.disposed || conn.connectSeq !== mySeq) return;
 
   const wsBase = getRealtimeWsBaseUrl();
   const wsUrl = `${wsBase}/api/rooms/${encodeURIComponent(conn.roomCode)}/ws?uid=${encodeURIComponent(
@@ -494,7 +571,7 @@ async function openRoomWebSocket(conn: ActiveRoomConnection): Promise<void> {
     if (conn.chatSubscribers.size > 0) {
       sendWsPayload(conn, { type: 'request_chat' });
     }
-    // Direct 2.3s JSON heartbeat + 5.0s local dead-socket watchdog (matches 5.0s server stale eviction)
+    // 4.0s JSON heartbeat + 14.0s local dead-socket watchdog (aligned with 12.0s server eviction for zero flicker)
     conn.pingTimer = setInterval(() => {
       if (conn.ws !== ws) return;
       const now = Date.now();
@@ -506,6 +583,7 @@ async function openRoomWebSocket(conn: ActiveRoomConnection): Promise<void> {
       }
       if (ws.readyState === WebSocket.OPEN) {
         try {
+          conn.lastPingSentAt = now;
           ws.send(JSON.stringify({ type: 'ping' }));
         } catch {
           cleanupSocketOnly(conn);
@@ -533,7 +611,7 @@ async function openRoomWebSocket(conn: ActiveRoomConnection): Promise<void> {
 
     switch (msg.type) {
       case 'room_state':
-        conn.callbacks.onClockOffset?.(msg.serverNowMs - Date.now());
+        updateSmoothedClockOffset(conn, msg.serverNowMs);
         conn.callbacks.onState(msg.room, msg.serverNowMs);
         if (msg.room.chatMeta) {
           conn.callbacks.onChatMeta?.(msg.room.chatMeta);
@@ -551,9 +629,18 @@ async function openRoomWebSocket(conn: ActiveRoomConnection): Promise<void> {
         conn.callbacks.onChatMeta?.(msg.chatMeta);
         break;
       }
+      case 'turn_nudge':
+        conn.callbacks.onTurnNudge?.({
+          targetUid: msg.targetUid,
+          targetName: msg.targetName,
+          fromUid: msg.fromUid,
+          fromName: msg.fromName,
+          sentAt: msg.sentAt,
+        });
+        break;
       case 'ping':
         // Server liveness probe: reply immediately even when WebView timers are throttled in background
-        conn.callbacks.onClockOffset?.(msg.serverNowMs - Date.now());
+        updateSmoothedClockOffset(conn, msg.serverNowMs);
         if (ws.readyState === WebSocket.OPEN) {
           try {
             ws.send(JSON.stringify({ type: 'pong' }));
@@ -562,9 +649,13 @@ async function openRoomWebSocket(conn: ActiveRoomConnection): Promise<void> {
           }
         }
         break;
-      case 'pong':
-        conn.callbacks.onClockOffset?.(msg.serverNowMs - Date.now());
+      case 'pong': {
+        const rttMs =
+          conn.lastPingSentAt !== null ? Math.max(0, Date.now() - conn.lastPingSentAt) : undefined;
+        conn.lastPingSentAt = null;
+        updateSmoothedClockOffset(conn, msg.serverNowMs, rttMs);
         break;
+      }
       case 'kicked':
         conn.disposed = true;
         clearSessionToken(conn.roomCode);
@@ -595,13 +686,17 @@ async function openRoomWebSocket(conn: ActiveRoomConnection): Promise<void> {
     if (conn.disposed || conn.ws !== ws) return;
     cleanupSocketOnly(conn);
     conn.callbacks.onConnectionChange?.(false);
-    // If closed cleanly because user was removed/room closed/left, don't reconnect
+    // If closed cleanly because user was removed/room closed/left/superseded, stop reconnecting
     if (
       event.reason === 'removed' ||
       event.reason === 'room_closed' ||
       event.reason === 'superseded' ||
       event.reason === 'left'
     ) {
+      conn.disposed = true;
+      if (event.reason === 'superseded') {
+        conn.callbacks.onClosed?.('Questa sessione è stata aperta in un’altra scheda o dispositivo.');
+      }
       return;
     }
     // Clear cached token after repeated failures so next reconnect refreshes via /join
@@ -634,6 +729,7 @@ export function subscribeToOnlineRoom(
     playerName: sanitizePlayerName(playerName, 'Pirata'),
     ws: null,
     wsCreatedAt: 0,
+    connectSeq: 0,
     disposed: false,
     reconnectAttempt: 0,
     reconnectTimer: null,
@@ -641,6 +737,9 @@ export function subscribeToOnlineRoom(
     handshakeTimer: null,
     resumeAckTimer: null,
     lastServerActivityAt: Date.now(),
+    lastPingSentAt: null,
+    smoothedClockOffsetMs: null,
+    lastEmittedClockOffsetMs: null,
     callbacks,
     chatMessages: [],
     chatSubscribers: new Set(),
@@ -671,8 +770,12 @@ export function subscribeToOnlineRoom(
         forceImmediateReconnect();
         return;
       }
+      // Avoid spamming sync/kill timers on rapid window focus bounces when socket just received traffic
+      if (now - conn.lastServerActivityAt < 2_500) {
+        return;
+      }
       sendWsPayload(conn, { type: 'sync' });
-      // Fast 1.8s resume-ack probe catches silent half-open mobile sockets right away
+      // Resume-ack probe catches silent half-open mobile sockets without false-killing healthy connections
       clearResumeAckTimer(conn);
       const probedWs = conn.ws;
       conn.resumeAckTimer = setTimeout(() => {
@@ -686,7 +789,7 @@ export function subscribeToOnlineRoom(
       conn.ws.readyState === WebSocket.CLOSED ||
       conn.ws.readyState === WebSocket.CLOSING ||
       (conn.ws.readyState === WebSocket.CONNECTING &&
-        (isNetworkRestore || now - conn.wsCreatedAt >= 1_500))
+        (isNetworkRestore || now - conn.wsCreatedAt >= 3_000))
     ) {
       forceImmediateReconnect();
     }
@@ -697,9 +800,12 @@ export function subscribeToOnlineRoom(
 
   const onNetworkOffline = () => {
     if (conn.disposed) return;
+    if (conn.reconnectTimer !== null) {
+      clearTimeout(conn.reconnectTimer);
+      conn.reconnectTimer = null;
+    }
     cleanupSocketOnly(conn);
     conn.callbacks.onConnectionChange?.(false);
-    scheduleReconnect(conn);
   };
 
   const onPageExit = () => {
@@ -923,6 +1029,12 @@ export async function sendRoomReaction(
   const conn = getActiveConnForRoom(roomCode);
   if (!conn) return;
   sendWsPayload(conn, { type: 'send_reaction', emoji, text });
+}
+
+export function sendOnlineNudgeTurn(roomCode: string): boolean {
+  const conn = getActiveConnForRoom(roomCode);
+  if (!conn) return false;
+  return sendWsPayload(conn, { type: 'nudge_turn' });
 }
 
 export async function leaveOnlineRoom(roomCode: string, _uid: string): Promise<void> {

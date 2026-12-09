@@ -128,16 +128,23 @@ export function isRemoteReleaseNewer(
 export async function fetchLatestApkRelease(
   fetchImpl: typeof fetch = fetch
 ): Promise<LatestApkReleaseInfo | null> {
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timeoutId = controller ? setTimeout(() => controller.abort(), 8_000) : null;
   try {
     const response = await fetchImpl(GITHUB_LATEST_RELEASE_API_URL, {
       headers: { Accept: 'application/vnd.github+json' },
       cache: 'no-store',
+      ...(controller ? { signal: controller.signal } : {}),
     });
     if (!response.ok) return null;
     const json: unknown = await response.json();
     return parseLatestApkReleaseInfo(json);
   } catch {
     return null;
+  } finally {
+    if (timeoutId !== null) {
+      clearTimeout(timeoutId);
+    }
   }
 }
 
