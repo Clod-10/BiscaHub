@@ -524,8 +524,8 @@ export const GameTable: React.FC<GameTableProps> = ({
   const currentTrickKey = `${match.roundIndex}-${completedTricksInRound}`;
 
   const MAX_HUMAN_REACTIONS_PER_ROUND = 3;
-  const NUDGE_ELIGIBLE_AFTER_MS = 12_000;
-  const NUDGE_COOLDOWN_MS = 20_000;
+  const NUDGE_ELIGIBLE_AFTER_MS = 10_000;
+  const NUDGE_COOLDOWN_MS = 10_000;
 
   const localRoundReactionCount =
     humanRoundReactions.roundIndex === match.roundIndex ? humanRoundReactions.count : 0;

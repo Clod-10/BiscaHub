@@ -61,8 +61,8 @@ export const HEARTBEAT_STALE_MS = 12_000;
 export const EMPTY_ROOM_CLEANUP_MS = 10 * 60_000;
 export const IDLE_ROOM_TTL_MS = 2 * 60 * 60_000;
 export const MAX_HUMAN_REACTIONS_PER_ROUND = 3;
-export const NUDGE_ELIGIBLE_AFTER_MS = 12_000;
-export const NUDGE_COOLDOWN_MS = 20_000;
+export const NUDGE_ELIGIBLE_AFTER_MS = 10_000;
+export const NUDGE_COOLDOWN_MS = 10_000;
 const MAX_TRACKED_AUX_MAP_ENTRIES = 64;
 
 function pruneRecordToLimit<T>(record: Record<string, T>, maxEntries: number): Record<string, T> {

@@ -933,7 +933,9 @@ describe('Anti-cheat projection & full server-authoritative match flow', () => {
     assert.equal(endSnap.awardEvents.some((e) => e.kind === 'armadio'), true);
   });
 
-  it('allows up to 3 human quick reactions per round and supports Suona la Campana (nudge_turn) with 12s delay and 20s cooldown', () => {
+  it('allows up to 3 human quick reactions per round and supports Suona la Campana (nudge_turn) with 10s delay and 10s cooldown', () => {
+    assert.equal(NUDGE_ELIGIBLE_AFTER_MS, 10_000);
+    assert.equal(NUDGE_COOLDOWN_MS, 10_000);
     const t0 = 1_700_000_000_000;
     const { state } = createInitialRoomState({
       roomCode: 'BELL88',
@@ -995,7 +997,7 @@ describe('Anti-cheat projection & full server-authoritative match flow', () => {
     });
     assert.equal(nextRoundReaction.ok, true);
 
-    // Ship bell nudge: too early (< 12s) fails
+    // Ship bell nudge: too early (< 10s) fails
     const activeUid = state.match.players[state.match.turnIndex].id;
     const nudgerUid = activeUid === 'pirate_host_0001' ? 'pirate_guest_0002' : 'pirate_host_0001';
     const earlyNudge = applyClientAction({
@@ -1039,7 +1041,7 @@ describe('Anti-cheat projection & full server-authoritative match flow', () => {
       assert.equal(nudgeOk.extraPushAlerts?.[0].uid, activeUid);
     }
 
-    // Immediate second nudge blocked during 20s cooldown
+    // Immediate second nudge blocked during 10s cooldown
     const duringCooldown = applyClientAction({
       state,
       uid: nudgerUid,
@@ -1049,7 +1051,7 @@ describe('Anti-cheat projection & full server-authoritative match flow', () => {
     });
     assert.equal(duringCooldown.ok, false);
 
-    // Succeeds again after 20s cooldown
+    // Succeeds again after 10s cooldown
     const afterCooldown = applyClientAction({
       state,
       uid: nudgerUid,
