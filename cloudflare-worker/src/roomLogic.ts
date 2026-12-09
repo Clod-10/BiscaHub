@@ -62,7 +62,8 @@ import {
 export const BID_PAUSE_DURATION_MS = 5_000;
 export const BOT_ACTION_DELAY_MS = 650;
 export const PREMOVE_ACTION_DELAY_MS = 140;
-export const HOST_DISCONNECT_FAILOVER_MS = 5_000;
+export const HOST_DISCONNECT_FAILOVER_MS = 15_000;
+export const HOST_STALE_FAILOVER_MS = 10_000;
 export const HEARTBEAT_PROBE_MS = 12_000;
 export const HEARTBEAT_STALE_MS = 12_000;
 export const EMPTY_ROOM_CLEANUP_MS = 10 * 60_000;
@@ -856,7 +857,8 @@ export function handleMemberDisconnected(
   state: ServerRoomState,
   uid: string,
   remainingConnectedUids: ReadonlySet<string>,
-  nowMs: number
+  nowMs: number,
+  failoverDelayMs: number = HOST_DISCONNECT_FAILOVER_MS
 ): boolean {
   if (!state.memberUids.includes(uid)) return false;
   if (remainingConnectedUids.has(uid)) {
@@ -876,7 +878,7 @@ export function handleMemberDisconnected(
         isEligibleHumanHostCandidate(state, id)
     );
     if (hasOtherConnected && state.hostFailoverAt === null) {
-      state.hostFailoverAt = nowMs + HOST_DISCONNECT_FAILOVER_MS;
+      state.hostFailoverAt = nowMs + failoverDelayMs;
       changed = true;
     }
   }

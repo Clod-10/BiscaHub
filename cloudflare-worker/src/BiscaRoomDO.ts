@@ -16,6 +16,7 @@ import {
   handleMemberConnected,
   handleMemberDisconnected,
   HEARTBEAT_STALE_MS,
+  HOST_STALE_FAILOVER_MS,
   isValidFcmToken,
   joinOrRejoinRoom,
   processServerAlarmTick,
@@ -855,7 +856,7 @@ export class BiscaRoomDO extends DurableObject<WorkerEnv> {
     const prevAlertState = captureRoomAlertState(state, nowMs);
     let staleDisconnected = false;
     for (const uid of deadUids) {
-      if (handleMemberDisconnected(state, uid, connected, nowMs)) {
+      if (handleMemberDisconnected(state, uid, connected, nowMs, HOST_STALE_FAILOVER_MS)) {
         staleDisconnected = true;
       }
     }

@@ -18,6 +18,7 @@ import {
   HEARTBEAT_PROBE_MS,
   HEARTBEAT_STALE_MS,
   HOST_DISCONNECT_FAILOVER_MS,
+  HOST_STALE_FAILOVER_MS,
   IDLE_ROOM_TTL_MS,
   isValidFcmToken,
   joinOrRejoinRoom,
@@ -231,28 +232,63 @@ describe('Cloudflare Worker room lifecycle & lobby rules', () => {
     });
     joinOrRejoinRoom({ state, uid: 'pirate_guest_0002', playerName: 'Guest', nowMs: t0 + 100 });
 
-    // Host drops while guest remains connected
+    // Host drops cleanly while guest remains connected -> 15s failover
+    assert.equal(HOST_DISCONNECT_FAILOVER_MS, 15_000);
+    assert.equal(HOST_STALE_FAILOVER_MS, 10_000);
     const remaining = new Set(['pirate_guest_0002']);
     handleMemberDisconnected(state, 'pirate_host_0001', remaining, t0 + 1_000);
     assert.equal(state.offlineUids.includes('pirate_host_0001'), true);
     assert.equal(state.hostFailoverAt, t0 + 1_000 + HOST_DISCONNECT_FAILOVER_MS);
 
-    // Tick before failover deadline -> still original host
-    const earlyTick = processServerAlarmTick(state, remaining, t0 + 5_000);
+    // Tick before 15s failover deadline -> still original host
+    const earlyTick = processServerAlarmTick(
+      state,
+      remaining,
+      t0 + 1_000 + HOST_DISCONNECT_FAILOVER_MS - 1_000
+    );
     assert.equal(earlyTick.state?.hostUid, 'pirate_host_0001');
 
-    // Tick after failover deadline -> guest promoted to host
-    const failoverTick = processServerAlarmTick(state, remaining, t0 + 9_500);
+    // Tick after 15s failover deadline -> guest promoted to host
+    const failoverTick = processServerAlarmTick(
+      state,
+      remaining,
+      t0 + 1_000 + HOST_DISCONNECT_FAILOVER_MS + 500
+    );
     assert.equal(failoverTick.changed, true);
     assert.equal(failoverTick.state?.hostUid, 'pirate_guest_0002');
 
+    // Reconnect original host and verify stale heartbeat drop uses 10s post-stale failover (12s + 10s total)
+    handleMemberConnected(state, 'pirate_host_0001', t0 + 20_000);
+    const remainingOrig = new Set(['pirate_host_0001']);
+    handleMemberDisconnected(
+      state,
+      'pirate_guest_0002',
+      remainingOrig,
+      t0 + 20_000 + HEARTBEAT_STALE_MS,
+      HOST_STALE_FAILOVER_MS
+    );
+    assert.equal(state.hostFailoverAt, t0 + 20_000 + HEARTBEAT_STALE_MS + HOST_STALE_FAILOVER_MS);
+    const beforeStaleFailover = processServerAlarmTick(
+      state,
+      remainingOrig,
+      t0 + 20_000 + HEARTBEAT_STALE_MS + HOST_STALE_FAILOVER_MS - 1
+    );
+    assert.equal(beforeStaleFailover.state?.hostUid, 'pirate_guest_0002');
+    const atStaleFailover = processServerAlarmTick(
+      state,
+      remainingOrig,
+      t0 + 20_000 + HEARTBEAT_STALE_MS + HOST_STALE_FAILOVER_MS
+    );
+    assert.equal(atStaleFailover.changed, true);
+    assert.equal(atStaleFailover.state?.hostUid, 'pirate_host_0001');
+
     // Last connected player drops -> empty room cleaned up after 10 minutes
     const emptySet = new Set<string>();
-    handleMemberDisconnected(state, 'pirate_guest_0002', emptySet, t0 + 10_000);
+    handleMemberDisconnected(state, 'pirate_host_0001', emptySet, t0 + 50_000);
     const cleanupTick = processServerAlarmTick(
       state,
       emptySet,
-      t0 + 10_000 + EMPTY_ROOM_CLEANUP_MS + 1
+      t0 + 50_000 + EMPTY_ROOM_CLEANUP_MS + 1
     );
     assert.equal(cleanupTick.state, null);
   });

@@ -838,7 +838,7 @@ export default function App() {
     };
   }, [isOnline, onlineRoom?.roomCode, playerUid]);
 
-  // Safety backup host claim if the host stays offline in lobby or match (server auto-transfers after 5s)
+  // Safety backup host claim if the host stays offline in lobby or match (server auto-transfers after 15s / 12+10s)
   const onlineHostUid = onlineRoom?.hostUid;
   const isHostFlaggedOffline = Boolean(
     onlineHostUid && onlineRoom?.offlineUids?.includes(onlineHostUid)
@@ -849,7 +849,7 @@ export default function App() {
     }
     const timer = setTimeout(() => {
       void claimHostTakeover(onlineRoomCode);
-    }, 6_500);
+    }, 16_500);
     return () => clearTimeout(timer);
   }, [isOnline, isHost, onlineRoomCode, isHostFlaggedOffline]);
 
