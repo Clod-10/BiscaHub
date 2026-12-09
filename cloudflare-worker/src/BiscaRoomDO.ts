@@ -55,6 +55,7 @@ export class BiscaRoomDO extends DurableObject<WorkerEnv> {
   private scheduledAlarmAt: number | null = null;
   private wsRateBuckets = new WeakMap<WebSocket, { windowStartMs: number; count: number }>();
   private lastTypingAtByUid = new Map<string, number>();
+  private lastReactAtByUid = new Map<string, number>();
 
   constructor(ctx: DurableObjectState, env: WorkerEnv) {
     super(ctx, env);
@@ -639,6 +640,14 @@ export class BiscaRoomDO extends DurableObject<WorkerEnv> {
       return;
     }
 
+    if (parsed.type === 'react_chat') {
+      const prevReactAt = this.lastReactAtByUid.get(att.uid) ?? 0;
+      if (nowMs - prevReactAt < 350) {
+        return;
+      }
+      this.lastReactAtByUid.set(att.uid, nowMs);
+    }
+
     if (!this.checkWsRateLimit(ws, nowMs)) {
       this.sendJson(ws, {
         type: 'action_error',
@@ -787,6 +796,7 @@ export class BiscaRoomDO extends DurableObject<WorkerEnv> {
     const att = ws.deserializeAttachment() as SocketAttachment | null;
     if (!att?.uid) return;
     this.lastTypingAtByUid.delete(att.uid);
+    this.lastReactAtByUid.delete(att.uid);
     const state = await this.loadState();
     if (!state) return;
     const nowMs = Date.now();

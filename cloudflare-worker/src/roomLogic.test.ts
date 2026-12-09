@@ -1258,5 +1258,70 @@ describe('Anti-cheat projection & full server-authoritative match flow', () => {
     assert.equal(atExpiry.state, null);
     assert.equal(atExpiry.changed, true);
   });
+
+  it('updates room updatedAt when ringing the ship bell (nudge_turn) and trims replyToId on send_chat', () => {
+    const t0 = 1_700_000_000_000;
+    const { state } = createInitialRoomState({
+      roomCode: 'BELL01',
+      hostUid: 'pirate_host_0001',
+      hostName: 'Claudio',
+      rules: DEFAULT_BISCA_RULES,
+      nowMs: t0,
+    });
+    const joinRes = joinOrRejoinRoom({
+      state,
+      uid: 'pirate_guest_0002',
+      playerName: 'Jack',
+      existingToken: null,
+      nowMs: t0 + 100,
+    });
+    assert.equal(joinRes.ok, true);
+    const connected = new Set(['pirate_host_0001', 'pirate_guest_0002']);
+
+    // Send a chat message and reply with padded replyToId
+    const msgRes = applyClientAction({
+      state,
+      uid: 'pirate_guest_0002',
+      msg: { type: 'send_chat', text: 'Pronti?' },
+      connectedUids: connected,
+      nowMs: t0 + 200,
+    });
+    assert.equal(msgRes.ok, true);
+    const msgId = msgRes.ok ? msgRes.newChatMessage?.id : undefined;
+    assert.ok(msgId);
+
+    const paddedReply = applyClientAction({
+      state,
+      uid: 'pirate_host_0001',
+      msg: { type: 'send_chat', text: 'Sì!', replyToId: `  ${msgId}  ` },
+      connectedUids: connected,
+      nowMs: t0 + 300,
+    });
+    assert.equal(paddedReply.ok, true);
+    assert.equal(paddedReply.ok ? paddedReply.newChatMessage?.replyTo?.id : undefined, msgId);
+
+    // Start match and wait 15s so ship bell unlocks, then nudge_turn must refresh state.updatedAt
+    const startRes = applyClientAction({
+      state,
+      uid: 'pirate_host_0001',
+      msg: { type: 'start_match' },
+      connectedUids: connected,
+      nowMs: t0 + 500,
+    });
+    assert.equal(startRes.ok, true);
+    assert.ok(state.match);
+    const activeUid = state.match.players[state.match.turnIndex].id;
+    const otherUid = activeUid === 'pirate_host_0001' ? 'pirate_guest_0002' : 'pirate_host_0001';
+    const bellAt = t0 + 25_000;
+    const nudgeRes = applyClientAction({
+      state,
+      uid: otherUid,
+      msg: { type: 'nudge_turn' },
+      connectedUids: connected,
+      nowMs: bellAt,
+    });
+    assert.equal(nudgeRes.ok, true);
+    assert.equal(state.updatedAt, bellAt);
+  });
 });
 

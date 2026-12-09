@@ -1462,6 +1462,7 @@ export function applyClientAction(params: {
         match.players.find((p) => p.id === uid)?.name ??
         'Un pirata';
       state.lastNudgeAt = nowMs;
+      state.updatedAt = nowMs;
       const nudgeEvent: TurnNudgeEvent = {
         targetUid: active.id,
         targetName: active.name,
@@ -1518,8 +1519,9 @@ export function applyClientAction(params: {
           : `${nowMs}-${Math.floor(createCryptoRng()() * 1_000_000)}`;
 
       let replyTo: RealtimeChatReplyRef | undefined;
-      if (typeof msg.replyToId === 'string' && msg.replyToId.trim().length > 0 && msg.replyToId.length <= 128) {
-        const target = state.messages.find((m) => m.id === msg.replyToId);
+      const trimmedReplyId = typeof msg.replyToId === 'string' ? msg.replyToId.trim() : '';
+      if (trimmedReplyId.length > 0 && trimmedReplyId.length <= 128) {
+        const target = state.messages.find((m) => m.id === trimmedReplyId);
         if (target) {
           replyTo = {
             id: target.id,

@@ -98,6 +98,18 @@ export const AppUpdateBanner: React.FC = () => {
     };
   }, []);
 
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    if (phase === 'downloading') {
+      document.documentElement.dataset.apkDownloading = '1';
+    } else {
+      delete document.documentElement.dataset.apkDownloading;
+    }
+    return () => {
+      delete document.documentElement.dataset.apkDownloading;
+    };
+  }, [phase]);
+
   let bridge: CapacitorBridgeWindow['Capacitor'] | undefined;
   let isNativeCapacitor = false;
   let updaterPlugin: BiscaUpdaterPlugin | undefined;

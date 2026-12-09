@@ -363,6 +363,15 @@ test('@mention autocomplete finds query, filters players, and inserts cleanly', 
   const applied = applyMentionSuggestion('Ehi @ja tocca a te', { start: 4, end: 7 }, 'Jack Sparrow');
   assert.equal(applied.nextText, 'Ehi @Jack Sparrow tocca a te');
   assert.equal(applied.nextCaretPos, 'Ehi @Jack Sparrow '.length);
+
+  // Trailing space after a single-word mention must NOT re-match "Jack", while still offering "Jack Sparrow"
+  const afterSingleSpace = filterMentionCandidates(players, 'Jack ', 'u1');
+  assert.deepEqual(
+    afterSingleSpace.map((p) => p.name),
+    ['Jack Sparrow']
+  );
+  // Trailing space after a full name with no longer prefix matches closes the suggestion list
+  assert.deepEqual(filterMentionCandidates(players, 'Giulia ', 'u1'), []);
 });
 
 test('parseChatMessageMentions highlights longest matching player names and flags self-mentions', () => {

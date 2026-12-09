@@ -414,26 +414,26 @@ export default function App() {
   }, [screen]);
 
   const handleToggleChat = useCallback(() => {
-    setChatOpen((prev) => {
-      const next = !prev;
-      if (next) {
-        const openingUnread = chatUnreadRef.current.count;
-        setChatOpenUnreadCount(openingUnread);
-        const clearedUnread = { count: 0, mentioned: false };
-        chatUnreadRef.current = clearedUnread;
-        setChatUnread(clearedUnread);
-        chatLastSeenAtRef.current = Math.max(
-          chatLastSeenAtRef.current,
-          Date.now() + serverClockOffsetMs
-        );
-      } else {
-        setChatOpenUnreadCount(0);
-      }
-      return next;
-    });
+    const next = !chatOpenRef.current;
+    chatOpenRef.current = next;
+    setChatOpen(next);
+    if (next) {
+      const openingUnread = chatUnreadRef.current.count;
+      setChatOpenUnreadCount(openingUnread);
+      const clearedUnread = { count: 0, mentioned: false };
+      chatUnreadRef.current = clearedUnread;
+      setChatUnread(clearedUnread);
+      chatLastSeenAtRef.current = Math.max(
+        chatLastSeenAtRef.current,
+        Date.now() + serverClockOffsetMs
+      );
+    } else {
+      setChatOpenUnreadCount(0);
+    }
   }, [serverClockOffsetMs]);
 
   const handleCloseChat = useCallback(() => {
+    chatOpenRef.current = false;
     setChatOpen(false);
     setChatOpenUnreadCount(0);
   }, []);
@@ -449,7 +449,10 @@ export default function App() {
         getState: () => ({
           screen: screenRef.current,
           chatOpen: Boolean(onlineRoomCodeRef.current) && chatOpenRef.current,
-          hasBlockingOverlayOpen: rulesOpenRef.current || privacyOpenRef.current,
+          hasBlockingOverlayOpen:
+            rulesOpenRef.current ||
+            privacyOpenRef.current ||
+            (typeof document !== 'undefined' && document.documentElement.dataset.apkDownloading === '1'),
         }),
         onCloseChat: handleCloseChat,
       }),

@@ -85,11 +85,21 @@ export function isSoftKeyboardVisiblyOpen(params: {
   return resizeShrink > 120;
 }
 
+function isEditableElementFocused(): boolean {
+  if (typeof document === 'undefined') return false;
+  const active = document.activeElement as HTMLElement | null;
+  if (!active) return false;
+  const tag = active.tagName;
+  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || active.isContentEditable;
+}
+
 export function installAndroidBackButtonHandler(options: {
   win?: CapacitorBackCapableWindow;
   getState: () => Omit<AndroidBackState, 'isSoftKeyboardOpen'>;
   onCloseChat: () => void;
 }): () => void {
+  const isRealBrowserWindow =
+    !options.win && typeof window !== 'undefined' && typeof document !== 'undefined';
   const win =
     options.win ??
     (typeof window !== 'undefined' ? (window as unknown as CapacitorBackCapableWindow) : undefined);
@@ -120,6 +130,16 @@ export function installAndroidBackButtonHandler(options: {
       baselineHeight = h;
     } else if (h > baselineHeight) {
       baselineHeight = h;
+    } else if (isRealBrowserWindow && h < baselineHeight && !isEditableElementFocused()) {
+      // Allow vertical split-screen / multi-window resize when no editable input is focused
+      const visualH =
+        typeof win.visualViewport?.height === 'number' && win.visualViewport.height > 0
+          ? Math.round(win.visualViewport.height)
+          : h;
+      const overlayInset = Math.max(0, h - visualH - Math.max(0, Math.round(win.visualViewport?.offsetTop ?? 0)));
+      if (overlayInset <= 80) {
+        baselineHeight = h;
+      }
     }
   };
 
@@ -132,6 +152,19 @@ export function installAndroidBackButtonHandler(options: {
     const maybeHandle = appPlugin.addListener('backButton', () => {
       if (disposed) return;
       const currentHeight = win.innerHeight ?? baselineHeight;
+      if (isRealBrowserWindow && currentHeight < baselineHeight && !isEditableElementFocused()) {
+        const visualH =
+          typeof win.visualViewport?.height === 'number' && win.visualViewport.height > 0
+            ? Math.round(win.visualViewport.height)
+            : currentHeight;
+        const overlayInset = Math.max(
+          0,
+          currentHeight - visualH - Math.max(0, Math.round(win.visualViewport?.offsetTop ?? 0))
+        );
+        if (overlayInset <= 80) {
+          baselineHeight = currentHeight;
+        }
+      }
       const keyboardOpen = isSoftKeyboardVisiblyOpen({
         innerHeight: currentHeight,
         baselineInnerHeight: baselineHeight,

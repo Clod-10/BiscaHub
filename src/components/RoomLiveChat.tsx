@@ -37,7 +37,7 @@ import {
   type ChatSwipeAxis,
   type ChatTypingParticipant,
 } from '../utils/liveChat';
-import { triggerMobileVibration } from '../utils/handHelpers';
+import { getSavedVibrationEnabled, triggerMobileVibration } from '../utils/handHelpers';
 
 interface RoomLiveChatProps {
   isOpen: boolean;
@@ -111,14 +111,17 @@ export const RoomLiveChat: React.FC<RoomLiveChatProps> = ({
   const isAtBottomRef = useRef(true);
   const firstUnseenMsgIdRef = useRef<string | null>(null);
   const unseenBelowCountRef = useRef(0);
+  const unreadDividerCountRef = useRef(0);
+  const latestSubscribedMessagesRef = useRef<RoomChatMessage[] | null>(null);
   const pendingScrollToDividerRef = useRef<'instant' | 'smooth' | null>(null);
   const initialUnreadCountRef = useRef(initialUnreadCount);
   initialUnreadCountRef.current = initialUnreadCount;
   const onConsumeInitialUnreadRef = useRef(onConsumeInitialUnread);
   onConsumeInitialUnreadRef.current = onConsumeInitialUnread;
-  const prevMessagesMetaRef = useRef<{ count: number; lastId: string | null }>({
+  const prevMessagesMetaRef = useRef<{ count: number; lastId: string | null; scrollHeight: number }>({
     count: 0,
     lastId: null,
+    scrollHeight: 0,
   });
   const highlightTimerRef = useRef<number | null>(null);
   const lastTypingSentAtRef = useRef<number>(0);
@@ -173,6 +176,7 @@ export const RoomLiveChat: React.FC<RoomLiveChatProps> = ({
     isAtBottomRef.current = true;
     firstUnseenMsgIdRef.current = null;
     unseenBelowCountRef.current = 0;
+    unreadDividerCountRef.current = 0;
     setUnseenBelowCount(0);
   }, []);
 
@@ -226,6 +230,7 @@ export const RoomLiveChat: React.FC<RoomLiveChatProps> = ({
     if (nearBottom) {
       firstUnseenMsgIdRef.current = null;
       unseenBelowCountRef.current = 0;
+      unreadDividerCountRef.current = 0;
       setUnseenBelowCount(0);
     }
   }, []);
@@ -302,8 +307,10 @@ export const RoomLiveChat: React.FC<RoomLiveChatProps> = ({
     isAtBottomRef.current = true;
     firstUnseenMsgIdRef.current = null;
     unseenBelowCountRef.current = 0;
+    unreadDividerCountRef.current = 0;
+    latestSubscribedMessagesRef.current = null;
     pendingScrollToDividerRef.current = null;
-    prevMessagesMetaRef.current = { count: 0, lastId: null };
+    prevMessagesMetaRef.current = { count: 0, lastId: null, scrollHeight: 0 };
   }, [roomCode, isOnline]);
 
   // Reset scroll tracking when reopening or closing the drawer
@@ -312,13 +319,17 @@ export const RoomLiveChat: React.FC<RoomLiveChatProps> = ({
       isAtBottomRef.current = true;
       firstUnseenMsgIdRef.current = null;
       unseenBelowCountRef.current = 0;
+      unreadDividerCountRef.current = 0;
+      latestSubscribedMessagesRef.current = null;
       pendingScrollToDividerRef.current = null;
       setUnseenBelowCount(0);
       setUnreadDivider(null);
       setSwipeVisual(null);
       swipeGestureRef.current = null;
-      prevMessagesMetaRef.current = { count: 0, lastId: null };
+      prevMessagesMetaRef.current = { count: 0, lastId: null, scrollHeight: 0 };
     } else {
+      latestSubscribedMessagesRef.current = null;
+      setMessages([]);
       setReactionPickerMsgId(null);
       setTypingParticipants([]);
       setUnreadDivider(null);
@@ -326,6 +337,7 @@ export const RoomLiveChat: React.FC<RoomLiveChatProps> = ({
       swipeGestureRef.current = null;
       firstUnseenMsgIdRef.current = null;
       unseenBelowCountRef.current = 0;
+      unreadDividerCountRef.current = 0;
       pendingScrollToDividerRef.current = null;
       lastTypingSentAtRef.current = 0;
     }
@@ -340,6 +352,7 @@ export const RoomLiveChat: React.FC<RoomLiveChatProps> = ({
     const unsub = subscribeToRoomChatMessages(
       roomCode,
       (nextMessages) => {
+        latestSubscribedMessagesRef.current = nextMessages;
         setStreamError(null);
         setMessages(nextMessages);
       },
@@ -456,14 +469,18 @@ export const RoomLiveChat: React.FC<RoomLiveChatProps> = ({
   // Smart auto-scroll: open directly at unread divider when entering with unread messages, or track unseen below while scrolled up
   useEffect(() => {
     if (!isOpen) return;
+    // Wait until React commits the fresh message list delivered by the active subscription
+    if (messages !== latestSubscribedMessagesRef.current) return;
     const prev = prevMessagesMetaRef.current;
     const lastMsg = messages.length > 0 ? messages[messages.length - 1] : null;
     const nextLastId = lastMsg?.id ?? null;
+    const currentScrollHeight = listRef.current?.scrollHeight ?? 0;
 
     if (messages.length === 0) {
-      prevMessagesMetaRef.current = { count: 0, lastId: null };
+      prevMessagesMetaRef.current = { count: 0, lastId: null, scrollHeight: 0 };
       firstUnseenMsgIdRef.current = null;
       unseenBelowCountRef.current = 0;
+      unreadDividerCountRef.current = 0;
       setUnseenBelowCount(0);
       setUnreadDivider(null);
       return;
@@ -471,13 +488,20 @@ export const RoomLiveChat: React.FC<RoomLiveChatProps> = ({
 
     // Initial hydration after opening drawer -> stop at first unread divider if entering with unread messages, else jump to bottom
     if (prev.count === 0 && prev.lastId === null) {
-      prevMessagesMetaRef.current = { count: messages.length, lastId: nextLastId };
+      prevMessagesMetaRef.current = {
+        count: messages.length,
+        lastId: nextLastId,
+        scrollHeight: currentScrollHeight,
+      };
       const openUnread = initialUnreadCountRef.current;
       if (openUnread > 0) {
         onConsumeInitialUnreadRef.current?.();
         const found = findFirstUnreadMessageOnOpen(messages, currentUserId, openUnread);
         if (found) {
           isAtBottomRef.current = false;
+          firstUnseenMsgIdRef.current = found.messageId;
+          unseenBelowCountRef.current = 0;
+          unreadDividerCountRef.current = found.count;
           pendingScrollToDividerRef.current = 'instant';
           setUnreadDivider(found);
           return;
@@ -493,7 +517,11 @@ export const RoomLiveChat: React.FC<RoomLiveChatProps> = ({
       const prevIdx = prev.lastId ? messages.findIndex((m) => m.id === prev.lastId) : -1;
       const addedCount = prevIdx >= 0 ? Math.max(1, messages.length - 1 - prevIdx) : 1;
       const prevLastId = prev.lastId;
-      prevMessagesMetaRef.current = { count: messages.length, lastId: nextLastId };
+      prevMessagesMetaRef.current = {
+        count: messages.length,
+        lastId: nextLastId,
+        scrollHeight: currentScrollHeight,
+      };
 
       if (lastMsg?.senderUid) {
         setTypingParticipants((curr) =>
@@ -505,6 +533,7 @@ export const RoomLiveChat: React.FC<RoomLiveChatProps> = ({
 
       if (isAtBottomRef.current || lastMsg?.senderUid === currentUserId) {
         if (lastMsg?.senderUid === currentUserId) {
+          unreadDividerCountRef.current = 0;
           setUnreadDivider(null);
         }
         scrollMessagesToBottom(false);
@@ -517,18 +546,42 @@ export const RoomLiveChat: React.FC<RoomLiveChatProps> = ({
         const continuingBatch =
           firstUnseenMsgIdRef.current !== null && firstUnseenMsgIdRef.current === nextFirstUnread;
         const nextUnseen = Math.min(99, (continuingBatch ? unseenBelowCountRef.current : 0) + addedCount);
+        const nextDividerCount = Math.min(
+          99,
+          (continuingBatch ? Math.max(unreadDividerCountRef.current, unseenBelowCountRef.current) : 0) +
+            addedCount
+        );
         firstUnseenMsgIdRef.current = nextFirstUnread;
         unseenBelowCountRef.current = nextUnseen;
+        unreadDividerCountRef.current = nextDividerCount;
         setUnseenBelowCount(nextUnseen);
         if (nextFirstUnread) {
-          setUnreadDivider({ messageId: nextFirstUnread, count: nextUnseen });
+          setUnreadDivider({ messageId: nextFirstUnread, count: nextDividerCount });
         }
       }
       return;
     }
 
-    prevMessagesMetaRef.current = { count: messages.length, lastId: nextLastId };
-  }, [isOpen, messages, currentUserId, scrollMessagesToBottom]);
+    // Preserve visual scroll anchor when async chat_history prepends older messages above the current list
+    if (messages.length > prev.count && nextLastId === prev.lastId) {
+      if (isAtBottomRef.current) {
+        scrollMessagesToBottom(false);
+      } else if (unreadDividerRef.current) {
+        scrollElementIntoListTop(unreadDividerRef.current, false);
+      } else if (listRef.current && prev.scrollHeight > 0) {
+        const heightDelta = listRef.current.scrollHeight - prev.scrollHeight;
+        if (heightDelta > 0) {
+          listRef.current.scrollTop += heightDelta;
+        }
+      }
+    }
+
+    prevMessagesMetaRef.current = {
+      count: messages.length,
+      lastId: nextLastId,
+      scrollHeight: listRef.current?.scrollHeight ?? currentScrollHeight,
+    };
+  }, [isOpen, messages, currentUserId, scrollMessagesToBottom, scrollElementIntoListTop]);
 
   // Keep pinned to bottom when mobile viewport shrinks due to soft keyboard, only if already at bottom
   useEffect(() => {
@@ -609,7 +662,7 @@ export const RoomLiveChat: React.FC<RoomLiveChatProps> = ({
     );
     setDraft(nextText);
     setCaretPos(nextCaretPos);
-    setMentionDismissed(false);
+    setMentionDismissed(true);
     setSelectedMentionIndex(0);
     setSendError(null);
     notifyTypingIfNeeded(nextText);
@@ -660,7 +713,9 @@ export const RoomLiveChat: React.FC<RoomLiveChatProps> = ({
     if (next.nextAxis === 'x') {
       if (next.shouldTrigger && !gesture.vibrated) {
         gesture.vibrated = true;
-        triggerMobileVibration([14]);
+        if (getSavedVibrationEnabled()) {
+          triggerMobileVibration([14]);
+        }
       }
       setSwipeVisual({ msgId: msg.id, offsetX: next.offsetX, ready: next.shouldTrigger });
     }

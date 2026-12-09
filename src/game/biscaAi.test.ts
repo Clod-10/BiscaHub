@@ -691,4 +691,68 @@ test('shifted Intermedio tier inherits old Avanzato Piccionato trap awareness', 
   assert.equal(play.aceChoice, 'max');
 });
 
+test('leading with [Asso di Denari, non-Ace] and 1 trick needed saves Asso di Denari for guaranteed final trick', () => {
+  const match = buildDifficileMatch({
+    rules: {
+      ...DEFAULT_BISCA_RULES,
+      botDifficulty: 'difficile',
+      initialCards: 2,
+      initialLives: 3,
+    },
+    turnIndex: 0,
+    leadPlayerIndex: 0,
+    playedInRound: [],
+    tableTrick: [],
+    players: [
+      {
+        id: 'bot-1',
+        name: 'Bot1',
+        isBot: true,
+        lives: 3,
+        eliminated: false,
+        declaration: 1,
+        tricksWon: 0,
+        hand: [
+          { id: 'denari-1', suit: 'denari', rank: 1 },
+          { id: 'coppe-7', suit: 'coppe', rank: 7 },
+        ],
+      },
+      {
+        id: 'p2',
+        name: 'Opp2',
+        isBot: false,
+        lives: 3,
+        eliminated: false,
+        declaration: 1,
+        tricksWon: 0,
+        hand: [
+          { id: 'denari-9', suit: 'denari', rank: 9 },
+          { id: 'spade-4', suit: 'spade', rank: 4 },
+        ],
+      },
+      {
+        id: 'p3',
+        name: 'Opp3',
+        isBot: true,
+        lives: 3,
+        eliminated: false,
+        declaration: 0,
+        tricksWon: 0,
+        hand: [
+          { id: 'bastoni-3', suit: 'bastoni', rank: 3 },
+          { id: 'spade-2', suit: 'spade', rank: 2 },
+        ],
+      },
+    ],
+  });
+
+  const play = chooseSmartBotPlay(match, 'bot-1');
+  assert.equal(
+    play.cardId,
+    'coppe-7',
+    'Leading non-Ace guarantees exact 1 trick via Asso di Denari (min if coppe-7 wins, max if coppe-7 loses)'
+  );
+});
+
+
 

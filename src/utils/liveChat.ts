@@ -330,7 +330,9 @@ export function filterMentionCandidates(
   maxResults: number = 5
 ): ChatMentionCandidate[] {
   const seen = new Set<string>();
-  const normalizedQuery = query.trim().toLowerCase();
+  const rawLower = query.toLowerCase();
+  const normalizedQuery = rawLower.trim();
+  const hasTrailingSpace = rawLower.length > 0 && /\s$/.test(rawLower);
   const prefixMatches: ChatMentionCandidate[] = [];
   const containsMatches: ChatMentionCandidate[] = [];
 
@@ -343,7 +345,12 @@ export function filterMentionCandidates(
     seen.add(dedupKey);
 
     const lowerName = cleanName.toLowerCase();
-    if (!normalizedQuery) {
+    if (hasTrailingSpace) {
+      // After "@Jack " only keep multi-word names starting with "jack " (e.g. "Jack Sparrow"), never re-match "Jack"
+      if (lowerName.startsWith(rawLower)) {
+        prefixMatches.push({ id: candidate.id, name: cleanName });
+      }
+    } else if (!normalizedQuery) {
       prefixMatches.push({ id: candidate.id, name: cleanName });
     } else if (lowerName.startsWith(normalizedQuery)) {
       prefixMatches.push({ id: candidate.id, name: cleanName });
