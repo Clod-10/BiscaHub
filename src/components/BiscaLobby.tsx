@@ -205,7 +205,7 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
                     ? 'Chiudi Live Chat'
                     : chatUnreadCount > 0
                       ? chatUnreadMentioned
-                        ? `Apri Live Chat (${chatUnreadCount} nuovi messaggi, sei stato menzionato)`
+                        ? `Apri Live Chat (${chatUnreadCount} nuovi messaggi, hai menzioni o risposte)`
                         : `Apri Live Chat (${chatUnreadCount} nuovi messaggi)`
                       : 'Apri Live Chat'
                 }
@@ -224,7 +224,7 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
                     {chatUnreadMentioned && (
                       <span
                         data-testid="lobby-live-chat-mention"
-                        aria-label="Sei stato menzionato"
+                        aria-label="Menzione o risposta a un tuo messaggio"
                         className="inline-flex items-center justify-center w-[14px] h-[14px] sm:w-[16px] sm:h-[16px] rounded-full bg-[#fef08a] text-[#140e09] text-[9px] sm:text-[10px] font-black leading-none shadow ring-1 ring-[#f59e0b]/85"
                       >
                         @

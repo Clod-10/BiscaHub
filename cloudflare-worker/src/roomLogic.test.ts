@@ -1203,5 +1203,35 @@ describe('Anti-cheat projection & full server-authoritative match flow', () => {
     });
     assert.equal(chatRes.ok, true);
     assert.deepEqual(state.chatMeta?.mentionedUids, ['pirate_host_0001']);
+    assert.equal(state.chatMeta?.replyToUid, undefined);
+
+    const guestMsgId = chatRes.ok ? chatRes.newChatMessage?.id : undefined;
+    assert.ok(guestMsgId);
+
+    // Replying to Jack's message (without @mention) sets replyToUid on chatMeta and client snapshot
+    const replyRes = applyClientAction({
+      state,
+      uid: 'pirate_host_0001',
+      msg: { type: 'send_chat', text: 'Subito!', replyToId: guestMsgId },
+      connectedUids: connected,
+      nowMs: t0 + 400,
+    });
+    assert.equal(replyRes.ok, true);
+    assert.equal(state.chatMeta?.replyToUid, 'pirate_guest_0002');
+    const snap = buildClientRoomSnapshot(state, 'pirate_guest_0002', connected, t0 + 400);
+    assert.equal(snap.chatMeta?.replyToUid, 'pirate_guest_0002');
+
+    // Replying to own message must NOT set replyToUid
+    const hostMsgId = replyRes.ok ? replyRes.newChatMessage?.id : undefined;
+    assert.ok(hostMsgId);
+    const selfReplyRes = applyClientAction({
+      state,
+      uid: 'pirate_host_0001',
+      msg: { type: 'send_chat', text: 'Aggiungo una cosa', replyToId: hostMsgId },
+      connectedUids: connected,
+      nowMs: t0 + 600,
+    });
+    assert.equal(selfReplyRes.ok, true);
+    assert.equal(state.chatMeta?.replyToUid, undefined);
   });
 });

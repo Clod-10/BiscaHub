@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   applyMentionSuggestion,
   canSendChatMessage,
+  computeScrollTopForMessage,
   extractMentionedUids,
   filterMentionCandidates,
   findActiveMentionQuery,
@@ -25,6 +26,7 @@ import {
   parseChatMessageMentions,
   pruneTypingParticipants,
   recordChatSendTimestamp,
+  resolveFirstUnreadMessageId,
   sanitizeChatMessageText,
   shouldShowRoomLiveChat,
   toggleChatMessageReaction,
@@ -184,6 +186,28 @@ test('trackUnreadChatMeta increments only for new messages from others while cha
   });
   assert.deepEqual(opened, { nextCount: 0, nextMentioned: false, nextLastSeenAtMs: 4_000 });
 
+  // Reply to current user's message (even without @mention) activates sticky @ badge
+  const afterReplyToMe = trackUnreadChatMeta({
+    isOpen: false,
+    meta: { senderUid: 'uid-other', lastSentAt: 5_000, replyToUid: 'uid-me' },
+    currentUserId: 'uid-me',
+    lastSeenAtMs: 4_000,
+    prevCount: 0,
+    prevMentioned: false,
+  });
+  assert.deepEqual(afterReplyToMe, { nextCount: 1, nextMentioned: true, nextLastSeenAtMs: 5_000 });
+
+  // Reply to a third player does NOT activate @ badge for current user
+  const afterReplyToThird = trackUnreadChatMeta({
+    isOpen: false,
+    meta: { senderUid: 'uid-other', lastSentAt: 6_000, replyToUid: 'uid-third' },
+    currentUserId: 'uid-me',
+    lastSeenAtMs: 5_000,
+    prevCount: 0,
+    prevMentioned: false,
+  });
+  assert.deepEqual(afterReplyToThird, { nextCount: 1, nextMentioned: false, nextLastSeenAtMs: 6_000 });
+
   assert.deepEqual(
     extractMentionedUids('Ciao @Jack e @Giulia, forza @Jack!', [
       { id: 'u-jack', name: 'Jack' },
@@ -191,6 +215,39 @@ test('trackUnreadChatMeta increments only for new messages from others while cha
     ]),
     ['u-jack', 'u-giulia']
   );
+});
+
+test('resolveFirstUnreadMessageId and computeScrollTopForMessage pin to the first unread message', () => {
+  const msgs = [{ id: 'm1' }, { id: 'm2' }, { id: 'm3' }, { id: 'm4' }, { id: 'm5' }];
+  // Batch of 3 new messages after m2 -> first unread is m3 (NOT m5)
+  assert.equal(resolveFirstUnreadMessageId(msgs, 'm2', null), 'm3');
+  // Subsequent messages arrive while m3 is still unread -> preserve m3
+  const moreMsgs = [...msgs, { id: 'm6' }, { id: 'm7' }];
+  assert.equal(resolveFirstUnreadMessageId(moreMsgs, 'm5', 'm3'), 'm3');
+  // If m3 was evicted from the ring buffer, fall back cleanly to the first newly appended message
+  const evicted = [{ id: 'm5' }, { id: 'm6' }, { id: 'm7' }];
+  assert.equal(resolveFirstUnreadMessageId(evicted, 'm5', 'm3'), 'm6');
+
+  // Scroll target stops at first unread near top of list with 10px padding, not at maxScrollTop
+  const targetTop = computeScrollTopForMessage({
+    currentScrollTop: 0,
+    listTop: 100,
+    nodeTop: 510,
+    scrollHeight: 1200,
+    clientHeight: 300,
+    topPaddingPx: 10,
+  });
+  assert.equal(targetTop, 400);
+  // Clamps cleanly at maxScrollTop when message is near bottom
+  const clamped = computeScrollTopForMessage({
+    currentScrollTop: 0,
+    listTop: 100,
+    nodeTop: 1150,
+    scrollHeight: 1200,
+    clientHeight: 300,
+    topPaddingPx: 10,
+  });
+  assert.equal(clamped, 900);
 });
 
 test('formatChatTimestamp formats HH:MM safely and ignores invalid timestamps', () => {

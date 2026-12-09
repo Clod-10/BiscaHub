@@ -17,6 +17,7 @@ export interface RoomChatMetaSnapshot {
   senderUid: string;
   lastSentAt: number;
   mentionedUids?: string[];
+  replyToUid?: string;
 }
 
 export interface ChatMentionCandidate {
@@ -178,6 +179,36 @@ export function isChatScrolledNearBottom(params: {
   const threshold = params.thresholdPx ?? 48;
   const distanceFromBottom = params.scrollHeight - (params.scrollTop + params.clientHeight);
   return distanceFromBottom <= threshold;
+}
+
+export function resolveFirstUnreadMessageId(
+  messages: ReadonlyArray<{ id: string }>,
+  prevLastId: string | null,
+  currentFirstUnreadId: string | null
+): string | null {
+  if (messages.length === 0) return null;
+  if (currentFirstUnreadId && messages.some((m) => m.id === currentFirstUnreadId)) {
+    return currentFirstUnreadId;
+  }
+  const prevIdx = prevLastId ? messages.findIndex((m) => m.id === prevLastId) : -1;
+  if (prevIdx >= 0 && prevIdx + 1 < messages.length) {
+    return messages[prevIdx + 1].id;
+  }
+  return messages[messages.length - 1].id;
+}
+
+export function computeScrollTopForMessage(params: {
+  currentScrollTop: number;
+  listTop: number;
+  nodeTop: number;
+  scrollHeight: number;
+  clientHeight: number;
+  topPaddingPx?: number;
+}): number {
+  const padding = params.topPaddingPx ?? 10;
+  const maxScrollTop = Math.max(0, params.scrollHeight - params.clientHeight);
+  const desired = params.currentScrollTop + (params.nodeTop - params.listTop) - padding;
+  return Math.min(maxScrollTop, Math.max(0, desired));
 }
 
 export function findActiveMentionQuery(
@@ -438,10 +469,11 @@ export function trackUnreadChatMeta(params: {
   const mentionedMe = Boolean(
     currentUserId && Array.isArray(meta.mentionedUids) && meta.mentionedUids.includes(currentUserId)
   );
+  const repliedToMe = Boolean(currentUserId && meta.replyToUid === currentUserId);
 
   return {
     nextCount: Math.min(99, Math.max(0, prevCount) + 1),
-    nextMentioned: prevMentioned || mentionedMe,
+    nextMentioned: prevMentioned || mentionedMe || repliedToMe,
     nextLastSeenAtMs: metaTs,
   };
 }

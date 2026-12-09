@@ -10,6 +10,7 @@ import {
 import {
   applyMentionSuggestion,
   canSendChatMessage,
+  computeScrollTopForMessage,
   filterMentionCandidates,
   findActiveMentionQuery,
   formatChatTimestamp,
@@ -25,6 +26,7 @@ import {
   parseChatMessageMentions,
   pruneTypingParticipants,
   recordChatSendTimestamp,
+  resolveFirstUnreadMessageId,
   sanitizeChatMessageText,
   truncateChatReplyPreview,
   type ChatMentionCandidate,
@@ -80,6 +82,7 @@ export const RoomLiveChat: React.FC<RoomLiveChatProps> = ({
   const inputRef = useRef<HTMLInputElement | null>(null);
   const msgNodeRefs = useRef<Map<string, HTMLDivElement>>(new Map());
   const isAtBottomRef = useRef(true);
+  const firstUnseenMsgIdRef = useRef<string | null>(null);
   const prevMessagesMetaRef = useRef<{ count: number; lastId: string | null }>({
     count: 0,
     lastId: null,
@@ -135,7 +138,19 @@ export const RoomLiveChat: React.FC<RoomLiveChatProps> = ({
       el.scrollTop = el.scrollHeight;
     }
     isAtBottomRef.current = true;
+    firstUnseenMsgIdRef.current = null;
     setUnseenBelowCount(0);
+  }, []);
+
+  const flashHighlightMessage = useCallback((targetId: string, durationMs: number = 1500) => {
+    setHighlightedMsgId(targetId);
+    if (highlightTimerRef.current !== null) {
+      window.clearTimeout(highlightTimerRef.current);
+    }
+    highlightTimerRef.current = window.setTimeout(() => {
+      highlightTimerRef.current = null;
+      setHighlightedMsgId((prev) => (prev === targetId ? null : prev));
+    }, durationMs);
   }, []);
 
   const handleListScroll = useCallback(() => {
@@ -148,23 +163,57 @@ export const RoomLiveChat: React.FC<RoomLiveChatProps> = ({
     });
     isAtBottomRef.current = nearBottom;
     if (nearBottom) {
+      firstUnseenMsgIdRef.current = null;
       setUnseenBelowCount(0);
     }
   }, []);
 
-  const handleJumpToMessage = useCallback((targetId: string) => {
-    const node = msgNodeRefs.current.get(targetId);
-    if (!node) return;
-    node.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    setHighlightedMsgId(targetId);
-    if (highlightTimerRef.current !== null) {
-      window.clearTimeout(highlightTimerRef.current);
+  const handleJumpToMessage = useCallback(
+    (targetId: string) => {
+      const node = msgNodeRefs.current.get(targetId);
+      if (!node) return;
+      node.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      flashHighlightMessage(targetId, 1500);
+    },
+    [flashHighlightMessage]
+  );
+
+  const handleJumpToFirstUnread = useCallback(() => {
+    const targetId = firstUnseenMsgIdRef.current;
+    firstUnseenMsgIdRef.current = null;
+    setUnseenBelowCount(0);
+
+    const listEl = listRef.current;
+    const node = targetId ? msgNodeRefs.current.get(targetId) : undefined;
+    if (!listEl || !node || !targetId) {
+      scrollMessagesToBottom(true);
+      return;
     }
-    highlightTimerRef.current = window.setTimeout(() => {
-      highlightTimerRef.current = null;
-      setHighlightedMsgId((prev) => (prev === targetId ? null : prev));
-    }, 1500);
-  }, []);
+
+    const listRect = listEl.getBoundingClientRect();
+    const nodeRect = node.getBoundingClientRect();
+    const desiredTop = computeScrollTopForMessage({
+      currentScrollTop: listEl.scrollTop,
+      listTop: listRect.top,
+      nodeTop: nodeRect.top,
+      scrollHeight: listEl.scrollHeight,
+      clientHeight: listEl.clientHeight,
+      topPaddingPx: 10,
+    });
+
+    if (typeof listEl.scrollTo === 'function') {
+      listEl.scrollTo({ top: desiredTop, behavior: 'smooth' });
+    } else {
+      listEl.scrollTop = desiredTop;
+    }
+
+    isAtBottomRef.current = isChatScrolledNearBottom({
+      scrollTop: desiredTop,
+      scrollHeight: listEl.scrollHeight,
+      clientHeight: listEl.clientHeight,
+    });
+    flashHighlightMessage(targetId, 1400);
+  }, [flashHighlightMessage, scrollMessagesToBottom]);
 
   useEffect(() => {
     return () => {
@@ -193,6 +242,7 @@ export const RoomLiveChat: React.FC<RoomLiveChatProps> = ({
     setIsInputFocused(false);
     lastTypingSentAtRef.current = 0;
     isAtBottomRef.current = true;
+    firstUnseenMsgIdRef.current = null;
     prevMessagesMetaRef.current = { count: 0, lastId: null };
   }, [roomCode, isOnline]);
 
@@ -200,6 +250,7 @@ export const RoomLiveChat: React.FC<RoomLiveChatProps> = ({
   useEffect(() => {
     if (isOpen) {
       isAtBottomRef.current = true;
+      firstUnseenMsgIdRef.current = null;
       setUnseenBelowCount(0);
       prevMessagesMetaRef.current = { count: 0, lastId: null };
     } else {
@@ -340,6 +391,7 @@ export const RoomLiveChat: React.FC<RoomLiveChatProps> = ({
 
     if (messages.length === 0) {
       prevMessagesMetaRef.current = { count: 0, lastId: null };
+      firstUnseenMsgIdRef.current = null;
       setUnseenBelowCount(0);
       return;
     }
@@ -355,6 +407,7 @@ export const RoomLiveChat: React.FC<RoomLiveChatProps> = ({
     if (nextLastId !== prev.lastId) {
       const prevIdx = prev.lastId ? messages.findIndex((m) => m.id === prev.lastId) : -1;
       const addedCount = prevIdx >= 0 ? Math.max(1, messages.length - 1 - prevIdx) : 1;
+      const prevLastId = prev.lastId;
       prevMessagesMetaRef.current = { count: messages.length, lastId: nextLastId };
 
       if (lastMsg?.senderUid) {
@@ -368,6 +421,11 @@ export const RoomLiveChat: React.FC<RoomLiveChatProps> = ({
       if (isAtBottomRef.current || lastMsg?.senderUid === currentUserId) {
         scrollMessagesToBottom(false);
       } else {
+        firstUnseenMsgIdRef.current = resolveFirstUnreadMessageId(
+          messages,
+          prevLastId,
+          firstUnseenMsgIdRef.current
+        );
         setUnseenBelowCount((c) => Math.min(99, c + addedCount));
       }
       return;
@@ -796,8 +854,13 @@ export const RoomLiveChat: React.FC<RoomLiveChatProps> = ({
         {unseenBelowCount > 0 && (
           <button
             type="button"
-            onClick={() => scrollMessagesToBottom(true)}
-            aria-label={`Vai agli ultimi ${unseenBelowCount} nuovi messaggi`}
+            data-testid="live-chat-jump-first-unread"
+            onClick={handleJumpToFirstUnread}
+            aria-label={
+              unseenBelowCount === 1
+                ? 'Vai al nuovo messaggio non letto'
+                : `Vai al primo di ${unseenBelowCount} nuovi messaggi non letti`
+            }
             className="absolute bottom-2 left-1/2 -translate-x-1/2 z-20 inline-flex items-center gap-1 rounded-full bg-[#d4a74a] text-[#140e09] px-3 py-1 text-[11px] font-bold shadow-lg hover:bg-[#e5b95f] active:scale-95 transition cursor-pointer whitespace-nowrap"
           >
             <ArrowDown className="w-3.5 h-3.5" />

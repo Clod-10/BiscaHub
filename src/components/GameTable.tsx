@@ -2555,7 +2555,7 @@ export const GameTable: React.FC<GameTableProps> = ({
                   ? 'Chiudi Circus LiveChat'
                   : chatUnreadCount > 0
                     ? chatUnreadMentioned
-                      ? `Apri Circus LiveChat (${chatUnreadCount} nuovi messaggi, sei stato menzionato)`
+                      ? `Apri Circus LiveChat (${chatUnreadCount} nuovi messaggi, hai menzioni o risposte)`
                       : `Apri Circus LiveChat (${chatUnreadCount} nuovi messaggi)`
                     : 'Apri Circus LiveChat'
               }
@@ -2564,7 +2564,7 @@ export const GameTable: React.FC<GameTableProps> = ({
                   ? 'Chiudi Circus LiveChat'
                   : chatUnreadCount > 0
                     ? chatUnreadMentioned
-                      ? `${chatUnreadCount} nuovi messaggi (sei stato menzionato)`
+                      ? `${chatUnreadCount} nuovi messaggi (menzione o risposta)`
                       : `${chatUnreadCount} nuovi messaggi in LiveChat`
                     : 'Apri Circus LiveChat'
               }
@@ -2583,7 +2583,7 @@ export const GameTable: React.FC<GameTableProps> = ({
                   {chatUnreadMentioned && (
                     <span
                       data-testid="gametable-live-chat-mention"
-                      aria-label="Sei stato menzionato"
+                      aria-label="Menzione o risposta a un tuo messaggio"
                       className="w-[14px] h-[14px] sm:w-[15px] sm:h-[15px] rounded-full bg-[#fef08a] text-[#140e09] text-[9px] font-black leading-none flex items-center justify-center shadow ring-1 ring-[#f59e0b]/85"
                     >
                       @

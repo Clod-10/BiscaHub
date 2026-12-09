@@ -1571,6 +1571,7 @@ export function applyClientAction(params: {
         senderUid: uid,
         lastSentAt: nowMs,
         ...(mentionedUids.length > 0 ? { mentionedUids } : {}),
+        ...(replyTo && replyTo.senderUid !== uid ? { replyToUid: replyTo.senderUid } : {}),
       };
       state.updatedAt = nowMs;
       return { ok: true, state, broadcastState: false, newChatMessage: chatMsg };
