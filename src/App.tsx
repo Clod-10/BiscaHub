@@ -219,7 +219,10 @@ export default function App() {
   const [onlineRoomCode, setOnlineRoomCode] = useState<string | null>(null);
   const [onlineRoom, setOnlineRoom] = useState<OnlineRoomDoc | null>(null);
   const [chatOpen, setChatOpen] = useState(false);
-  const [chatUnreadCount, setChatUnreadCount] = useState(0);
+  const [chatUnread, setChatUnread] = useState<{ count: number; mentioned: boolean }>({
+    count: 0,
+    mentioned: false,
+  });
   const [activeTurnNudge, setActiveTurnNudge] = useState<RoomTurnNudgePayload | null>(null);
   const nudgeClearTimerRef = useRef<number | null>(null);
   const [roomBusy, setRoomBusy] = useState(false);
@@ -242,6 +245,8 @@ export default function App() {
   onlineRoomRef.current = onlineRoom;
   const chatOpenRef = useRef(chatOpen);
   chatOpenRef.current = chatOpen;
+  const chatUnreadRef = useRef(chatUnread);
+  chatUnreadRef.current = chatUnread;
   const chatLastSeenAtRef = useRef<number>(Date.now());
   const [optimisticOnlineRules, setOptimisticOnlineRules] = useState<{
     roomCode: string;
@@ -359,7 +364,9 @@ export default function App() {
     setOnlineRoom(null);
     setOnlineRoomCode(null);
     setChatOpen(false);
-    setChatUnreadCount(0);
+    const clearedUnread = { count: 0, mentioned: false };
+    chatUnreadRef.current = clearedUnread;
+    setChatUnread(clearedUnread);
     if (nudgeClearTimerRef.current !== null) {
       window.clearTimeout(nudgeClearTimerRef.current);
       nudgeClearTimerRef.current = null;
@@ -373,7 +380,9 @@ export default function App() {
   useEffect(() => {
     setOptimisticOnlineRules(null);
     setChatOpen(false);
-    setChatUnreadCount(0);
+    const clearedUnread = { count: 0, mentioned: false };
+    chatUnreadRef.current = clearedUnread;
+    setChatUnread(clearedUnread);
     if (nudgeClearTimerRef.current !== null) {
       window.clearTimeout(nudgeClearTimerRef.current);
       nudgeClearTimerRef.current = null;
@@ -396,7 +405,9 @@ export default function App() {
     setChatOpen((prev) => {
       const next = !prev;
       if (next) {
-        setChatUnreadCount(0);
+        const clearedUnread = { count: 0, mentioned: false };
+        chatUnreadRef.current = clearedUnread;
+        setChatUnread(clearedUnread);
         chatLastSeenAtRef.current = Math.max(
           chatLastSeenAtRef.current,
           Date.now() + serverClockOffsetMs
@@ -544,17 +555,18 @@ export default function App() {
           }
         },
         onChatMeta: (meta) => {
-          setChatUnreadCount((prevCount) => {
-            const res = trackUnreadChatMeta({
-              isOpen: chatOpenRef.current,
-              meta,
-              currentUserId: playerUid,
-              lastSeenAtMs: chatLastSeenAtRef.current,
-              prevCount,
-            });
-            chatLastSeenAtRef.current = res.nextLastSeenAtMs;
-            return res.nextCount;
+          const res = trackUnreadChatMeta({
+            isOpen: chatOpenRef.current,
+            meta,
+            currentUserId: playerUid,
+            lastSeenAtMs: chatLastSeenAtRef.current,
+            prevCount: chatUnreadRef.current.count,
+            prevMentioned: chatUnreadRef.current.mentioned,
           });
+          chatLastSeenAtRef.current = res.nextLastSeenAtMs;
+          const nextUnread = { count: res.nextCount, mentioned: res.nextMentioned };
+          chatUnreadRef.current = nextUnread;
+          setChatUnread(nextUnread);
         },
         onClockOffset: (offsetMs) => {
           setServerClockOffsetMs(offsetMs);
@@ -1658,7 +1670,8 @@ export default function App() {
           roomError={roomError}
           startBusy={roomBusy}
           chatOpen={isOnline && chatOpen}
-          chatUnreadCount={isOnline ? chatUnreadCount : 0}
+          chatUnreadCount={isOnline ? chatUnread.count : 0}
+          chatUnreadMentioned={isOnline ? chatUnread.mentioned : false}
           onToggleChat={isOnline ? handleToggleChat : undefined}
           onCloseChat={() => setChatOpen(false)}
           onUpdateRules={handleUpdateRules}
@@ -1699,7 +1712,8 @@ export default function App() {
           botReaction={onlineRoom?.botReaction}
           rematchReadyUids={onlineRoom?.rematchReadyUids}
           chatOpen={isOnline && chatOpen}
-          chatUnreadCount={isOnline ? chatUnreadCount : 0}
+          chatUnreadCount={isOnline ? chatUnread.count : 0}
+          chatUnreadMentioned={isOnline ? chatUnread.mentioned : false}
           onToggleChat={isOnline ? handleToggleChat : undefined}
           onCloseChat={() => setChatOpen(false)}
           onSendReaction={handleSendReaction}

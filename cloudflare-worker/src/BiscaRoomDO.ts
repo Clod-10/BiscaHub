@@ -55,6 +55,7 @@ export class BiscaRoomDO extends DurableObject<WorkerEnv> {
   private loaded = false;
   private scheduledAlarmAt: number | null = null;
   private wsRateBuckets = new WeakMap<WebSocket, { windowStartMs: number; count: number }>();
+  private lastTypingAtByUid = new Map<string, number>();
 
   constructor(ctx: DurableObjectState, env: WorkerEnv) {
     super(ctx, env);
@@ -186,6 +187,19 @@ export class BiscaRoomDO extends DurableObject<WorkerEnv> {
   private broadcastMessage(payload: ServerWsMessage): void {
     const encoded = JSON.stringify(payload);
     for (const ws of this.ctx.getWebSockets()) {
+      try {
+        ws.send(encoded);
+      } catch {
+        // Ignore closed sockets
+      }
+    }
+  }
+
+  private broadcastMessageExceptUid(excludeUid: string, payload: ServerWsMessage): void {
+    const encoded = JSON.stringify(payload);
+    for (const ws of this.ctx.getWebSockets()) {
+      const att = ws.deserializeAttachment() as SocketAttachment | null;
+      if (att?.uid === excludeUid) continue;
       try {
         ws.send(encoded);
       } catch {
@@ -585,6 +599,26 @@ export class BiscaRoomDO extends DurableObject<WorkerEnv> {
       return;
     }
 
+    if (parsed.type === 'chat_typing') {
+      // Ephemeral typing indicator: zero storage writes, zero alarm changes, 2s per-user server throttle
+      state.playerPings[att.uid] = nowMs;
+      const prevTypingAt = this.lastTypingAtByUid.get(att.uid) ?? 0;
+      if (nowMs - prevTypingAt >= 2_000) {
+        this.lastTypingAtByUid.set(att.uid, nowMs);
+        const senderName =
+          state.lobbyPlayers.find((p) => p.id === att.uid)?.name ??
+          state.match?.players.find((p) => p.id === att.uid)?.name ??
+          'Pirata';
+        this.broadcastMessageExceptUid(att.uid, {
+          type: 'chat_typing',
+          uid: att.uid,
+          senderName,
+          sentAt: nowMs,
+        });
+      }
+      return;
+    }
+
     if (parsed.type === 'register_push_token') {
       state.playerPings[att.uid] = nowMs;
       if (isValidFcmToken(parsed.token)) {
@@ -672,6 +706,7 @@ export class BiscaRoomDO extends DurableObject<WorkerEnv> {
     const hasStateChange = Boolean(
       result.broadcastState ||
         result.newChatMessage ||
+        result.updatedChatReaction ||
         result.kickedUid ||
         result.convertedUid ||
         result.nudgeEvent ||
@@ -699,10 +734,19 @@ export class BiscaRoomDO extends DurableObject<WorkerEnv> {
     }
 
     if (result.newChatMessage && result.state.chatMeta) {
+      this.lastTypingAtByUid.delete(att.uid);
       this.broadcastMessage({
         type: 'chat_message',
         message: result.newChatMessage,
         chatMeta: result.state.chatMeta,
+      });
+    }
+
+    if (result.updatedChatReaction) {
+      this.broadcastMessage({
+        type: 'chat_reaction',
+        messageId: result.updatedChatReaction.messageId,
+        reactions: result.updatedChatReaction.reactions,
       });
     }
 
@@ -744,6 +788,7 @@ export class BiscaRoomDO extends DurableObject<WorkerEnv> {
   private async handleSocketDrop(ws: WebSocket): Promise<void> {
     const att = ws.deserializeAttachment() as SocketAttachment | null;
     if (!att?.uid) return;
+    this.lastTypingAtByUid.delete(att.uid);
     const state = await this.loadState();
     if (!state) return;
     const nowMs = Date.now();

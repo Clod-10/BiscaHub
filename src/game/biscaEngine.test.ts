@@ -2373,8 +2373,8 @@ test('computeMatchStandings exposes count and getFinalStandingsAwardSuffix rende
   );
 });
 
-test('ghostViewOnEliminated defaults to false and persists when enabled', () => {
-  assert.equal(DEFAULT_BISCA_RULES.ghostViewOnEliminated, false);
+test('ghostViewOnEliminated defaults to true and persists when disabled', () => {
+  assert.equal(DEFAULT_BISCA_RULES.ghostViewOnEliminated, true);
   const matchDefault = createMatch(
     [
       { id: 'p0', name: 'Jack', isBot: false },
@@ -2382,16 +2382,16 @@ test('ghostViewOnEliminated defaults to false and persists when enabled', () => 
     ],
     DEFAULT_BISCA_RULES
   );
-  assert.equal(matchDefault.rules.ghostViewOnEliminated, false);
+  assert.equal(matchDefault.rules.ghostViewOnEliminated, true);
 
-  const matchEnabled = createMatch(
+  const matchDisabled = createMatch(
     [
       { id: 'p0', name: 'Jack', isBot: false },
       { id: 'p1', name: 'Barbossa', isBot: true },
     ],
-    { ...DEFAULT_BISCA_RULES, ghostViewOnEliminated: true }
+    { ...DEFAULT_BISCA_RULES, ghostViewOnEliminated: false }
   );
-  assert.equal(matchEnabled.rules.ghostViewOnEliminated, true);
+  assert.equal(matchDisabled.rules.ghostViewOnEliminated, false);
 });
 
 test('boundMatchAwardEventsForFirestore preserves all real awards across long matches and computeMatchStandings assigns shared ranks on ties', () => {

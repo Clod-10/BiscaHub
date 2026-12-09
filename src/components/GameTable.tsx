@@ -170,6 +170,7 @@ interface GameTableProps {
   rematchReadyUids?: readonly string[];
   chatOpen?: boolean;
   chatUnreadCount?: number;
+  chatUnreadMentioned?: boolean;
   onToggleChat?: () => void;
   onCloseChat?: () => void;
   onSendReaction?: (emoji: string, text: string) => void;
@@ -214,6 +215,7 @@ export const GameTable: React.FC<GameTableProps> = ({
   rematchReadyUids,
   chatOpen = false,
   chatUnreadCount = 0,
+  chatUnreadMentioned = false,
   onToggleChat,
   onCloseChat,
   onSendReaction,
@@ -2552,14 +2554,18 @@ export const GameTable: React.FC<GameTableProps> = ({
                 chatOpen
                   ? 'Chiudi Circus LiveChat'
                   : chatUnreadCount > 0
-                    ? `Apri Circus LiveChat (${chatUnreadCount} nuovi messaggi)`
+                    ? chatUnreadMentioned
+                      ? `Apri Circus LiveChat (${chatUnreadCount} nuovi messaggi, sei stato menzionato)`
+                      : `Apri Circus LiveChat (${chatUnreadCount} nuovi messaggi)`
                     : 'Apri Circus LiveChat'
               }
               title={
                 chatOpen
                   ? 'Chiudi Circus LiveChat'
                   : chatUnreadCount > 0
-                    ? `${chatUnreadCount} nuovi messaggi in LiveChat`
+                    ? chatUnreadMentioned
+                      ? `${chatUnreadCount} nuovi messaggi (sei stato menzionato)`
+                      : `${chatUnreadCount} nuovi messaggi in LiveChat`
                     : 'Apri Circus LiveChat'
               }
               className={`game-header-action-slot game-header-action-btn relative inline-flex items-center sm:gap-1.5 rounded-lg border text-xs cursor-pointer whitespace-nowrap transition-all ${
@@ -2573,11 +2579,22 @@ export const GameTable: React.FC<GameTableProps> = ({
               <MessageSquare className="game-header-action-icon" />
               <span className="hidden sm:inline">Chat</span>
               {!chatOpen && chatUnreadCount > 0 && (
-                <span
-                  data-testid="gametable-live-chat-unread"
-                  className="absolute -top-1 -right-1 min-w-[15px] h-[15px] px-1 rounded-full bg-[#fbbf24] text-[#140e09] text-[9px] font-bold font-mono-num flex items-center justify-center shadow ring-1 ring-[#fef3c7]/60"
-                >
-                  {chatUnreadCount}
+                <span className="absolute -top-2 -right-1.5 inline-flex items-center gap-0.5 pointer-events-none">
+                  {chatUnreadMentioned && (
+                    <span
+                      data-testid="gametable-live-chat-mention"
+                      aria-label="Sei stato menzionato"
+                      className="w-[14px] h-[14px] sm:w-[15px] sm:h-[15px] rounded-full bg-[#fef08a] text-[#140e09] text-[9px] font-black leading-none flex items-center justify-center shadow ring-1 ring-[#f59e0b]/85"
+                    >
+                      @
+                    </span>
+                  )}
+                  <span
+                    data-testid="gametable-live-chat-unread"
+                    className="min-w-[14px] h-[14px] sm:min-w-[15px] sm:h-[15px] px-1 rounded-full bg-[#fbbf24] text-[#140e09] text-[9px] font-bold font-mono-num flex items-center justify-center shadow ring-1 ring-[#fef3c7]/60"
+                  >
+                    {chatUnreadCount}
+                  </span>
                 </span>
               )}
             </button>
@@ -4552,6 +4569,9 @@ export const GameTable: React.FC<GameTableProps> = ({
             'Pirata'
           }
           hostUid={hostUid}
+          participants={match.players
+            .filter((p) => !p.isBot)
+            .map((p) => ({ id: p.id, name: p.name }))}
           onClose={onCloseChat}
         />
       )}

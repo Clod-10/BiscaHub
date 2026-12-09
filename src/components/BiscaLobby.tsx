@@ -37,6 +37,7 @@ interface BiscaLobbyProps {
   startBusy?: boolean;
   chatOpen?: boolean;
   chatUnreadCount?: number;
+  chatUnreadMentioned?: boolean;
   onToggleChat?: () => void;
   onCloseChat?: () => void;
   onUpdateRules: (next: BiscaRules) => void;
@@ -79,6 +80,7 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
   startBusy = false,
   chatOpen = false,
   chatUnreadCount = 0,
+  chatUnreadMentioned = false,
   onToggleChat,
   onCloseChat,
   onUpdateRules,
@@ -202,7 +204,9 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
                   chatOpen
                     ? 'Chiudi Live Chat'
                     : chatUnreadCount > 0
-                      ? `Apri Live Chat (${chatUnreadCount} nuovi messaggi)`
+                      ? chatUnreadMentioned
+                        ? `Apri Live Chat (${chatUnreadCount} nuovi messaggi, sei stato menzionato)`
+                        : `Apri Live Chat (${chatUnreadCount} nuovi messaggi)`
                       : 'Apri Live Chat'
                 }
                 className={`lobby-action-btn relative inline-flex items-center rounded-lg border font-medium transition-all cursor-pointer whitespace-nowrap ${
@@ -216,11 +220,22 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
                 <MessageSquare className="lobby-action-icon" />
                 <span>Chat</span>
                 {!chatOpen && chatUnreadCount > 0 && (
-                  <span
-                    data-testid="lobby-live-chat-unread"
-                    className="inline-flex items-center justify-center min-w-[16px] h-[16px] px-1 rounded-full bg-[#fbbf24] text-[#140e09] text-[10px] font-bold font-mono-num ring-1 ring-[#fef3c7]/60"
-                  >
-                    {chatUnreadCount}
+                  <span className="absolute -top-2 -right-1.5 sm:static inline-flex items-center gap-0.5 shrink-0 pointer-events-none">
+                    {chatUnreadMentioned && (
+                      <span
+                        data-testid="lobby-live-chat-mention"
+                        aria-label="Sei stato menzionato"
+                        className="inline-flex items-center justify-center w-[14px] h-[14px] sm:w-[16px] sm:h-[16px] rounded-full bg-[#fef08a] text-[#140e09] text-[9px] sm:text-[10px] font-black leading-none shadow ring-1 ring-[#f59e0b]/85"
+                      >
+                        @
+                      </span>
+                    )}
+                    <span
+                      data-testid="lobby-live-chat-unread"
+                      className="inline-flex items-center justify-center min-w-[14px] h-[14px] sm:min-w-[16px] sm:h-[16px] px-1 rounded-full bg-[#fbbf24] text-[#140e09] text-[9px] sm:text-[10px] font-bold font-mono-num shadow ring-1 ring-[#fef3c7]/60"
+                    >
+                      {chatUnreadCount}
+                    </span>
                   </span>
                 )}
               </button>
@@ -727,6 +742,9 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
             'Pirata'
           }
           hostUid={hostUid}
+          participants={players
+            .filter((p) => !p.isBot)
+            .map((p) => ({ id: p.id, name: p.name }))}
           onClose={onCloseChat}
         />
       )}

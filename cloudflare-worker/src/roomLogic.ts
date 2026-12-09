@@ -25,9 +25,15 @@ import {
   evaluateBotTrickReaction,
 } from '../../src/game/botReactions';
 import {
-  LIVE_CHAT_COOLDOWN_MS,
+  extractMentionedUids,
+  getChatBurstCooldownRemainingMs,
+  isValidChatReactionEmoji,
   LIVE_CHAT_MAX_MESSAGES,
+  pruneChatSendTimestamps,
+  recordChatSendTimestamp,
   sanitizeChatMessageText,
+  toggleChatMessageReaction,
+  truncateChatReplyPreview,
   type RoomChatMetaSnapshot,
 } from '../../src/utils/liveChat';
 import type {
@@ -35,6 +41,7 @@ import type {
   LobbyPlayer,
   RealtimeBotReaction,
   RealtimeChatMessage,
+  RealtimeChatReplyRef,
   RealtimeRoomReaction,
   RealtimeRoomSnapshot,
   RejoinStatusHttpResponse,
@@ -117,6 +124,7 @@ export interface ServerRoomState {
   messages: RealtimeChatMessage[];
   chatMeta: RoomChatMetaSnapshot | null;
   lastChatSentAtByUid: Record<string, number>;
+  recentChatSentAtByUid?: Record<string, number[]>;
   createdAt: number;
   updatedAt: number;
   matchSeq?: number;
@@ -146,6 +154,11 @@ export interface TurnNudgeEvent {
   sentAt: number;
 }
 
+export interface ChatReactionUpdateEvent {
+  messageId: string;
+  reactions: Record<string, string[]>;
+}
+
 export interface RoomActionOutcome {
   ok: true;
   state: ServerRoomState | null; // null => room closed & should be destroyed
@@ -157,6 +170,7 @@ export interface RoomActionOutcome {
   convertedUid?: string;
   closedReason?: string;
   newChatMessage?: RealtimeChatMessage;
+  updatedChatReaction?: ChatReactionUpdateEvent;
   nudgeEvent?: TurnNudgeEvent;
   extraPushAlerts?: RoomPushAlertIntent[];
 }
@@ -198,7 +212,10 @@ export function normalizeRules(raw: Partial<BiscaRules> | undefined): BiscaRules
       ? (raw.botDifficulty as BiscaRules['botDifficulty'])
       : DEFAULT_BISCA_RULES.botDifficulty;
   const bonusLifeOnBlindWin = initialLives > 1 ? Boolean(raw?.bonusLifeOnBlindWin) : false;
-  const ghostViewOnEliminated = Boolean(raw?.ghostViewOnEliminated);
+  const ghostViewOnEliminated =
+    raw?.ghostViewOnEliminated === undefined
+      ? Boolean(DEFAULT_BISCA_RULES.ghostViewOnEliminated)
+      : Boolean(raw.ghostViewOnEliminated);
 
   return {
     initialLives,
@@ -1480,12 +1497,15 @@ export function applyClientAction(params: {
       if (!cleanText) {
         return { ok: false, code: 'INVALID_ACTION', message: 'Messaggio vuoto.' };
       }
-      const lastSent = state.lastChatSentAtByUid[uid] ?? 0;
-      if (nowMs - lastSent < LIVE_CHAT_COOLDOWN_MS) {
+      const existingHistory =
+        state.recentChatSentAtByUid?.[uid] ??
+        (state.lastChatSentAtByUid[uid] ? [state.lastChatSentAtByUid[uid]] : []);
+      const activeWindow = pruneChatSendTimestamps(existingHistory, nowMs);
+      if (getChatBurstCooldownRemainingMs(activeWindow, nowMs) > 0) {
         return {
           ok: false,
           code: 'COOLDOWN',
-          message: 'Attendi un attimo prima di inviare un altro messaggio.',
+          message: 'Hai inviato troppi messaggi di fila. Attendi un attimo.',
         };
       }
       const senderName =
@@ -1496,12 +1516,27 @@ export function applyClientAction(params: {
         typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
           ? crypto.randomUUID()
           : `${nowMs}-${Math.floor(createCryptoRng()() * 1_000_000)}`;
+
+      let replyTo: RealtimeChatReplyRef | undefined;
+      if (typeof msg.replyToId === 'string' && msg.replyToId.trim().length > 0 && msg.replyToId.length <= 128) {
+        const target = state.messages.find((m) => m.id === msg.replyToId);
+        if (target) {
+          replyTo = {
+            id: target.id,
+            senderUid: target.senderUid,
+            senderName: target.senderName,
+            text: truncateChatReplyPreview(target.text),
+          };
+        }
+      }
+
       const chatMsg: RealtimeChatMessage = {
         id: chatId,
         senderUid: uid,
         senderName,
         text: cleanText,
         createdAtMs: nowMs,
+        ...(replyTo ? { replyTo } : {}),
       };
       state.lastChatSentAtByUid = pruneRecordToLimit(
         {
@@ -1510,10 +1545,62 @@ export function applyClientAction(params: {
         },
         MAX_TRACKED_AUX_MAP_ENTRIES
       );
+      state.recentChatSentAtByUid = pruneRecordToLimit(
+        {
+          ...(state.recentChatSentAtByUid ?? {}),
+          [uid]: recordChatSendTimestamp(activeWindow, nowMs),
+        },
+        MAX_TRACKED_AUX_MAP_ENTRIES
+      );
+      const humanParticipants = new Map<string, { id: string; name: string }>();
+      for (const p of state.lobbyPlayers) {
+        if (!p.isBot && p.id && p.name) {
+          humanParticipants.set(p.id, { id: p.id, name: p.name });
+        }
+      }
+      if (state.match) {
+        for (const p of state.match.players) {
+          if (!p.isBot && p.id && p.name && !humanParticipants.has(p.id)) {
+            humanParticipants.set(p.id, { id: p.id, name: p.name });
+          }
+        }
+      }
+      const mentionedUids = extractMentionedUids(cleanText, Array.from(humanParticipants.values()));
       state.messages = [...state.messages, chatMsg].slice(-LIVE_CHAT_MAX_MESSAGES);
-      state.chatMeta = { senderUid: uid, lastSentAt: nowMs };
+      state.chatMeta = {
+        senderUid: uid,
+        lastSentAt: nowMs,
+        ...(mentionedUids.length > 0 ? { mentionedUids } : {}),
+      };
       state.updatedAt = nowMs;
       return { ok: true, state, broadcastState: false, newChatMessage: chatMsg };
+    }
+
+    case 'react_chat': {
+      const messageId = typeof msg.messageId === 'string' ? msg.messageId.trim() : '';
+      if (!messageId || messageId.length > 128 || !isValidChatReactionEmoji(msg.emoji)) {
+        return { ok: false, code: 'INVALID_ACTION', message: 'Reazione non valida.' };
+      }
+      const targetIdx = state.messages.findIndex((m) => m.id === messageId);
+      if (targetIdx < 0) {
+        return { ok: true, state, broadcastState: false };
+      }
+      const target = state.messages[targetIdx];
+      const nextReactions = toggleChatMessageReaction(target.reactions, uid, msg.emoji);
+      const updatedMsg: RealtimeChatMessage = {
+        ...target,
+        ...(Object.keys(nextReactions).length > 0 ? { reactions: nextReactions } : { reactions: undefined }),
+      };
+      const nextMessages = [...state.messages];
+      nextMessages[targetIdx] = updatedMsg;
+      state.messages = nextMessages;
+      state.updatedAt = nowMs;
+      return {
+        ok: true,
+        state,
+        broadcastState: false,
+        updatedChatReaction: { messageId: target.id, reactions: nextReactions },
+      };
     }
 
     case 'claim_host': {
@@ -2039,7 +2126,12 @@ export function buildClientRoomSnapshot(
     rematchReadyUids: [...state.rematchReadyUids],
     reactions: { ...state.reactions },
     botReaction: state.botReaction ? { ...state.botReaction } : undefined,
-    chatMeta: state.chatMeta ? { ...state.chatMeta } : null,
+    chatMeta: state.chatMeta
+      ? {
+          ...state.chatMeta,
+          ...(state.chatMeta.mentionedUids ? { mentionedUids: [...state.chatMeta.mentionedUids] } : {}),
+        }
+      : null,
     serverNowMs: nowMs,
     turnStartedAt: state.turnStartedAt ?? null,
     turnDeadlineAt: state.turnDeadlineAt,

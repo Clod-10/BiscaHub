@@ -336,7 +336,7 @@ describe('Anti-cheat projection & full server-authoritative match flow', () => {
       nowMs: now + 10,
     });
 
-    // Test Live Chat + 2.5s server cooldown + 20-message cap
+    // Test Live Chat: 3-message burst allowed, 4th triggers COOLDOWN, server resolves replyToId & reactions
     const chat1 = applyClientAction({
       state,
       uid: 'pirate_host_0001',
@@ -345,17 +345,78 @@ describe('Anti-cheat projection & full server-authoritative match flow', () => {
       nowMs: now + 20,
     });
     assert.equal(chat1.ok, true);
+    const chat1Id = chat1.ok ? chat1.newChatMessage?.id : undefined;
     if (chat1.ok) assert.equal(chat1.newChatMessage?.text, 'Tutti a bordo!');
+    assert.ok(chat1Id);
+
+    const chat2 = applyClientAction({
+      state,
+      uid: 'pirate_host_0001',
+      msg: { type: 'send_chat', text: 'Salpiamo subito!', replyToId: chat1Id },
+      connectedUids: connected,
+      nowMs: now + 200,
+    });
+    assert.equal(chat2.ok, true);
+    if (chat2.ok) {
+      assert.equal(chat2.newChatMessage?.replyTo?.id, chat1Id);
+      assert.equal(chat2.newChatMessage?.replyTo?.text, 'Tutti a bordo!');
+    }
+
+    const chat3 = applyClientAction({
+      state,
+      uid: 'pirate_host_0001',
+      msg: { type: 'send_chat', text: 'Terzo rapido!', replyToId: 'non-existent-id' },
+      connectedUids: connected,
+      nowMs: now + 400,
+    });
+    assert.equal(chat3.ok, true);
+    if (chat3.ok) {
+      assert.equal(chat3.newChatMessage?.replyTo, undefined);
+    }
 
     const chatCooldown = applyClientAction({
       state,
       uid: 'pirate_host_0001',
-      msg: { type: 'send_chat', text: 'Troppo veloce!' },
+      msg: { type: 'send_chat', text: 'Quarto troppo veloce!' },
       connectedUids: connected,
       nowMs: now + 500,
     });
     assert.equal(chatCooldown.ok, false);
     if (!chatCooldown.ok) assert.equal(chatCooldown.code, 'COOLDOWN');
+
+    // Message reaction: add ❤️, swap to 🤡, remove 🤡, and reject invalid emoji
+    const reactAdd = applyClientAction({
+      state,
+      uid: 'pirate_host_0001',
+      msg: { type: 'react_chat', messageId: chat1Id, emoji: '❤️' },
+      connectedUids: connected,
+      nowMs: now + 520,
+    });
+    assert.equal(reactAdd.ok, true);
+    if (reactAdd.ok) {
+      assert.deepEqual(reactAdd.updatedChatReaction?.reactions, { '❤️': ['pirate_host_0001'] });
+    }
+
+    const reactSwap = applyClientAction({
+      state,
+      uid: 'pirate_host_0001',
+      msg: { type: 'react_chat', messageId: chat1Id, emoji: '🤡' },
+      connectedUids: connected,
+      nowMs: now + 540,
+    });
+    assert.equal(reactSwap.ok, true);
+    if (reactSwap.ok) {
+      assert.deepEqual(reactSwap.updatedChatReaction?.reactions, { '🤡': ['pirate_host_0001'] });
+    }
+
+    const reactInvalid = applyClientAction({
+      state,
+      uid: 'pirate_host_0001',
+      msg: { type: 'react_chat', messageId: chat1Id, emoji: '🚀' },
+      connectedUids: connected,
+      nowMs: now + 560,
+    });
+    assert.equal(reactInvalid.ok, false);
 
     // Start 2-player match (human + bot)
     now += 3_000;
@@ -1106,5 +1167,41 @@ describe('Anti-cheat projection & full server-authoritative match flow', () => {
     assert.equal(rematchAlerts.length, 1);
     assert.equal(rematchAlerts[0].eventType, 'match_start');
     assert.notEqual(rematchAlerts[0].eventKey, `match_start:${state.roomCode}`);
+  });
+
+  it('defaults ghostViewOnEliminated to true (with opt-out) and populates chatMeta.mentionedUids on @mentions', () => {
+    const t0 = 1_700_000_000_000;
+    const { state } = createInitialRoomState({
+      roomCode: 'MNT99',
+      hostUid: 'pirate_host_0001',
+      hostName: 'Claudio',
+      nowMs: t0,
+    });
+    assert.equal(state.rules.ghostViewOnEliminated, true);
+
+    joinOrRejoinRoom({ state, uid: 'pirate_guest_0002', playerName: 'Jack', nowMs: t0 + 50 });
+    const connected = new Set(['pirate_host_0001', 'pirate_guest_0002']);
+
+    // Host can explicitly disable Vista Fantasma
+    const disableRes = applyClientAction({
+      state,
+      uid: 'pirate_host_0001',
+      msg: { type: 'update_rules', rules: { ...state.rules, ghostViewOnEliminated: false } },
+      connectedUids: connected,
+      nowMs: t0 + 100,
+    });
+    assert.equal(disableRes.ok, true);
+    assert.equal(state.rules.ghostViewOnEliminated, false);
+
+    // Mentioning @Claudio sets mentionedUids on chatMeta so closed-chat clients show @ badge
+    const chatRes = applyClientAction({
+      state,
+      uid: 'pirate_guest_0002',
+      msg: { type: 'send_chat', text: 'Ehi @Claudio avvia pure!' },
+      connectedUids: connected,
+      nowMs: t0 + 200,
+    });
+    assert.equal(chatRes.ok, true);
+    assert.deepEqual(state.chatMeta?.mentionedUids, ['pirate_host_0001']);
   });
 });

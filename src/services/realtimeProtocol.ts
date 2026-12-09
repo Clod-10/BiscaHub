@@ -22,12 +22,21 @@ export interface RealtimeBotReaction {
   sentAt: number;
 }
 
+export interface RealtimeChatReplyRef {
+  id: string;
+  senderUid: string;
+  senderName: string;
+  text: string;
+}
+
 export interface RealtimeChatMessage {
   id: string;
   senderUid: string;
   senderName: string;
   text: string;
   createdAtMs: number;
+  replyTo?: RealtimeChatReplyRef;
+  reactions?: Record<string, string[]>;
 }
 
 export interface RealtimeRoomSnapshot {
@@ -89,7 +98,9 @@ export type ClientWsMessage =
   | { type: 'toggle_rematch_ready'; ready: boolean }
   | { type: 'send_reaction'; emoji: string; text: string }
   | { type: 'nudge_turn' }
-  | { type: 'send_chat'; text: string }
+  | { type: 'send_chat'; text: string; replyToId?: string }
+  | { type: 'react_chat'; messageId: string; emoji: string }
+  | { type: 'chat_typing' }
   | { type: 'request_chat' }
   | { type: 'claim_host' }
   | { type: 'register_push_token'; token: string }
@@ -99,6 +110,8 @@ export type ServerWsMessage =
   | { type: 'room_state'; room: RealtimeRoomSnapshot; serverNowMs: number }
   | { type: 'chat_history'; messages: RealtimeChatMessage[]; serverNowMs: number }
   | { type: 'chat_message'; message: RealtimeChatMessage; chatMeta: RoomChatMetaSnapshot }
+  | { type: 'chat_reaction'; messageId: string; reactions: Record<string, string[]> }
+  | { type: 'chat_typing'; uid: string; senderName: string; sentAt: number }
   | { type: 'room_closed'; reason: string }
   | { type: 'kicked'; reason: string; canRejoin?: boolean; kickCount?: number }
   | { type: 'action_error'; code: string; message: string }

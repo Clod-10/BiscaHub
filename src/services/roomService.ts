@@ -288,9 +288,16 @@ export async function checkQuickRejoinStatus(
 // Live WebSocket Connection Manager (single socket per room for game + chat)
 // ============================================================================
 
+export interface RoomChatTypingEvent {
+  uid: string;
+  senderName: string;
+  sentAt: number;
+}
+
 interface ChatSubscriber {
   onMessages: (messages: RoomChatMessage[]) => void;
   onError?: (err: unknown) => void;
+  onTyping?: (event: RoomChatTypingEvent) => void;
 }
 
 export interface RoomTurnNudgePayload {
@@ -399,6 +406,16 @@ function notifyChatError(conn: ActiveRoomConnection, err: Error): void {
   }
 }
 
+function notifyChatTyping(conn: ActiveRoomConnection, event: RoomChatTypingEvent): void {
+  for (const sub of conn.chatSubscribers) {
+    try {
+      sub.onTyping?.(event);
+    } catch {
+      // Ignore subscriber errors
+    }
+  }
+}
+
 function sendWsPayload(conn: ActiveRoomConnection, msg: ClientWsMessage): boolean {
   if (conn.disposed) return false;
   if (conn.ws && conn.ws.readyState === WebSocket.OPEN) {
@@ -414,6 +431,7 @@ function sendWsPayload(conn: ActiveRoomConnection, msg: ClientWsMessage): boolea
     msg.type !== 'ping' &&
     msg.type !== 'sync' &&
     msg.type !== 'nudge_turn' &&
+    msg.type !== 'chat_typing' &&
     conn.pendingMessages.length < 10
   ) {
     conn.pendingMessages.push({ msg, queuedAt: Date.now() });
@@ -629,6 +647,29 @@ async function openRoomWebSocket(conn: ActiveRoomConnection): Promise<void> {
         conn.callbacks.onChatMeta?.(msg.chatMeta);
         break;
       }
+      case 'chat_reaction': {
+        let changed = false;
+        conn.chatMessages = conn.chatMessages.map((m) => {
+          if (m.id !== msg.messageId) return m;
+          changed = true;
+          const hasReactions = msg.reactions && Object.keys(msg.reactions).length > 0;
+          return {
+            ...m,
+            reactions: hasReactions ? msg.reactions : undefined,
+          };
+        });
+        if (changed) {
+          notifyChatSubscribers(conn);
+        }
+        break;
+      }
+      case 'chat_typing':
+        notifyChatTyping(conn, {
+          uid: msg.uid,
+          senderName: msg.senderName,
+          sentAt: msg.sentAt,
+        });
+        break;
       case 'turn_nudge':
         conn.callbacks.onTurnNudge?.({
           targetUid: msg.targetUid,
@@ -1080,14 +1121,15 @@ export function clearRoomPushToken(roomCode: string): boolean {
 export function subscribeToRoomChatMessages(
   rawCode: string,
   onMessages: (messages: RoomChatMessage[]) => void,
-  onError?: (err: unknown) => void
+  onError?: (err: unknown) => void,
+  onTyping?: (event: RoomChatTypingEvent) => void
 ): () => void {
   const conn = getActiveConnForRoom(rawCode);
   if (!conn) {
     onMessages([]);
     return () => {};
   }
-  const subscriber: ChatSubscriber = { onMessages, onError };
+  const subscriber: ChatSubscriber = { onMessages, onError, onTyping };
   conn.chatSubscribers.add(subscriber);
   onMessages([...conn.chatMessages]);
   sendWsPayload(conn, { type: 'request_chat' });
@@ -1101,11 +1143,40 @@ export async function sendRoomChatMessage(
   rawCode: string,
   _uid: string,
   _senderName: string,
-  rawText: string
+  rawText: string,
+  replyToId?: string
 ): Promise<boolean> {
   const conn = getActiveConnForRoom(rawCode);
   if (!conn || !conn.ws || conn.ws.readyState !== WebSocket.OPEN) {
     throw new Error('Connessione alla stanza non attiva. Riprova tra un attimo.');
   }
-  return sendWsPayload(conn, { type: 'send_chat', text: rawText });
+  return sendWsPayload(conn, {
+    type: 'send_chat',
+    text: rawText,
+    ...(replyToId ? { replyToId } : {}),
+  });
+}
+
+export async function toggleRoomChatReaction(
+  rawCode: string,
+  messageId: string,
+  emoji: string
+): Promise<boolean> {
+  const conn = getActiveConnForRoom(rawCode);
+  if (!conn || !conn.ws || conn.ws.readyState !== WebSocket.OPEN) {
+    return false;
+  }
+  return sendWsPayload(conn, {
+    type: 'react_chat',
+    messageId,
+    emoji,
+  });
+}
+
+export function sendRoomChatTyping(rawCode: string): boolean {
+  const conn = getActiveConnForRoom(rawCode);
+  if (!conn || !conn.ws || conn.ws.readyState !== WebSocket.OPEN) {
+    return false;
+  }
+  return sendWsPayload(conn, { type: 'chat_typing' });
 }

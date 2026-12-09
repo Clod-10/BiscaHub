@@ -26,7 +26,7 @@ export const DEFAULT_BISCA_RULES: BiscaRules = {
   turnTimerSeconds: 0,
   botDifficulty: 'intermedio',
   bonusLifeOnBlindWin: false,
-  ghostViewOnEliminated: false,
+  ghostViewOnEliminated: true,
 };
 
 export type AceDenariChoice = 'max' | 'min';
@@ -436,7 +436,10 @@ export function createMatch(
     rules: {
       ...rules,
       bonusLifeOnBlindWin: Boolean(rules.bonusLifeOnBlindWin),
-      ghostViewOnEliminated: Boolean(rules.ghostViewOnEliminated),
+      ghostViewOnEliminated:
+        rules.ghostViewOnEliminated === undefined
+          ? Boolean(DEFAULT_BISCA_RULES.ghostViewOnEliminated)
+          : Boolean(rules.ghostViewOnEliminated),
     },
     players,
     roundIndex: 0,
