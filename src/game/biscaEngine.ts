@@ -1204,12 +1204,14 @@ export const PIRATE_AWARD_DEFINITIONS: PirateAward[] = [
   {
     id: 'kamikaze',
     label: 'Kamikaze',
-    description: 'Più prese dichiarate nell’intera partita.',
+    description:
+      'Media più alta di prese dichiarate rispetto alle carte ricevute nei round giocati.',
   },
   {
     id: 'vile',
     label: 'Vile',
-    description: 'Meno prese dichiarate nell’intera partita.',
+    description:
+      'Media più bassa di prese dichiarate rispetto alle carte ricevute nei round giocati.',
   },
   {
     id: 'pazzo',
@@ -1288,6 +1290,8 @@ export function computeMatchStandings(state: BiscaMatchState): PlayerStanding[] 
     {
       exactRounds: number;
       totalDeclared: number;
+      playedRounds: number;
+      totalCardsDealt: number;
       maxQualifyingSingleDeclared: number;
       totalErrors: number;
       survivedRounds: number;
@@ -1305,6 +1309,8 @@ export function computeMatchStandings(state: BiscaMatchState): PlayerStanding[] 
     stats.set(p.id, {
       exactRounds: 0,
       totalDeclared: 0,
+      playedRounds: 0,
+      totalCardsDealt: 0,
       maxQualifyingSingleDeclared: 0,
       totalErrors: 0,
       survivedRounds: 0,
@@ -1383,6 +1389,8 @@ export function computeMatchStandings(state: BiscaMatchState): PlayerStanding[] 
       const s = stats.get(r.playerId);
       if (!s) continue;
       s.survivedRounds = entry.roundNumber;
+      s.playedRounds += 1;
+      s.totalCardsDealt += Math.max(1, entry.cardsCount);
       s.totalDeclared += r.declared;
       if (r.declared >= minPazzoDeclared && r.declared > s.maxQualifyingSingleDeclared) {
         s.maxQualifyingSingleDeclared = r.declared;
@@ -1397,9 +1405,14 @@ export function computeMatchStandings(state: BiscaMatchState): PlayerStanding[] 
     }
   }
 
-  const declaredTotals = Array.from(stats.values()).map((s) => s.totalDeclared);
-  const maxDeclared = Math.max(0, ...declaredTotals);
-  const minDeclared = declaredTotals.length > 0 ? Math.min(...declaredTotals) : 0;
+  const RATE_EPS = 1e-9;
+  const eligibleDeclaredRates = Array.from(stats.values())
+    .filter((s) => s.playedRounds > 0 && s.totalCardsDealt > 0)
+    .map((s) => s.totalDeclared / s.totalCardsDealt);
+  const maxDeclaredRate =
+    eligibleDeclaredRates.length > 0 ? Math.max(...eligibleDeclaredRates) : 0;
+  const minDeclaredRate =
+    eligibleDeclaredRates.length > 0 ? Math.min(...eligibleDeclaredRates) : 0;
   const maxQualifyingSingle = Math.max(
     0,
     ...Array.from(stats.values()).map((s) => s.maxQualifyingSingleDeclared)
@@ -1465,18 +1478,32 @@ export function computeMatchStandings(state: BiscaMatchState): PlayerStanding[] 
         description: `Armadio + scala dello stesso seme (${s.armadioPareteCount}x)`,
       });
     }
-    if (maxDeclared >= 2 && s.totalDeclared === maxDeclared) {
+    const declaredRate =
+      s.playedRounds > 0 && s.totalCardsDealt > 0
+        ? s.totalDeclared / s.totalCardsDealt
+        : null;
+    const declaredRatePct = declaredRate !== null ? Math.round(declaredRate * 100) : 0;
+    if (
+      declaredRate !== null &&
+      s.totalDeclared >= 2 &&
+      Math.abs(declaredRate - maxDeclaredRate) < RATE_EPS
+    ) {
       awards.push({
         id: 'kamikaze',
         label: 'Kamikaze',
-        description: `${s.totalDeclared} prese dichiarate`,
+        description: `${declaredRatePct}% delle carte dichiarate (${s.totalDeclared}/${s.totalCardsDealt} in ${s.playedRounds} round)`,
       });
     }
-    if (state.history.length > 0 && minDeclared < maxDeclared && s.totalDeclared === minDeclared) {
+    if (
+      declaredRate !== null &&
+      eligibleDeclaredRates.length >= 2 &&
+      maxDeclaredRate - minDeclaredRate > RATE_EPS &&
+      Math.abs(declaredRate - minDeclaredRate) < RATE_EPS
+    ) {
       awards.push({
         id: 'vile',
         label: 'Vile',
-        description: `${s.totalDeclared} prese dichiarate`,
+        description: `${declaredRatePct}% delle carte dichiarate (${s.totalDeclared}/${s.totalCardsDealt} in ${s.playedRounds} round)`,
       });
     }
     if (maxQualifyingSingle > 0 && s.maxQualifyingSingleDeclared === maxQualifyingSingle) {

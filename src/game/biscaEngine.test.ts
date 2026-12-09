@@ -2440,3 +2440,96 @@ test('boundMatchAwardEventsForFirestore preserves all real awards across long ma
   assert.equal(standings[1].rank, 1);
   assert.equal(standings[2].rank, 3);
 });
+
+test('Kamikaze and Vile are proportional to declared ratio per cards dealt across played rounds (fair for early eliminations)', () => {
+  const match = createMatch(
+    [
+      { id: 'early', name: 'EliminatoPresto', isBot: false },
+      { id: 'bold', name: 'Audace', isBot: true },
+      { id: 'timid', name: 'Prudente', isBot: true },
+    ],
+    DEFAULT_BISCA_RULES
+  );
+
+  // 'early' plays only Round 1 (5 cards) declaring 2 (40%) and is eliminated immediately.
+  // 'bold' plays all 5 rounds (5+4+3+2+1 = 15 cards) declaring 3,2,2,1,1 = 9 (60%) -> Kamikaze!
+  // 'timid' plays all 5 rounds (15 cards) declaring 1,1,0,0,0 = 2 (13%) -> Vile!
+  // Under old totalDeclared, 'early' (2) would have tied 'timid' (2) for Vile despite declaring 40%!
+  // Under unweighted avg/round, 'early' (2.0/round) would have beaten 'bold' (1.8/round) for Kamikaze!
+  const standings = computeMatchStandings({
+    ...match,
+    phase: 'GAME_OVER',
+    winnerIds: ['bold'],
+    players: [
+      { ...match.players[0], lives: 0, eliminated: true },
+      { ...match.players[1], lives: 2, eliminated: false },
+      { ...match.players[2], lives: 0, eliminated: true },
+    ],
+    history: [
+      {
+        roundNumber: 1,
+        cardsCount: 5,
+        isBlind: false,
+        leggeIvanTriggered: false,
+        results: [
+          { playerId: 'early', name: 'EliminatoPresto', declared: 2, won: 0, livesDelta: -2, livesAfter: 0, eliminatedNow: true, revivedByLeggeIvan: false },
+          { playerId: 'bold', name: 'Audace', declared: 3, won: 3, livesDelta: 0, livesAfter: 5, eliminatedNow: false, revivedByLeggeIvan: false },
+          { playerId: 'timid', name: 'Prudente', declared: 1, won: 1, livesDelta: 0, livesAfter: 5, eliminatedNow: false, revivedByLeggeIvan: false },
+        ],
+      },
+      {
+        roundNumber: 2,
+        cardsCount: 4,
+        isBlind: false,
+        leggeIvanTriggered: false,
+        results: [
+          { playerId: 'bold', name: 'Audace', declared: 2, won: 2, livesDelta: 0, livesAfter: 5, eliminatedNow: false, revivedByLeggeIvan: false },
+          { playerId: 'timid', name: 'Prudente', declared: 1, won: 1, livesDelta: 0, livesAfter: 5, eliminatedNow: false, revivedByLeggeIvan: false },
+        ],
+      },
+      {
+        roundNumber: 3,
+        cardsCount: 3,
+        isBlind: false,
+        leggeIvanTriggered: false,
+        results: [
+          { playerId: 'bold', name: 'Audace', declared: 2, won: 2, livesDelta: 0, livesAfter: 5, eliminatedNow: false, revivedByLeggeIvan: false },
+          { playerId: 'timid', name: 'Prudente', declared: 0, won: 1, livesDelta: -1, livesAfter: 4, eliminatedNow: false, revivedByLeggeIvan: false },
+        ],
+      },
+      {
+        roundNumber: 4,
+        cardsCount: 2,
+        isBlind: false,
+        leggeIvanTriggered: false,
+        results: [
+          { playerId: 'bold', name: 'Audace', declared: 1, won: 1, livesDelta: 0, livesAfter: 5, eliminatedNow: false, revivedByLeggeIvan: false },
+          { playerId: 'timid', name: 'Prudente', declared: 0, won: 1, livesDelta: -1, livesAfter: 3, eliminatedNow: false, revivedByLeggeIvan: false },
+        ],
+      },
+      {
+        roundNumber: 5,
+        cardsCount: 1,
+        isBlind: true,
+        leggeIvanTriggered: false,
+        results: [
+          { playerId: 'bold', name: 'Audace', declared: 1, won: 1, livesDelta: 0, livesAfter: 2, eliminatedNow: false, revivedByLeggeIvan: false },
+          { playerId: 'timid', name: 'Prudente', declared: 0, won: 1, livesDelta: -3, livesAfter: 0, eliminatedNow: true, revivedByLeggeIvan: false },
+        ],
+      },
+    ],
+  });
+
+  const early = standings.find((s) => s.playerId === 'early');
+  const bold = standings.find((s) => s.playerId === 'bold');
+  const timid = standings.find((s) => s.playerId === 'timid');
+
+  assert.ok(bold?.awards.some((a) => a.id === 'kamikaze'));
+  assert.ok(!bold?.awards.some((a) => a.id === 'vile'));
+
+  assert.ok(timid?.awards.some((a) => a.id === 'vile'));
+  assert.ok(!timid?.awards.some((a) => a.id === 'kamikaze'));
+
+  assert.ok(!early?.awards.some((a) => a.id === 'kamikaze'));
+  assert.ok(!early?.awards.some((a) => a.id === 'vile'));
+});
