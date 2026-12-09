@@ -1702,7 +1702,6 @@ export default function App() {
           isLocalNetworkOnline={isNetworkOnline && isWsConnected}
           hostUid={onlineRoom?.hostUid}
           offlineUids={onlineRoom?.offlineUids}
-          playingPingBlocked={false}
           serverClockOffsetMs={serverClockOffsetMs}
           players={activeLobbyPlayers}
           rules={activeRules}
@@ -1735,7 +1734,6 @@ export default function App() {
           isLocalNetworkOnline={isNetworkOnline && isWsConnected}
           hostUid={onlineRoom?.hostUid}
           offlineUids={onlineRoom?.offlineUids}
-          playingPingBlocked={false}
           serverClockOffsetMs={serverClockOffsetMs}
           turnStartedAt={onlineRoom?.turnStartedAt ?? null}
           turnDeadlineAt={onlineRoom?.turnDeadlineAt ?? null}

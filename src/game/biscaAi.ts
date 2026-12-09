@@ -873,9 +873,6 @@ function pickPlayoutMoveAvanzato(
     if (remainingOpponentsToAct === 0 || currentBestScore >= 406) {
       return { card: ace, aceChoice: 'max' };
     }
-    if (nonAce.length >= 2 && cardScore(nonAce[0], 'max') <= 204) {
-      return { card: nonAce[0] };
-    }
     return { card: ace, aceChoice: 'max' };
   }
 
@@ -924,10 +921,7 @@ function computeWorldLikelihood(
 function estimateImplicitDeclarationsFast(
   state: BiscaMatchState,
   hands: CardInstance[][],
-  unseenSortedAsc: CardInstance[],
-  enforceDealerForbidden: boolean = false,
-  botIdxForDealerRule: number = -1,
-  botCandidateBid: number = -1
+  unseenSortedAsc: CardInstance[]
 ): number[] {
   const cardsCount = getCardsForCurrentRound(state);
   const activeCount = state.players.filter((p) => !p.eliminated).length;
@@ -965,46 +959,12 @@ function estimateImplicitDeclarationsFast(
   const rawSum = rawEstimates.reduce((a, b) => a + b, 0);
   const scale = rawSum > remainingTrickBudget ? remainingTrickBudget / rawSum : 1;
 
-  const decls = state.players.map((p, idx) => {
+  return state.players.map((p, idx) => {
     if (p.eliminated) return 0;
     if (p.declaration !== null) return p.declaration;
     if (hands[idx].length === 0) return 0;
     return Math.min(cardsCount, Math.max(0, Math.round(rawEstimates[idx] * scale)));
   });
-
-  // In real Bisca, the dealer cannot make the sum of declarations equal cardsCount.
-  if (
-    enforceDealerForbidden &&
-    cardsCount > 1 &&
-    state.dealerIndex >= 0 &&
-    state.dealerIndex < decls.length &&
-    !state.players[state.dealerIndex].eliminated &&
-    state.players[state.dealerIndex].declaration === null &&
-    state.dealerIndex !== botIdxForDealerRule
-  ) {
-    if (botIdxForDealerRule >= 0 && botCandidateBid >= 0) {
-      decls[botIdxForDealerRule] = botCandidateBid;
-    }
-    let sumWithoutDealer = 0;
-    for (let i = 0; i < decls.length; i++) {
-      if (!state.players[i].eliminated && i !== state.dealerIndex) {
-        sumWithoutDealer += decls[i];
-      }
-    }
-    const dealerForbidden = cardsCount - sumWithoutDealer;
-    if (decls[state.dealerIndex] === dealerForbidden) {
-      const scaledEst = rawEstimates[state.dealerIndex] * scale;
-      if (dealerForbidden === 0) {
-        decls[state.dealerIndex] = 1;
-      } else if (dealerForbidden >= cardsCount) {
-        decls[state.dealerIndex] = Math.max(0, cardsCount - 1);
-      } else {
-        decls[state.dealerIndex] = scaledEst >= dealerForbidden ? dealerForbidden + 1 : dealerForbidden - 1;
-      }
-    }
-  }
-
-  return decls;
 }
 
 function maxUnseenOpponentScore(
@@ -1343,8 +1303,6 @@ function scoreMatchAwareOutcome(
     penalty -= leggeIvanUnavailable ? 112 : 12;
   } else if (livesAfter === 1 && botLives > 1) {
     penalty -= 3.8;
-  } else if (botLives <= 2) {
-    penalty -= diff * 1.8;
   }
   return penalty + oppTerm * 0.35;
 }
@@ -1356,7 +1314,6 @@ function scoreMatchAwareOutcome(
  */
 function chooseBlindDeclarationAvanzato(
   state: BiscaMatchState,
-  botIdx: number,
   bot: BiscaMatchState['players'][number],
   alivePlayers: BiscaMatchState['players'],
   forbidden: number | null
@@ -1501,7 +1458,7 @@ export function chooseSmartBotDeclaration(
   // Blind 1-card evaluation
   if (isBlind) {
     if (difficulty === 'difficile') {
-      return chooseBlindDeclarationAvanzato(state, botIdx, bot, alivePlayers, forbidden);
+      return chooseBlindDeclarationAvanzato(state, bot, alivePlayers, forbidden);
     }
 
     // Shifted tiers: principiante = old intermedio, intermedio = old difficile

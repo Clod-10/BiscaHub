@@ -5,6 +5,7 @@ dev-dist/
 coverage/
 .aistudio/
 .antigravity/
+public/assets/aistudio/
 .DS_Store
 *.log
 .env*

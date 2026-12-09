@@ -206,63 +206,6 @@ export function shouldAceDenariShowParrotFled(params: {
   );
 }
 
-export interface ConfirmPremoveResult {
-  nextState: BiscaMatchState;
-  playedImmediately: boolean;
-}
-
-export function applyConfirmPremoveTransition(
-  current: BiscaMatchState,
-  params: {
-    actorId: string;
-    cardId: string;
-    aceChoice?: AceDenariChoice;
-    expectedRound: number;
-    isBidPauseActive?: boolean;
-  }
-): ConfirmPremoveResult | null {
-  if (
-    (current.phase !== 'PLAYING' && current.phase !== 'TRICK_COMPLETE') ||
-    current.roundIndex !== params.expectedRound
-  ) {
-    return null;
-  }
-
-  const actor = current.players.find((p) => p.id === params.actorId);
-  if (!actor || actor.eliminated || actor.hand.length <= 1) {
-    return null;
-  }
-  if (!actor.hand.some((c) => c.id === params.cardId)) {
-    return null;
-  }
-
-  if (
-    current.phase === 'PLAYING' &&
-    current.players[current.turnIndex]?.id === params.actorId
-  ) {
-    if (params.isBidPauseActive) {
-      return null;
-    }
-    try {
-      return {
-        nextState: playCard(current, params.actorId, params.cardId, params.aceChoice),
-        playedImmediately: true,
-      };
-    } catch {
-      return null;
-    }
-  }
-
-  try {
-    return {
-      nextState: setMatchPremove(current, params.actorId, params.cardId, params.aceChoice),
-      playedImmediately: false,
-    };
-  } catch {
-    return null;
-  }
-}
-
 export const PARROT_FLIGHT_DURATION_MS = 2800;
 
 export interface ParrotFlightFrame {

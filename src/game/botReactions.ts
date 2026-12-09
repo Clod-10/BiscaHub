@@ -1,7 +1,6 @@
 import type {
   BiscaMatchState,
   CardInstance,
-  EngineSuit,
   MatchAwardEvent,
   PlayerState,
 } from './biscaEngine';
@@ -10,24 +9,6 @@ import {
   PIRATE_QUICK_REACTIONS,
   type PirateQuickReaction,
 } from '../utils/handHelpers';
-
-const SUIT_BASE: Record<EngineSuit, number> = {
-  bastoni: 0,
-  spade: 10,
-  coppe: 20,
-  denari: 30,
-};
-
-function isAceOfDenari(card: CardInstance): boolean {
-  return card.suit === 'denari' && card.rank === 1;
-}
-
-export function getBotCardHierarchyScore(card: CardInstance): number {
-  if (isAceOfDenari(card)) {
-    return 39;
-  }
-  return SUIT_BASE[card.suit] + (card.rank - 1);
-}
 
 export function getReactionByText(text: string): PirateQuickReaction {
   const manualFound = PIRATE_QUICK_REACTIONS.find((r) => r.text === text);
@@ -40,66 +21,6 @@ export function getReactionByText(text: string): PirateQuickReaction {
 function pickRandom<T>(items: readonly T[], rng: () => number): T {
   const idx = Math.floor(Math.max(0, Math.min(0.999999, rng())) * items.length);
   return items[idx];
-}
-
-export function isOptimalZeroHand(
-  hand: readonly CardInstance[],
-  cardsCount: number,
-  opponentsVisibleCards: readonly CardInstance[] = []
-): boolean {
-  if (cardsCount <= 0) return false;
-  if (cardsCount === 1) {
-    // Blind round: confident 0 only if an opponent visibly holds a dominant Denari card
-    return opponentsVisibleCards.some((c) => {
-      if (isAceOfDenari(c)) return false; // Opponent might play Asso di Denari as MIN
-      return getBotCardHierarchyScore(c) >= 35; // Denari 6..10
-    });
-  }
-
-  // Multi-card round: Asso di Denari can always be played as MIN, so evaluate remaining cards
-  const otherCards = hand.filter((c) => !isAceOfDenari(c));
-  if (otherCards.length === 0) return true;
-
-  let maxHier = 0;
-  let sumHier = 0;
-  for (const c of otherCards) {
-    const h = getBotCardHierarchyScore(c);
-    if (h > maxHier) maxHier = h;
-    sumHier += h;
-  }
-  const avgHier = sumHier / otherCards.length;
-  // No Denari (31..38), no medium/high Coppe (>= 24), mostly Bastoni & low Spade
-  return maxHier <= 23 && avgHier <= 14;
-}
-
-function isOptimalExactHighBidHand(
-  hand: readonly CardInstance[],
-  cardsCount: number,
-  targetBid: 2 | 3
-): boolean {
-  if (cardsCount < targetBid || hand.length < targetBid) return false;
-
-  const sortedDesc = [...hand].sort(
-    (a, b) => getBotCardHierarchyScore(b) - getBotCardHierarchyScore(a)
-  );
-  const topSlice = sortedDesc.slice(0, targetBid);
-  const restSlice = sortedDesc.slice(targetBid);
-
-  // Every card in the top N winners must be genuinely strong (Asso di Denari or Denari >= 2 / top 9 cards)
-  const minWinnerTier = targetBid === 2 ? 32 : 31; // Denari 3+ for 2, Denari 2+ for 3
-  const strongThresholdCount = topSlice.filter(
-    (c) => isAceOfDenari(c) || getBotCardHierarchyScore(c) >= minWinnerTier
-  ).length;
-  if (strongThresholdCount < targetBid) return false;
-
-  // At least N-1 of those winners should be top-tier (Asso di Denari or Denari >= 4)
-  const eliteCount = topSlice.filter(
-    (c) => isAceOfDenari(c) || getBotCardHierarchyScore(c) >= 33
-  ).length;
-  if (eliteCount < targetBid - 1) return false;
-
-  // Remaining cards should be safe escape cards so the bot doesn't accidentally win extra tricks
-  return restSlice.every((c) => isAceOfDenari(c) || getBotCardHierarchyScore(c) <= 22);
 }
 
 export function getAutoBidReaction(declaredBid: number): PirateQuickReaction | null {

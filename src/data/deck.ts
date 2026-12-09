@@ -27,13 +27,6 @@ export const SUIT_LABELS: Record<Suit, string> = {
   bastoni: 'Bastoni',
 };
 
-export const SUIT_SUBTITLES: Record<Suit, string> = {
-  denari: 'Dobloni del Tesoro',
-  coppe: 'Calici dei Sette Mari',
-  spade: 'Sciabole della Ciurma',
-  bastoni: 'Bastoni dei Bucanieri',
-};
-
 export const RANK_NAMES: Record<Rank, string> = {
   1: 'Asso',
   2: 'Due',
@@ -172,10 +165,6 @@ export function buildCardDef(suit: Suit, rank: Rank): PirateCardDef {
     character: FIGURE_CHARACTERS[key],
   };
 }
-
-export const FULL_PIRATE_DECK: PirateCardDef[] = ALL_SUITS.flatMap((suit) =>
-  ALL_RANKS.map((rank) => buildCardDef(suit, rank))
-);
 
 export interface BotCrewMember {
   name: string;

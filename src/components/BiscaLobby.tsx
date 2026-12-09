@@ -9,7 +9,7 @@ import {
   type BotDifficulty,
 } from '../game/biscaEngine';
 
-import { LOBBY_PRESENCE_TIMEOUT_MS, resolveOnlinePlayerStatus } from '../services/roomService';
+import { resolveOnlinePlayerStatus } from '../services/roomService';
 import { useNotificationControl } from '../hooks/useNotificationControl';
 import { buildRoomInviteShareData } from '../utils/pwaHelpers';
 import { shouldShowRoomLiveChat } from '../utils/liveChat';
@@ -26,10 +26,7 @@ interface BiscaLobbyProps {
   currentPlayerName?: string;
   isLocalNetworkOnline?: boolean;
   hostUid?: string;
-  hostPingAt?: unknown;
-  playerPings?: Record<string, unknown>;
   offlineUids?: readonly string[];
-  playingPingBlocked?: boolean;
   serverClockOffsetMs?: number;
   players: LobbyPlayer[];
   rules: BiscaRules;
@@ -71,10 +68,7 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
   currentPlayerName,
   isLocalNetworkOnline = true,
   hostUid,
-  hostPingAt,
-  playerPings,
   offlineUids,
-  playingPingBlocked = false,
   serverClockOffsetMs = 0,
   players,
   rules,
@@ -344,16 +338,9 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
                 isOnline,
                 isBot: p.isBot,
                 playerId: p.id,
-                hostUid,
-                hostPingAt,
-                playerPings,
                 offlineUids,
-                serverNowMs: serverClockOffsetMs,
-                playingPingBlocked,
                 isLocalPlayerOffline:
                   isOnline && !p.isBot && Boolean(currentUserId) && p.id === currentUserId && !isLocalNetworkOnline,
-                presenceTimeoutMs: LOBBY_PRESENCE_TIMEOUT_MS,
-                authoritativePresence: true,
               });
               return (
                 <div

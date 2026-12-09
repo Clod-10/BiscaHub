@@ -41,7 +41,6 @@ const WS_RATE_MAX_ACTIONS = 25;
 interface SocketAttachment {
   uid: string;
   lastSeenAt?: number;
-  probeSentAt?: number;
 }
 
 export interface WorkerEnv {
@@ -85,7 +84,6 @@ export class BiscaRoomDO extends DurableObject<WorkerEnv> {
       if (!existing || lastSeenAt > existing.lastSeenAt) {
         map.set(att.uid, {
           lastSeenAt,
-          probeSentAt: att.probeSentAt,
         });
       }
     }
@@ -812,7 +810,7 @@ export class BiscaRoomDO extends DurableObject<WorkerEnv> {
     const deadSockets = new Set<WebSocket>();
     const deadUids = new Set<string>();
 
-    // Direct 5.0s server-side stale eviction (zero intermediate probe alarms -> ~480-500 matches/day on Free Tier)
+    // Direct server-side stale eviction after HEARTBEAT_STALE_MS (12.0s) without intermediate probe alarms
     for (const ws of this.ctx.getWebSockets()) {
       const att = ws.deserializeAttachment() as SocketAttachment | null;
       if (!att?.uid || !state.memberUids.includes(att.uid)) continue;

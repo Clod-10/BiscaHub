@@ -1838,7 +1838,6 @@ export function processServerAlarmTick(
 
 export interface SocketLivenessEntry {
   lastSeenAt: number;
-  probeSentAt?: number;
 }
 
 export function getNextScheduledAlarmMs(
@@ -2142,8 +2141,4 @@ export function buildClientRoomSnapshot(
     createdAt: state.createdAt,
     updatedAt: state.updatedAt,
   };
-}
-
-export function isValidRoomCodeParam(code: string): boolean {
-  return isValidRoomCode(code);
 }

@@ -1,7 +1,4 @@
-// Shared SVG geometry (viewBox 0 0 120 120) for the Black Pearl watermark silhouette
-// Used by both SuitArtwork.tsx (in-app cards) and cardExporter.ts (700x1050 JPG export).
-
-export const BLACK_PEARL_VIEWBOX = 120;
+// Shared SVG geometry (viewBox 0 0 120 120) for the Black Pearl watermark silhouette in SuitArtwork.tsx.
 
 export const BLACK_PEARL_FILLED_PATHS: readonly string[] = [
   // Sleek hull with raised stern castle and curving bow

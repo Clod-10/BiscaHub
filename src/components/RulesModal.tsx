@@ -41,9 +41,6 @@ export const RulesModal: React.FC<RulesModalProps> = ({
 
   if (!isOpen) return null;
 
-  const suitsOrder = SUITS_ORDER;
-  const suitTitles = SUIT_TITLES;
-  const rankLabels = RANK_LABELS;
   const sequence = buildRoundSequence(rules.initialCards, playerCount);
   const effectiveStart = sequence[0] ?? rules.initialCards;
 
@@ -107,15 +104,15 @@ export const RulesModal: React.FC<RulesModalProps> = ({
               indipendentemente dal valore numerico; a parità di seme vale l’ordine riportato sotto.
             </p>
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-              {suitsOrder.map((suit, idx) => (
+              {SUITS_ORDER.map((suit, idx) => (
                 <div
                   key={suit}
                   className="flex items-center gap-2.5 rounded-lg bg-[#110c09] border border-white/10 px-3 py-2.5"
                 >
                   <SuitEmblem suit={suit} className="w-7 h-7 shrink-0" />
                   <div className="min-w-0">
-                    <div className="font-semibold text-[#fdf8ec] text-xs">{suitTitles[suit]}</div>
-                    <div className="text-[11px] text-[#b4a489]">{rankLabels[idx]}</div>
+                    <div className="font-semibold text-[#fdf8ec] text-xs">{SUIT_TITLES[suit]}</div>
+                    <div className="text-[11px] text-[#b4a489]">{RANK_LABELS[idx]}</div>
                   </div>
                 </div>
               ))}

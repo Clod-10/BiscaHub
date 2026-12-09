@@ -42,7 +42,6 @@ import {
   PIRATE_AWARD_DEFINITIONS,
   playCard,
   resolveTrickWinner,
-  setMatchPremove,
   startNextRound,
   submitDeclaration,
   type AceDenariChoice,
@@ -73,7 +72,6 @@ import {
   getMobileFanMetrics,
   getSavedVibrationEnabled,
   getTrickCompleteTimings,
-  isMobileVibrationSupported,
   PARROT_FLIGHT_DURATION_MS,
   PIRATE_QUICK_REACTIONS,
   resolveGameTableKeyAction,
@@ -104,10 +102,6 @@ import {
 } from '../utils/cardBacks';
 import {
   collectIncomingReactions,
-  firestoreTimestampToMillis,
-  getGuestStuckTurnRecoveryDelayMs,
-  getHostTakeoverCandidateRank,
-  getTimeoutDispatchDelayMs,
   resolveOnlinePlayerStatus,
   type RoomBotReaction,
   type RoomReaction,
@@ -151,10 +145,7 @@ interface GameTableProps {
   isHost: boolean;
   isLocalNetworkOnline?: boolean;
   hostUid?: string;
-  hostPingAt?: unknown;
-  playerPings?: Record<string, unknown>;
   offlineUids?: readonly string[];
-  playingPingBlocked?: boolean;
   serverClockOffsetMs?: number;
   turnStartedAt?: number | null;
   turnDeadlineAt?: number | null;
@@ -177,7 +168,6 @@ interface GameTableProps {
   onToggleChat?: () => void;
   onCloseChat?: () => void;
   onSendReaction?: (emoji: string, text: string) => void;
-  onSendBotReaction?: (botId: string, emoji: string, text: string) => void;
   onConvertPlayerToBot?: (playerId: string) => void;
   onToggleRematchReady?: (ready: boolean) => Promise<void> | void;
   onlineActions?: OnlineGameActions;
@@ -198,10 +188,7 @@ export const GameTable: React.FC<GameTableProps> = ({
   isHost,
   isLocalNetworkOnline = true,
   hostUid,
-  hostPingAt,
-  playerPings,
   offlineUids,
-  playingPingBlocked = false,
   serverClockOffsetMs = 0,
   turnStartedAt = null,
   turnDeadlineAt = null,
@@ -224,7 +211,6 @@ export const GameTable: React.FC<GameTableProps> = ({
   onToggleChat,
   onCloseChat,
   onSendReaction,
-  onSendBotReaction,
   onConvertPlayerToBot,
   onToggleRematchReady,
   onlineActions,
@@ -310,7 +296,6 @@ export const GameTable: React.FC<GameTableProps> = ({
   const [confirmBotId, setConfirmBotId] = useState<string | null>(null);
   const [botMenuOppId, setBotMenuOppId] = useState<string | null>(null);
   const [confirmLeaveOpen, setConfirmLeaveOpen] = useState(false);
-  const [timedOutPlayerIds, setTimedOutPlayerIds] = useState<Set<string>>(() => new Set());
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [lastCompletedTrick, setLastCompletedTrick] = useState<{
     cards: PlayedCard[];
@@ -340,12 +325,6 @@ export const GameTable: React.FC<GameTableProps> = ({
   const seenReactionSigsRef = useRef<Set<string>>(new Set());
   const reactionsInitializedRef = useRef<boolean>(false);
   const initializedFreshMatchRef = useRef<boolean>(false);
-  const observedActivityRef = useRef<Record<string, number>>({});
-  const observedPingSeqRef = useRef<Record<string, number>>({});
-  const pingActivityInitRef = useRef<boolean>(false);
-  const prevServerPingMsRef = useRef<Record<string, number>>({});
-  const serverPingInitRef = useRef<boolean>(false);
-  const recentLocalBotReactionsRef = useRef<Map<string, { text: string; at: number }>>(new Map());
   const prevBidDeclsRef = useRef<Record<string, number | null>>({});
   const prevBidRoundRef = useRef<number | null>(null);
   const spokenBidKeysRef = useRef<Set<string>>(new Set());
@@ -356,9 +335,6 @@ export const GameTable: React.FC<GameTableProps> = ({
   const unmountedRef = useRef<boolean>(false);
   const latestPlayersRef = useRef(match.players);
   latestPlayersRef.current = match.players;
-  const onSendBotReactionRef = useRef(onSendBotReaction);
-  onSendBotReactionRef.current = onSendBotReaction;
-  const autoPlayedTurnKeysRef = useRef<Set<string>>(new Set());
   const prevMatchRef = useRef<BiscaMatchState>(match);
   const prevPhaseForBidBannerRef = useRef<{
     phase: BiscaMatchState['phase'];
@@ -579,8 +555,6 @@ export const GameTable: React.FC<GameTableProps> = ({
     if (isAtFreshMatchStart) {
       if (!initializedFreshMatchRef.current) {
         initializedFreshMatchRef.current = true;
-        autoPlayedTurnKeysRef.current = new Set();
-        setTimedOutPlayerIds(new Set());
         spokenBidKeysRef.current = new Set();
         lastBotImpatientTurnKeyRef.current = '';
         lastBotTrickReactionKeyRef.current = '';
@@ -638,174 +612,43 @@ export const GameTable: React.FC<GameTableProps> = ({
     return () => window.clearTimeout(timer);
   }, [activeTurnNudge, humanPlayer.id, serverClockOffsetMs, vibrationEnabled]);
 
-  // Track remote heartbeat pings embedded in match.awardEvents (used when PLAYING playerPings is blocked)
-  useEffect(() => {
-    const matchPings = (match.awardEvents ?? []).filter((ev) => ev.kind === 'ping');
-    if (!pingActivityInitRef.current) {
-      pingActivityInitRef.current = true;
-      for (const ev of matchPings) {
-        observedPingSeqRef.current[ev.playerId] = Math.max(
-          observedPingSeqRef.current[ev.playerId] ?? 0,
-          ev.roundNumber
-        );
-      }
-      return;
-    }
-
-    const activeIds: string[] = [];
-    const now = Date.now();
-    for (const ev of matchPings) {
-      const prevSeq = observedPingSeqRef.current[ev.playerId] ?? 0;
-      if (ev.roundNumber > prevSeq) {
-        observedPingSeqRef.current[ev.playerId] = ev.roundNumber;
-        observedActivityRef.current[ev.playerId] = now;
-        activeIds.push(ev.playerId);
-      }
-    }
-    if (activeIds.length > 0) {
-      setTimedOutPlayerIds((current) => {
-        let changed = false;
-        const next = new Set(current);
-        for (const id of activeIds) {
-          if (next.delete(id)) changed = true;
-        }
-        return changed ? next : current;
-      });
-    }
-  }, [match.awardEvents]);
-
-  // Immediately clear timed-out flag & mark online whenever Firestore playerPings/hostPingAt advances or local network recovers
-  useEffect(() => {
-    if (!isOnline) return;
-    const hostMs = firestoreTimestampToMillis(hostPingAt);
-    const getPlayerLatestMs = (pid: string): number | null => {
-      const pMs = firestoreTimestampToMillis(playerPings?.[pid]);
-      if (hostUid && pid === hostUid) {
-        if (hostMs === null && pMs === null) return null;
-        return Math.max(hostMs ?? -Infinity, pMs ?? -Infinity);
-      }
-      return pMs;
-    };
-
-    if (!serverPingInitRef.current) {
-      serverPingInitRef.current = true;
-      for (const p of match.players) {
-        if (p.isBot) continue;
-        const ms = getPlayerLatestMs(p.id);
-        if (ms !== null && Number.isFinite(ms)) {
-          prevServerPingMsRef.current[p.id] = ms;
-        }
-      }
-      return;
-    }
-
-    const recoveredIds: string[] = [];
-    const now = Date.now();
-    for (const p of match.players) {
-      if (p.isBot) continue;
-      const ms = getPlayerLatestMs(p.id);
-      if (ms !== null && Number.isFinite(ms)) {
-        const prev = prevServerPingMsRef.current[p.id] ?? 0;
-        if (ms > prev) {
-          prevServerPingMsRef.current[p.id] = ms;
-          observedActivityRef.current[p.id] = now;
-          recoveredIds.push(p.id);
-        }
-      }
-    }
-    if (recoveredIds.length > 0) {
-      setTimedOutPlayerIds((current) => {
-        let changed = false;
-        const next = new Set(current);
-        for (const id of recoveredIds) {
-          if (next.delete(id)) changed = true;
-        }
-        return changed ? next : current;
-      });
-    }
-  }, [isOnline, playerPings, hostPingAt, hostUid, match.players]);
-
-  useEffect(() => {
-    if (!isOnline || !isLocalNetworkOnline) return;
-    observedActivityRef.current[humanPlayer.id] = Date.now();
-    setTimedOutPlayerIds((current) => {
-      if (!current.has(humanPlayer.id)) return current;
-      const next = new Set(current);
-      next.delete(humanPlayer.id);
-      return next;
-    });
-  }, [isOnline, isLocalNetworkOnline, humanPlayer.id]);
-
-  // Clear timed-out status, record live activity, & trigger SFX on incoming server match deltas
+  // Trigger SFX on incoming server match deltas
   useEffect(() => {
     const prev = prevMatchRef.current;
     prevMatchRef.current = match;
-    if (prev === match) return;
+    if (prev === match || !isOnline) return;
 
-    if (isOnline) {
-      if (
-        prev.phase === 'TRICK_COMPLETE' &&
-        (match.phase === 'ROUND_SUMMARY' || match.phase === 'GAME_OVER')
-      ) {
-        const humanEntry = match.history[match.history.length - 1]?.results.find(
-          (r) => r.playerId === humanPlayer.id
-        );
-        if (humanEntry && humanEntry.livesDelta < 0) {
-          soundFx.playLifeLost();
-        } else {
-          soundFx.playTrickWin();
-        }
-      } else if (prev.phase === 'PLAYING' && match.phase === 'TRICK_COMPLETE') {
+    if (
+      prev.phase === 'TRICK_COMPLETE' &&
+      (match.phase === 'ROUND_SUMMARY' || match.phase === 'GAME_OVER')
+    ) {
+      const humanEntry = match.history[match.history.length - 1]?.results.find(
+        (r) => r.playerId === humanPlayer.id
+      );
+      if (humanEntry && humanEntry.livesDelta < 0) {
+        soundFx.playLifeLost();
+      } else {
         soundFx.playTrickWin();
-      } else if (
-        prev.roundIndex === match.roundIndex &&
-        match.tableTrick.length > prev.tableTrick.length
-      ) {
-        const lastPlayed = match.tableTrick[match.tableTrick.length - 1];
-        if (lastPlayed && lastPlayed.playerId !== humanPlayer.id) {
-          soundFx.playCardSnap();
-        }
-      } else if (prev.phase === 'BIDDING' && prev.roundIndex === match.roundIndex) {
-        const remoteBid = match.players.some((nextP) => {
-          if (nextP.id === humanPlayer.id) return false;
-          const prevP = prev.players.find((p) => p.id === nextP.id);
-          return Boolean(prevP && prevP.declaration === null && nextP.declaration !== null);
-        });
-        if (remoteBid) {
-          soundFx.playCardSnap();
-        }
       }
-    }
-
-    const prevTurnKey = `${prev.roundIndex}-${prev.phase}-${prev.turnIndex}-${prev.tableTrick.length}`;
-    if (autoPlayedTurnKeysRef.current.has(prevTurnKey)) {
-      return;
-    }
-
-    const actedIds: string[] = [];
-    for (const nextP of match.players) {
-      const prevP = prev.players.find((p) => p.id === nextP.id);
-      if (!prevP) continue;
-      if (
-        (prevP.declaration === null && nextP.declaration !== null) ||
-        nextP.hand.length < prevP.hand.length
-      ) {
-        actedIds.push(nextP.id);
+    } else if (prev.phase === 'PLAYING' && match.phase === 'TRICK_COMPLETE') {
+      soundFx.playTrickWin();
+    } else if (
+      prev.roundIndex === match.roundIndex &&
+      match.tableTrick.length > prev.tableTrick.length
+    ) {
+      const lastPlayed = match.tableTrick[match.tableTrick.length - 1];
+      if (lastPlayed && lastPlayed.playerId !== humanPlayer.id) {
+        soundFx.playCardSnap();
       }
-    }
-    if (actedIds.length > 0) {
-      const now = Date.now();
-      for (const id of actedIds) {
-        observedActivityRef.current[id] = now;
-      }
-      setTimedOutPlayerIds((current) => {
-        let changed = false;
-        const next = new Set(current);
-        for (const id of actedIds) {
-          if (next.delete(id)) changed = true;
-        }
-        return changed ? next : current;
+    } else if (prev.phase === 'BIDDING' && prev.roundIndex === match.roundIndex) {
+      const remoteBid = match.players.some((nextP) => {
+        if (nextP.id === humanPlayer.id) return false;
+        const prevP = prev.players.find((p) => p.id === nextP.id);
+        return Boolean(prevP && prevP.declaration === null && nextP.declaration !== null);
       });
+      if (remoteBid) {
+        soundFx.playCardSnap();
+      }
     }
   }, [match, isOnline, humanPlayer.id]);
 
@@ -1228,12 +1071,10 @@ export const GameTable: React.FC<GameTableProps> = ({
     reactionsInitializedRef.current = true;
     const estimatedServerNowMs =
       serverClockOffsetMs !== 0 ? Date.now() + serverClockOffsetMs : null;
-    const matchEmotes = (match.awardEvents ?? []).filter((ev) => ev.kind === 'emote');
 
     const incomingList = collectIncomingReactions({
       reactions,
       botReaction,
-      matchEmotes,
       humanPlayerId: humanPlayer.id,
       seenSigs: seenReactionSigsRef.current,
       isInitialSync,
@@ -1242,26 +1083,6 @@ export const GameTable: React.FC<GameTableProps> = ({
 
     if (incomingList.length > 0) {
       const now = Date.now();
-      let shouldPlayAudio = false;
-      for (const item of incomingList) {
-        observedActivityRef.current[item.playerId] = now;
-        const recentLocal = recentLocalBotReactionsRef.current.get(item.playerId);
-        const isHostEcho =
-          Boolean(recentLocal) &&
-          recentLocal!.text === item.text &&
-          now - recentLocal!.at < 3_000;
-        if (!isHostEcho) {
-          shouldPlayAudio = true;
-        }
-      }
-      setTimedOutPlayerIds((current) => {
-        let changed = false;
-        const next = new Set(current);
-        for (const item of incomingList) {
-          if (next.delete(item.playerId)) changed = true;
-        }
-        return changed ? next : current;
-      });
       setVisibleReactions((prev) => {
         const next = { ...prev };
         for (const item of incomingList) {
@@ -1274,11 +1095,9 @@ export const GameTable: React.FC<GameTableProps> = ({
         }
         return next;
       });
-      if (shouldPlayAudio) {
-        soundFx.playEmote();
-      }
+      soundFx.playEmote();
     }
-  }, [reactions, botReaction, match.awardEvents, humanPlayer.id, serverClockOffsetMs]);
+  }, [reactions, botReaction, humanPlayer.id, serverClockOffsetMs]);
 
   const scheduleBotReaction = (
     botId: string,
@@ -1290,7 +1109,6 @@ export const GameTable: React.FC<GameTableProps> = ({
       pendingBotTimersRef.current.delete(timer);
       if (unmountedRef.current) return;
       const now = Date.now();
-      recentLocalBotReactionsRef.current.set(botId, { text, at: now });
       setVisibleReactions((prev) => ({
         ...prev,
         [botId]: {
@@ -1301,9 +1119,6 @@ export const GameTable: React.FC<GameTableProps> = ({
         },
       }));
       soundFx.playEmote();
-      if (isOnline && isHost && onSendBotReactionRef.current) {
-        onSendBotReactionRef.current(botId, emoji, text);
-      }
     }, delayMs);
     pendingBotTimersRef.current.add(timer);
   };
@@ -1436,51 +1251,6 @@ export const GameTable: React.FC<GameTableProps> = ({
     scheduleBotReaction(decision.botId, decision.reaction.emoji, decision.reaction.text, 320);
   }, [isOnline, isHost, match.phase, match.roundIndex, match.players, trickAddedAwards, currentTrickKey]);
 
-  const hostPresenceOnline = useMemo(() => {
-    if (!isOnline || !hostUid) return true;
-    return resolveOnlinePlayerStatus({
-      isOnline,
-      isBot: false,
-      playerId: hostUid,
-      hostUid,
-      hostPingAt,
-      playerPings,
-      offlineUids,
-      serverNowMs: nowMs + serverClockOffsetMs,
-      observedActivityMs: observedActivityRef.current[hostUid] ?? null,
-      localNowMs: nowMs,
-      playingPingBlocked,
-      isTimedOut: timedOutPlayerIds.has(hostUid),
-      authoritativePresence: true,
-    });
-  }, [
-    isOnline,
-    hostUid,
-    hostPingAt,
-    playerPings,
-    offlineUids,
-    nowMs,
-    serverClockOffsetMs,
-    playingPingBlocked,
-    timedOutPlayerIds,
-  ]);
-  const isHostOffline = isOnline && !hostPresenceOnline;
-  const isTopOnlineGuestRef = useRef(false);
-  isTopOnlineGuestRef.current = (() => {
-    if (!isOnline || isHost || !hostUid) return false;
-    const humanIds = match.players.filter((p) => !p.isBot).map((p) => p.id);
-    return (
-      getHostTakeoverCandidateRank({
-        memberUids: humanIds,
-        hostUid,
-        candidateUid: humanPlayer.id,
-        playerPings,
-        serverNowMs: nowMs + serverClockOffsetMs,
-        status: 'PLAYING',
-      }) === 0
-    );
-  })();
-
   // Turn timer countdown (wall-clock accurate even when mobile tabs throttle; synced to server deadline in online mode)
   useEffect(() => {
     const totalSeconds = match.rules.turnTimerSeconds;
@@ -1596,18 +1366,8 @@ export const GameTable: React.FC<GameTableProps> = ({
     if (!activePlayerId || activePlayerIsBot) return;
 
     const isMyTurn = activePlayerId === humanPlayer.id;
-    const delayMs =
-      getTimeoutDispatchDelayMs({ isOnline, isHost, isMyTurn }) ??
-      getGuestStuckTurnRecoveryDelayMs({
-        isOnline,
-        isHost,
-        isHostOffline,
-        isTopOnlineGuest: isTopOnlineGuestRef.current,
-        isMyTurn,
-      });
-    if (delayMs === null) return;
+    if (!isMyTurn) return;
 
-    const isBackupDispatch = isOnline && !isMyTurn && (isHost || isHostOffline);
     const expectedRound = match.roundIndex;
     const expectedTurn = match.turnIndex;
     const expectedTrickLen = match.tableTrick.length;
@@ -1650,7 +1410,7 @@ export const GameTable: React.FC<GameTableProps> = ({
         ).then(handleTransitionDone, () => handleTransitionDone(false));
       } else if (expectedPhase === 'PLAYING') {
         const openAceId = pendingAceCardIdRef.current;
-        if (isMyTurn && openAceId) {
+        if (openAceId) {
           setPendingAceCardId(null);
           soundFx.playCardSnap();
           void Promise.resolve(
@@ -1692,22 +1452,6 @@ export const GameTable: React.FC<GameTableProps> = ({
       }
     };
 
-    if (delayMs > 0) {
-      const delayedTimer = setTimeout(() => {
-        if (isBackupDispatch) {
-          autoPlayedTurnKeysRef.current.add(turnKey);
-          setTimedOutPlayerIds((prev) => {
-            if (prev.has(targetId)) return prev;
-            const next = new Set(prev);
-            next.add(targetId);
-            return next;
-          });
-        }
-        dispatchTimeoutMove();
-      }, delayMs);
-      return () => clearTimeout(delayedTimer);
-    }
-
     dispatchTimeoutMove();
   }, [
     turnKey,
@@ -1720,8 +1464,6 @@ export const GameTable: React.FC<GameTableProps> = ({
     activePlayerIsBot,
     humanPlayer.id,
     isOnline,
-    isHost,
-    isHostOffline,
     onMatchTransition,
     driverRetryTick,
   ]);
@@ -1729,8 +1471,6 @@ export const GameTable: React.FC<GameTableProps> = ({
   // Automated Bot Turn Driver, 1-card auto-play driver & Trick Clear Driver (offline only; Cloudflare server drives online)
   useEffect(() => {
     if (isOnline) return;
-    const canDriveAsGuestBackup = false;
-    const backupDelayOffsetMs = 0;
 
     if (match.phase === 'TRICK_COMPLETE') {
       const expectedRound = match.roundIndex;
@@ -1762,7 +1502,7 @@ export const GameTable: React.FC<GameTableProps> = ({
         ).then((ok) => {
           if (ok === false) scheduleDriverRetry();
         });
-      }, advanceDelayMs + backupDelayOffsetMs);
+      }, advanceDelayMs);
       return () => clearTimeout(timer);
     }
 
@@ -1828,13 +1568,11 @@ export const GameTable: React.FC<GameTableProps> = ({
         ).then((ok) => {
           if (ok === false) scheduleDriverRetry();
         });
-      }, 650 + backupDelayOffsetMs);
+      }, 650);
       return () => clearTimeout(timer);
     }
   }, [
     isOnline,
-    isHost,
-    isHostOffline,
     isBidPauseActive,
     isAutoLastCardTurn,
     match.phase,
@@ -2503,17 +2241,8 @@ export const GameTable: React.FC<GameTableProps> = ({
     isOnline,
     isBot: false,
     playerId: humanPlayer.id,
-    hostUid,
-    hostPingAt,
-    playerPings,
     offlineUids,
-    serverNowMs: nowMs + serverClockOffsetMs,
-    observedActivityMs: observedActivityRef.current[humanPlayer.id] ?? null,
-    localNowMs: nowMs,
-    playingPingBlocked,
-    isTimedOut: timedOutPlayerIds.has(humanPlayer.id),
     isLocalPlayerOffline: isOnline && !isLocalNetworkOnline,
-    authoritativePresence: true,
   });
   const latestSummaryEntry =
     match.phase === 'ROUND_SUMMARY' ? match.history[match.history.length - 1] : undefined;
@@ -2922,16 +2651,7 @@ export const GameTable: React.FC<GameTableProps> = ({
                   isOnline,
                   isBot: opp.isBot,
                   playerId: opp.id,
-                  hostUid,
-                  hostPingAt,
-                  playerPings,
                   offlineUids,
-                  serverNowMs: nowMs + serverClockOffsetMs,
-                  observedActivityMs: observedActivityRef.current[opp.id] ?? null,
-                  localNowMs: nowMs,
-                  playingPingBlocked,
-                  isTimedOut: timedOutPlayerIds.has(opp.id),
-                  authoritativePresence: true,
                 });
                 const activeBubble = getActiveReaction(opp.id);
                 const oppHasPremove =
@@ -3399,7 +3119,7 @@ export const GameTable: React.FC<GameTableProps> = ({
                     {match.phase === 'BIDDING' ? 'Fase dichiarazioni' : 'Banco pronto'}
                   </div>
                 ) : (
-                  match.tableTrick.map((play, idx) => {
+                  match.tableTrick.map((play) => {
                     const p = match.players.find((pl) => pl.id === play.playerId);
                     const isWinner =
                       match.phase === 'TRICK_COMPLETE' &&
