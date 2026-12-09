@@ -391,12 +391,19 @@ export function isMobileVibrationSupported(): boolean {
   return isCoarsePointer || window.innerWidth < 640;
 }
 
-export function triggerMobileVibration(pattern: number | number[]): boolean {
+export function triggerMobileVibration(
+  pattern: number | number[],
+  amplitude?: number
+): boolean {
   if (!isMobileVibrationSupported()) return false;
   const normalized = (Array.isArray(pattern) ? pattern : [pattern]).filter(
     (v) => typeof v === 'number' && Number.isFinite(v) && v > 0
   );
   if (normalized.length === 0) return false;
+  const safeAmplitude =
+    typeof amplitude === 'number' && Number.isFinite(amplitude)
+      ? Math.max(1, Math.min(255, Math.round(amplitude)))
+      : undefined;
 
   // Prefer native Android Capacitor Vibrator plugin (works reliably even for async WebSocket
   // events like Ship Bell nudge where Chromium WebView blocks navigator.vibrate without a tap)
@@ -407,14 +414,19 @@ export function triggerMobileVibration(pattern: number | number[]): boolean {
           isNativePlatform?: () => boolean;
           Plugins?: {
             BiscaUpdater?: {
-              vibrate?: (opts: { pattern: number[] }) => Promise<unknown>;
+              vibrate?: (opts: { pattern: number[]; amplitude?: number }) => Promise<unknown>;
             };
           };
         };
       }
     ).Capacitor;
     if (cap?.isNativePlatform?.() && typeof cap.Plugins?.BiscaUpdater?.vibrate === 'function') {
-      void Promise.resolve(cap.Plugins.BiscaUpdater.vibrate({ pattern: normalized })).catch(() => {
+      void Promise.resolve(
+        cap.Plugins.BiscaUpdater.vibrate({
+          pattern: normalized,
+          ...(safeAmplitude !== undefined ? { amplitude: safeAmplitude } : {}),
+        })
+      ).catch(() => {
         try {
           navigator.vibrate?.(normalized);
         } catch {

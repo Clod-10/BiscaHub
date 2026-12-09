@@ -724,7 +724,7 @@ import { triggerMobileVibration } from './handHelpers';
 test('triggerMobileVibration prefers native Capacitor BiscaUpdater.vibrate and falls back to navigator.vibrate', () => {
   const prevWindow = (globalThis as Record<string, unknown>).window;
   const prevNavigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
-  const nativeCalls: number[][] = [];
+  const nativeCalls: Array<{ pattern: number[]; amplitude?: number }> = [];
   const webCalls: (number | number[])[] = [];
 
   try {
@@ -735,8 +735,8 @@ test('triggerMobileVibration prefers native Capacitor BiscaUpdater.vibrate and f
         isNativePlatform: () => true,
         Plugins: {
           BiscaUpdater: {
-            vibrate: async ({ pattern }: { pattern: number[] }) => {
-              nativeCalls.push(pattern);
+            vibrate: async (opts: { pattern: number[]; amplitude?: number }) => {
+              nativeCalls.push(opts);
               return { vibrated: true };
             },
           },
@@ -754,7 +754,11 @@ test('triggerMobileVibration prefers native Capacitor BiscaUpdater.vibrate and f
     });
 
     assert.equal(triggerMobileVibration([140, 80, 220]), true);
-    assert.deepEqual(nativeCalls, [[140, 80, 220]]);
+    assert.equal(triggerMobileVibration(14, 70), true);
+    assert.deepEqual(nativeCalls, [
+      { pattern: [140, 80, 220] },
+      { pattern: [14], amplitude: 70 },
+    ]);
     assert.equal(webCalls.length, 0);
 
     // Without native Capacitor, uses Web Vibration API fallback
