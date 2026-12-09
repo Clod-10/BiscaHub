@@ -1059,6 +1059,31 @@ describe('Anti-cheat projection & full server-authoritative match flow', () => {
     });
     assert.equal(afterCooldown.ok, true);
 
+    // Host leaving back to lobby resets turnStartedAt and lastNudgeAt so next match starts clean
+    const hostBackToLobby = applyClientAction({
+      state,
+      uid: 'pirate_host_0001',
+      msg: { type: 'leave_game' },
+      connectedUids: connected,
+      nowMs: nudgeAt + NUDGE_COOLDOWN_MS + 150,
+    });
+    assert.equal(hostBackToLobby.ok, true);
+    assert.equal(state.status, 'LOBBY');
+    assert.equal(state.turnStartedAt, null);
+    assert.equal(state.lastNudgeAt, null);
+
+    // Restart from lobby -> fresh match starts with clean turnStartedAt and null lastNudgeAt
+    const restartedFromLobby = applyClientAction({
+      state,
+      uid: 'pirate_host_0001',
+      msg: { type: 'start_match' },
+      connectedUids: connected,
+      nowMs: nudgeAt + NUDGE_COOLDOWN_MS + 180,
+    });
+    assert.equal(restartedFromLobby.ok, true);
+    assert.equal(state.lastNudgeAt, null);
+    assert.equal(state.turnStartedAt, nudgeAt + NUDGE_COOLDOWN_MS + 180);
+
     // Rematch emits fresh match_start eventKey (different matchSeq)
     state.match.phase = 'GAME_OVER';
     const beforeRematch = captureRoomAlertState(state, nudgeAt + NUDGE_COOLDOWN_MS + 200);

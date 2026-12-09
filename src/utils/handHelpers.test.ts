@@ -719,6 +719,63 @@ test('getDesktopHandContainerClass arranges 8 cards as 4+4 grid, 6 cards as 3+3,
   }
 });
 
+import { triggerMobileVibration } from './handHelpers';
+
+test('triggerMobileVibration prefers native Capacitor BiscaUpdater.vibrate and falls back to navigator.vibrate', () => {
+  const prevWindow = (globalThis as Record<string, unknown>).window;
+  const prevNavigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  const nativeCalls: number[][] = [];
+  const webCalls: (number | number[])[] = [];
+
+  try {
+    (globalThis as Record<string, unknown>).window = {
+      innerWidth: 390,
+      matchMedia: () => ({ matches: true }),
+      Capacitor: {
+        isNativePlatform: () => true,
+        Plugins: {
+          BiscaUpdater: {
+            vibrate: async ({ pattern }: { pattern: number[] }) => {
+              nativeCalls.push(pattern);
+              return { vibrated: true };
+            },
+          },
+        },
+      },
+    };
+    Object.defineProperty(globalThis, 'navigator', {
+      configurable: true,
+      value: {
+        vibrate: (p: number | number[]) => {
+          webCalls.push(p);
+          return true;
+        },
+      },
+    });
+
+    assert.equal(triggerMobileVibration([140, 80, 220]), true);
+    assert.deepEqual(nativeCalls, [[140, 80, 220]]);
+    assert.equal(webCalls.length, 0);
+
+    // Without native Capacitor, uses Web Vibration API fallback
+    (globalThis as Record<string, unknown>).window = {
+      innerWidth: 390,
+      matchMedia: () => ({ matches: true }),
+    };
+    assert.equal(triggerMobileVibration([90, 70, 130]), true);
+    assert.deepEqual(webCalls, [[90, 70, 130]]);
+  } finally {
+    if (prevWindow === undefined) {
+      delete (globalThis as Record<string, unknown>).window;
+    } else {
+      (globalThis as Record<string, unknown>).window = prevWindow;
+    }
+    if (prevNavigator) {
+      Object.defineProperty(globalThis, 'navigator', prevNavigator);
+    }
+  }
+});
+
 
 
 

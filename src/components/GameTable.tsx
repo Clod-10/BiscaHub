@@ -83,6 +83,7 @@ import {
   shouldShowBidBalanceBanner,
   shouldTriggerPiccionatoParrotFlight,
   sortHandCards,
+  triggerMobileVibration,
   type HandSortMode,
 } from '../utils/handHelpers';
 import {
@@ -582,6 +583,9 @@ export const GameTable: React.FC<GameTableProps> = ({
         piccionatoFlightSigRef.current = null;
         setPiccionatoParrotFlight(null);
         setHumanRoundReactions({ roundIndex: 0, count: 0 });
+        setNudgeBanner(null);
+        setNudgeBellFlash(false);
+        setLocalNudgeSentAt(null);
       }
     } else {
       initializedFreshMatchRef.current = false;
@@ -599,10 +603,14 @@ export const GameTable: React.FC<GameTableProps> = ({
   useEffect(() => {
     if (!activeTurnNudge || activeTurnNudge.sentAt <= lastHandledNudgeAtRef.current) return;
     lastHandledNudgeAtRef.current = activeTurnNudge.sentAt;
+    // Ignore stale nudges (e.g. leftover from a previous match before remount)
+    const approxAgeMs = Date.now() + serverClockOffsetMs - activeTurnNudge.sentAt;
+    if (approxAgeMs > 6_000) return;
+
     const isForMe = activeTurnNudge.targetUid === humanPlayer.id;
     soundFx.playShipBell(!isForMe);
-    if (isForMe && vibrationEnabled && isMobileVibrationSupported()) {
-      navigator.vibrate([90, 70, 130]);
+    if (isForMe && vibrationEnabled) {
+      triggerMobileVibration([140, 80, 220]);
     }
     setNudgeBanner({
       key: `nudge-${activeTurnNudge.sentAt}`,
@@ -621,7 +629,7 @@ export const GameTable: React.FC<GameTableProps> = ({
       }
     }, isForMe ? 3800 : 3000);
     return () => window.clearTimeout(timer);
-  }, [activeTurnNudge, humanPlayer.id, vibrationEnabled]);
+  }, [activeTurnNudge, humanPlayer.id, serverClockOffsetMs, vibrationEnabled]);
 
   // Track remote heartbeat pings embedded in match.awardEvents (used when PLAYING playerPings is blocked)
   useEffect(() => {
@@ -839,15 +847,15 @@ export const GameTable: React.FC<GameTableProps> = ({
       if (latest.leggeIvanTriggered && playedIvanSoundRoundRef.current !== latest.roundNumber) {
         playedIvanSoundRoundRef.current = latest.roundNumber;
         soundFx.playLeggeIvan();
-        if (vibrationEnabled && isMobileVibrationSupported()) {
-          navigator.vibrate([50, 40, 80]);
+        if (vibrationEnabled) {
+          triggerMobileVibration([50, 40, 80]);
         }
       }
       if (latest.blindBonusTriggered && playedBlindBonusSoundRoundRef.current !== latest.roundNumber) {
         playedBlindBonusSoundRoundRef.current = latest.roundNumber;
         soundFx.playBlindBonusLife();
-        if (vibrationEnabled && isMobileVibrationSupported()) {
-          navigator.vibrate([45, 35, 65]);
+        if (vibrationEnabled) {
+          triggerMobileVibration([45, 35, 65]);
         }
       }
     }
@@ -883,8 +891,8 @@ export const GameTable: React.FC<GameTableProps> = ({
     const wasMyTurn = prevIsMyTurnRef.current;
     if (isMyTurn && !wasMyTurn) {
       soundFx.playTurnAlert();
-      if (vibrationEnabled && isMobileVibrationSupported()) {
-        navigator.vibrate([38, 30, 38]);
+      if (vibrationEnabled) {
+        triggerMobileVibration([38, 30, 38]);
       }
     }
     prevIsMyTurnRef.current = isMyTurn;
@@ -2211,8 +2219,8 @@ export const GameTable: React.FC<GameTableProps> = ({
       }
       setSelectedCardId(cardId);
       soundFx.playCardSelect();
-      if (vibrationEnabled && isMobileVibrationSupported()) {
-        navigator.vibrate(12);
+      if (vibrationEnabled) {
+        triggerMobileVibration(12);
       }
       return;
     }
@@ -2225,8 +2233,8 @@ export const GameTable: React.FC<GameTableProps> = ({
       }
       setSelectedCardId(cardId);
       soundFx.playCardSelect();
-      if (vibrationEnabled && isMobileVibrationSupported()) {
-        navigator.vibrate(12);
+      if (vibrationEnabled) {
+        triggerMobileVibration(12);
       }
     }
   };
@@ -2253,8 +2261,8 @@ export const GameTable: React.FC<GameTableProps> = ({
     const next = !vibrationEnabled;
     setVibrationEnabled(next);
     saveVibrationEnabled(next);
-    if (next && isMobileVibrationSupported()) {
-      navigator.vibrate(18);
+    if (next) {
+      triggerMobileVibration(18);
     }
   };
 
@@ -2306,6 +2314,9 @@ export const GameTable: React.FC<GameTableProps> = ({
 
   const handleRingShipBell = () => {
     if (!isWaitingOtherHumanOnline || !onNudgeTurn) return;
+    if (vibrationEnabled) {
+      triggerMobileVibration([35, 45, 55]);
+    }
     setLocalNudgeSentAt(Date.now());
     onNudgeTurn();
   };

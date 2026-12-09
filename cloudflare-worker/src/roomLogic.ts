@@ -1075,6 +1075,9 @@ export function applyClientAction(params: {
       state.status = 'LOBBY';
       state.match = null;
       state.rematchReadyUids = [];
+      state.activeTurnKey = null;
+      state.turnStartedAt = null;
+      state.lastNudgeAt = null;
       state.offlineUids = state.memberUids.filter((id) => !connectedUids.has(id));
       refreshMatchSchedules(state, nowMs);
       state.updatedAt = nowMs;
@@ -1141,6 +1144,9 @@ export function applyClientAction(params: {
         state.status = 'LOBBY';
         state.match = null;
         state.rematchReadyUids = [];
+        state.activeTurnKey = null;
+        state.turnStartedAt = null;
+        state.lastNudgeAt = null;
         refreshMatchSchedules(state, nowMs);
         state.updatedAt = nowMs;
         return { ok: true, state, broadcastState: true };

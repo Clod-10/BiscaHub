@@ -221,6 +221,7 @@ export default function App() {
   const [chatOpen, setChatOpen] = useState(false);
   const [chatUnreadCount, setChatUnreadCount] = useState(0);
   const [activeTurnNudge, setActiveTurnNudge] = useState<RoomTurnNudgePayload | null>(null);
+  const nudgeClearTimerRef = useRef<number | null>(null);
   const [roomBusy, setRoomBusy] = useState(false);
   const [roomError, setRoomError] = useState<string | null>(null);
   const [serverClockOffsetMs, setServerClockOffsetMs] = useState(0);
@@ -359,6 +360,11 @@ export default function App() {
     setOnlineRoomCode(null);
     setChatOpen(false);
     setChatUnreadCount(0);
+    if (nudgeClearTimerRef.current !== null) {
+      window.clearTimeout(nudgeClearTimerRef.current);
+      nudgeClearTimerRef.current = null;
+    }
+    setActiveTurnNudge(null);
     setRoomBusy(false);
     setScreen('TITLE');
     setRoomError(message);
@@ -368,8 +374,23 @@ export default function App() {
     setOptimisticOnlineRules(null);
     setChatOpen(false);
     setChatUnreadCount(0);
+    if (nudgeClearTimerRef.current !== null) {
+      window.clearTimeout(nudgeClearTimerRef.current);
+      nudgeClearTimerRef.current = null;
+    }
+    setActiveTurnNudge(null);
     chatLastSeenAtRef.current = Date.now() + serverClockOffsetMs;
   }, [onlineRoomCode]);
+
+  useEffect(() => {
+    if (screen !== 'PLAYING') {
+      if (nudgeClearTimerRef.current !== null) {
+        window.clearTimeout(nudgeClearTimerRef.current);
+        nudgeClearTimerRef.current = null;
+      }
+      setActiveTurnNudge(null);
+    }
+  }, [screen]);
 
   const handleToggleChat = useCallback(() => {
     setChatOpen((prev) => {
@@ -504,8 +525,20 @@ export default function App() {
             setSavedSession(saveRoomSession(room.roomCode, mySeatName));
           }
           if (room.status === 'LOBBY') {
+            if (nudgeClearTimerRef.current !== null) {
+              window.clearTimeout(nudgeClearTimerRef.current);
+              nudgeClearTimerRef.current = null;
+            }
+            setActiveTurnNudge(null);
             setScreen('LOBBY');
           } else if (room.status === 'PLAYING' && room.match) {
+            if (isMatchStartTransition) {
+              if (nudgeClearTimerRef.current !== null) {
+                window.clearTimeout(nudgeClearTimerRef.current);
+                nudgeClearTimerRef.current = null;
+              }
+              setActiveTurnNudge(null);
+            }
             setRoomError(null);
             setScreen('PLAYING');
           }
@@ -552,12 +585,23 @@ export default function App() {
           }
         },
         onTurnNudge: (nudge) => {
+          if (nudgeClearTimerRef.current !== null) {
+            window.clearTimeout(nudgeClearTimerRef.current);
+          }
           setActiveTurnNudge(nudge);
+          nudgeClearTimerRef.current = window.setTimeout(() => {
+            nudgeClearTimerRef.current = null;
+            setActiveTurnNudge((prev) => (prev?.sentAt === nudge.sentAt ? null : prev));
+          }, 4500);
         },
       }
     );
 
     return () => {
+      if (nudgeClearTimerRef.current !== null) {
+        window.clearTimeout(nudgeClearTimerRef.current);
+        nudgeClearTimerRef.current = null;
+      }
       unsubRoom();
     };
   }, [playerUid, onlineRoomCode, ejectFromOnlineRoom]);

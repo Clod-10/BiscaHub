@@ -369,11 +369,72 @@ export function saveVibrationEnabled(enabled: boolean): void {
 
 export function isMobileVibrationSupported(): boolean {
   if (typeof window === 'undefined' || typeof navigator === 'undefined') return false;
+  try {
+    const cap = (
+      window as unknown as {
+        Capacitor?: {
+          isNativePlatform?: () => boolean;
+          Plugins?: { BiscaUpdater?: { vibrate?: (opts: { pattern: number[] }) => Promise<unknown> } };
+        };
+      }
+    ).Capacitor;
+    if (cap?.isNativePlatform?.()) {
+      return true;
+    }
+  } catch {
+    // Ignore Capacitor detection errors
+  }
   if (typeof navigator.vibrate !== 'function') return false;
   const isCoarsePointer =
     typeof window.matchMedia === 'function' &&
     window.matchMedia('(pointer: coarse)').matches;
   return isCoarsePointer || window.innerWidth < 640;
+}
+
+export function triggerMobileVibration(pattern: number | number[]): boolean {
+  if (!isMobileVibrationSupported()) return false;
+  const normalized = (Array.isArray(pattern) ? pattern : [pattern]).filter(
+    (v) => typeof v === 'number' && Number.isFinite(v) && v > 0
+  );
+  if (normalized.length === 0) return false;
+
+  // Prefer native Android Capacitor Vibrator plugin (works reliably even for async WebSocket
+  // events like Ship Bell nudge where Chromium WebView blocks navigator.vibrate without a tap)
+  try {
+    const cap = (
+      window as unknown as {
+        Capacitor?: {
+          isNativePlatform?: () => boolean;
+          Plugins?: {
+            BiscaUpdater?: {
+              vibrate?: (opts: { pattern: number[] }) => Promise<unknown>;
+            };
+          };
+        };
+      }
+    ).Capacitor;
+    if (cap?.isNativePlatform?.() && typeof cap.Plugins?.BiscaUpdater?.vibrate === 'function') {
+      void Promise.resolve(cap.Plugins.BiscaUpdater.vibrate({ pattern: normalized })).catch(() => {
+        try {
+          navigator.vibrate?.(normalized);
+        } catch {
+          // Ignore fallback errors
+        }
+      });
+      return true;
+    }
+  } catch {
+    // Fall through to Web Vibration API
+  }
+
+  try {
+    if (typeof navigator.vibrate === 'function') {
+      return Boolean(navigator.vibrate(normalized));
+    }
+  } catch {
+    // Ignore vibration errors
+  }
+  return false;
 }
 
 export const BID_BALANCE_BANNER_DURATION_MS = 5000;

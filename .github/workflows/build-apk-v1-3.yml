@@ -566,6 +566,12 @@ jobs:
               '    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />\n\n    <application'
             );
           }
+          if (!manifest.includes('android.permission.VIBRATE')) {
+            manifest = manifest.replace(
+              '<application',
+              '    <uses-permission android:name="android.permission.VIBRATE" />\n\n    <application'
+            );
+          }
 
           if (!manifest.includes('.ApkUpdateFileProvider')) {
             const providerXml = [
@@ -704,11 +710,15 @@ jobs:
               'import android.media.RingtoneManager;',
               'import android.net.Uri;',
               'import android.os.Build;',
+              'import android.os.VibrationEffect;',
+              'import android.os.Vibrator;',
+              'import android.os.VibratorManager;',
               'import android.provider.Settings;',
               'import androidx.core.app.NotificationCompat;',
               'import androidx.core.app.NotificationManagerCompat;',
               'import androidx.core.content.ContextCompat;',
               'import androidx.core.content.FileProvider;',
+              'import com.getcapacitor.JSArray;',
               'import com.getcapacitor.JSObject;',
               'import com.getcapacitor.Plugin;',
               'import com.getcapacitor.PluginCall;',
@@ -1671,6 +1681,70 @@ jobs:
               '            }',
               '        });',
               '    }',
+              '',
+              '    @PluginMethod',
+              '    public void vibrate(PluginCall call) {',
+              '        Context context = getContext();',
+              '        if (context == null) {',
+              '            JSObject res = new JSObject();',
+              '            res.put("vibrated", false);',
+              '            call.resolve(res);',
+              '            return;',
+              '        }',
+              '        try {',
+              '            Vibrator vibrator = null;',
+              '            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {',
+              '                VibratorManager vm = (VibratorManager) context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE);',
+              '                if (vm != null) {',
+              '                    vibrator = vm.getDefaultVibrator();',
+              '                }',
+              '            }',
+              '            if (vibrator == null) {',
+              '                vibrator = (Vibrator) context.getSystemService(Context.VIBRATOR_SERVICE);',
+              '            }',
+              '            if (vibrator == null || !vibrator.hasVibrator()) {',
+              '                JSObject res = new JSObject();',
+              '                res.put("vibrated", false);',
+              '                call.resolve(res);',
+              '                return;',
+              '            }',
+              '            JSArray arr = call.getArray("pattern");',
+              '            long[] raw;',
+              '            if (arr != null && arr.length() > 0) {',
+              '                int len = Math.min(arr.length(), 12);',
+              '                raw = new long[len];',
+              '                for (int i = 0; i < len; i++) {',
+              '                    raw[i] = Math.max(1L, Math.min(1000L, arr.optLong(i, 40L)));',
+              '                }',
+              '            } else {',
+              '                long duration = Math.max(1L, Math.min(1000L, call.getInt("duration", 60)));',
+              '                raw = new long[]{duration};',
+              '            }',
+              '            if (raw.length == 1) {',
+              '                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {',
+              '                    vibrator.vibrate(VibrationEffect.createOneShot(raw[0], VibrationEffect.DEFAULT_AMPLITUDE));',
+              '                } else {',
+              '                    vibrator.vibrate(raw[0]);',
+              '                }',
+              '            } else {',
+              '                long[] androidTimings = new long[raw.length + 1];',
+              '                androidTimings[0] = 0L;',
+              '                System.arraycopy(raw, 0, androidTimings, 1, raw.length);',
+              '                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {',
+              '                    vibrator.vibrate(VibrationEffect.createWaveform(androidTimings, -1));',
+              '                } else {',
+              '                    vibrator.vibrate(androidTimings, -1);',
+              '                }',
+              '            }',
+              '            JSObject res = new JSObject();',
+              '            res.put("vibrated", true);',
+              '            call.resolve(res);',
+              '        } catch (Exception e) {',
+              '            JSObject res = new JSObject();',
+              '            res.put("vibrated", false);',
+              '            call.resolve(res);',
+              '        }',
+              '    }',
               '}',
               '',
             ].join('\n')
@@ -1885,6 +1959,7 @@ jobs:
           grep -q 'android:isGame="true"' android/app/src/main/AndroidManifest.xml
           grep -q 'android.permission.REQUEST_INSTALL_PACKAGES' android/app/src/main/AndroidManifest.xml
           grep -q 'android.permission.POST_NOTIFICATIONS' android/app/src/main/AndroidManifest.xml
+          grep -q 'android.permission.VIBRATE' android/app/src/main/AndroidManifest.xml
           grep -q 'ApkUpdateFileProvider' android/app/src/main/AndroidManifest.xml
           grep -q 'ApkInstallReceiver' android/app/src/main/AndroidManifest.xml
 
