@@ -732,7 +732,7 @@ export const GameTable: React.FC<GameTableProps> = ({
     };
   }, []);
 
-  // Discrete audio chime (and ultra-soft haptic tap in online rooms only) when turn transitions to the human player.
+  // Discrete audio chime and soft haptic tap when turn transitions to the human player (online & offline).
   // Background/OS turn notifications are dispatched authoritatively from App.tsx onState + FCM push.
   useEffect(() => {
     const isMyTurn =
@@ -741,12 +741,12 @@ export const GameTable: React.FC<GameTableProps> = ({
     const wasMyTurn = prevIsMyTurnRef.current;
     if (isMyTurn && !wasMyTurn) {
       soundFx.playTurnAlert();
-      if (isOnline && vibrationEnabled) {
+      if (vibrationEnabled) {
         triggerMobileVibration(32, 165);
       }
     }
     prevIsMyTurnRef.current = isMyTurn;
-  }, [isOnline, match.phase, activePlayer?.id, humanPlayer.id, isBidPauseActive, vibrationEnabled]);
+  }, [match.phase, activePlayer?.id, humanPlayer.id, isBidPauseActive, vibrationEnabled]);
 
   // Clear selected card & pending premove modal when no longer applicable or on Escape
   useEffect(() => {
