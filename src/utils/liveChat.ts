@@ -211,6 +211,36 @@ export function computeScrollTopForMessage(params: {
   return Math.min(maxScrollTop, Math.max(0, desired));
 }
 
+export function formatUnreadDividerLabel(count: number): string {
+  const safe = Math.max(1, Math.min(99, Math.floor(count)));
+  return safe === 1 ? '1 messaggio non letto' : `${safe} messaggi non letti`;
+}
+
+export function findFirstUnreadMessageOnOpen(
+  messages: ReadonlyArray<{ id: string; senderUid: string }>,
+  currentUserId: string,
+  unreadCount: number
+): { messageId: string; count: number } | null {
+  if (unreadCount <= 0 || messages.length === 0) return null;
+  let foundCount = 0;
+  let firstMatchId: string | null = null;
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const msg = messages[i];
+    if (msg.senderUid !== currentUserId) {
+      foundCount += 1;
+      firstMatchId = msg.id;
+      if (foundCount >= unreadCount) {
+        break;
+      }
+    }
+  }
+  if (!firstMatchId || foundCount <= 0) return null;
+  return {
+    messageId: firstMatchId,
+    count: Math.min(99, foundCount),
+  };
+}
+
 export function findActiveMentionQuery(
   text: string,
   caretPos: number

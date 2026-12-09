@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ArrowDown, MessageSquare, Reply, Send, Smile, SmilePlus, X } from 'lucide-react';
 import {
   sendRoomChatMessage,
@@ -13,8 +13,10 @@ import {
   computeScrollTopForMessage,
   filterMentionCandidates,
   findActiveMentionQuery,
+  findFirstUnreadMessageOnOpen,
   formatChatTimestamp,
   formatTypingIndicatorText,
+  formatUnreadDividerLabel,
   getChatBurstCooldownRemainingMs,
   getChatMessageCharCount,
   isChatScrolledNearBottom,
@@ -41,6 +43,8 @@ interface RoomLiveChatProps {
   currentPlayerName: string;
   hostUid?: string;
   participants?: ChatMentionCandidate[];
+  initialUnreadCount?: number;
+  onConsumeInitialUnread?: () => void;
   onClose: () => void;
 }
 
@@ -57,6 +61,8 @@ export const RoomLiveChat: React.FC<RoomLiveChatProps> = ({
   currentPlayerName,
   hostUid,
   participants,
+  initialUnreadCount = 0,
+  onConsumeInitialUnread,
   onClose,
 }) => {
   const [messages, setMessages] = useState<RoomChatMessage[]>([]);
@@ -70,6 +76,9 @@ export const RoomLiveChat: React.FC<RoomLiveChatProps> = ({
   const [reactionPickerMsgId, setReactionPickerMsgId] = useState<string | null>(null);
   const [highlightedMsgId, setHighlightedMsgId] = useState<string | null>(null);
   const [unseenBelowCount, setUnseenBelowCount] = useState(0);
+  const [unreadDivider, setUnreadDivider] = useState<{ messageId: string; count: number } | null>(
+    null
+  );
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
   const [streamError, setStreamError] = useState<string | null>(null);
@@ -81,8 +90,15 @@ export const RoomLiveChat: React.FC<RoomLiveChatProps> = ({
   const listRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const msgNodeRefs = useRef<Map<string, HTMLDivElement>>(new Map());
+  const unreadDividerRef = useRef<HTMLDivElement | null>(null);
   const isAtBottomRef = useRef(true);
   const firstUnseenMsgIdRef = useRef<string | null>(null);
+  const unseenBelowCountRef = useRef(0);
+  const pendingScrollToDividerRef = useRef<'instant' | 'smooth' | null>(null);
+  const initialUnreadCountRef = useRef(initialUnreadCount);
+  initialUnreadCountRef.current = initialUnreadCount;
+  const onConsumeInitialUnreadRef = useRef(onConsumeInitialUnread);
+  onConsumeInitialUnreadRef.current = onConsumeInitialUnread;
   const prevMessagesMetaRef = useRef<{ count: number; lastId: string | null }>({
     count: 0,
     lastId: null,
@@ -139,7 +155,35 @@ export const RoomLiveChat: React.FC<RoomLiveChatProps> = ({
     }
     isAtBottomRef.current = true;
     firstUnseenMsgIdRef.current = null;
+    unseenBelowCountRef.current = 0;
     setUnseenBelowCount(0);
+  }, []);
+
+  const scrollElementIntoListTop = useCallback((targetEl: HTMLElement, smooth: boolean) => {
+    const listEl = listRef.current;
+    if (!listEl) return;
+    const listRect = listEl.getBoundingClientRect();
+    const targetRect = targetEl.getBoundingClientRect();
+    const desiredTop = computeScrollTopForMessage({
+      currentScrollTop: listEl.scrollTop,
+      listTop: listRect.top,
+      nodeTop: targetRect.top,
+      scrollHeight: listEl.scrollHeight,
+      clientHeight: listEl.clientHeight,
+      topPaddingPx: 8,
+    });
+
+    if (smooth && typeof listEl.scrollTo === 'function') {
+      listEl.scrollTo({ top: desiredTop, behavior: 'smooth' });
+    } else {
+      listEl.scrollTop = desiredTop;
+    }
+
+    isAtBottomRef.current = isChatScrolledNearBottom({
+      scrollTop: desiredTop,
+      scrollHeight: listEl.scrollHeight,
+      clientHeight: listEl.clientHeight,
+    });
   }, []);
 
   const flashHighlightMessage = useCallback((targetId: string, durationMs: number = 1500) => {
@@ -164,6 +208,7 @@ export const RoomLiveChat: React.FC<RoomLiveChatProps> = ({
     isAtBottomRef.current = nearBottom;
     if (nearBottom) {
       firstUnseenMsgIdRef.current = null;
+      unseenBelowCountRef.current = 0;
       setUnseenBelowCount(0);
     }
   }, []);
@@ -179,41 +224,34 @@ export const RoomLiveChat: React.FC<RoomLiveChatProps> = ({
   );
 
   const handleJumpToFirstUnread = useCallback(() => {
-    const targetId = firstUnseenMsgIdRef.current;
+    const targetId = firstUnseenMsgIdRef.current ?? unreadDivider?.messageId ?? null;
     firstUnseenMsgIdRef.current = null;
+    unseenBelowCountRef.current = 0;
     setUnseenBelowCount(0);
 
-    const listEl = listRef.current;
-    const node = targetId ? msgNodeRefs.current.get(targetId) : undefined;
-    if (!listEl || !node || !targetId) {
+    const dividerEl = unreadDividerRef.current;
+    const msgEl = targetId ? msgNodeRefs.current.get(targetId) : undefined;
+    const targetEl = dividerEl ?? msgEl;
+    if (!targetEl) {
       scrollMessagesToBottom(true);
       return;
     }
 
-    const listRect = listEl.getBoundingClientRect();
-    const nodeRect = node.getBoundingClientRect();
-    const desiredTop = computeScrollTopForMessage({
-      currentScrollTop: listEl.scrollTop,
-      listTop: listRect.top,
-      nodeTop: nodeRect.top,
-      scrollHeight: listEl.scrollHeight,
-      clientHeight: listEl.clientHeight,
-      topPaddingPx: 10,
-    });
+    scrollElementIntoListTop(targetEl, true);
+  }, [scrollElementIntoListTop, scrollMessagesToBottom, unreadDivider?.messageId]);
 
-    if (typeof listEl.scrollTo === 'function') {
-      listEl.scrollTo({ top: desiredTop, behavior: 'smooth' });
+  // Synchronously position at the unread separator right after it renders (zero flicker on drawer open)
+  useLayoutEffect(() => {
+    if (!isOpen || !unreadDivider || pendingScrollToDividerRef.current === null) return;
+    const mode = pendingScrollToDividerRef.current;
+    pendingScrollToDividerRef.current = null;
+    const targetEl = unreadDividerRef.current ?? msgNodeRefs.current.get(unreadDivider.messageId);
+    if (targetEl) {
+      scrollElementIntoListTop(targetEl, mode === 'smooth');
     } else {
-      listEl.scrollTop = desiredTop;
+      scrollMessagesToBottom(mode === 'smooth');
     }
-
-    isAtBottomRef.current = isChatScrolledNearBottom({
-      scrollTop: desiredTop,
-      scrollHeight: listEl.scrollHeight,
-      clientHeight: listEl.clientHeight,
-    });
-    flashHighlightMessage(targetId, 1400);
-  }, [flashHighlightMessage, scrollMessagesToBottom]);
+  }, [isOpen, unreadDivider, scrollElementIntoListTop, scrollMessagesToBottom]);
 
   useEffect(() => {
     return () => {
@@ -235,6 +273,7 @@ export const RoomLiveChat: React.FC<RoomLiveChatProps> = ({
     setReactionPickerMsgId(null);
     setHighlightedMsgId(null);
     setUnseenBelowCount(0);
+    setUnreadDivider(null);
     setRecentSentTimestamps([]);
     setSendError(null);
     setStreamError(null);
@@ -243,19 +282,28 @@ export const RoomLiveChat: React.FC<RoomLiveChatProps> = ({
     lastTypingSentAtRef.current = 0;
     isAtBottomRef.current = true;
     firstUnseenMsgIdRef.current = null;
+    unseenBelowCountRef.current = 0;
+    pendingScrollToDividerRef.current = null;
     prevMessagesMetaRef.current = { count: 0, lastId: null };
   }, [roomCode, isOnline]);
 
-  // Reset scroll tracking when reopening the drawer
+  // Reset scroll tracking when reopening or closing the drawer
   useEffect(() => {
     if (isOpen) {
       isAtBottomRef.current = true;
       firstUnseenMsgIdRef.current = null;
+      unseenBelowCountRef.current = 0;
+      pendingScrollToDividerRef.current = null;
       setUnseenBelowCount(0);
+      setUnreadDivider(null);
       prevMessagesMetaRef.current = { count: 0, lastId: null };
     } else {
       setReactionPickerMsgId(null);
       setTypingParticipants([]);
+      setUnreadDivider(null);
+      firstUnseenMsgIdRef.current = null;
+      unseenBelowCountRef.current = 0;
+      pendingScrollToDividerRef.current = null;
       lastTypingSentAtRef.current = 0;
     }
   }, [isOpen]);
@@ -382,7 +430,7 @@ export const RoomLiveChat: React.FC<RoomLiveChatProps> = ({
     return () => window.clearInterval(timer);
   }, [isOpen, isCoolingDown]);
 
-  // Smart auto-scroll: follow bottom when already near bottom or sending own message; otherwise count unseen below
+  // Smart auto-scroll: open directly at unread divider when entering with unread messages, or track unseen below while scrolled up
   useEffect(() => {
     if (!isOpen) return;
     const prev = prevMessagesMetaRef.current;
@@ -392,13 +440,27 @@ export const RoomLiveChat: React.FC<RoomLiveChatProps> = ({
     if (messages.length === 0) {
       prevMessagesMetaRef.current = { count: 0, lastId: null };
       firstUnseenMsgIdRef.current = null;
+      unseenBelowCountRef.current = 0;
       setUnseenBelowCount(0);
+      setUnreadDivider(null);
       return;
     }
 
-    // Initial hydration after opening drawer -> jump cleanly to bottom
+    // Initial hydration after opening drawer -> stop at first unread divider if entering with unread messages, else jump to bottom
     if (prev.count === 0 && prev.lastId === null) {
       prevMessagesMetaRef.current = { count: messages.length, lastId: nextLastId };
+      const openUnread = initialUnreadCountRef.current;
+      if (openUnread > 0) {
+        onConsumeInitialUnreadRef.current?.();
+        const found = findFirstUnreadMessageOnOpen(messages, currentUserId, openUnread);
+        if (found) {
+          isAtBottomRef.current = false;
+          pendingScrollToDividerRef.current = 'instant';
+          setUnreadDivider(found);
+          return;
+        }
+      }
+      setUnreadDivider(null);
       scrollMessagesToBottom(false);
       return;
     }
@@ -419,14 +481,25 @@ export const RoomLiveChat: React.FC<RoomLiveChatProps> = ({
       }
 
       if (isAtBottomRef.current || lastMsg?.senderUid === currentUserId) {
+        if (lastMsg?.senderUid === currentUserId) {
+          setUnreadDivider(null);
+        }
         scrollMessagesToBottom(false);
       } else {
-        firstUnseenMsgIdRef.current = resolveFirstUnreadMessageId(
+        const nextFirstUnread = resolveFirstUnreadMessageId(
           messages,
           prevLastId,
           firstUnseenMsgIdRef.current
         );
-        setUnseenBelowCount((c) => Math.min(99, c + addedCount));
+        const continuingBatch =
+          firstUnseenMsgIdRef.current !== null && firstUnseenMsgIdRef.current === nextFirstUnread;
+        const nextUnseen = Math.min(99, (continuingBatch ? unseenBelowCountRef.current : 0) + addedCount);
+        firstUnseenMsgIdRef.current = nextFirstUnread;
+        unseenBelowCountRef.current = nextUnseen;
+        setUnseenBelowCount(nextUnseen);
+        if (nextFirstUnread) {
+          setUnreadDivider({ messageId: nextFirstUnread, count: nextUnseen });
+        }
       }
       return;
     }
@@ -667,16 +740,32 @@ export const RoomLiveChat: React.FC<RoomLiveChatProps> = ({
             })).filter((entry) => entry.uids.length > 0);
             const textSegments = parseChatMessageMentions(msg.text, allParticipants, currentUserId);
             const mentionsMe = !isMine && textSegments.some((segment) => segment.isSelfMention);
+            const showUnreadDividerHere = unreadDivider?.messageId === msg.id;
 
             return (
-              <div
-                key={msg.id}
-                ref={(node) => {
-                  if (node) msgNodeRefs.current.set(msg.id, node);
-                  else msgNodeRefs.current.delete(msg.id);
-                }}
-                className={`group flex flex-col ${isMine ? 'items-end' : 'items-start'}`}
-              >
+              <React.Fragment key={msg.id}>
+                {showUnreadDividerHere && unreadDivider && (
+                  <div
+                    ref={unreadDividerRef}
+                    data-testid="live-chat-unread-divider"
+                    role="separator"
+                    aria-label={formatUnreadDividerLabel(unreadDivider.count)}
+                    className="my-2 flex items-center gap-2 select-none"
+                  >
+                    <span className="h-px flex-1 bg-[#d4a74a]/30" aria-hidden="true" />
+                    <span className="rounded-full border border-[#d4a74a]/35 bg-[#1e150e] px-2.5 py-0.5 text-[10px] font-semibold tracking-wide text-[#e7c97f] shadow-sm whitespace-nowrap">
+                      {formatUnreadDividerLabel(unreadDivider.count)}
+                    </span>
+                    <span className="h-px flex-1 bg-[#d4a74a]/30" aria-hidden="true" />
+                  </div>
+                )}
+                <div
+                  ref={(node) => {
+                    if (node) msgNodeRefs.current.set(msg.id, node);
+                    else msgNodeRefs.current.delete(msg.id);
+                  }}
+                  className={`group flex flex-col ${isMine ? 'items-end' : 'items-start'}`}
+                >
                 {/* Floating 5-emoji reaction bar when opened for this message */}
                 {isPickerOpen && (
                   <div
@@ -845,7 +934,8 @@ export const RoomLiveChat: React.FC<RoomLiveChatProps> = ({
                     })}
                   </div>
                 )}
-              </div>
+                </div>
+              </React.Fragment>
             );
           })}
         </div>
@@ -1039,7 +1129,7 @@ export const RoomLiveChat: React.FC<RoomLiveChatProps> = ({
               if (sendError) setSendError(null);
               notifyTypingIfNeeded(nextVal);
             }}
-            placeholder={replyTarget ? 'Scrivi una risposta...' : 'Scrivi in chat... (@ per menzionare)'}
+            placeholder={replyTarget ? 'Scrivi una risposta...' : 'Scrivi in chat...'}
             aria-label="Messaggio Circus LiveChat"
             className="w-full rounded-lg bg-[#100b08] border border-white/15 px-3 py-1.5 text-base sm:text-sm text-[#fdf8ec] placeholder:text-[#7c6d56] focus:outline-none focus:border-[#d4a74a]"
           />

@@ -7,8 +7,10 @@ import {
   extractMentionedUids,
   filterMentionCandidates,
   findActiveMentionQuery,
+  findFirstUnreadMessageOnOpen,
   formatChatTimestamp,
   formatTypingIndicatorText,
+  formatUnreadDividerLabel,
   getChatBurstCooldownRemainingMs,
   getChatCooldownRemainingMs,
   getChatMessageCharCount,
@@ -248,6 +250,27 @@ test('resolveFirstUnreadMessageId and computeScrollTopForMessage pin to the firs
     topPaddingPx: 10,
   });
   assert.equal(clamped, 900);
+
+  assert.equal(formatUnreadDividerLabel(1), '1 messaggio non letto');
+  assert.equal(formatUnreadDividerLabel(5), '5 messaggi non letti');
+
+  const history = [
+    { id: 'm1', senderUid: 'u-me' },
+    { id: 'm2', senderUid: 'u-jack' },
+    { id: 'm3', senderUid: 'u-me' },
+    { id: 'm4', senderUid: 'u-jack' },
+    { id: 'm5', senderUid: 'u-giulia' },
+    { id: 'm6', senderUid: 'u-jack' },
+  ];
+  assert.equal(findFirstUnreadMessageOnOpen(history, 'u-me', 0), null);
+  assert.deepEqual(findFirstUnreadMessageOnOpen(history, 'u-me', 3), {
+    messageId: 'm4',
+    count: 3,
+  });
+  assert.deepEqual(findFirstUnreadMessageOnOpen(history, 'u-me', 1), {
+    messageId: 'm6',
+    count: 1,
+  });
 });
 
 test('formatChatTimestamp formats HH:MM safely and ignores invalid timestamps', () => {

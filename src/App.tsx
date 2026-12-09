@@ -35,6 +35,7 @@ import {
   resolveShareableOrigin,
 } from './utils/pwaHelpers';
 import { installMobileKeyboardAutoScroll } from './utils/mobileKeyboard';
+import { installAndroidBackButtonHandler } from './utils/androidBackButton';
 import {
   buildMatchStartNotificationPayload,
   buildTurnNotificationPayload,
@@ -219,6 +220,7 @@ export default function App() {
   const [onlineRoomCode, setOnlineRoomCode] = useState<string | null>(null);
   const [onlineRoom, setOnlineRoom] = useState<OnlineRoomDoc | null>(null);
   const [chatOpen, setChatOpen] = useState(false);
+  const [chatOpenUnreadCount, setChatOpenUnreadCount] = useState(0);
   const [chatUnread, setChatUnread] = useState<{ count: number; mentioned: boolean }>({
     count: 0,
     mentioned: false,
@@ -243,6 +245,14 @@ export default function App() {
   playerNameRef.current = playerName;
   const onlineRoomRef = useRef<OnlineRoomDoc | null>(onlineRoom);
   onlineRoomRef.current = onlineRoom;
+  const screenRef = useRef(screen);
+  screenRef.current = screen;
+  const rulesOpenRef = useRef(rulesOpen);
+  rulesOpenRef.current = rulesOpen;
+  const privacyOpenRef = useRef(privacyOpen);
+  privacyOpenRef.current = privacyOpen;
+  const onlineRoomCodeRef = useRef(onlineRoomCode);
+  onlineRoomCodeRef.current = onlineRoomCode;
   const chatOpenRef = useRef(chatOpen);
   chatOpenRef.current = chatOpen;
   const chatUnreadRef = useRef(chatUnread);
@@ -364,6 +374,7 @@ export default function App() {
     setOnlineRoom(null);
     setOnlineRoomCode(null);
     setChatOpen(false);
+    setChatOpenUnreadCount(0);
     const clearedUnread = { count: 0, mentioned: false };
     chatUnreadRef.current = clearedUnread;
     setChatUnread(clearedUnread);
@@ -380,6 +391,7 @@ export default function App() {
   useEffect(() => {
     setOptimisticOnlineRules(null);
     setChatOpen(false);
+    setChatOpenUnreadCount(0);
     const clearedUnread = { count: 0, mentioned: false };
     chatUnreadRef.current = clearedUnread;
     setChatUnread(clearedUnread);
@@ -405,6 +417,8 @@ export default function App() {
     setChatOpen((prev) => {
       const next = !prev;
       if (next) {
+        const openingUnread = chatUnreadRef.current.count;
+        setChatOpenUnreadCount(openingUnread);
         const clearedUnread = { count: 0, mentioned: false };
         chatUnreadRef.current = clearedUnread;
         setChatUnread(clearedUnread);
@@ -412,10 +426,35 @@ export default function App() {
           chatLastSeenAtRef.current,
           Date.now() + serverClockOffsetMs
         );
+      } else {
+        setChatOpenUnreadCount(0);
       }
       return next;
     });
   }, [serverClockOffsetMs]);
+
+  const handleCloseChat = useCallback(() => {
+    setChatOpen(false);
+    setChatOpenUnreadCount(0);
+  }, []);
+
+  const handleConsumeChatOpenUnread = useCallback(() => {
+    setChatOpenUnreadCount(0);
+  }, []);
+
+  // Native Android Back button / gesture: ONLY closes open LiveChat (when keyboard is closed) or exits app on clean Homepage
+  useEffect(
+    () =>
+      installAndroidBackButtonHandler({
+        getState: () => ({
+          screen: screenRef.current,
+          chatOpen: Boolean(onlineRoomCodeRef.current) && chatOpenRef.current,
+          hasBlockingOverlayOpen: rulesOpenRef.current || privacyOpenRef.current,
+        }),
+        onCloseChat: handleCloseChat,
+      }),
+    [handleCloseChat]
+  );
 
   // Subscribe to active Cloudflare Durable Object room via single WebSocket (game + presence + chat)
   useEffect(() => {
@@ -1672,8 +1711,10 @@ export default function App() {
           chatOpen={isOnline && chatOpen}
           chatUnreadCount={isOnline ? chatUnread.count : 0}
           chatUnreadMentioned={isOnline ? chatUnread.mentioned : false}
+          chatOpenUnreadCount={isOnline ? chatOpenUnreadCount : 0}
+          onConsumeChatOpenUnread={handleConsumeChatOpenUnread}
           onToggleChat={isOnline ? handleToggleChat : undefined}
-          onCloseChat={() => setChatOpen(false)}
+          onCloseChat={handleCloseChat}
           onUpdateRules={handleUpdateRules}
           onAddBot={handleAddBot}
           onRemovePlayer={handleRemovePlayer}
@@ -1714,8 +1755,10 @@ export default function App() {
           chatOpen={isOnline && chatOpen}
           chatUnreadCount={isOnline ? chatUnread.count : 0}
           chatUnreadMentioned={isOnline ? chatUnread.mentioned : false}
+          chatOpenUnreadCount={isOnline ? chatOpenUnreadCount : 0}
+          onConsumeChatOpenUnread={handleConsumeChatOpenUnread}
           onToggleChat={isOnline ? handleToggleChat : undefined}
-          onCloseChat={() => setChatOpen(false)}
+          onCloseChat={handleCloseChat}
           onSendReaction={handleSendReaction}
           onConvertPlayerToBot={handleConvertPlayerToBot}
           onToggleRematchReady={handleToggleRematchReady}

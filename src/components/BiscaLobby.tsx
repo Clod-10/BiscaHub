@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Bell, BellOff, BookOpen, Check, Copy, LogOut, MessageSquare, Play, Share2, Trash2, UserPlus } from 'lucide-react';
+import { AtSign, Bell, BellOff, BookOpen, Check, Copy, LogOut, MessageSquare, Play, Share2, Trash2, UserPlus } from 'lucide-react';
 import { BOT_CREW_ROSTER } from '../data/deck';
 import {
   getEffectiveInitialCards,
@@ -38,6 +38,8 @@ interface BiscaLobbyProps {
   chatOpen?: boolean;
   chatUnreadCount?: number;
   chatUnreadMentioned?: boolean;
+  chatOpenUnreadCount?: number;
+  onConsumeChatOpenUnread?: () => void;
   onToggleChat?: () => void;
   onCloseChat?: () => void;
   onUpdateRules: (next: BiscaRules) => void;
@@ -81,6 +83,8 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
   chatOpen = false,
   chatUnreadCount = 0,
   chatUnreadMentioned = false,
+  chatOpenUnreadCount = 0,
+  onConsumeChatOpenUnread,
   onToggleChat,
   onCloseChat,
   onUpdateRules,
@@ -225,9 +229,13 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
                       <span
                         data-testid="lobby-live-chat-mention"
                         aria-label="Menzione o risposta a un tuo messaggio"
-                        className="inline-flex items-center justify-center w-[14px] h-[14px] sm:w-[16px] sm:h-[16px] rounded-full bg-[#fef08a] text-[#140e09] text-[9px] sm:text-[10px] font-black leading-none shadow ring-1 ring-[#f59e0b]/85"
+                        className="inline-flex items-center justify-center w-[14px] h-[14px] sm:w-[16px] sm:h-[16px] rounded-full bg-[#fbbf24] text-[#140e09] shadow ring-1 ring-[#fef3c7]/60"
                       >
-                        @
+                        <AtSign
+                          className="w-[10px] h-[10px] sm:w-[11px] sm:h-[11px] block"
+                          strokeWidth={2.75}
+                          aria-hidden="true"
+                        />
                       </span>
                     )}
                     <span
@@ -745,6 +753,8 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
           participants={players
             .filter((p) => !p.isBot)
             .map((p) => ({ id: p.id, name: p.name }))}
+          initialUnreadCount={chatOpenUnreadCount}
+          onConsumeInitialUnread={onConsumeChatOpenUnread}
           onClose={onCloseChat}
         />
       )}

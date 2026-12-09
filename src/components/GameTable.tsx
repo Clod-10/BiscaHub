@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowUpDown,
+  AtSign,
   Award,
   Bell,
   BellOff,
@@ -171,6 +172,8 @@ interface GameTableProps {
   chatOpen?: boolean;
   chatUnreadCount?: number;
   chatUnreadMentioned?: boolean;
+  chatOpenUnreadCount?: number;
+  onConsumeChatOpenUnread?: () => void;
   onToggleChat?: () => void;
   onCloseChat?: () => void;
   onSendReaction?: (emoji: string, text: string) => void;
@@ -216,6 +219,8 @@ export const GameTable: React.FC<GameTableProps> = ({
   chatOpen = false,
   chatUnreadCount = 0,
   chatUnreadMentioned = false,
+  chatOpenUnreadCount = 0,
+  onConsumeChatOpenUnread,
   onToggleChat,
   onCloseChat,
   onSendReaction,
@@ -2584,9 +2589,13 @@ export const GameTable: React.FC<GameTableProps> = ({
                     <span
                       data-testid="gametable-live-chat-mention"
                       aria-label="Menzione o risposta a un tuo messaggio"
-                      className="w-[14px] h-[14px] sm:w-[15px] sm:h-[15px] rounded-full bg-[#fef08a] text-[#140e09] text-[9px] font-black leading-none flex items-center justify-center shadow ring-1 ring-[#f59e0b]/85"
+                      className="inline-flex items-center justify-center w-[14px] h-[14px] sm:w-[15px] sm:h-[15px] rounded-full bg-[#fbbf24] text-[#140e09] shadow ring-1 ring-[#fef3c7]/60"
                     >
-                      @
+                      <AtSign
+                        className="w-[10px] h-[10px] sm:w-[10.5px] sm:h-[10.5px] block"
+                        strokeWidth={2.75}
+                        aria-hidden="true"
+                      />
                     </span>
                   )}
                   <span
@@ -4572,6 +4581,8 @@ export const GameTable: React.FC<GameTableProps> = ({
           participants={match.players
             .filter((p) => !p.isBot)
             .map((p) => ({ id: p.id, name: p.name }))}
+          initialUnreadCount={chatOpenUnreadCount}
+          onConsumeInitialUnread={onConsumeChatOpenUnread}
           onClose={onCloseChat}
         />
       )}

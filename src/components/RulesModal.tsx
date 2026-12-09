@@ -80,11 +80,31 @@ export const RulesModal: React.FC<RulesModalProps> = ({
 
         <div className="space-y-5 py-5 text-sm leading-relaxed text-[#e6dac3]">
           <section>
+            <h3 className="font-display text-base font-semibold text-[#e7c97f] mb-1.5">
+              1. Obiettivo e Ciclo dei Round
+            </h3>
+            <p className="text-[#cbbba0]">
+              Ogni pirata parte con {rules.initialLives}{' '}
+              {rules.initialLives === 1 ? 'vita' : 'vite'} e l’obiettivo è restare l’ultimo in
+              gioco. La partita prevede una serie di round nei quali il numero di carte distribuite
+              (e quindi di prese in palio) scende progressivamente da {effectiveStart} fino a 1. Il
+              round da una carta è giocato alla cieca: ciascuno vede le carte degli avversari, ma
+              non la propria. Concluso il round da una carta, il ciclo riparte subito da{' '}
+              {effectiveStart} carte e prosegue finché resta un solo vincitore.
+            </p>
+          </section>
+
+          <hr className="border-white/10" />
+
+          <section>
             <h3 className="font-display text-base font-semibold text-[#e7c97f] mb-2">
-              1. Gerarchia dei Semi e Valore delle Carte
+              2. Gerarchia dei Semi e Valore delle Carte
             </h3>
             <p className="text-[#cbbba0] mb-3">
-              Non sussiste alcun obbligo di rispondere al seme giocato. Il seme di grado superiore prevale sempre su qualsiasi carta di un seme inferiore, indipendentemente dal valore numerico.
+              In ogni presa ciascun giocatore cala una carta senza alcun obbligo di rispondere al
+              seme giocato: vince la presa chi cala la carta più forte. Il seme di grado superiore
+              prevale sempre su qualsiasi carta di un seme inferiore, indipendentemente dal valore
+              numerico; a parità di seme vale l’ordine riportato sotto.
             </p>
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
               {suitsOrder.map((suit, idx) => (
@@ -123,10 +143,12 @@ export const RulesModal: React.FC<RulesModalProps> = ({
 
           <section>
             <h3 className="font-display text-base font-semibold text-[#e7c97f] mb-1.5">
-              2. Potere dell’Asso di Denari
+              3. Potere dell’Asso di Denari
             </h3>
             <p className="text-[#cbbba0]">
-              Chi gioca l’Asso di Denari decide al momento dell’uscita se attribuirgli valore Massimo — vincendo la presa contro qualsiasi altra carta — oppure Minimo — cedendo la presa anche alla carta più debole sul tavolo.
+              Chi gioca l’Asso di Denari decide al momento della giocata se attribuirgli valore
+              Massimo — vincendo la presa contro qualsiasi altra carta — oppure Minimo — cedendo la
+              presa anche alla carta più debole sul tavolo.
             </p>
           </section>
 
@@ -134,21 +156,14 @@ export const RulesModal: React.FC<RulesModalProps> = ({
 
           <section>
             <h3 className="font-display text-base font-semibold text-[#e7c97f] mb-1.5">
-              3. Ciclo delle Carte
+              4. Dichiarazioni e Perdita delle Vite
             </h3>
             <p className="text-[#cbbba0]">
-              La partita inizia distribuendo {effectiveStart} carte a ciascun giocatore e scende di una carta ad ogni round fino ad arrivare alla mano da una carta, giocata alla cieca (ciascuno vede le carte altrui ma non la propria). Terminato il turno da una carta, si riparte subito da {effectiveStart} carte e si riscende nuovamente nello stesso ordine, continuando il ciclo finché resta un solo vincitore.
-            </p>
-          </section>
-
-          <hr className="border-white/10" />
-
-          <section>
-            <h3 className="font-display text-base font-semibold text-[#e7c97f] mb-1.5">
-              4. Dichiarazioni
-            </h3>
-            <p className="text-[#cbbba0]">
-              Prima di calare la prima carta di ogni mano, a partire dal giocatore alla destra del mazziere e procedendo in senso antiorario, ciascun giocatore dichiara il numero esatto di prese che conta di vincere in quel round. Al termine della mano conserva tutte le proprie vite solo chi centra la dichiarazione; ogni presa di scarto, in eccesso o in difetto, comporta la perdita di una vita.
+              Prima di calare la prima carta di ogni round, a partire dal giocatore alla destra del
+              mazziere e procedendo in senso antiorario, ciascuno dichiara il numero esatto di prese
+              che conta di vincere in quel round. Al termine del round conserva tutte le proprie
+              vite solo chi centra esattamente la dichiarazione; per ogni presa di scarto, in
+              eccesso o in difetto, si perde una vita.
             </p>
           </section>
 
@@ -159,7 +174,12 @@ export const RulesModal: React.FC<RulesModalProps> = ({
               5. Limitazioni del Mazziere
             </h3>
             <p className="text-[#cbbba0]">
-              Nei round con due o più carte, il mazziere — essendo l’ultimo a parlare — non può dichiarare un numero che faccia diventare il totale delle dichiarazioni uguale al numero di prese possibili in quel round, così da assicurare che almeno un giocatore commetta uno scarto. Nella mano alla cieca da una carta tale divieto non si applica e il mazziere dichiara liberamente.
+              Nei round con due o più carte, la somma delle dichiarazioni non può mai coincidere con
+              il numero di prese in palio in quel round, altrimenti potrebbero salvarsi tutti. Per
+              garantire che almeno un giocatore commetta uno scarto e perda una vita, il mazziere —
+              essendo l’ultimo a parlare — non può chiamare il numero che pareggerebbe il totale del
+              round. Nel round alla cieca da una carta questo divieto non si applica e il mazziere
+              dichiara liberamente.
             </p>
           </section>
 
@@ -170,7 +190,10 @@ export const RulesModal: React.FC<RulesModalProps> = ({
               6. Legge Ivan
             </h3>
             <p className="text-[#cbbba0]">
-              Il primo giocatore a esaurire le proprie vite — o tutti i giocatori che dovessero perdere l’ultima vita contemporaneamente nello stesso round — rientra immediatamente in partita con una vita. Tale legge è valida una sola volta nell’arco dell’intera partita.
+              Il primo giocatore a esaurire tutte le vite — oppure tutti i giocatori che dovessero
+              perdere l’ultima vita contemporaneamente nello stesso round — rientra immediatamente
+              in partita con una vita. Questa regola vale una sola volta per partita e non si
+              applica nelle partite iniziate con una sola vita a testa.
             </p>
           </section>
 
@@ -181,7 +204,11 @@ export const RulesModal: React.FC<RulesModalProps> = ({
               7. Bonus Balù
             </h3>
             <p className="text-[#cbbba0]">
-              Se attivato (in partite con almeno due vite iniziali e più di due giocatori rimasti al tavolo — non vale in 1vs1), nella mano ad una carta il giocatore che dichiara di prendere e vince la presa recupera immediatamente una vita, senza mai poter superare il numero di vite iniziali. Tale bonus è valido in ogni mano alla cieca nel corso dell’intera partita, finché ci sono almeno tre giocatori in gioco.
+              Se attivato nelle opzioni della stanza (disponibile solo con almeno due vite iniziali
+              e più di due giocatori rimasti al tavolo — non vale in 1vs1), nel round alla cieca da
+              una carta chi dichiara 1 e vince la presa recupera immediatamente una vita, senza mai
+              superare le vite iniziali. Il bonus resta valido in ogni round alla cieca finché al
+              tavolo ci sono almeno tre giocatori.
             </p>
           </section>
 
@@ -192,7 +219,9 @@ export const RulesModal: React.FC<RulesModalProps> = ({
               8. Vista Fantasma
             </h3>
             <p className="text-[#cbbba0]">
-              Se attivata nelle opzioni della stanza, chi perde tutte le vite e viene abbandonato sull’isola può sbirciare a carte scoperte le mani dei pirati ancora in gioco fino al termine della partita.
+              Se attivata nelle opzioni della stanza, chi perde tutte le vite e viene abbandonato
+              sull’isola può sbirciare a carte scoperte le mani dei pirati ancora in gioco fino al
+              termine della partita.
             </p>
           </section>
 
