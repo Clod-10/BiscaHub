@@ -353,7 +353,7 @@ export const AppUpdateBanner: React.FC = () => {
           <div className="flex items-center justify-between gap-2">
             <h3 className="font-display text-sm font-bold text-[#fdf8ec]">
               {phase === 'downloading'
-                ? `Download v${updateInfo.remote.version}...`
+                ? 'Download aggiornamento...'
                 : phase === 'needs_permission'
                   ? 'Autorizzazione richiesta'
                   : phase === 'installing'
@@ -362,7 +362,7 @@ export const AppUpdateBanner: React.FC = () => {
                       ? 'Download aggiornamento avviato'
                       : phase === 'error'
                         ? 'Aggiornamento non riuscito'
-                        : `Nuova versione v${updateInfo.remote.version}`}
+                        : 'Nuovo Aggiornamento'}
             </h3>
             {phase !== 'downloading' && (
               <button
