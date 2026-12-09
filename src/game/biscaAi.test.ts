@@ -555,4 +555,140 @@ test('difficile bots do not declare 0 unforced when holding 9 di Denari or stron
   );
 });
 
+test('new Avanzato uses exact non-clairvoyant Bayesian inference in 1-card blind rounds', async () => {
+  const { chooseSmartBotDeclaration } = await import('./biscaAi');
+
+  // 2-player blind round: opponent holds spade-10 (right near the median of the deck).
+  // Bot cannot see its own card; it only sees opponent's spade-10 and opponent's public declaration.
+  const base = createMatch(
+    [
+      { id: 'bot-1', name: 'Bot1', isBot: true },
+      { id: 'opp-1', name: 'Opp1', isBot: false },
+    ],
+    {
+      ...DEFAULT_BISCA_RULES,
+      botDifficulty: 'difficile',
+      initialCards: 1,
+      initialLives: 3,
+    }
+  );
+
+  // Case A: Opponent saw bot's forehead card and declared 0 -> likely bot holds a strong card (> spade-10) -> bot bids 1
+  const oppBidZero: BiscaMatchState = {
+    ...base,
+    phase: 'BIDDING',
+    roundSequence: [1],
+    roundIndex: 0,
+    dealerIndex: 0,
+    leadPlayerIndex: 1,
+    turnIndex: 0,
+    players: [
+      {
+        ...base.players[0],
+        id: 'bot-1',
+        isBot: true,
+        lives: 3,
+        eliminated: false,
+        declaration: null,
+        hand: [{ id: 'bastoni-2', suit: 'bastoni', rank: 2 }], // Hidden to bot! Must NOT be peeked!
+      },
+      {
+        ...base.players[1],
+        id: 'opp-1',
+        isBot: false,
+        lives: 3,
+        eliminated: false,
+        declaration: 0,
+        hand: [{ id: 'spade-10', suit: 'spade', rank: 10 }],
+      },
+    ],
+  };
+  assert.equal(
+    chooseSmartBotDeclaration(oppBidZero, 'bot-1'),
+    1,
+    'When opponent with median card declares 0, Avanzato infers its own hidden card is likely strong and bids 1'
+  );
+
+  // Case B: Opponent saw bot's forehead card and declared 1 -> likely bot holds a weak card (< spade-10) -> bot bids 0
+  const oppBidOne: BiscaMatchState = {
+    ...oppBidZero,
+    players: [
+      {
+        ...oppBidZero.players[0],
+        hand: [{ id: 'denari-10', suit: 'denari', rank: 10 }], // Hidden to bot! Must NOT be peeked!
+      },
+      {
+        ...oppBidZero.players[1],
+        declaration: 1,
+      },
+    ],
+  };
+  assert.equal(
+    chooseSmartBotDeclaration(oppBidOne, 'bot-1'),
+    0,
+    'When opponent with median card declares 1, Avanzato infers its own hidden card is likely weak and bids 0 (proving non-clairvoyance)'
+  );
+});
+
+test('shifted Intermedio tier inherits old Avanzato Piccionato trap awareness', () => {
+  const match = buildDifficileMatch({
+    rules: {
+      ...DEFAULT_BISCA_RULES,
+      botDifficulty: 'intermedio',
+      initialCards: 3,
+      initialLives: 3,
+    },
+    turnIndex: 0,
+    leadPlayerIndex: 1,
+    playedInRound: [
+      { id: 'coppe-2', suit: 'coppe', rank: 2 },
+      { id: 'coppe-3', suit: 'coppe', rank: 3 },
+      { id: 'spade-2', suit: 'spade', rank: 2 },
+    ],
+    tableTrick: [
+      { playerId: 'p2', card: { id: 'denari-10', suit: 'denari', rank: 10 } },
+      { playerId: 'p3', card: { id: 'bastoni-5', suit: 'bastoni', rank: 5 } },
+    ],
+    players: [
+      {
+        id: 'bot-1',
+        name: 'Bot1',
+        isBot: true,
+        lives: 3,
+        eliminated: false,
+        declaration: 1,
+        tricksWon: 0,
+        hand: [
+          { id: 'denari-1', suit: 'denari', rank: 1 },
+          { id: 'spade-3', suit: 'spade', rank: 3 },
+        ],
+      },
+      {
+        id: 'p2',
+        name: 'Opp2',
+        isBot: false,
+        lives: 3,
+        eliminated: false,
+        declaration: 2,
+        tricksWon: 0,
+        hand: [{ id: 'bastoni-3', suit: 'bastoni', rank: 3 }],
+      },
+      {
+        id: 'p3',
+        name: 'Opp3',
+        isBot: true,
+        lives: 3,
+        eliminated: false,
+        declaration: 0,
+        tricksWon: 0,
+        hand: [{ id: 'coppe-4', suit: 'coppe', rank: 4 }],
+      },
+    ],
+  });
+
+  const play = chooseSmartBotPlay(match, 'bot-1');
+  assert.equal(play.cardId, 'denari-1');
+  assert.equal(play.aceChoice, 'max');
+});
+
 
