@@ -33,6 +33,7 @@ import {
   recordChatSendTimestamp,
   resolveFirstUnreadMessageId,
   sanitizeChatMessageText,
+  trackUnreadChatReaction,
   shouldShowRoomLiveChat,
   toggleChatMessageReaction,
   trackUnreadChatMeta,
@@ -413,4 +414,56 @@ test('typing indicator helpers prune expired entries and format Italian labels c
     formatTypingIndicatorText(['Jack', 'Giulia', 'Marco']),
     'Jack, Giulia e altri stanno scrivendo…'
   );
+});
+
+test('trackUnreadChatReaction increments unread badge only for reactions from others on own messages while chat is closed', () => {
+  // Another player reacts to my message while chat is closed -> +1 badge
+  const ownMsg = trackUnreadChatReaction({
+    isOpen: false,
+    reaction: { actorUid: 'u2', targetSenderUid: 'u1', sentAt: 2000 },
+    currentUserId: 'u1',
+    lastReactionSeenAtMs: 1000,
+    prevCount: 0,
+  });
+  assert.deepEqual(ownMsg, { nextCount: 1, nextLastReactionSeenAtMs: 2000 });
+
+  // Duplicate timestamp (e.g. WS + room_state reconnect) -> deduplicated, no double count
+  const dup = trackUnreadChatReaction({
+    isOpen: false,
+    reaction: { actorUid: 'u2', targetSenderUid: 'u1', sentAt: 2000 },
+    currentUserId: 'u1',
+    lastReactionSeenAtMs: ownMsg.nextLastReactionSeenAtMs,
+    prevCount: ownMsg.nextCount,
+  });
+  assert.deepEqual(dup, { nextCount: 1, nextLastReactionSeenAtMs: 2000 });
+
+  // Reaction to someone else's message -> ignored
+  const otherMsg = trackUnreadChatReaction({
+    isOpen: false,
+    reaction: { actorUid: 'u2', targetSenderUid: 'u3', sentAt: 3000 },
+    currentUserId: 'u1',
+    lastReactionSeenAtMs: 2000,
+    prevCount: 1,
+  });
+  assert.deepEqual(otherMsg, { nextCount: 1, nextLastReactionSeenAtMs: 3000 });
+
+  // Self-reaction -> ignored
+  const selfReact = trackUnreadChatReaction({
+    isOpen: false,
+    reaction: { actorUid: 'u1', targetSenderUid: 'u1', sentAt: 4000 },
+    currentUserId: 'u1',
+    lastReactionSeenAtMs: 3000,
+    prevCount: 1,
+  });
+  assert.deepEqual(selfReact, { nextCount: 1, nextLastReactionSeenAtMs: 4000 });
+
+  // While chat is open -> stays 0 and advances watermark
+  const whileOpen = trackUnreadChatReaction({
+    isOpen: true,
+    reaction: { actorUid: 'u2', targetSenderUid: 'u1', sentAt: 5000 },
+    currentUserId: 'u1',
+    lastReactionSeenAtMs: 4000,
+    prevCount: 1,
+  });
+  assert.deepEqual(whileOpen, { nextCount: 0, nextLastReactionSeenAtMs: 5000 });
 });

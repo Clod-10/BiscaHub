@@ -1322,6 +1322,42 @@ describe('Anti-cheat projection & full server-authoritative match flow', () => {
     });
     assert.equal(nudgeRes.ok, true);
     assert.equal(state.updatedAt, bellAt);
+
+    // Reacting to another player's message marks added=true and updates chatMeta.lastReaction without changing lastSentAt
+    const prevLastSentAt = state.chatMeta?.lastSentAt;
+    const reactAdd = applyClientAction({
+      state,
+      uid: 'pirate_host_0001',
+      msg: { type: 'react_chat', messageId: msgId, emoji: '😂' },
+      connectedUids: connected,
+      nowMs: bellAt + 1000,
+    });
+    assert.equal(reactAdd.ok, true);
+    if (reactAdd.ok) {
+      assert.equal(reactAdd.updatedChatReaction?.added, true);
+      assert.equal(reactAdd.updatedChatReaction?.actorUid, 'pirate_host_0001');
+      assert.equal(reactAdd.updatedChatReaction?.targetSenderUid, 'pirate_guest_0002');
+    }
+    assert.equal(state.chatMeta?.lastSentAt, prevLastSentAt);
+    assert.deepEqual(state.chatMeta?.lastReaction, {
+      actorUid: 'pirate_host_0001',
+      targetSenderUid: 'pirate_guest_0002',
+      sentAt: bellAt + 1000,
+    });
+
+    // Toggling off the same reaction marks added=false and does not overwrite lastReaction
+    const reactRemove = applyClientAction({
+      state,
+      uid: 'pirate_host_0001',
+      msg: { type: 'react_chat', messageId: msgId, emoji: '😂' },
+      connectedUids: connected,
+      nowMs: bellAt + 2000,
+    });
+    assert.equal(reactRemove.ok, true);
+    if (reactRemove.ok) {
+      assert.equal(reactRemove.updatedChatReaction?.added, false);
+    }
+    assert.equal(state.chatMeta?.lastReaction?.sentAt, bellAt + 1000);
   });
 });
 

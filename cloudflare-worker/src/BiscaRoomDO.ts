@@ -754,6 +754,10 @@ export class BiscaRoomDO extends DurableObject<WorkerEnv> {
         type: 'chat_reaction',
         messageId: result.updatedChatReaction.messageId,
         reactions: result.updatedChatReaction.reactions,
+        actorUid: result.updatedChatReaction.actorUid,
+        targetSenderUid: result.updatedChatReaction.targetSenderUid,
+        added: result.updatedChatReaction.added,
+        sentAt: result.updatedChatReaction.sentAt,
       });
     }
 

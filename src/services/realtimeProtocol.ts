@@ -110,7 +110,15 @@ export type ServerWsMessage =
   | { type: 'room_state'; room: RealtimeRoomSnapshot; serverNowMs: number }
   | { type: 'chat_history'; messages: RealtimeChatMessage[]; serverNowMs: number }
   | { type: 'chat_message'; message: RealtimeChatMessage; chatMeta: RoomChatMetaSnapshot }
-  | { type: 'chat_reaction'; messageId: string; reactions: Record<string, string[]> }
+  | {
+      type: 'chat_reaction';
+      messageId: string;
+      reactions: Record<string, string[]>;
+      actorUid?: string;
+      targetSenderUid?: string;
+      added?: boolean;
+      sentAt?: number;
+    }
   | { type: 'chat_typing'; uid: string; senderName: string; sentAt: number }
   | { type: 'room_closed'; reason: string }
   | { type: 'kicked'; reason: string; canRejoin?: boolean; kickCount?: number }

@@ -18,7 +18,11 @@ import {
   type ServerWsMessage,
 } from './realtimeProtocol';
 import type { QuickRejoinEligibility } from './presence';
-import { LIVE_CHAT_MAX_MESSAGES, type RoomChatMetaSnapshot } from '../utils/liveChat';
+import {
+  LIVE_CHAT_MAX_MESSAGES,
+  type RoomChatMetaSnapshot,
+  type RoomChatReactionMeta,
+} from '../utils/liveChat';
 import { getOrCreatePlayerReclaimSecret } from './playerIdentity';
 
 export {
@@ -285,6 +289,7 @@ export interface RoomTurnNudgePayload {
 export interface RoomSubscriptionCallbacks {
   onState: (room: OnlineRoomDoc, serverNowMs: number) => void;
   onChatMeta?: (meta: RoomChatMetaSnapshot) => void;
+  onChatReaction?: (reaction: RoomChatReactionMeta) => void;
   onClockOffset?: (offsetMs: number) => void;
   onConnectionChange?: (connected: boolean) => void;
   onKicked?: (reason: string, canRejoin?: boolean) => void;
@@ -607,6 +612,9 @@ async function openRoomWebSocket(conn: ActiveRoomConnection): Promise<void> {
         conn.callbacks.onState(msg.room, msg.serverNowMs);
         if (msg.room.chatMeta) {
           conn.callbacks.onChatMeta?.(msg.room.chatMeta);
+          if (msg.room.chatMeta.lastReaction) {
+            conn.callbacks.onChatReaction?.(msg.room.chatMeta.lastReaction);
+          }
         }
         break;
       case 'chat_history':
@@ -634,6 +642,18 @@ async function openRoomWebSocket(conn: ActiveRoomConnection): Promise<void> {
         });
         if (changed) {
           notifyChatSubscribers(conn);
+        }
+        if (
+          msg.added &&
+          msg.actorUid &&
+          msg.targetSenderUid &&
+          typeof msg.sentAt === 'number'
+        ) {
+          conn.callbacks.onChatReaction?.({
+            actorUid: msg.actorUid,
+            targetSenderUid: msg.targetSenderUid,
+            sentAt: msg.sentAt,
+          });
         }
         break;
       }

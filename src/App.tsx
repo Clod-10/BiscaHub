@@ -94,7 +94,7 @@ import {
   type QuickRejoinEligibility,
   type RoomTurnNudgePayload,
 } from './services/roomService';
-import { trackUnreadChatMeta } from './utils/liveChat';
+import { trackUnreadChatMeta, trackUnreadChatReaction } from './utils/liveChat';
 
 type ScreenMode = 'TITLE' | 'LOBBY' | 'PLAYING';
 
@@ -221,8 +221,13 @@ export default function App() {
   const [onlineRoom, setOnlineRoom] = useState<OnlineRoomDoc | null>(null);
   const [chatOpen, setChatOpen] = useState(false);
   const [chatOpenUnreadCount, setChatOpenUnreadCount] = useState(0);
-  const [chatUnread, setChatUnread] = useState<{ count: number; mentioned: boolean }>({
+  const [chatUnread, setChatUnread] = useState<{
+    count: number;
+    messageCount: number;
+    mentioned: boolean;
+  }>({
     count: 0,
+    messageCount: 0,
     mentioned: false,
   });
   const [activeTurnNudge, setActiveTurnNudge] = useState<RoomTurnNudgePayload | null>(null);
@@ -258,6 +263,7 @@ export default function App() {
   const chatUnreadRef = useRef(chatUnread);
   chatUnreadRef.current = chatUnread;
   const chatLastSeenAtRef = useRef<number>(Date.now());
+  const chatLastReactionSeenAtRef = useRef<number>(Date.now());
   const [optimisticOnlineRules, setOptimisticOnlineRules] = useState<{
     roomCode: string;
     rules: BiscaRules;
@@ -375,7 +381,7 @@ export default function App() {
     setOnlineRoomCode(null);
     setChatOpen(false);
     setChatOpenUnreadCount(0);
-    const clearedUnread = { count: 0, mentioned: false };
+    const clearedUnread = { count: 0, messageCount: 0, mentioned: false };
     chatUnreadRef.current = clearedUnread;
     setChatUnread(clearedUnread);
     if (nudgeClearTimerRef.current !== null) {
@@ -392,7 +398,7 @@ export default function App() {
     setOptimisticOnlineRules(null);
     setChatOpen(false);
     setChatOpenUnreadCount(0);
-    const clearedUnread = { count: 0, mentioned: false };
+    const clearedUnread = { count: 0, messageCount: 0, mentioned: false };
     chatUnreadRef.current = clearedUnread;
     setChatUnread(clearedUnread);
     if (nudgeClearTimerRef.current !== null) {
@@ -400,7 +406,9 @@ export default function App() {
       nudgeClearTimerRef.current = null;
     }
     setActiveTurnNudge(null);
-    chatLastSeenAtRef.current = Date.now() + serverClockOffsetMs;
+    const syncNow = Date.now() + serverClockOffsetMs;
+    chatLastSeenAtRef.current = syncNow;
+    chatLastReactionSeenAtRef.current = syncNow;
   }, [onlineRoomCode]);
 
   useEffect(() => {
@@ -418,15 +426,14 @@ export default function App() {
     chatOpenRef.current = next;
     setChatOpen(next);
     if (next) {
-      const openingUnread = chatUnreadRef.current.count;
+      const openingUnread = chatUnreadRef.current.messageCount;
       setChatOpenUnreadCount(openingUnread);
-      const clearedUnread = { count: 0, mentioned: false };
+      const clearedUnread = { count: 0, messageCount: 0, mentioned: false };
       chatUnreadRef.current = clearedUnread;
       setChatUnread(clearedUnread);
-      chatLastSeenAtRef.current = Math.max(
-        chatLastSeenAtRef.current,
-        Date.now() + serverClockOffsetMs
-      );
+      const seenNow = Date.now() + serverClockOffsetMs;
+      chatLastSeenAtRef.current = Math.max(chatLastSeenAtRef.current, seenNow);
+      chatLastReactionSeenAtRef.current = Math.max(chatLastReactionSeenAtRef.current, seenNow);
     } else {
       setChatOpenUnreadCount(0);
     }
@@ -597,18 +604,50 @@ export default function App() {
           }
         },
         onChatMeta: (meta) => {
+          const prevUnread = chatUnreadRef.current;
           const res = trackUnreadChatMeta({
             isOpen: chatOpenRef.current,
             meta,
             currentUserId: playerUid,
             lastSeenAtMs: chatLastSeenAtRef.current,
-            prevCount: chatUnreadRef.current.count,
-            prevMentioned: chatUnreadRef.current.mentioned,
+            prevCount: prevUnread.count,
+            prevMentioned: prevUnread.mentioned,
           });
           chatLastSeenAtRef.current = res.nextLastSeenAtMs;
-          const nextUnread = { count: res.nextCount, mentioned: res.nextMentioned };
+          const addedMessages = chatOpenRef.current ? 0 : Math.max(0, res.nextCount - prevUnread.count);
+          const nextUnread = {
+            count: res.nextCount,
+            messageCount: chatOpenRef.current
+              ? 0
+              : Math.min(99, prevUnread.messageCount + addedMessages),
+            mentioned: res.nextMentioned,
+          };
           chatUnreadRef.current = nextUnread;
           setChatUnread(nextUnread);
+        },
+        onChatReaction: (reaction) => {
+          const prevUnread = chatUnreadRef.current;
+          const res = trackUnreadChatReaction({
+            isOpen: chatOpenRef.current,
+            reaction,
+            currentUserId: playerUid,
+            lastReactionSeenAtMs: chatLastReactionSeenAtRef.current,
+            prevCount: prevUnread.count,
+          });
+          chatLastReactionSeenAtRef.current = res.nextLastReactionSeenAtMs;
+          const nextUnread = {
+            count: res.nextCount,
+            messageCount: chatOpenRef.current ? 0 : prevUnread.messageCount,
+            mentioned: chatOpenRef.current ? false : prevUnread.mentioned,
+          };
+          if (
+            nextUnread.count !== prevUnread.count ||
+            nextUnread.messageCount !== prevUnread.messageCount ||
+            nextUnread.mentioned !== prevUnread.mentioned
+          ) {
+            chatUnreadRef.current = nextUnread;
+            setChatUnread(nextUnread);
+          }
         },
         onClockOffset: (offsetMs) => {
           setServerClockOffsetMs(offsetMs);

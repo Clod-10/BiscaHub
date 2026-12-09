@@ -13,11 +13,18 @@ export type LiveChatReactionEmoji = (typeof LIVE_CHAT_REACTION_EMOJIS)[number];
 
 const VALID_REACTION_SET = new Set<string>(LIVE_CHAT_REACTION_EMOJIS);
 
+export interface RoomChatReactionMeta {
+  actorUid: string;
+  targetSenderUid: string;
+  sentAt: number;
+}
+
 export interface RoomChatMetaSnapshot {
   senderUid: string;
   lastSentAt: number;
   mentionedUids?: string[];
   replyToUid?: string;
+  lastReaction?: RoomChatReactionMeta;
 }
 
 export interface ChatMentionCandidate {
@@ -567,5 +574,53 @@ export function trackUnreadChatMeta(params: {
     nextCount: Math.min(99, Math.max(0, prevCount) + 1),
     nextMentioned: prevMentioned || mentionedMe || repliedToMe,
     nextLastSeenAtMs: metaTs,
+  };
+}
+
+export function trackUnreadChatReaction(params: {
+  isOpen: boolean;
+  reaction: RoomChatReactionMeta | null | undefined;
+  currentUserId: string | undefined;
+  lastReactionSeenAtMs: number;
+  prevCount: number;
+}): {
+  nextCount: number;
+  nextLastReactionSeenAtMs: number;
+} {
+  const { isOpen, reaction, currentUserId, lastReactionSeenAtMs, prevCount } = params;
+  const reactionTs =
+    reaction && typeof reaction.sentAt === 'number' && Number.isFinite(reaction.sentAt)
+      ? reaction.sentAt
+      : null;
+
+  if (isOpen) {
+    return {
+      nextCount: 0,
+      nextLastReactionSeenAtMs:
+        reactionTs !== null ? Math.max(lastReactionSeenAtMs, reactionTs) : lastReactionSeenAtMs,
+    };
+  }
+
+  if (!reaction || reactionTs === null || reactionTs <= lastReactionSeenAtMs) {
+    return {
+      nextCount: Math.max(0, prevCount),
+      nextLastReactionSeenAtMs: lastReactionSeenAtMs,
+    };
+  }
+
+  if (
+    !currentUserId ||
+    reaction.targetSenderUid !== currentUserId ||
+    reaction.actorUid === currentUserId
+  ) {
+    return {
+      nextCount: Math.max(0, prevCount),
+      nextLastReactionSeenAtMs: reactionTs,
+    };
+  }
+
+  return {
+    nextCount: Math.min(99, Math.max(0, prevCount) + 1),
+    nextLastReactionSeenAtMs: reactionTs,
   };
 }

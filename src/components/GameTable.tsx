@@ -742,7 +742,7 @@ export const GameTable: React.FC<GameTableProps> = ({
     if (isMyTurn && !wasMyTurn) {
       soundFx.playTurnAlert();
       if (isOnline && vibrationEnabled) {
-        triggerMobileVibration(14, 70);
+        triggerMobileVibration(32, 165);
       }
     }
     prevIsMyTurnRef.current = isMyTurn;
@@ -2059,9 +2059,6 @@ export const GameTable: React.FC<GameTableProps> = ({
 
   const handleRingShipBell = () => {
     if (!isWaitingOtherHumanOnline || !onNudgeTurn) return;
-    if (vibrationEnabled) {
-      triggerMobileVibration([35, 45, 55]);
-    }
     setLocalNudgeSentAt(Date.now());
     onNudgeTurn();
   };

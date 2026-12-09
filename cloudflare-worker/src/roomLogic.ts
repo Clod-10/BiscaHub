@@ -157,6 +157,10 @@ export interface TurnNudgeEvent {
 export interface ChatReactionUpdateEvent {
   messageId: string;
   reactions: Record<string, string[]>;
+  actorUid: string;
+  targetSenderUid: string;
+  added: boolean;
+  sentAt: number;
 }
 
 export interface RoomActionOutcome {
@@ -1589,6 +1593,8 @@ export function applyClientAction(params: {
         return { ok: true, state, broadcastState: false };
       }
       const target = state.messages[targetIdx];
+      const hadSameReaction = Boolean(target.reactions?.[msg.emoji]?.includes(uid));
+      const added = !hadSameReaction;
       const nextReactions = toggleChatMessageReaction(target.reactions, uid, msg.emoji);
       const updatedMsg: RealtimeChatMessage = {
         ...target,
@@ -1597,12 +1603,33 @@ export function applyClientAction(params: {
       const nextMessages = [...state.messages];
       nextMessages[targetIdx] = updatedMsg;
       state.messages = nextMessages;
+      if (added && target.senderUid !== uid) {
+        const lastReaction = {
+          actorUid: uid,
+          targetSenderUid: target.senderUid,
+          sentAt: nowMs,
+        };
+        state.chatMeta = state.chatMeta
+          ? { ...state.chatMeta, lastReaction }
+          : {
+              senderUid: target.senderUid,
+              lastSentAt: target.createdAtMs,
+              lastReaction,
+            };
+      }
       state.updatedAt = nowMs;
       return {
         ok: true,
         state,
         broadcastState: false,
-        updatedChatReaction: { messageId: target.id, reactions: nextReactions },
+        updatedChatReaction: {
+          messageId: target.id,
+          reactions: nextReactions,
+          actorUid: uid,
+          targetSenderUid: target.senderUid,
+          added,
+          sentAt: nowMs,
+        },
       };
     }
 
