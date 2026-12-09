@@ -11,6 +11,7 @@ import {
   applyMentionSuggestion,
   canSendChatMessage,
   computeScrollTopForMessage,
+  evaluateChatSwipeMove,
   filterMentionCandidates,
   findActiveMentionQuery,
   findFirstUnreadMessageOnOpen,
@@ -23,6 +24,7 @@ import {
   LIVE_CHAT_MAX_LENGTH,
   LIVE_CHAT_QUICK_EMOJIS,
   LIVE_CHAT_REACTION_EMOJIS,
+  LIVE_CHAT_SWIPE_TRIGGER_PX,
   LIVE_CHAT_TYPING_THROTTLE_MS,
   LIVE_CHAT_TYPING_TTL_MS,
   parseChatMessageMentions,
@@ -32,8 +34,10 @@ import {
   sanitizeChatMessageText,
   truncateChatReplyPreview,
   type ChatMentionCandidate,
+  type ChatSwipeAxis,
   type ChatTypingParticipant,
 } from '../utils/liveChat';
+import { triggerMobileVibration } from '../utils/handHelpers';
 
 interface RoomLiveChatProps {
   isOpen: boolean;
@@ -86,11 +90,24 @@ export const RoomLiveChat: React.FC<RoomLiveChatProps> = ({
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [isInputFocused, setIsInputFocused] = useState(false);
   const [mobileLayout, setMobileLayout] = useState<MobileViewportLayout | null>(null);
+  const [swipeVisual, setSwipeVisual] = useState<{
+    msgId: string;
+    offsetX: number;
+    ready: boolean;
+  } | null>(null);
 
   const listRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const msgNodeRefs = useRef<Map<string, HTMLDivElement>>(new Map());
   const unreadDividerRef = useRef<HTMLDivElement | null>(null);
+  const swipeGestureRef = useRef<{
+    msg: RoomChatMessage;
+    startX: number;
+    startY: number;
+    axis: ChatSwipeAxis;
+    shouldTrigger: boolean;
+    vibrated: boolean;
+  } | null>(null);
   const isAtBottomRef = useRef(true);
   const firstUnseenMsgIdRef = useRef<string | null>(null);
   const unseenBelowCountRef = useRef(0);
@@ -279,6 +296,8 @@ export const RoomLiveChat: React.FC<RoomLiveChatProps> = ({
     setStreamError(null);
     setShowEmojis(false);
     setIsInputFocused(false);
+    setSwipeVisual(null);
+    swipeGestureRef.current = null;
     lastTypingSentAtRef.current = 0;
     isAtBottomRef.current = true;
     firstUnseenMsgIdRef.current = null;
@@ -296,11 +315,15 @@ export const RoomLiveChat: React.FC<RoomLiveChatProps> = ({
       pendingScrollToDividerRef.current = null;
       setUnseenBelowCount(0);
       setUnreadDivider(null);
+      setSwipeVisual(null);
+      swipeGestureRef.current = null;
       prevMessagesMetaRef.current = { count: 0, lastId: null };
     } else {
       setReactionPickerMsgId(null);
       setTypingParticipants([]);
       setUnreadDivider(null);
+      setSwipeVisual(null);
+      swipeGestureRef.current = null;
       firstUnseenMsgIdRef.current = null;
       unseenBelowCountRef.current = 0;
       pendingScrollToDividerRef.current = null;
@@ -606,6 +629,67 @@ export const RoomLiveChat: React.FC<RoomLiveChatProps> = ({
     inputRef.current?.focus();
   };
 
+  const handleMessageTouchStart = (msg: RoomChatMessage, e: React.TouchEvent<HTMLDivElement>) => {
+    if (e.touches.length !== 1) return;
+    const targetEl = e.target as HTMLElement | null;
+    if (targetEl?.closest('button')) return;
+    const touch = e.touches[0];
+    swipeGestureRef.current = {
+      msg,
+      startX: touch.clientX,
+      startY: touch.clientY,
+      axis: 'none',
+      shouldTrigger: false,
+      vibrated: false,
+    };
+  };
+
+  const handleMessageTouchMove = (msg: RoomChatMessage, e: React.TouchEvent<HTMLDivElement>) => {
+    const gesture = swipeGestureRef.current;
+    if (!gesture || gesture.msg.id !== msg.id || e.touches.length !== 1) return;
+    const touch = e.touches[0];
+    const next = evaluateChatSwipeMove({
+      startX: gesture.startX,
+      startY: gesture.startY,
+      currentX: touch.clientX,
+      currentY: touch.clientY,
+      lockedAxis: gesture.axis,
+    });
+    gesture.axis = next.nextAxis;
+    gesture.shouldTrigger = next.shouldTrigger;
+    if (next.nextAxis === 'x') {
+      if (next.shouldTrigger && !gesture.vibrated) {
+        gesture.vibrated = true;
+        triggerMobileVibration([14]);
+      }
+      setSwipeVisual({ msgId: msg.id, offsetX: next.offsetX, ready: next.shouldTrigger });
+    }
+  };
+
+  const handleMessageTouchEnd = (msg: RoomChatMessage) => {
+    const gesture = swipeGestureRef.current;
+    swipeGestureRef.current = null;
+    setSwipeVisual((prev) => (prev?.msgId === msg.id ? null : prev));
+    if (gesture && gesture.msg.id === msg.id && gesture.shouldTrigger) {
+      handleSelectReply(msg);
+    }
+  };
+
+  const handleMessageBubbleDoubleClick = (
+    msg: RoomChatMessage,
+    e: React.MouseEvent<HTMLDivElement>
+  ) => {
+    const targetEl = e.target as HTMLElement | null;
+    if (targetEl?.closest('button')) return;
+    e.stopPropagation();
+    try {
+      window.getSelection?.()?.removeAllRanges?.();
+    } catch {
+      // Ignore selection clearing issues
+    }
+    handleSelectReply(msg);
+  };
+
   const handleToggleReaction = async (messageId: string, emoji: string) => {
     setReactionPickerMsgId(null);
     await toggleRoomChatReaction(roomCode, messageId, emoji);
@@ -741,6 +825,9 @@ export const RoomLiveChat: React.FC<RoomLiveChatProps> = ({
             const textSegments = parseChatMessageMentions(msg.text, allParticipants, currentUserId);
             const mentionsMe = !isMine && textSegments.some((segment) => segment.isSelfMention);
             const showUnreadDividerHere = unreadDivider?.messageId === msg.id;
+            const activeSwipe = swipeVisual?.msgId === msg.id ? swipeVisual : null;
+            const swipeOffsetX = activeSwipe?.offsetX ?? 0;
+            const swipeProgress = Math.min(1, swipeOffsetX / LIVE_CHAT_SWIPE_TRIGGER_PX);
 
             return (
               <React.Fragment key={msg.id}>
@@ -764,8 +851,40 @@ export const RoomLiveChat: React.FC<RoomLiveChatProps> = ({
                     if (node) msgNodeRefs.current.set(msg.id, node);
                     else msgNodeRefs.current.delete(msg.id);
                   }}
-                  className={`group flex flex-col ${isMine ? 'items-end' : 'items-start'}`}
+                  onTouchStart={(e) => handleMessageTouchStart(msg, e)}
+                  onTouchMove={(e) => handleMessageTouchMove(msg, e)}
+                  onTouchEnd={() => handleMessageTouchEnd(msg)}
+                  onTouchCancel={() => handleMessageTouchEnd(msg)}
+                  className="relative touch-pan-y"
                 >
+                  {/* WhatsApp-style sliding Reply icon indicator revealed during right swipe */}
+                  {swipeOffsetX > 6 && (
+                    <div
+                      aria-hidden="true"
+                      style={{
+                        opacity: Math.min(1, swipeProgress * 1.15),
+                        transform: `translateY(-50%) scale(${activeSwipe?.ready ? 1.08 : 0.8 + swipeProgress * 0.2})`,
+                      }}
+                      className={`pointer-events-none absolute left-1 top-1/2 z-10 flex h-7 w-7 items-center justify-center rounded-full border transition-colors ${
+                        activeSwipe?.ready
+                          ? 'bg-[#d4a74a] border-[#f5d078] text-[#140e09] shadow-md'
+                          : 'bg-[#1f1610] border-[#d4a74a]/45 text-[#e7c97f]'
+                      }`}
+                    >
+                      <Reply className="w-3.5 h-3.5" />
+                    </div>
+                  )}
+
+                  <div
+                    style={
+                      swipeOffsetX > 0
+                        ? { transform: `translate3d(${swipeOffsetX}px, 0, 0)` }
+                        : undefined
+                    }
+                    className={`group flex flex-col ${isMine ? 'items-end' : 'items-start'} ${
+                      activeSwipe ? '' : 'transition-transform duration-150 ease-out'
+                    }`}
+                  >
                 {/* Floating 5-emoji reaction bar when opened for this message */}
                 {isPickerOpen && (
                   <div
@@ -801,8 +920,10 @@ export const RoomLiveChat: React.FC<RoomLiveChatProps> = ({
                     isMine ? 'flex-row-reverse' : 'flex-row'
                   }`}
                 >
-                  {/* Message bubble */}
+                  {/* Message bubble (double-click on desktop or swipe right on mobile to reply) */}
                   <div
+                    data-testid={`live-chat-msg-bubble-${msg.id}`}
+                    onDoubleClick={(e) => handleMessageBubbleDoubleClick(msg, e)}
                     className={`max-w-[82%] rounded-lg px-2.5 py-1.5 border transition-colors ${
                       isHighlighted
                         ? 'bg-[#362614] border-[#f5d078] ring-1 ring-[#f5d078]/60 text-[#fdf8ec]'
@@ -934,6 +1055,7 @@ export const RoomLiveChat: React.FC<RoomLiveChatProps> = ({
                     })}
                   </div>
                 )}
+                  </div>
                 </div>
               </React.Fragment>
             );

@@ -2703,6 +2703,7 @@ export const GameTable: React.FC<GameTableProps> = ({
           {isOnline && notif.supported && (
             <button
               type="button"
+              data-testid="game-notifications-toggle"
               onClick={() => void notif.toggleNotifications()}
               aria-pressed={notif.isActive}
               aria-label={

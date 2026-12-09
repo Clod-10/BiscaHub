@@ -4,6 +4,7 @@ import {
   applyMentionSuggestion,
   canSendChatMessage,
   computeScrollTopForMessage,
+  evaluateChatSwipeMove,
   extractMentionedUids,
   filterMentionCandidates,
   findActiveMentionQuery,
@@ -23,6 +24,8 @@ import {
   LIVE_CHAT_MAX_MESSAGES,
   LIVE_CHAT_QUICK_EMOJIS,
   LIVE_CHAT_REACTION_EMOJIS,
+  LIVE_CHAT_SWIPE_MAX_PX,
+  LIVE_CHAT_SWIPE_TRIGGER_PX,
   LIVE_CHAT_TYPING_THROTTLE_MS,
   LIVE_CHAT_TYPING_TTL_MS,
   parseChatMessageMentions,
@@ -271,6 +274,60 @@ test('resolveFirstUnreadMessageId and computeScrollTopForMessage pin to the firs
     messageId: 'm6',
     count: 1,
   });
+});
+
+test('evaluateChatSwipeMove locks vertical scroll, ignores leftward drag, and triggers reply at threshold', () => {
+  // Vertical scroll locks to Y and never offsets horizontally
+  const vertical = evaluateChatSwipeMove({
+    startX: 100,
+    startY: 200,
+    currentX: 104,
+    currentY: 225,
+    lockedAxis: 'none',
+  });
+  assert.deepEqual(vertical, { nextAxis: 'y', offsetX: 0, shouldTrigger: false });
+
+  // Leftward swipe is ignored
+  const left = evaluateChatSwipeMove({
+    startX: 100,
+    startY: 200,
+    currentX: 70,
+    currentY: 202,
+    lockedAxis: 'none',
+  });
+  assert.deepEqual(left, { nextAxis: 'y', offsetX: 0, shouldTrigger: false });
+
+  // Rightward drag below threshold slides cleanly without triggering yet
+  const mid = evaluateChatSwipeMove({
+    startX: 100,
+    startY: 200,
+    currentX: 132,
+    currentY: 204,
+    lockedAxis: 'none',
+  });
+  assert.deepEqual(mid, { nextAxis: 'x', offsetX: 32, shouldTrigger: false });
+
+  // Crossing trigger threshold activates reply and caps damped slide at LIVE_CHAT_SWIPE_MAX_PX
+  const trigger = evaluateChatSwipeMove({
+    startX: 100,
+    startY: 200,
+    currentX: 100 + LIVE_CHAT_SWIPE_TRIGGER_PX,
+    currentY: 205,
+    lockedAxis: 'x',
+  });
+  assert.equal(trigger.nextAxis, 'x');
+  assert.equal(trigger.shouldTrigger, true);
+  assert.equal(trigger.offsetX, LIVE_CHAT_SWIPE_TRIGGER_PX);
+
+  const farRight = evaluateChatSwipeMove({
+    startX: 100,
+    startY: 200,
+    currentX: 350,
+    currentY: 200,
+    lockedAxis: 'x',
+  });
+  assert.equal(farRight.shouldTrigger, true);
+  assert.equal(farRight.offsetX, LIVE_CHAT_SWIPE_MAX_PX);
 });
 
 test('formatChatTimestamp formats HH:MM safely and ignores invalid timestamps', () => {

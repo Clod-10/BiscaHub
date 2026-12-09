@@ -199,6 +199,16 @@ export function getNativeBiscaNotificationPlugin(
   }
 }
 
+export function isNativeNotificationApp(
+  win: NotificationCapableWindow | undefined = getDefaultWin()
+): boolean {
+  try {
+    return Boolean(win?.Capacitor?.isNativePlatform?.());
+  } catch {
+    return false;
+  }
+}
+
 export function syncNativeBackgroundRoomAlert(
   payload: NativeBackgroundRoomAlertPayload,
   win: NotificationCapableWindow | undefined = getDefaultWin()

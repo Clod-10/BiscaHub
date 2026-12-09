@@ -102,9 +102,9 @@ export const RulesModal: React.FC<RulesModalProps> = ({
             </h3>
             <p className="text-[#cbbba0] mb-3">
               In ogni presa ciascun giocatore cala una carta senza alcun obbligo di rispondere al
-              seme giocato: vince la presa chi cala la carta più forte. Il seme di grado superiore
-              prevale sempre su qualsiasi carta di un seme inferiore, indipendentemente dal valore
-              numerico; a parità di seme vale l’ordine riportato sotto.
+              seme giocato: vince la presa chi cala la carta più forte e apre la presa successiva.
+              Il seme di grado superiore prevale sempre su qualsiasi carta di un seme inferiore,
+              indipendentemente dal valore numerico; a parità di seme vale l’ordine riportato sotto.
             </p>
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
               {suitsOrder.map((suit, idx) => (
@@ -148,7 +148,8 @@ export const RulesModal: React.FC<RulesModalProps> = ({
             <p className="text-[#cbbba0]">
               Chi gioca l’Asso di Denari decide al momento della giocata se attribuirgli valore
               Massimo — vincendo la presa contro qualsiasi altra carta — oppure Minimo — cedendo la
-              presa anche alla carta più debole sul tavolo.
+              presa anche alla carta più debole sul tavolo. Anche nel round alla cieca, quando tocca
+              a te giocare l’Asso di Denari puoi comunque scegliere Massimo o Minimo.
             </p>
           </section>
 

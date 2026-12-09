@@ -241,6 +241,61 @@ export function findFirstUnreadMessageOnOpen(
   };
 }
 
+export const LIVE_CHAT_SWIPE_ACTIVATE_PX = 10;
+export const LIVE_CHAT_SWIPE_TRIGGER_PX = 48;
+export const LIVE_CHAT_SWIPE_MAX_PX = 68;
+
+export type ChatSwipeAxis = 'none' | 'x' | 'y';
+
+export function evaluateChatSwipeMove(params: {
+  startX: number;
+  startY: number;
+  currentX: number;
+  currentY: number;
+  lockedAxis: ChatSwipeAxis;
+}): {
+  nextAxis: ChatSwipeAxis;
+  offsetX: number;
+  shouldTrigger: boolean;
+} {
+  const dx = params.currentX - params.startX;
+  const dy = params.currentY - params.startY;
+  let nextAxis: ChatSwipeAxis = params.lockedAxis;
+
+  if (nextAxis === 'y') {
+    return { nextAxis: 'y', offsetX: 0, shouldTrigger: false };
+  }
+
+  if (nextAxis === 'none') {
+    if (Math.abs(dy) > 10 && Math.abs(dy) >= Math.abs(dx)) {
+      return { nextAxis: 'y', offsetX: 0, shouldTrigger: false };
+    }
+    if (dx < -8) {
+      return { nextAxis: 'y', offsetX: 0, shouldTrigger: false };
+    }
+    if (dx >= LIVE_CHAT_SWIPE_ACTIVATE_PX && dx > Math.abs(dy) * 1.25) {
+      nextAxis = 'x';
+    } else {
+      return { nextAxis: 'none', offsetX: 0, shouldTrigger: false };
+    }
+  }
+
+  const raw = Math.max(0, dx);
+  const damped =
+    raw <= LIVE_CHAT_SWIPE_TRIGGER_PX
+      ? raw
+      : Math.min(
+          LIVE_CHAT_SWIPE_MAX_PX,
+          LIVE_CHAT_SWIPE_TRIGGER_PX + (raw - LIVE_CHAT_SWIPE_TRIGGER_PX) * 0.35
+        );
+  const offsetX = Math.round(damped);
+  return {
+    nextAxis: 'x',
+    offsetX,
+    shouldTrigger: offsetX >= LIVE_CHAT_SWIPE_TRIGGER_PX,
+  };
+}
+
 export function findActiveMentionQuery(
   text: string,
   caretPos: number

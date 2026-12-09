@@ -18,6 +18,7 @@ import {
   HEARTBEAT_PROBE_MS,
   HEARTBEAT_STALE_MS,
   HOST_DISCONNECT_FAILOVER_MS,
+  IDLE_ROOM_TTL_MS,
   isValidFcmToken,
   joinOrRejoinRoom,
   MAX_HUMAN_REACTIONS_PER_ROUND,
@@ -1234,4 +1235,28 @@ describe('Anti-cheat projection & full server-authoritative match flow', () => {
     assert.equal(selfReplyRes.ok, true);
     assert.equal(state.chatMeta?.replyToUid, undefined);
   });
+
+  it('expires an idle room automatically after 10 minutes of inactivity', () => {
+    assert.equal(IDLE_ROOM_TTL_MS, 10 * 60_000);
+
+    const t0 = 1_700_000_000_000;
+    const { state } = createInitialRoomState({
+      roomCode: 'IDLE10',
+      hostUid: 'pirate_host_0001',
+      hostName: 'Claudio',
+      rules: DEFAULT_BISCA_RULES,
+      nowMs: t0,
+    });
+    const connected = new Set(['pirate_host_0001']);
+
+    // Still alive 1ms before 10 minutes of inactivity
+    const beforeExpiry = processServerAlarmTick(state, connected, t0 + IDLE_ROOM_TTL_MS - 1);
+    assert.notEqual(beforeExpiry.state, null);
+
+    // Deleted at exactly 10 minutes of inactivity even if a socket is still open
+    const atExpiry = processServerAlarmTick(state, connected, t0 + IDLE_ROOM_TTL_MS);
+    assert.equal(atExpiry.state, null);
+    assert.equal(atExpiry.changed, true);
+  });
 });
+

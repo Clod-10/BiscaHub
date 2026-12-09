@@ -4,6 +4,7 @@ import {
   getSavedNotificationsEnabled,
   initNativeNotificationLifecycle,
   isBrowserNotificationSupported,
+  isNativeNotificationApp,
   NOTIFICATIONS_CHANGED_EVENT,
   refreshBrowserNotificationPermission,
   requestBrowserNotificationPermission,
@@ -13,6 +14,7 @@ import {
 
 export function useNotificationControl() {
   const supported = isBrowserNotificationSupported();
+  const isNativeApp = isNativeNotificationApp();
   const [permission, setPermission] = useState<BrowserNotificationPermission>(() =>
     getBrowserNotificationPermission()
   );
@@ -81,6 +83,7 @@ export function useNotificationControl() {
 
   return {
     supported,
+    isNativeApp,
     permission,
     enabled,
     isActive,

@@ -251,21 +251,22 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
             {isOnline && notif.supported && (
               <button
                 type="button"
+                data-testid="lobby-notifications-toggle"
                 onClick={() => void notif.toggleNotifications()}
                 aria-pressed={notif.isActive}
                 aria-label={
                   notif.permission === 'denied'
                     ? 'Notifiche bloccate dal browser'
                     : notif.isActive
-                      ? 'Disattiva avvisi partita e turno'
-                      : 'Attiva avvisi partita e turno'
+                      ? 'Disattiva notifiche partita e turno'
+                      : 'Attiva notifiche partita e turno'
                 }
                 title={
                   notif.permission === 'denied'
                     ? 'Notifiche bloccate nelle impostazioni del browser'
                     : notif.isActive
-                      ? 'Avvisi attivi quando cambi scheda o app'
-                      : 'Ricevi un avviso quando inizia la partita o tocca a te'
+                      ? 'Notifiche attive quando cambi scheda o app'
+                      : 'Ricevi una notifica quando inizia la partita o tocca a te'
                 }
                 className={`lobby-action-btn inline-flex items-center rounded-lg border font-medium transition-colors cursor-pointer whitespace-nowrap ${
                   notif.isActive
@@ -280,16 +281,14 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
                 ) : (
                   <BellOff className="lobby-action-icon" />
                 )}
-                <span className="sm:hidden">
-                  {notif.permission === 'denied' ? 'Off' : 'Avvisi'}
-                </span>
-                <span className="hidden sm:inline">
-                  {notif.permission === 'denied'
-                    ? 'Bloccati'
-                    : notif.isActive
-                      ? 'Avvisi on'
-                      : 'Avvisi'}
-                </span>
+                {notif.isNativeApp ? (
+                  <span>Avvisi</span>
+                ) : (
+                  <>
+                    <span className="sm:hidden">Avvisi</span>
+                    <span className="hidden sm:inline">Notifiche</span>
+                  </>
+                )}
               </button>
             )}
             <button

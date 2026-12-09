@@ -90,7 +90,7 @@ export const PrivacyModal: React.FC<PrivacyModalProps> = ({ isOpen, onClose }) =
               4. Sincronizzazione Online, Notifiche Push e Aggiornamenti App
             </h3>
             <p className="text-[#cbbba0]">
-              Le modalità multiplayer si appoggiano a stanze effimere in tempo reale su infrastruttura Cloudflare Workers (Durable Objects e WebSocket) esclusivamente per trasmettere lo stato delle carte, le dichiarazioni, la chat temporanea e le reazioni rapide tra i partecipanti collegati al medesimo codice stanza. Le stanze vengono eliminate automaticamente dopo inattività (10 minuti se vuote, 2 ore se inattive).
+              Le modalità multiplayer si appoggiano a stanze effimere in tempo reale su infrastruttura Cloudflare Workers (Durable Objects e WebSocket) esclusivamente per trasmettere lo stato delle carte, le dichiarazioni, la chat temporanea e le reazioni rapide tra i partecipanti collegati al medesimo codice stanza. Le stanze vengono eliminate automaticamente dopo 10 minuti di inattività.
             </p>
             <p className="text-[#cbbba0] mt-2">
               Sull’app Android, se autorizzi le notifiche, viene utilizzato Google Firebase Cloud Messaging (FCM) con il solo token tecnico del dispositivo per avvisarti quando inizia la partita, tocca a te o la ciurma suona la campana (puoi disattivarle in qualsiasi momento dall’icona campanella in app o dalle impostazioni Android). Inoltre l’app Android consulta l’API pubblica di GitHub Releases per verificare la disponibilità di nuove versioni APK. Non vengono effettuati incroci di dati, profilazioni né cessioni a terzi per finalità commerciali.
