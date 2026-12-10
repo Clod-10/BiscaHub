@@ -60,13 +60,6 @@ function getColumnsForGame(gameType: GameType): SortColumnDef[] {
         title: '% dichiarazioni esatte',
         render: (e) => `${e.bisca?.exactBidRate ?? 0}%`,
       },
-      {
-        key: 'livesLostPerGame',
-        label: 'Vite/P',
-        title: 'Vite perse medie per partita',
-        defaultDir: 'asc',
-        render: (e) => String(e.bisca?.livesLostPerGame ?? 0),
-      },
     ];
     const badgeCols: SortColumnDef[] = PIRATE_AWARD_DEFINITIONS.map((def) => ({
       key: `badge:${def.id}`,

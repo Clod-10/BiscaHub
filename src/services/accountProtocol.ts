@@ -199,7 +199,6 @@ export const LEADERBOARD_SORT_FIELDS = new Set<string>([
   'bestWinStreak',
   // Bisca
   'exactBidRate',
-  'livesLostPerGame',
   // Tressette
   'avgPointsPerHand',
   'cappottiMade',

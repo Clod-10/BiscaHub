@@ -609,8 +609,6 @@ function getEntrySortValue(entry: LeaderboardEntry, sortBy: string): number {
       return entry.bestWinStreak;
     case 'exactBidRate':
       return entry.bisca?.exactBidRate ?? 0;
-    case 'livesLostPerGame':
-      return entry.bisca?.livesLostPerGame ?? 0;
     case 'avgPointsPerHand':
       return entry.tressette?.avgPointsPerHand ?? 0;
     case 'cappottiMade':
