@@ -1,6 +1,6 @@
 import React, { useEffect } from 'react';
 import { Award, X } from 'lucide-react';
-import { buildRoundSequence, PIRATE_AWARD_DEFINITIONS, type BiscaRules } from '../game/biscaEngine';
+import { buildRoundSequence, PIRATE_AWARD_DEFINITIONS, type BiscaRules } from '../games/bisca/biscaEngine';
 import { ALL_RANKS } from '../data/deck';
 import { PirateCard } from './PirateCard';
 import { SuitEmblem } from './SuitArtwork';

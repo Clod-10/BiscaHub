@@ -4,8 +4,6 @@ import {
   advanceAfterTrick,
   boundMatchAwardEventsForFirestore,
   buildRoundSequence,
-  chooseBotDeclaration,
-  chooseBotPlay,
   clearMatchPremove,
   computeBidBalanceInfo,
   computeMatchStandings,
@@ -29,6 +27,7 @@ import {
   startNextRound,
   submitDeclaration,
 } from './biscaEngine';
+import { chooseBotDeclaration, chooseBotPlay } from './biscaAi';
 
 test('round sequence descends from initialCards to 1 and restarts immediately from initialCards', () => {
   assert.deepEqual(buildRoundSequence(5, 4), [5, 4, 3, 2, 1]);
@@ -1015,7 +1014,7 @@ test('Intermedio and Difficile bots do not blindly throw their highest card on l
 });
 
 test('Ivano badge is NOT awarded if another player is eliminated earlier after Legge Ivan', async () => {
-  const { pickHomepageShowcaseCards } = await import('../data/deck');
+  const { pickHomepageShowcaseCards } = await import('../../data/deck');
 
   const state = createMatch(
     [
@@ -1300,7 +1299,7 @@ test('computeBidBalanceInfo computes exact +X/-X delta and total cards in play a
 });
 
 test('buildRandomizedBotRoster replaces Tia Dalma/Elizabeth/Barbanera and keeps Pintel & Ragetti adjacent', async () => {
-  const { BOT_CREW_ROSTER, buildRandomizedBotRoster } = await import('../data/deck');
+  const { BOT_CREW_ROSTER, buildRandomizedBotRoster } = await import('../../data/deck');
   const names = BOT_CREW_ROSTER.map((b) => b.name);
 
   assert.equal(BOT_CREW_ROSTER.length, 7);

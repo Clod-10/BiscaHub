@@ -1,8 +1,6 @@
 import {
   advanceAfterTrick,
   boundMatchAwardEventsForFirestore,
-  chooseBotDeclaration,
-  chooseBotPlay,
   clearMatchPremove,
   convertPlayerToBot as convertBiscaPlayerToBot,
   createMatch as createBiscaMatch,
@@ -18,12 +16,16 @@ import {
   type BiscaMatchState,
   type BiscaRules,
   type CardInstance,
-} from '../../../src/game/biscaEngine';
+} from '../../../src/games/bisca/biscaEngine';
+import {
+  chooseBotDeclaration,
+  chooseBotPlay,
+} from '../../../src/games/bisca/biscaAi';
 import {
   chooseAnytimeBeersBotReaction,
   chooseImpatientBotReaction,
   evaluateBotTrickReaction,
-} from '../../../src/game/botReactions';
+} from '../../../src/games/bisca/botReactions';
 import type { ClientWsMessage, LobbyPlayer } from '../../../src/services/realtimeProtocol';
 import type {
   GameActionResult,

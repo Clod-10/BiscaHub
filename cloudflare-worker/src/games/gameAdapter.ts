@@ -1,4 +1,4 @@
-import type { BiscaMatchState, BiscaRules } from '../../../src/game/biscaEngine';
+import type { BiscaMatchState, BiscaRules } from '../../../src/games/bisca/biscaEngine';
 import type { GameType } from '../../../src/games/gameTypes';
 import type {
   ClientWsMessage,

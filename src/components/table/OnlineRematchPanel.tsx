@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Check, RotateCcw } from 'lucide-react';
-import { getPendingRematchPlayerIds } from '../../game/rematch';
+import { getPendingRematchPlayerIds } from '../../games/rematch';
 
 export interface RematchSeatLike {
   id: string;

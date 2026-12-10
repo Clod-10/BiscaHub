@@ -1,9 +1,9 @@
 import React, { useEffect, useMemo, useRef } from 'react';
-import { COTTON_PARROT_FLYING_SPRITE } from '../data/deck';
+import { COTTON_PARROT_FLYING_SPRITE } from '../../data/deck';
 import {
   evaluateParrotFlightFrame,
   PARROT_FLIGHT_DURATION_MS,
-} from '../utils/handHelpers';
+} from '../../utils/handHelpers';
 
 interface ParrotFlightOverlayProps {
   flightKey: string;

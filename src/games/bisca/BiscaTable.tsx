@@ -9,8 +9,6 @@ import {
 } from 'lucide-react';
 import {
   advanceAfterTrick,
-  chooseBotDeclaration,
-  chooseBotPlay,
   clearMatchPremove,
   computeBidBalanceInfo,
   computeMatchStandings,
@@ -31,18 +29,19 @@ import {
   type BiscaMatchState,
   type MatchPremove,
   type PlayedCard,
-} from '../game/biscaEngine';
+} from './biscaEngine';
+import { chooseBotDeclaration, chooseBotPlay } from './biscaAi';
 import {
   ACE_ARTWORKS,
   ACE_DENARI_NO_PARROT_ARTWORK,
   buildCardDef,
   COTTON_PARROT_FLYING_SPRITE,
-} from '../data/deck';
-import { PirateCard } from './PirateCard';
+} from '../../data/deck';
+import { PirateCard } from '../../components/PirateCard';
 import { ParrotFlightOverlay } from './ParrotFlightOverlay';
 import { HistoryDrawer } from './HistoryDrawer';
-import { TableFeltBackground } from './TableFeltBackground';
-import { RoomLiveChat } from './RoomLiveChat';
+import { TableFeltBackground } from '../../components/TableFeltBackground';
+import { RoomLiveChat } from '../../components/RoomLiveChat';
 import {
   ConfirmLeaveModal,
   ConvertToBotPopover,
@@ -62,9 +61,9 @@ import {
   SelfReactionBubble,
   ShipBellNudgeButton,
   TurnNudgeBanner,
-} from './table';
-import { shouldShowRoomLiveChat } from '../utils/liveChat';
-import { soundFx } from '../utils/sound';
+} from '../../components/table';
+import { shouldShowRoomLiveChat } from '../../utils/liveChat';
+import { soundFx } from '../../utils/sound';
 import {
   BID_BALANCE_BANNER_DURATION_MS,
   getCounterClockwiseOpponentLayout,
@@ -81,23 +80,23 @@ import {
   sortHandCards,
   triggerMobileVibration,
   type HandSortMode,
-} from '../utils/handHelpers';
+} from '../../utils/handHelpers';
 import {
   resolveOnlinePlayerStatus,
   type RoomBotReaction,
   type RoomReaction,
   type RoomTurnNudgePayload,
-} from '../services/roomService';
+} from '../../services/roomService';
 import {
   chooseAnytimeBeersBotReaction,
   chooseImpatientBotReaction,
   collectAutoBidReactions,
   evaluateBotTrickReaction,
-} from '../game/botReactions';
-import { useTablePreferences } from '../hooks/useTablePreferences';
-import { useTurnAlert } from '../hooks/useTurnAlert';
-import { useShipBellNudge } from '../hooks/useShipBellNudge';
-import { useTableReactions } from '../hooks/useTableReactions';
+} from './botReactions';
+import { useTablePreferences } from '../../hooks/useTablePreferences';
+import { useTurnAlert } from '../../hooks/useTurnAlert';
+import { useShipBellNudge } from '../../hooks/useShipBellNudge';
+import { useTableReactions } from '../../hooks/useTableReactions';
 
 export interface OnlineGameActions {
   bid: (value: number, roundIndex: number, turnIndex: number) => boolean;
@@ -3423,3 +3422,6 @@ export const GameTable: React.FC<GameTableProps> = ({
     </div>
   );
 };
+
+export const BiscaTable = GameTable;
+export default BiscaTable;

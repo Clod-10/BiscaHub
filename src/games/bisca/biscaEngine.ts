@@ -1,5 +1,3 @@
-import { chooseSmartBotDeclaration, chooseSmartBotPlay } from './biscaAi';
-
 export type EngineSuit = 'denari' | 'coppe' | 'spade' | 'bastoni';
 export type EngineRank = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10;
 
@@ -1104,21 +1102,6 @@ export function startNextRound(
     dealerIndex: nextDealer,
   };
   return dealRound(nextState, rng);
-}
-
-export function chooseBotDeclaration(
-  state: BiscaMatchState,
-  botId: string,
-  rng: () => number = Math.random
-): number {
-  return chooseSmartBotDeclaration(state, botId, rng);
-}
-
-export function chooseBotPlay(
-  state: BiscaMatchState,
-  botId: string
-): { cardId: string; aceChoice?: AceDenariChoice } {
-  return chooseSmartBotPlay(state, botId);
 }
 
 export function convertPlayerToBot(

@@ -8,7 +8,7 @@ import {
   AUTO_BID_REACTIONS,
   PIRATE_QUICK_REACTIONS,
   type PirateQuickReaction,
-} from '../utils/handHelpers';
+} from '../../utils/handHelpers';
 
 export function getReactionByText(text: string): PirateQuickReaction {
   const manualFound = PIRATE_QUICK_REACTIONS.find((r) => r.text === text);

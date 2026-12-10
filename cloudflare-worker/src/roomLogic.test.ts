@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { DEFAULT_BISCA_RULES } from '../../src/game/biscaEngine';
+import { DEFAULT_BISCA_RULES } from '../../src/games/bisca/biscaEngine';
 import {
   applyClientAction,
   BID_PAUSE_DURATION_MS,

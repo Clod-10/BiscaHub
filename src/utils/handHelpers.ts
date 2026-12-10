@@ -5,7 +5,7 @@ import {
   type BiscaMatchState,
   type CardInstance,
   type EngineSuit,
-} from '../game/biscaEngine';
+} from '../games/bisca/biscaEngine';
 
 export type HandSortMode = 'deal' | 'strength';
 

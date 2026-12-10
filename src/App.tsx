@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BookOpen, Bot, Globe, RotateCcw, Smartphone, X } from 'lucide-react';
 import {
   BOT_CREW_ROSTER,
@@ -12,11 +12,11 @@ import {
   type AceDenariChoice,
   type BiscaMatchState,
   type BiscaRules,
-} from './game/biscaEngine';
+} from './games/bisca/biscaEngine';
 import { PirateCard, PirateCardBack } from './components/PirateCard';
 import { PirateCompassIcon } from './components/PirateCompassIcon';
 import { BiscaLobby, type LobbyPlayer } from './components/BiscaLobby';
-import { GameTable, type OnlineGameActions } from './components/GameTable';
+import type { OnlineGameActions } from './games/bisca/BiscaTable';
 import { RulesModal } from './components/RulesModal';
 import { PrivacyModal } from './components/PrivacyModal';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
@@ -188,8 +188,17 @@ function pickNextCrewBot(
   return { name: fallbackBotName, avatarTitle: 'Pirata' };
 }
 
+const loadBiscaTable = () => import('./games/bisca/BiscaTable');
+const BiscaTable = lazy(loadBiscaTable);
+
 export default function App() {
   const [screen, setScreen] = useState<ScreenMode>('TITLE');
+
+  useEffect(() => {
+    if (screen === 'LOBBY') {
+      void loadBiscaTable();
+    }
+  }, [screen]);
   const [playerName, setPlayerName] = useState('');
   const [joinMode, setJoinMode] = useState<'create' | 'join'>('create');
   const [joinCode, setJoinCode] = useState('');
@@ -1766,48 +1775,59 @@ export default function App() {
       )}
 
       {screen === 'PLAYING' && activeMatch && canStayInOnlineRoom && (
-        <GameTable
-          match={activeMatch}
-          humanId={activeHumanId}
-          humanName={activeHumanName}
-          roomCode={activeRoomCode}
-          isOnline={isOnline}
-          isHost={isHost}
-          isLocalNetworkOnline={isNetworkOnline && isWsConnected}
-          hostUid={onlineRoom?.hostUid}
-          offlineUids={onlineRoom?.offlineUids}
-          serverClockOffsetMs={serverClockOffsetMs}
-          turnStartedAt={onlineRoom?.turnStartedAt ?? null}
-          turnDeadlineAt={onlineRoom?.turnDeadlineAt ?? null}
-          bidPauseUntil={onlineRoom?.bidPauseUntil ?? null}
-          lastNudgeAt={onlineRoom?.lastNudgeAt ?? null}
-          reactionCountsThisRound={onlineRoom?.reactionCountsThisRound}
-          activeTurnNudge={activeTurnNudge}
-          onNudgeTurn={
-            isOnline && onlineRoomCode ? () => void sendOnlineNudgeTurn(onlineRoomCode) : undefined
+        <Suspense
+          fallback={
+            <div className="min-h-[100dvh] flex flex-col items-center justify-center gap-3 bg-[#0d0907] text-[#f5ecd8]">
+              <PirateCompassIcon className="w-8 h-8 animate-spin text-[#d4a74a]" />
+              <span className="font-display text-sm text-[#e7c97f] tracking-wide">
+                Preparazione del tavolo...
+              </span>
+            </div>
           }
-          rulesOpen={rulesOpen}
-          roomError={roomError}
-          onDismissRoomError={() => setRoomError(null)}
-          reactions={onlineRoom?.reactions}
-          botReaction={onlineRoom?.botReaction}
-          rematchReadyUids={onlineRoom?.rematchReadyUids}
-          chatOpen={isOnline && chatOpen}
-          chatUnreadCount={isOnline ? chatUnread.count : 0}
-          chatUnreadMentioned={isOnline ? chatUnread.mentioned : false}
-          chatOpenUnreadCount={isOnline ? chatOpenUnreadCount : 0}
-          onConsumeChatOpenUnread={handleConsumeChatOpenUnread}
-          onToggleChat={isOnline ? handleToggleChat : undefined}
-          onCloseChat={handleCloseChat}
-          onSendReaction={handleSendReaction}
-          onConvertPlayerToBot={handleConvertPlayerToBot}
-          onToggleRematchReady={handleToggleRematchReady}
-          onlineActions={onlineGameActions}
-          onMatchTransition={handleMatchTransition}
-          onRestartMatch={handleRestartMatch}
-          onOpenRules={() => setRulesOpen(true)}
-          onLeave={handleLeaveGame}
-        />
+        >
+          <BiscaTable
+            match={activeMatch}
+            humanId={activeHumanId}
+            humanName={activeHumanName}
+            roomCode={activeRoomCode}
+            isOnline={isOnline}
+            isHost={isHost}
+            isLocalNetworkOnline={isNetworkOnline && isWsConnected}
+            hostUid={onlineRoom?.hostUid}
+            offlineUids={onlineRoom?.offlineUids}
+            serverClockOffsetMs={serverClockOffsetMs}
+            turnStartedAt={onlineRoom?.turnStartedAt ?? null}
+            turnDeadlineAt={onlineRoom?.turnDeadlineAt ?? null}
+            bidPauseUntil={onlineRoom?.bidPauseUntil ?? null}
+            lastNudgeAt={onlineRoom?.lastNudgeAt ?? null}
+            reactionCountsThisRound={onlineRoom?.reactionCountsThisRound}
+            activeTurnNudge={activeTurnNudge}
+            onNudgeTurn={
+              isOnline && onlineRoomCode ? () => void sendOnlineNudgeTurn(onlineRoomCode) : undefined
+            }
+            rulesOpen={rulesOpen}
+            roomError={roomError}
+            onDismissRoomError={() => setRoomError(null)}
+            reactions={onlineRoom?.reactions}
+            botReaction={onlineRoom?.botReaction}
+            rematchReadyUids={onlineRoom?.rematchReadyUids}
+            chatOpen={isOnline && chatOpen}
+            chatUnreadCount={isOnline ? chatUnread.count : 0}
+            chatUnreadMentioned={isOnline ? chatUnread.mentioned : false}
+            chatOpenUnreadCount={isOnline ? chatOpenUnreadCount : 0}
+            onConsumeChatOpenUnread={handleConsumeChatOpenUnread}
+            onToggleChat={isOnline ? handleToggleChat : undefined}
+            onCloseChat={handleCloseChat}
+            onSendReaction={handleSendReaction}
+            onConvertPlayerToBot={handleConvertPlayerToBot}
+            onToggleRematchReady={handleToggleRematchReady}
+            onlineActions={onlineGameActions}
+            onMatchTransition={handleMatchTransition}
+            onRestartMatch={handleRestartMatch}
+            onOpenRules={() => setRulesOpen(true)}
+            onLeave={handleLeaveGame}
+          />
+        </Suspense>
       )}
 
       {rulesOpen && (

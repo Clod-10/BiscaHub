@@ -16,7 +16,7 @@ import {
   shouldTriggerPiccionatoParrotFlight,
   sortHandCards,
 } from './handHelpers';
-import type { CardInstance } from '../game/biscaEngine';
+import type { CardInstance } from '../games/bisca/biscaEngine';
 
 test('sortHandCards preserves order in deal mode and puts Asso di Denari first then Denari>Coppe>Spade>Bastoni descending in strength mode', () => {
   const hand: CardInstance[] = [
@@ -396,7 +396,7 @@ test('shouldAceDenariShowParrotFled keeps parrot perched while PLAYING and trigg
 
 test('resolvePremoveConfirmationTransition handles concurrent turn arrival, TRICK_COMPLETE premoves, Asso di Denari choice, and stale/canceled guards', async () => {
   const { resolvePremoveConfirmationTransition } = await import('./handHelpers');
-  const { createMatch, DEFAULT_BISCA_RULES } = await import('../game/biscaEngine');
+  const { createMatch, DEFAULT_BISCA_RULES } = await import('../games/bisca/biscaEngine');
 
   const base = createMatch(
     [

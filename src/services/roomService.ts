@@ -1,4 +1,4 @@
-import type { AceDenariChoice, BiscaRules } from '../game/biscaEngine';
+import type { AceDenariChoice, BiscaRules } from '../games/bisca/biscaEngine';
 import {
   getRealtimeBaseUrl,
   getRealtimeWsBaseUrl,

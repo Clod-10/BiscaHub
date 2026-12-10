@@ -1,4 +1,4 @@
-import type { AceDenariChoice, BiscaMatchState, BiscaRules } from '../game/biscaEngine';
+import type { AceDenariChoice, BiscaMatchState, BiscaRules } from '../games/bisca/biscaEngine';
 import type { GameType } from '../games/gameTypes';
 import type { RoomChatMetaSnapshot } from '../utils/liveChat';
 

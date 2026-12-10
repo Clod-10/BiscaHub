@@ -1,4 +1,4 @@
-import { getPendingRematchPlayerIds } from '../../src/game/rematch';
+import { getPendingRematchPlayerIds } from '../../src/games/rematch';
 import { normalizeGameType, type GameType } from '../../src/games/gameTypes';
 import {
   extractMentionedUids,

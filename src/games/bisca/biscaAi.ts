@@ -3108,3 +3108,18 @@ export function chooseSmartBotPlay(
     aceChoice: bestCandidate.aceChoice,
   };
 }
+
+export function chooseBotDeclaration(
+  state: BiscaMatchState,
+  botId: string,
+  rng: () => number = Math.random
+): number {
+  return chooseSmartBotDeclaration(state, botId, rng);
+}
+
+export function chooseBotPlay(
+  state: BiscaMatchState,
+  botId: string
+): { cardId: string; aceChoice?: AceDenariChoice } {
+  return chooseSmartBotPlay(state, botId);
+}

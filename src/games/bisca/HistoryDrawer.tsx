@@ -1,6 +1,6 @@
 import React, { useEffect } from 'react';
 import { X } from 'lucide-react';
-import type { RoundHistoryEntry } from '../game/biscaEngine';
+import type { RoundHistoryEntry } from './biscaEngine';
 
 interface HistoryDrawerProps {
   isOpen: boolean;

@@ -7,7 +7,7 @@ import {
   getMaxCardsForCrew,
   type BiscaRules,
   type BotDifficulty,
-} from '../game/biscaEngine';
+} from '../games/bisca/biscaEngine';
 
 import { resolveOnlinePlayerStatus } from '../services/roomService';
 import { useNotificationControl } from '../hooks/useNotificationControl';
