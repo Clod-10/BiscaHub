@@ -76,6 +76,32 @@ export interface MatchScheduleState {
   updatedAt: number;
 }
 
+export interface MatchPlayerScoreSummary {
+  playerId: string;
+  rank: number;
+  isWinner: boolean;
+  bisca?: {
+    roundsPlayed: number;
+    exactBids: number;
+    livesLost: number;
+  };
+  tressette?: {
+    handsPlayed: number;
+    pointsTotal: number;
+    cappottiMade: number;
+    cappottiSuffered: number;
+    isLast: boolean;
+  };
+  briscola?: {
+    auctionsWon: number;
+    auctionsSucceeded: number;
+    auctionBidSum: number;
+    timesPartner: number;
+    soloWins: number;
+  };
+  badges?: Record<string, number>;
+}
+
 export interface ServerGameAdapter<TRules = RoomRules, TMatch = RoomMatchState> {
   readonly gameType: GameType;
   readonly minPlayers: number;
@@ -86,10 +112,13 @@ export interface ServerGameAdapter<TRules = RoomRules, TMatch = RoomMatchState> 
   adjustRulesForLobbyCount(rules: TRules, lobbyPlayerCount: number): TRules;
   validateStart(lobbyPlayers: readonly LobbyPlayer[], rules: TRules): GameStartValidation;
   resolveRulesForMatchStart(rules: TRules, lobbyPlayerCount: number): TRules;
+  /** True when the configured bot level is eligible for ranked ELO matches (Avanzato = 'difficile'). */
+  isBotDifficultyRanked(rules: TRules): boolean;
 
   // Match lifecycle & game-agnostic inspection
   createMatch(lobbyPlayers: readonly LobbyPlayer[], rules: TRules, rng: () => number): TMatch;
   isGameOver(match: TMatch): boolean;
+  extractMatchScoreSummary(match: TMatch): MatchPlayerScoreSummary[];
   getPhase(match: TMatch): string;
   getRoundIndex(match: TMatch): number;
   getPlayers(match: TMatch): readonly GameSeatSummary[];

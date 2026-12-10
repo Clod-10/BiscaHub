@@ -1,5 +1,6 @@
 import type { AceDenariChoice, BiscaMatchState, BiscaRules } from '../games/bisca/biscaEngine';
 import type { GameType } from '../games/gameTypes';
+import type { AbandonVerdict } from './accountProtocol';
 import type { RoomChatMetaSnapshot } from '../utils/liveChat';
 
 export interface LobbyPlayer {
@@ -53,6 +54,8 @@ export interface RealtimeRoomSnapshot {
   lobbyPlayers: LobbyPlayer[];
   /** Room uid -> public account userId for verified Google-logged players (gold checkmark & profile lookup). */
   verifiedAccountsByUid?: Record<string, string>;
+  /** True while PLAYING a valid ranked match (decided at match start). */
+  isRankedMatch?: boolean;
   rules: BiscaRules;
   match: BiscaMatchState | null;
   hostPingAt: number;
@@ -102,7 +105,7 @@ export type ClientWsMessage =
     }
   | { type: 'clear_premove'; roundIndex: number }
   | { type: 'next_round'; roundIndex: number }
-  | { type: 'convert_to_bot'; targetPlayerId: string }
+  | { type: 'convert_to_bot'; targetPlayerId: string; abandonVerdict?: AbandonVerdict }
   | { type: 'toggle_rematch_ready'; ready: boolean }
   | { type: 'send_reaction'; emoji: string; text: string }
   | { type: 'nudge_turn' }

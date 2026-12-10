@@ -13,6 +13,7 @@ import {
   setUserNickname,
   upsertUserByGoogleSub,
 } from './accountStore';
+import { recordOfflineMatchStats, validateOfflineStatsRequest } from './statsStore';
 import {
   buildGoogleOAuthAuthorizeUrl,
   buildReturnRedirectUrl,
@@ -313,6 +314,28 @@ export async function handleAccountHttpRequest(
       viewerUserId: viewer?.id ?? null,
     });
     return jsonResponse(board, 200, corsHeaders);
+  }
+
+  // 12. Record offline stats vs bots for an authenticated user (never enters leaderboard)
+  if (method === 'POST' && path === '/api/stats/offline') {
+    if (!env.DB) {
+      return jsonError('AUTH_DISABLED', 'Database account non disponibile.', 503, corsHeaders);
+    }
+    const token = extractAccountBearerOrHeaderToken(request);
+    const user = await resolveSessionUser(env.DB, token, nowMs);
+    if (!user || !user.nickname) {
+      return jsonError('UNAUTHORIZED', 'Devi accedere con Google e scegliere un nickname.', 401, corsHeaders);
+    }
+    const parsed = await readJsonObjectBody(request);
+    if (!parsed.ok) {
+      return jsonError(parsed.code, parsed.message, parsed.status, corsHeaders);
+    }
+    const validated = validateOfflineStatsRequest(parsed.body);
+    if (!validated.ok) {
+      return jsonError('INVALID_STATS', validated.message, 400, corsHeaders);
+    }
+    await recordOfflineMatchStats(env.DB, user.id, validated.payload, nowMs);
+    return jsonResponse({ ok: true }, 200, corsHeaders);
   }
 
   // Not an account/leaderboard route (fall through to room routes)

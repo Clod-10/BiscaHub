@@ -1,0 +1,407 @@
+import type { BotDifficulty } from '../../../src/games/bisca/biscaEngine';
+import {
+  ADVANCED_BOT_ELO,
+  computePairwiseEloUpdates,
+  INITIAL_ELO,
+  type EloParticipant,
+} from '../../../src/games/elo';
+import { isGameType, type GameType } from '../../../src/games/gameTypes';
+import type { OfflineMatchStatsRequest } from '../../../src/services/accountProtocol';
+
+const VALID_BOT_DIFFICULTIES = new Set<BotDifficulty>(['principiante', 'intermedio', 'difficile']);
+const VALID_BADGE_ID_RE = /^[a-z0-9_]{2,40}$/;
+
+export interface RankedHumanScoreInput {
+  accountUserId: string;
+  rank: number;
+  isWinner: boolean;
+  bisca?: {
+    roundsPlayed: number;
+    exactBids: number;
+    livesLost: number;
+  };
+  tressette?: {
+    handsPlayed: number;
+    pointsTotal: number;
+    cappottiMade: number;
+    cappottiSuffered: number;
+    isLast: boolean;
+  };
+  briscola?: {
+    auctionsWon: number;
+    auctionsSucceeded: number;
+    auctionBidSum: number;
+    timesPartner: number;
+    soloWins: number;
+  };
+  badges?: Record<string, number>;
+}
+
+export interface RankedBotOpponentInput {
+  id: string;
+  rank: number;
+  elo?: number;
+}
+
+export interface RankedMatchScoringPayload {
+  matchKey: string;
+  gameType: GameType;
+  humans: RankedHumanScoreInput[];
+  bots: RankedBotOpponentInput[];
+}
+
+function clampNonNegInt(raw: unknown, max: number): number {
+  const n = Math.floor(Number(raw ?? 0));
+  if (!Number.isFinite(n) || n < 0) return 0;
+  return Math.min(max, n);
+}
+
+function sanitizeBadges(raw: unknown): Record<string, number> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const out: Record<string, number> = {};
+  let entries = 0;
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (entries >= 24) break;
+    if (!VALID_BADGE_ID_RE.test(k)) continue;
+    const count = clampNonNegInt(v, 50);
+    if (count > 0) {
+      out[k] = count;
+      entries += 1;
+    }
+  }
+  return out;
+}
+
+export function validateOfflineStatsRequest(
+  raw: Record<string, unknown>
+): { ok: true; payload: OfflineMatchStatsRequest } | { ok: false; message: string } {
+  if (!isGameType(raw.gameType)) {
+    return { ok: false, message: 'Tipo di gioco non valido.' };
+  }
+  if (
+    typeof raw.botDifficulty !== 'string' ||
+    !VALID_BOT_DIFFICULTIES.has(raw.botDifficulty as BotDifficulty)
+  ) {
+    return { ok: false, message: 'Livello bot non valido.' };
+  }
+  const won = Boolean(raw.won);
+  const badges = sanitizeBadges(raw.badges);
+
+  let bisca: OfflineMatchStatsRequest['bisca'];
+  if (raw.gameType === 'bisca' && raw.bisca && typeof raw.bisca === 'object') {
+    const b = raw.bisca as Record<string, unknown>;
+    const roundsPlayed = clampNonNegInt(b.roundsPlayed, 200);
+    const exactBids = Math.min(roundsPlayed, clampNonNegInt(b.exactBids, 200));
+    const livesLost = clampNonNegInt(b.livesLost, 500);
+    bisca = { roundsPlayed, exactBids, livesLost };
+  }
+
+  let tressette: OfflineMatchStatsRequest['tressette'];
+  if (raw.gameType === 'tressette_perdere' && raw.tressette && typeof raw.tressette === 'object') {
+    const t = raw.tressette as Record<string, unknown>;
+    tressette = {
+      handsPlayed: clampNonNegInt(t.handsPlayed, 200),
+      pointsTotal: clampNonNegInt(t.pointsTotal, 5000),
+      cappottiMade: clampNonNegInt(t.cappottiMade, 50),
+      cappottiSuffered: clampNonNegInt(t.cappottiSuffered, 50),
+      isLast: Boolean(t.isLast),
+    };
+  }
+
+  let briscola: OfflineMatchStatsRequest['briscola'];
+  if (raw.gameType === 'briscola_chiamata' && raw.briscola && typeof raw.briscola === 'object') {
+    const br = raw.briscola as Record<string, unknown>;
+    const auctionsWon = clampNonNegInt(br.auctionsWon, 200);
+    briscola = {
+      auctionsWon,
+      auctionsSucceeded: Math.min(auctionsWon, clampNonNegInt(br.auctionsSucceeded, 200)),
+      auctionBidSum: clampNonNegInt(br.auctionBidSum, 30000),
+      timesPartner: clampNonNegInt(br.timesPartner, 200),
+      soloWins: clampNonNegInt(br.soloWins, 200),
+    };
+  }
+
+  return {
+    ok: true,
+    payload: {
+      gameType: raw.gameType,
+      botDifficulty: raw.botDifficulty as BotDifficulty,
+      won,
+      bisca,
+      tressette,
+      briscola,
+      badges,
+    },
+  };
+}
+
+/**
+ * Records a completed ranked online match into D1 (idempotent by `matchKey`).
+ * Computes pairwise ELO against all participating logged humans + initial Avanzato bots (1200).
+ */
+export async function recordRankedOnlineMatch(
+  db: D1Database,
+  payload: RankedMatchScoringPayload,
+  nowMs: number = Date.now()
+): Promise<{ recorded: boolean }> {
+  if (payload.humans.length === 0) {
+    return { recorded: false };
+  }
+
+  // Idempotency guard: if this matchKey was already recorded, do nothing
+  const existingMatch = await db
+    .prepare('SELECT match_key FROM recorded_matches WHERE match_key = ?')
+    .bind(payload.matchKey)
+    .first<{ match_key: string }>();
+  if (existingMatch) {
+    return { recorded: false };
+  }
+
+  // Load current ELO & streak for every participating logged human
+  const existingByUser = new Map<
+    string,
+    { elo: number; currentWinStreak: number; bestWinStreak: number }
+  >();
+  for (const h of payload.humans) {
+    const row = await db
+      .prepare(
+        'SELECT elo, current_win_streak, best_win_streak FROM user_game_stats WHERE user_id = ? AND game_type = ?'
+      )
+      .bind(h.accountUserId, payload.gameType)
+      .first<{ elo: number; current_win_streak: number; best_win_streak: number }>();
+    existingByUser.set(h.accountUserId, {
+      elo: row?.elo ?? INITIAL_ELO,
+      currentWinStreak: row?.current_win_streak ?? 0,
+      bestWinStreak: row?.best_win_streak ?? 0,
+    });
+  }
+
+  const eloParticipants: EloParticipant[] = [
+    ...payload.humans.map((h) => ({
+      id: h.accountUserId,
+      elo: existingByUser.get(h.accountUserId)?.elo ?? INITIAL_ELO,
+      rank: h.rank,
+      isBot: false,
+    })),
+    ...payload.bots.map((b) => ({
+      id: b.id,
+      elo: b.elo ?? ADVANCED_BOT_ELO,
+      rank: b.rank,
+      isBot: true,
+    })),
+  ];
+
+  const eloUpdates = computePairwiseEloUpdates(eloParticipants);
+  const statements: D1PreparedStatement[] = [
+    db
+      .prepare('INSERT INTO recorded_matches (match_key, game_type, recorded_at) VALUES (?, ?, ?)')
+      .bind(payload.matchKey, payload.gameType, nowMs),
+  ];
+
+  for (const h of payload.humans) {
+    const prev = existingByUser.get(h.accountUserId) ?? {
+      elo: INITIAL_ELO,
+      currentWinStreak: 0,
+      bestWinStreak: 0,
+    };
+    const nextElo = eloUpdates[h.accountUserId]?.newElo ?? prev.elo;
+    const nextStreak = h.isWinner ? prev.currentWinStreak + 1 : 0;
+    const nextBestStreak = Math.max(prev.bestWinStreak, nextStreak);
+    const winDelta = h.isWinner ? 1 : 0;
+
+    const biscaRounds = clampNonNegInt(h.bisca?.roundsPlayed, 500);
+    const biscaExact = Math.min(biscaRounds, clampNonNegInt(h.bisca?.exactBids, 500));
+    const biscaLives = clampNonNegInt(h.bisca?.livesLost, 1000);
+
+    const tresHands = clampNonNegInt(h.tressette?.handsPlayed, 500);
+    const tresPts = clampNonNegInt(h.tressette?.pointsTotal, 10000);
+    const tresCapMade = clampNonNegInt(h.tressette?.cappottiMade, 100);
+    const tresCapSuf = clampNonNegInt(h.tressette?.cappottiSuffered, 100);
+    const tresLast = h.tressette?.isLast ? 1 : 0;
+
+    const brisAuctWon = clampNonNegInt(h.briscola?.auctionsWon, 500);
+    const brisAuctOk = Math.min(brisAuctWon, clampNonNegInt(h.briscola?.auctionsSucceeded, 500));
+    const brisBidSum = clampNonNegInt(h.briscola?.auctionBidSum, 60000);
+    const brisPartner = clampNonNegInt(h.briscola?.timesPartner, 500);
+    const brisSolo = clampNonNegInt(h.briscola?.soloWins, 500);
+
+    statements.push(
+      db
+        .prepare(
+          `INSERT INTO user_game_stats (
+             user_id, game_type, elo, games_played, wins, current_win_streak, best_win_streak,
+             bisca_rounds_played, bisca_exact_bids, bisca_lives_lost,
+             tressette_hands_played, tressette_points_total, tressette_cappotti_made, tressette_cappotti_suffered, tressette_times_last,
+             briscola_auctions_won, briscola_auctions_succeeded, briscola_auction_bid_sum, briscola_times_partner, briscola_solo_wins,
+             updated_at
+           ) VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(user_id, game_type) DO UPDATE SET
+             elo = excluded.elo,
+             games_played = games_played + 1,
+             wins = wins + excluded.wins,
+             current_win_streak = excluded.current_win_streak,
+             best_win_streak = MAX(best_win_streak, excluded.best_win_streak),
+             bisca_rounds_played = bisca_rounds_played + excluded.bisca_rounds_played,
+             bisca_exact_bids = bisca_exact_bids + excluded.bisca_exact_bids,
+             bisca_lives_lost = bisca_lives_lost + excluded.bisca_lives_lost,
+             tressette_hands_played = tressette_hands_played + excluded.tressette_hands_played,
+             tressette_points_total = tressette_points_total + excluded.tressette_points_total,
+             tressette_cappotti_made = tressette_cappotti_made + excluded.tressette_cappotti_made,
+             tressette_cappotti_suffered = tressette_cappotti_suffered + excluded.tressette_cappotti_suffered,
+             tressette_times_last = tressette_times_last + excluded.tressette_times_last,
+             briscola_auctions_won = briscola_auctions_won + excluded.briscola_auctions_won,
+             briscola_auctions_succeeded = briscola_auctions_succeeded + excluded.briscola_auctions_succeeded,
+             briscola_auction_bid_sum = briscola_auction_bid_sum + excluded.briscola_auction_bid_sum,
+             briscola_times_partner = briscola_times_partner + excluded.briscola_times_partner,
+             briscola_solo_wins = briscola_solo_wins + excluded.briscola_solo_wins,
+             updated_at = excluded.updated_at`
+        )
+        .bind(
+          h.accountUserId,
+          payload.gameType,
+          nextElo,
+          winDelta,
+          nextStreak,
+          nextBestStreak,
+          biscaRounds,
+          biscaExact,
+          biscaLives,
+          tresHands,
+          tresPts,
+          tresCapMade,
+          tresCapSuf,
+          tresLast,
+          brisAuctWon,
+          brisAuctOk,
+          brisBidSum,
+          brisPartner,
+          brisSolo,
+          nowMs
+        )
+    );
+
+    const badges = sanitizeBadges(h.badges);
+    for (const [badgeId, qty] of Object.entries(badges)) {
+      statements.push(
+        db
+          .prepare(
+            `INSERT INTO user_badges (user_id, game_type, mode, badge_id, count)
+             VALUES (?, ?, 'online', ?, ?)
+             ON CONFLICT(user_id, game_type, mode, badge_id) DO UPDATE SET
+               count = count + excluded.count`
+          )
+          .bind(h.accountUserId, payload.gameType, badgeId, qty)
+      );
+    }
+  }
+
+  await db.batch(statements);
+  return { recorded: true };
+}
+
+/**
+ * Records a completed offline match vs bots for an authenticated user (never enters ELO/leaderboard).
+ */
+export async function recordOfflineMatchStats(
+  db: D1Database,
+  userId: string,
+  payload: OfflineMatchStatsRequest,
+  nowMs: number = Date.now()
+): Promise<void> {
+  const prev = await db
+    .prepare(
+      'SELECT current_win_streak, best_win_streak FROM user_offline_stats WHERE user_id = ? AND game_type = ? AND bot_difficulty = ?'
+    )
+    .bind(userId, payload.gameType, payload.botDifficulty)
+    .first<{ current_win_streak: number; best_win_streak: number }>();
+
+  const nextStreak = payload.won ? (prev?.current_win_streak ?? 0) + 1 : 0;
+  const nextBest = Math.max(prev?.best_win_streak ?? 0, nextStreak);
+  const winDelta = payload.won ? 1 : 0;
+
+  const biscaRounds = clampNonNegInt(payload.bisca?.roundsPlayed, 200);
+  const biscaExact = Math.min(biscaRounds, clampNonNegInt(payload.bisca?.exactBids, 200));
+  const biscaLives = clampNonNegInt(payload.bisca?.livesLost, 500);
+
+  const tresHands = clampNonNegInt(payload.tressette?.handsPlayed, 200);
+  const tresPts = clampNonNegInt(payload.tressette?.pointsTotal, 5000);
+  const tresCapMade = clampNonNegInt(payload.tressette?.cappottiMade, 50);
+  const tresCapSuf = clampNonNegInt(payload.tressette?.cappottiSuffered, 50);
+  const tresLast = payload.tressette?.isLast ? 1 : 0;
+
+  const brisAuctWon = clampNonNegInt(payload.briscola?.auctionsWon, 200);
+  const brisAuctOk = Math.min(brisAuctWon, clampNonNegInt(payload.briscola?.auctionsSucceeded, 200));
+  const brisBidSum = clampNonNegInt(payload.briscola?.auctionBidSum, 30000);
+  const brisPartner = clampNonNegInt(payload.briscola?.timesPartner, 200);
+  const brisSolo = clampNonNegInt(payload.briscola?.soloWins, 200);
+
+  const statements: D1PreparedStatement[] = [
+    db
+      .prepare(
+        `INSERT INTO user_offline_stats (
+           user_id, game_type, bot_difficulty, games_played, wins, current_win_streak, best_win_streak,
+           bisca_rounds_played, bisca_exact_bids, bisca_lives_lost,
+           tressette_hands_played, tressette_points_total, tressette_cappotti_made, tressette_cappotti_suffered, tressette_times_last,
+           briscola_auctions_won, briscola_auctions_succeeded, briscola_auction_bid_sum, briscola_times_partner, briscola_solo_wins,
+           updated_at
+         ) VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(user_id, game_type, bot_difficulty) DO UPDATE SET
+           games_played = games_played + 1,
+           wins = wins + excluded.wins,
+           current_win_streak = excluded.current_win_streak,
+           best_win_streak = MAX(best_win_streak, excluded.best_win_streak),
+           bisca_rounds_played = bisca_rounds_played + excluded.bisca_rounds_played,
+           bisca_exact_bids = bisca_exact_bids + excluded.bisca_exact_bids,
+           bisca_lives_lost = bisca_lives_lost + excluded.bisca_lives_lost,
+           tressette_hands_played = tressette_hands_played + excluded.tressette_hands_played,
+           tressette_points_total = tressette_points_total + excluded.tressette_points_total,
+           tressette_cappotti_made = tressette_cappotti_made + excluded.tressette_cappotti_made,
+           tressette_cappotti_suffered = tressette_cappotti_suffered + excluded.tressette_cappotti_suffered,
+           tressette_times_last = tressette_times_last + excluded.tressette_times_last,
+           briscola_auctions_won = briscola_auctions_won + excluded.briscola_auctions_won,
+           briscola_auctions_succeeded = briscola_auctions_succeeded + excluded.briscola_auctions_succeeded,
+           briscola_auction_bid_sum = briscola_auction_bid_sum + excluded.briscola_auction_bid_sum,
+           briscola_times_partner = briscola_times_partner + excluded.briscola_times_partner,
+           briscola_solo_wins = briscola_solo_wins + excluded.briscola_solo_wins,
+           updated_at = excluded.updated_at`
+      )
+      .bind(
+        userId,
+        payload.gameType,
+        payload.botDifficulty,
+        winDelta,
+        nextStreak,
+        nextBest,
+        biscaRounds,
+        biscaExact,
+        biscaLives,
+        tresHands,
+        tresPts,
+        tresCapMade,
+        tresCapSuf,
+        tresLast,
+        brisAuctWon,
+        brisAuctOk,
+        brisBidSum,
+        brisPartner,
+        brisSolo,
+        nowMs
+      ),
+  ];
+
+  const badges = sanitizeBadges(payload.badges);
+  for (const [badgeId, qty] of Object.entries(badges)) {
+    statements.push(
+      db
+        .prepare(
+          `INSERT INTO user_badges (user_id, game_type, mode, badge_id, count)
+           VALUES (?, ?, 'offline', ?, ?)
+           ON CONFLICT(user_id, game_type, mode, badge_id) DO UPDATE SET
+             count = count + excluded.count`
+        )
+        .bind(userId, payload.gameType, badgeId, qty)
+    );
+  }
+
+  await db.batch(statements);
+}

@@ -1,5 +1,6 @@
 import type { AceDenariChoice, BiscaRules } from '../games/bisca/biscaEngine';
 import type { GameType } from '../games/gameTypes';
+import type { AbandonVerdict } from './accountProtocol';
 import {
   getRealtimeBaseUrl,
   getRealtimeWsBaseUrl,
@@ -1046,10 +1047,18 @@ export function sendOnlineNextRound(roomCode: string, roundIndex: number): boole
   return sendWsPayload(conn, { type: 'next_round', roundIndex });
 }
 
-export function sendOnlineConvertPlayerToBot(roomCode: string, targetPlayerId: string): boolean {
+export function sendOnlineConvertPlayerToBot(
+  roomCode: string,
+  targetPlayerId: string,
+  abandonVerdict?: AbandonVerdict
+): boolean {
   const conn = getActiveConnForRoom(roomCode);
   if (!conn) return false;
-  return sendWsPayload(conn, { type: 'convert_to_bot', targetPlayerId });
+  return sendWsPayload(conn, {
+    type: 'convert_to_bot',
+    targetPlayerId,
+    ...(abandonVerdict ? { abandonVerdict } : {}),
+  });
 }
 
 export async function toggleOnlineRematchReady(

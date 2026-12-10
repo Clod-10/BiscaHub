@@ -26,6 +26,7 @@ import {
   chooseImpatientBotReaction,
   evaluateBotTrickReaction,
 } from '../../../src/games/bisca/botReactions';
+import { buildBiscaMatchPlayerStats } from '../../../src/games/elo';
 import type { ClientWsMessage, LobbyPlayer } from '../../../src/services/realtimeProtocol';
 import type {
   GameActionResult,
@@ -33,6 +34,7 @@ import type {
   GameSeatSummary,
   GameStartValidation,
   GameTurnPushAlert,
+  MatchPlayerScoreSummary,
   MatchScheduleState,
   ServerGameAdapter,
 } from './gameAdapter';
@@ -388,6 +390,10 @@ export const biscaServerAdapter: ServerGameAdapter<BiscaRules, BiscaMatchState> 
     return lobbyPlayerCount <= 2 ? { ...rules, bonusLifeOnBlindWin: false } : rules;
   },
 
+  isBotDifficultyRanked(rules: BiscaRules): boolean {
+    return rules.botDifficulty === 'difficile';
+  },
+
   createMatch(
     lobbyPlayers: readonly LobbyPlayer[],
     rules: BiscaRules,
@@ -401,6 +407,20 @@ export const biscaServerAdapter: ServerGameAdapter<BiscaRules, BiscaMatchState> 
 
   isGameOver(match: BiscaMatchState): boolean {
     return match.phase === 'GAME_OVER';
+  },
+
+  extractMatchScoreSummary(match: BiscaMatchState): MatchPlayerScoreSummary[] {
+    return buildBiscaMatchPlayerStats(match).map((row) => ({
+      playerId: row.playerId,
+      rank: row.rank,
+      isWinner: row.isWinner,
+      bisca: {
+        roundsPlayed: row.roundsPlayed,
+        exactBids: row.exactBids,
+        livesLost: row.livesLost,
+      },
+      badges: row.badges,
+    }));
   },
 
   getPhase(match: BiscaMatchState): string {

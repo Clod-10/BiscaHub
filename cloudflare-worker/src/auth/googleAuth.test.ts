@@ -11,6 +11,7 @@ import {
   type GoogleJwk,
 } from './googleAuth';
 import { normalizeLeaderboardSortBy } from './accountStore';
+import { validateOfflineStatsRequest } from './statsStore';
 
 function toBase64Url(bytes: Uint8Array): string {
   let binary = '';
@@ -165,5 +166,21 @@ describe('Google OIDC ID token verification & OAuth helpers', () => {
     assert.equal(normalizeLeaderboardSortBy('exactBidRate'), 'exactBidRate');
     assert.equal(normalizeLeaderboardSortBy('badge:ivano'), 'badge:ivano');
     assert.equal(normalizeLeaderboardSortBy('elo; DROP TABLE users'), 'elo');
+
+    // Offline stats validation
+    assert.equal(validateOfflineStatsRequest({ gameType: 'poker', botDifficulty: 'difficile' }).ok, false);
+    assert.equal(validateOfflineStatsRequest({ gameType: 'bisca', botDifficulty: 'godmode' }).ok, false);
+    const validOffline = validateOfflineStatsRequest({
+      gameType: 'bisca',
+      botDifficulty: 'difficile',
+      won: true,
+      bisca: { roundsPlayed: 5, exactBids: 99, livesLost: 2 },
+      badges: { re_dei_pirati: 1, 'INVALID BADGE!': 5 },
+    });
+    assert.equal(validOffline.ok, true);
+    if (validOffline.ok) {
+      assert.equal(validOffline.payload.bisca?.exactBids, 5); // clamped to roundsPlayed
+      assert.deepEqual(validOffline.payload.badges, { re_dei_pirati: 1 });
+    }
   });
 });

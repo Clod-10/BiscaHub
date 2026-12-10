@@ -8,6 +8,7 @@ import type { SpecialRuleId } from '../../src/services/accountProtocol';
 import {
   applyClientAction,
   buildClientRoomSnapshot,
+  buildOnlineMatchScoringPayload,
   captureRoomAlertState,
   createInitialRoomState,
   evaluateRejoinStatus,
@@ -29,6 +30,7 @@ import {
   type SocketLivenessEntry,
 } from './roomLogic';
 import { sendFcmDataPush } from './fcm';
+import { recordRankedOnlineMatch } from './auth/statsStore';
 import {
   extractBearerToken,
   extractWsSubprotocolToken,
@@ -776,6 +778,8 @@ export class BiscaRoomDO extends DurableObject<WorkerEnv> {
       this.broadcastRoomState(result.state, nowMs, excludeSockets);
     }
 
+    this.maybeRecordCompletedMatch(result.state, nowMs);
+
     const transitionAlerts = evaluateRoomPushAlerts({
       prev: prevAlertState,
       nextState: result.state,
@@ -873,6 +877,7 @@ export class BiscaRoomDO extends DurableObject<WorkerEnv> {
     if (tick.changed || staleDisconnected) {
       await this.saveState(tick.state, deadSockets);
       this.broadcastRoomState(tick.state, nowMs, deadSockets);
+      this.maybeRecordCompletedMatch(tick.state, nowMs);
       this.dispatchPushAlerts(
         evaluateRoomPushAlerts({
           prev: prevAlertState,
@@ -884,5 +889,23 @@ export class BiscaRoomDO extends DurableObject<WorkerEnv> {
     } else {
       await this.scheduleNextAlarm(tick.state, deadSockets, false);
     }
+  }
+
+  private maybeRecordCompletedMatch(state: ServerRoomState, nowMs: number): void {
+    if (!this.env.DB) return;
+    const payload = buildOnlineMatchScoringPayload(state);
+    if (!payload) return;
+    state.matchResultRecorded = true;
+    const db = this.env.DB;
+    this.ctx.waitUntil(
+      (async () => {
+        try {
+          await this.ctx.storage.put(ROOM_STORAGE_KEY, state);
+          await recordRankedOnlineMatch(db, payload, nowMs);
+        } catch {
+          // Never crash live gameplay on transient D1 errors
+        }
+      })()
+    );
   }
 }

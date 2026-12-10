@@ -5,7 +5,12 @@ import {
   normalizeGameType,
   type GameType,
 } from '../../src/games/gameTypes';
-import { isSpecialRuleId, type SpecialRuleId } from '../../src/services/accountProtocol';
+import {
+  ADVANCED_BOT_ELO,
+  isSpecialRuleId,
+  type AbandonVerdict,
+  type SpecialRuleId,
+} from '../../src/services/accountProtocol';
 import {
   extractMentionedUids,
   getChatBurstCooldownRemainingMs,
@@ -36,6 +41,7 @@ import {
   sanitizeBiscaMatchForViewer,
 } from './games/biscaAdapter';
 import type { RoomMatchState, RoomRules } from './games/gameAdapter';
+import type { RankedBotOpponentInput, RankedHumanScoreInput, RankedMatchScoringPayload } from './auth/statsStore';
 import { getServerGameAdapter, isServerGameRegistered } from './games/registry';
 import {
   constantTimeEqual,
@@ -104,6 +110,11 @@ export interface ServerRoomState {
   verifiedAccountsByUid?: Record<string, string>;
   /** Server-private snapshot of active per-profile special rules by room uid. */
   memberSpecialRulesByUid?: Record<string, SpecialRuleId[]>;
+  /** Ranked-match snapshot captured at match start (decides ELO/leaderboard eligibility). */
+  matchRanked?: boolean;
+  matchParticipants?: Record<string, { accountUserId?: string; isInitialBot: boolean }>;
+  matchAbandonVerdicts?: Record<string, AbandonVerdict>;
+  matchResultRecorded?: boolean;
   rules: RoomRules;
   match: RoomMatchState | null;
   memberTokens: Record<string, string>;
@@ -975,9 +986,35 @@ export function applyClientAction(params: {
         state.rules,
         state.lobbyPlayers.length
       );
+      const participantsSnapshot: Record<string, { accountUserId?: string; isInitialBot: boolean }> = {};
+      let verifiedHumansCount = 0;
+      let hasInitialBots = false;
+      for (const p of state.lobbyPlayers) {
+        if (p.isBot) {
+          hasInitialBots = true;
+          participantsSnapshot[p.id] = { isInitialBot: true };
+        } else {
+          const accountUserId = state.verifiedAccountsByUid?.[p.id] ?? p.accountUserId;
+          if (accountUserId) {
+            verifiedHumansCount += 1;
+          }
+          participantsSnapshot[p.id] = {
+            ...(accountUserId ? { accountUserId } : {}),
+            isInitialBot: false,
+          };
+        }
+      }
+      const isRankedMatch =
+        verifiedHumansCount >= 2 &&
+        (!hasInitialBots || adapter.isBotDifficultyRanked(resolvedRules));
+
       state.rules = resolvedRules;
       state.status = 'PLAYING';
       state.matchSeq = (state.matchSeq ?? 0) + 1;
+      state.matchRanked = isRankedMatch;
+      state.matchParticipants = participantsSnapshot;
+      state.matchAbandonVerdicts = {};
+      state.matchResultRecorded = false;
       state.rematchReadyUids = [];
       state.reactions = {};
       state.reactionUsageRoundIndex = 0;
@@ -1007,6 +1044,10 @@ export function applyClientAction(params: {
       }
       state.status = 'LOBBY';
       state.match = null;
+      state.matchRanked = false;
+      state.matchParticipants = undefined;
+      state.matchAbandonVerdicts = undefined;
+      state.matchResultRecorded = false;
       state.rematchReadyUids = [];
       state.activeTurnKey = null;
       state.turnStartedAt = null;
@@ -1080,6 +1121,10 @@ export function applyClientAction(params: {
       if (state.hostUid === uid) {
         state.status = 'LOBBY';
         state.match = null;
+        state.matchRanked = false;
+        state.matchParticipants = undefined;
+        state.matchAbandonVerdicts = undefined;
+        state.matchResultRecorded = false;
         state.rematchReadyUids = [];
         state.activeTurnKey = null;
         state.turnStartedAt = null;
@@ -1116,11 +1161,30 @@ export function applyClientAction(params: {
       if (msg.targetPlayerId === state.hostUid) {
         return { ok: false, code: 'INVALID_ACTION', message: 'Non puoi sostituire l’host.' };
       }
+      const targetParticipant = state.matchParticipants?.[msg.targetPlayerId];
+      const requiresAbandonVerdict = Boolean(
+        state.matchRanked && targetParticipant && !targetParticipant.isInitialBot && targetParticipant.accountUserId
+      );
+      if (requiresAbandonVerdict) {
+        if (msg.abandonVerdict !== 'loss' && msg.abandonVerdict !== 'ignore') {
+          return {
+            ok: false,
+            code: 'INVALID_ACTION',
+            message: 'Scegli se l’abbandono vale come sconfitta o non conta per la classifica.',
+          };
+        }
+      }
       const next = adapter.convertPlayerToBot(match, msg.targetPlayerId);
       if (next === match) {
         return { ok: true, state, broadcastState: false };
       }
       state.match = next;
+      if (requiresAbandonVerdict && msg.abandonVerdict) {
+        state.matchAbandonVerdicts = {
+          ...(state.matchAbandonVerdicts ?? {}),
+          [msg.targetPlayerId]: msg.abandonVerdict,
+        };
+      }
       if (state.pushTokens) {
         delete state.pushTokens[msg.targetPlayerId];
       }
@@ -1703,6 +1767,7 @@ export function buildClientRoomSnapshot(
     ...(state.verifiedAccountsByUid && Object.keys(state.verifiedAccountsByUid).length > 0
       ? { verifiedAccountsByUid: { ...state.verifiedAccountsByUid } }
       : {}),
+    ...(state.status === 'PLAYING' && state.matchRanked ? { isRankedMatch: true } : {}),
     rules: { ...state.rules },
     match: state.match ? adapter.sanitizeMatchForViewer(state.match, viewerUid) : null,
     hostPingAt: effectivePings[state.hostUid] ?? state.updatedAt,
@@ -1726,5 +1791,90 @@ export function buildClientRoomSnapshot(
     reactionCountsThisRound,
     createdAt: state.createdAt,
     updatedAt: state.updatedAt,
+  };
+}
+
+/**
+ * Builds the server-authoritative ranked scoring payload when a valid online match
+ * reaches GAME_OVER (once per match). Applies host abandon verdicts ('loss' = last place,
+ * 'ignore' = excluded from ELO & stats), ignores anonymous humans, and includes initial
+ * Avanzato bots at fixed 1200 ELO.
+ */
+export function buildOnlineMatchScoringPayload(
+  state: ServerRoomState
+): RankedMatchScoringPayload | null {
+  if (
+    state.status !== 'PLAYING' ||
+    !state.match ||
+    !state.matchRanked ||
+    state.matchResultRecorded
+  ) {
+    return null;
+  }
+  const adapter = getServerGameAdapter(state.gameType);
+  if (!adapter.isGameOver(state.match)) {
+    return null;
+  }
+
+  const summaries = adapter.extractMatchScoreSummary(state.match);
+  const participants = state.matchParticipants ?? {};
+  const abandonVerdicts = state.matchAbandonVerdicts ?? {};
+
+  let maxActiveRank = 0;
+  for (const s of summaries) {
+    if (!abandonVerdicts[s.playerId] && s.rank > maxActiveRank) {
+      maxActiveRank = s.rank;
+    }
+  }
+  const abandonLossRank = (maxActiveRank > 0 ? maxActiveRank : summaries.length) + 1;
+
+  const humans: RankedHumanScoreInput[] = [];
+  const bots: RankedBotOpponentInput[] = [];
+
+  for (const s of summaries) {
+    const info = participants[s.playerId];
+    if (!info) continue;
+
+    if (info.isInitialBot) {
+      bots.push({
+        id: s.playerId,
+        rank: s.rank,
+        elo: ADVANCED_BOT_ELO,
+      });
+      continue;
+    }
+
+    if (!info.accountUserId) {
+      // Anonymous human: ignored for ELO & stats
+      continue;
+    }
+
+    const verdict = abandonVerdicts[s.playerId];
+    if (verdict === 'ignore') {
+      // Host marked abandon as "Non conta": excluded from ELO & stats
+      continue;
+    }
+
+    const isForcedLoss = verdict === 'loss';
+    humans.push({
+      accountUserId: info.accountUserId,
+      rank: isForcedLoss ? abandonLossRank : s.rank,
+      isWinner: isForcedLoss ? false : s.isWinner,
+      bisca: s.bisca,
+      tressette: s.tressette,
+      briscola: s.briscola,
+      badges: s.badges,
+    });
+  }
+
+  if (humans.length === 0 || humans.length + bots.length < 2) {
+    return null;
+  }
+
+  return {
+    matchKey: `${state.roomCode}:${state.matchSeq ?? 1}:${state.createdAt}`,
+    gameType: normalizeGameType(state.gameType),
+    humans,
+    bots,
   };
 }

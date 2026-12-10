@@ -212,3 +212,32 @@ export const LEADERBOARD_SORT_FIELDS = new Set<string>([
   'timesPartner',
   'soloWins',
 ]);
+
+export type AbandonVerdict = 'loss' | 'ignore';
+
+export interface OfflineMatchStatsRequest {
+  gameType: GameType;
+  botDifficulty: BotDifficulty;
+  won: boolean;
+  bisca?: {
+    roundsPlayed: number;
+    exactBids: number;
+    livesLost: number;
+  };
+  tressette?: {
+    handsPlayed: number;
+    pointsTotal: number;
+    cappottiMade: number;
+    cappottiSuffered: number;
+    isLast: boolean;
+  };
+  briscola?: {
+    auctionsWon: number;
+    auctionsSucceeded: number;
+    auctionBidSum: number;
+    timesPartner: number;
+    soloWins: number;
+  };
+  badges?: Record<string, number>;
+}
+

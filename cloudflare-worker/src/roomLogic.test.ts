@@ -6,6 +6,7 @@ import {
   BID_PAUSE_DURATION_MS,
   BOT_ACTION_DELAY_MS,
   buildClientRoomSnapshot,
+  buildOnlineMatchScoringPayload,
   captureRoomAlertState,
   createInitialRoomState,
   EMPTY_ROOM_CLEANUP_MS,
@@ -1609,6 +1610,138 @@ describe('Server game adapter & registry', () => {
     assert.equal(snap.lobbyPlayers[0].accountUserId, 'usr_ivan_001');
     assert.equal(snap.lobbyPlayers[1].accountUserId, undefined);
     assert.equal('memberSpecialRulesByUid' in snap, false);
+  });
+
+  it('determines ranked match eligibility at start, enforces abandon verdicts, and annuls on host leave', () => {
+    const t0 = 1_700_000_000_000;
+    const { state } = createInitialRoomState({
+      roomCode: 'RANK01',
+      hostUid: 'pirate_host_0001',
+      hostName: 'Claudio',
+      accountUserId: 'usr_claudio',
+      rules: { ...DEFAULT_BISCA_RULES, botDifficulty: 'intermedio' },
+      nowMs: t0,
+    });
+    joinOrRejoinRoom({
+      state,
+      uid: 'pirate_guest_0002',
+      playerName: 'Ivan',
+      accountUserId: 'usr_ivan',
+      nowMs: t0 + 100,
+    });
+    joinOrRejoinRoom({
+      state,
+      uid: 'pirate_anon_0003',
+      playerName: 'Ospite',
+      nowMs: t0 + 150,
+    });
+    const connected = new Set(['pirate_host_0001', 'pirate_guest_0002', 'pirate_anon_0003']);
+
+    // Add an Intermedio bot -> NOT ranked!
+    applyClientAction({
+      state,
+      uid: 'pirate_host_0001',
+      msg: { type: 'add_bot', botName: 'Barbossa' },
+      connectedUids: connected,
+      nowMs: t0 + 200,
+    });
+    applyClientAction({
+      state,
+      uid: 'pirate_host_0001',
+      msg: { type: 'start_match' },
+      connectedUids: connected,
+      nowMs: t0 + 300,
+    });
+    assert.equal(state.matchRanked, false);
+    assert.equal(buildClientRoomSnapshot(state, 'pirate_host_0001', connected, t0 + 350).isRankedMatch, undefined);
+
+    // Host leaves mid-match -> returns to lobby, annulled
+    applyClientAction({
+      state,
+      uid: 'pirate_host_0001',
+      msg: { type: 'leave_game' },
+      connectedUids: connected,
+      nowMs: t0 + 400,
+    });
+    assert.equal(state.status, 'LOBBY');
+    assert.equal(state.match, null);
+    assert.equal(buildOnlineMatchScoringPayload(state), null);
+
+    // Switch bot difficulty to Avanzato ('difficile') -> now RANKED!
+    applyClientAction({
+      state,
+      uid: 'pirate_host_0001',
+      msg: { type: 'update_rules', rules: { ...state.rules, botDifficulty: 'difficile' } },
+      connectedUids: connected,
+      nowMs: t0 + 450,
+    });
+    applyClientAction({
+      state,
+      uid: 'pirate_host_0001',
+      msg: { type: 'start_match' },
+      connectedUids: connected,
+      nowMs: t0 + 500,
+    });
+    assert.equal(state.matchRanked, true);
+    assert.equal(buildClientRoomSnapshot(state, 'pirate_host_0001', connected, t0 + 550).isRankedMatch, true);
+
+    // Converting anonymous player needs NO abandonVerdict
+    const convAnon = applyClientAction({
+      state,
+      uid: 'pirate_host_0001',
+      msg: { type: 'convert_to_bot', targetPlayerId: 'pirate_anon_0003' },
+      connectedUids: connected,
+      nowMs: t0 + 600,
+    });
+    assert.equal(convAnon.ok, true);
+
+    // Converting verified player WITHOUT abandonVerdict is rejected
+    const convMissingVerdict = applyClientAction({
+      state,
+      uid: 'pirate_host_0001',
+      msg: { type: 'convert_to_bot', targetPlayerId: 'pirate_guest_0002' },
+      connectedUids: connected,
+      nowMs: t0 + 650,
+    });
+    assert.equal(convMissingVerdict.ok, false);
+
+    // Converting verified player WITH 'loss' succeeds
+    const convLoss = applyClientAction({
+      state,
+      uid: 'pirate_host_0001',
+      msg: { type: 'convert_to_bot', targetPlayerId: 'pirate_guest_0002', abandonVerdict: 'loss' },
+      connectedUids: connected,
+      nowMs: t0 + 700,
+    });
+    assert.equal(convLoss.ok, true);
+
+    // Even if the bot replacing Ivan "wins" the match, Ivan is forced to last place & isWinner=false
+    assert.ok(state.match);
+    state.match.phase = 'GAME_OVER';
+    state.match.winnerIds = ['pirate_guest_0002'];
+    for (const p of state.match.players) {
+      p.eliminated = p.id !== 'pirate_guest_0002';
+      p.lives = p.id === 'pirate_guest_0002' ? 2 : 0;
+    }
+
+    const payload = buildOnlineMatchScoringPayload(state);
+    assert.ok(payload);
+    // Humans: Claudio + Ivan (anonymous excluded!); Bots: only initial Avanzato bot (1200)
+    assert.equal(payload.humans.length, 2);
+    assert.equal(payload.bots.length, 1);
+    assert.equal(payload.bots[0].elo, 1200);
+    const ivanScore = payload.humans.find((h) => h.accountUserId === 'usr_ivan')!;
+    const claudioScore = payload.humans.find((h) => h.accountUserId === 'usr_claudio')!;
+    assert.equal(ivanScore.isWinner, false);
+    assert.ok(ivanScore.rank > claudioScore.rank, 'abandoned loss must rank strictly below finishing players');
+
+    // If verdict were 'ignore', Ivan is completely excluded while Claudio vs initial Avanzato bot still scores
+    state.matchAbandonVerdicts = { pirate_guest_0002: 'ignore' };
+    const ignorePayload = buildOnlineMatchScoringPayload(state);
+    assert.ok(ignorePayload);
+    assert.equal(ignorePayload.humans.length, 1);
+    assert.equal(ignorePayload.humans[0].accountUserId, 'usr_claudio');
+    assert.equal(ignorePayload.bots.length, 1);
   });
 });
 
