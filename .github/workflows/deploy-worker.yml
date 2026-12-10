@@ -11,6 +11,7 @@ on:
       - 'src/utils/liveChat.ts'
       - 'src/utils/handHelpers.ts'
       - 'src/services/realtimeProtocol.ts'
+      - 'src/services/accountProtocol.ts'
       - '.github/workflows/deploy-worker.yml'
   workflow_dispatch:
 

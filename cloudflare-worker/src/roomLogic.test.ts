@@ -1578,6 +1578,38 @@ describe('Server game adapter & registry', () => {
     assert.equal(hostOk.ok, true);
     assert.equal(state.gameType, 'bisca');
   });
+
+  it('tracks verified accounts in room snapshot while keeping specialRules private on server', () => {
+    const t0 = 1_700_000_000_000;
+    const { state } = createInitialRoomState({
+      roomCode: 'VERIF1',
+      hostUid: 'pirate_host_0001',
+      hostName: 'Ivan',
+      accountUserId: 'usr_ivan_001',
+      specialRules: ['legge_ivan_perpetua'],
+      nowMs: t0,
+    });
+    joinOrRejoinRoom({
+      state,
+      uid: 'pirate_guest_0002',
+      playerName: 'Anonimo',
+      nowMs: t0 + 100,
+    });
+
+    assert.deepEqual(state.memberSpecialRulesByUid, {
+      pirate_host_0001: ['legge_ivan_perpetua'],
+    });
+    const snap = buildClientRoomSnapshot(
+      state,
+      'pirate_guest_0002',
+      new Set(['pirate_host_0001', 'pirate_guest_0002']),
+      t0 + 200
+    );
+    assert.deepEqual(snap.verifiedAccountsByUid, { pirate_host_0001: 'usr_ivan_001' });
+    assert.equal(snap.lobbyPlayers[0].accountUserId, 'usr_ivan_001');
+    assert.equal(snap.lobbyPlayers[1].accountUserId, undefined);
+    assert.equal('memberSpecialRulesByUid' in snap, false);
+  });
 });
 
 

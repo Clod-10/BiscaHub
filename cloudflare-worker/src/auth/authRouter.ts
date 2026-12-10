@@ -1,0 +1,322 @@
+import { normalizeGameType } from '../../../src/games/gameTypes';
+import type { AuthConfigResponse, AuthMeResponse } from '../../../src/services/accountProtocol';
+import { isOriginAllowed, MAX_HTTP_BODY_BYTES } from '../security';
+import {
+  consumeExchangeCode,
+  createExchangeCode,
+  createSession,
+  deleteUserAccount,
+  getLeaderboard,
+  getPlayerProfile,
+  resolveSessionUser,
+  revokeSession,
+  setUserNickname,
+  upsertUserByGoogleSub,
+} from './accountStore';
+import {
+  buildGoogleOAuthAuthorizeUrl,
+  buildReturnRedirectUrl,
+  exchangeGoogleAuthCodeForIdToken,
+  extractAccountBearerOrHeaderToken,
+  isAllowedAuthReturnTo,
+  signOAuthState,
+  verifyGoogleIdToken,
+  verifyOAuthState,
+} from './googleAuth';
+import type { WorkerEnv } from '../BiscaRoomDO';
+
+function jsonResponse(
+  data: unknown,
+  status: number,
+  corsHeaders: Record<string, string>
+): Response {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Cache-Control': 'no-store',
+      ...corsHeaders,
+    },
+  });
+}
+
+function jsonError(
+  code: string,
+  message: string,
+  status: number,
+  corsHeaders: Record<string, string>,
+  extra?: Record<string, unknown>
+): Response {
+  return jsonResponse({ code, message, ...(extra ?? {}) }, status, corsHeaders);
+}
+
+async function readJsonObjectBody(
+  request: Request
+): Promise<{ ok: true; body: Record<string, unknown> } | { ok: false; status: number; code: string; message: string }> {
+  const contentLen = Number(request.headers.get('Content-Length') ?? '0');
+  if (Number.isFinite(contentLen) && contentLen > MAX_HTTP_BODY_BYTES) {
+    return { ok: false, status: 413, code: 'PAYLOAD_TOO_LARGE', message: 'Richiesta troppo grande.' };
+  }
+  let rawText: string;
+  try {
+    rawText = await request.text();
+  } catch {
+    return { ok: false, status: 400, code: 'INVALID_BODY', message: 'Richiesta non leggibile.' };
+  }
+  if (rawText.length > MAX_HTTP_BODY_BYTES) {
+    return { ok: false, status: 413, code: 'PAYLOAD_TOO_LARGE', message: 'Richiesta troppo grande.' };
+  }
+  try {
+    const parsed = JSON.parse(rawText);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return { ok: false, status: 400, code: 'INVALID_BODY', message: 'Richiesta JSON non valida.' };
+    }
+    return { ok: true, body: parsed as Record<string, unknown> };
+  } catch {
+    return { ok: false, status: 400, code: 'INVALID_BODY', message: 'Richiesta JSON non valida.' };
+  }
+}
+
+function isAuthConfigured(env: WorkerEnv): boolean {
+  return Boolean(env.DB && env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_ID.trim().length > 10);
+}
+
+/**
+ * Handles `/api/auth/*`, `/api/me*`, `/api/profile/:userId`, and `/api/leaderboard`.
+ * Returns `null` when the pathname does not match an account/leaderboard route.
+ */
+export async function handleAccountHttpRequest(
+  request: Request,
+  url: URL,
+  env: WorkerEnv,
+  corsHeaders: Record<string, string>
+): Promise<Response | null> {
+  const path = url.pathname;
+  const method = request.method;
+  const nowMs = Date.now();
+
+  // 1. Public Auth configuration (exposes ONLY the public Google OAuth Client ID, never secrets)
+  if (method === 'GET' && path === '/api/auth/config') {
+    const enabled = isAuthConfigured(env);
+    const payload: AuthConfigResponse = {
+      enabled,
+      googleClientId: enabled ? env.GOOGLE_CLIENT_ID!.trim() : null,
+    };
+    return jsonResponse(payload, 200, corsHeaders);
+  }
+
+  // 2. Direct Google ID Token login (used by Native Android Credential Manager & Web GIS popup)
+  if (method === 'POST' && path === '/api/auth/google/token') {
+    if (!env.DB || !env.GOOGLE_CLIENT_ID) {
+      return jsonError('AUTH_DISABLED', 'Accesso con Google non ancora configurato sul server.', 503, corsHeaders);
+    }
+    const parsed = await readJsonObjectBody(request);
+    if (!parsed.ok) {
+      return jsonError(parsed.code, parsed.message, parsed.status, corsHeaders);
+    }
+    const idToken = typeof parsed.body.idToken === 'string' ? parsed.body.idToken : '';
+    const verified = await verifyGoogleIdToken({
+      idToken,
+      expectedClientId: env.GOOGLE_CLIENT_ID.trim(),
+      nowMs,
+    });
+    if (!verified) {
+      return jsonError('INVALID_GOOGLE_TOKEN', 'Token Google non valido o scaduto. Riprova ad accedere.', 401, corsHeaders);
+    }
+    const user = await upsertUserByGoogleSub(env.DB, verified.googleSub, nowMs);
+    const sessionToken = await createSession(env.DB, user.id, nowMs);
+    return jsonResponse({ sessionToken, user }, 200, corsHeaders);
+  }
+
+  // 3. Web redirect OAuth fallback: start
+  if (method === 'GET' && path === '/api/auth/google/start') {
+    if (!env.DB || !env.GOOGLE_CLIENT_ID || !env.GOOGLE_CLIENT_SECRET || !env.AUTH_SESSION_SECRET) {
+      return jsonError('AUTH_DISABLED', 'Accesso con Google non ancora configurato sul server.', 503, corsHeaders);
+    }
+    const returnTo = url.searchParams.get('returnTo') ?? '';
+    if (!isAllowedAuthReturnTo(returnTo, env.ALLOWED_ORIGINS)) {
+      return jsonError('INVALID_RETURN_URL', 'Indirizzo di ritorno non consentito.', 400, corsHeaders);
+    }
+    const state = await signOAuthState({
+      returnTo,
+      secret: env.AUTH_SESSION_SECRET,
+      nowMs,
+    });
+    const redirectUri = `${url.origin}/api/auth/google/callback`;
+    const authUrl = buildGoogleOAuthAuthorizeUrl({
+      clientId: env.GOOGLE_CLIENT_ID.trim(),
+      redirectUri,
+      state,
+    });
+    return Response.redirect(authUrl, 302);
+  }
+
+  // 4. Web redirect OAuth fallback: callback
+  if (method === 'GET' && path === '/api/auth/google/callback') {
+    if (!env.DB || !env.GOOGLE_CLIENT_ID || !env.GOOGLE_CLIENT_SECRET || !env.AUTH_SESSION_SECRET) {
+      return jsonError('AUTH_DISABLED', 'Accesso con Google non configurato.', 503, corsHeaders);
+    }
+    const oauthError = url.searchParams.get('error');
+    const stateRaw = url.searchParams.get('state') ?? '';
+    const code = url.searchParams.get('code') ?? '';
+    const verifiedState = await verifyOAuthState({
+      state: stateRaw,
+      secret: env.AUTH_SESSION_SECRET,
+      nowMs,
+    });
+    if (!verifiedState || !isAllowedAuthReturnTo(verifiedState.returnTo, env.ALLOWED_ORIGINS)) {
+      return jsonError('INVALID_STATE', 'Sessione di accesso scaduta o non valida. Riprova.', 400, corsHeaders);
+    }
+    if (oauthError || !code) {
+      const errTarget = verifiedState.returnTo.startsWith('biscahub://')
+        ? `${verifiedState.returnTo}?error=cancelled`
+        : `${verifiedState.returnTo}#auth_error=cancelled`;
+      return Response.redirect(errTarget, 302);
+    }
+
+    const redirectUri = `${url.origin}/api/auth/google/callback`;
+    const idToken = await exchangeGoogleAuthCodeForIdToken({
+      code,
+      clientId: env.GOOGLE_CLIENT_ID.trim(),
+      clientSecret: env.GOOGLE_CLIENT_SECRET.trim(),
+      redirectUri,
+    });
+    if (!idToken) {
+      return jsonError('TOKEN_EXCHANGE_FAILED', 'Impossibile completare l’accesso con Google.', 502, corsHeaders);
+    }
+    const verified = await verifyGoogleIdToken({
+      idToken,
+      expectedClientId: env.GOOGLE_CLIENT_ID.trim(),
+      nowMs,
+    });
+    if (!verified) {
+      return jsonError('INVALID_GOOGLE_TOKEN', 'Verifica identità Google non riuscita.', 401, corsHeaders);
+    }
+
+    const user = await upsertUserByGoogleSub(env.DB, verified.googleSub, nowMs);
+    const exchangeCode = await createExchangeCode(env.DB, user.id, nowMs);
+    return Response.redirect(buildReturnRedirectUrl(verifiedState.returnTo, exchangeCode), 302);
+  }
+
+  // 5. Exchange single-use redirect code for bearer session token
+  if (method === 'POST' && path === '/api/auth/exchange') {
+    if (!env.DB) {
+      return jsonError('AUTH_DISABLED', 'Database account non disponibile.', 503, corsHeaders);
+    }
+    const parsed = await readJsonObjectBody(request);
+    if (!parsed.ok) {
+      return jsonError(parsed.code, parsed.message, parsed.status, corsHeaders);
+    }
+    const code = typeof parsed.body.code === 'string' ? parsed.body.code.trim() : '';
+    const user = await consumeExchangeCode(env.DB, code, nowMs);
+    if (!user) {
+      return jsonError('INVALID_CODE', 'Codice di accesso scaduto o già usato. Riprova.', 401, corsHeaders);
+    }
+    const sessionToken = await createSession(env.DB, user.id, nowMs);
+    return jsonResponse({ sessionToken, user }, 200, corsHeaders);
+  }
+
+  // 6. Logout
+  if (method === 'POST' && path === '/api/auth/logout') {
+    const token = extractAccountBearerOrHeaderToken(request);
+    if (env.DB && token) {
+      await revokeSession(env.DB, token);
+    }
+    return jsonResponse({ ok: true }, 200, corsHeaders);
+  }
+
+  // 7. Current logged-in user summary + live special rules snapshot
+  if (method === 'GET' && path === '/api/me') {
+    const token = extractAccountBearerOrHeaderToken(request);
+    if (!env.DB || !token) {
+      const payload: AuthMeResponse = { authenticated: false, user: null };
+      return jsonResponse(payload, 200, corsHeaders);
+    }
+    const user = await resolveSessionUser(env.DB, token, nowMs);
+    const payload: AuthMeResponse = { authenticated: Boolean(user), user };
+    return jsonResponse(payload, 200, corsHeaders);
+  }
+
+  // 8. Set or update unique nickname (3–16 chars, 30-day cooldown after initial choice)
+  if (method === 'POST' && path === '/api/me/nickname') {
+    if (!env.DB) {
+      return jsonError('AUTH_DISABLED', 'Database account non disponibile.', 503, corsHeaders);
+    }
+    const token = extractAccountBearerOrHeaderToken(request);
+    const user = await resolveSessionUser(env.DB, token, nowMs);
+    if (!user) {
+      return jsonError('UNAUTHORIZED', 'Devi accedere con Google per impostare il nickname.', 401, corsHeaders);
+    }
+    const parsed = await readJsonObjectBody(request);
+    if (!parsed.ok) {
+      return jsonError(parsed.code, parsed.message, parsed.status, corsHeaders);
+    }
+    const result = await setUserNickname(env.DB, user.id, parsed.body.nickname, nowMs);
+    if (!result.ok) {
+      return jsonError(
+        result.code,
+        result.message,
+        result.httpStatus,
+        corsHeaders,
+        result.nextAllowedAt ? { nextAllowedAt: result.nextAllowedAt } : undefined
+      );
+    }
+    return jsonResponse({ user: result.user }, 200, corsHeaders);
+  }
+
+  // 9. Delete account permanently (frees nickname & wipes all stats/sessions)
+  if (method === 'DELETE' && path === '/api/me') {
+    if (!env.DB) {
+      return jsonError('AUTH_DISABLED', 'Database account non disponibile.', 503, corsHeaders);
+    }
+    const token = extractAccountBearerOrHeaderToken(request);
+    const user = await resolveSessionUser(env.DB, token, nowMs);
+    if (!user) {
+      return jsonError('UNAUTHORIZED', 'Sessione non valida.', 401, corsHeaders);
+    }
+    await deleteUserAccount(env.DB, user.id);
+    return jsonResponse({ deleted: true }, 200, corsHeaders);
+  }
+
+  // 10. Public (or self) player profile: GET /api/profile/:userId
+  const profileMatch = /^\/api\/profile\/([A-Za-z0-9_-]{6,64})$/.exec(path);
+  if (method === 'GET' && profileMatch) {
+    if (!env.DB) {
+      return jsonError('AUTH_DISABLED', 'Profili non disponibili al momento.', 503, corsHeaders);
+    }
+    const targetUserId = profileMatch[1];
+    const token = extractAccountBearerOrHeaderToken(request);
+    const viewer = token ? await resolveSessionUser(env.DB, token, nowMs) : null;
+    const profile = await getPlayerProfile(env.DB, targetUserId, viewer?.id ?? null);
+    if (!profile) {
+      return jsonError('NOT_FOUND', 'Profilo giocatore non trovato.', 404, corsHeaders);
+    }
+    return jsonResponse(profile, 200, corsHeaders);
+  }
+
+  // 11. Global Leaderboard (public read-only, optional selfEntry when authenticated)
+  if (method === 'GET' && path === '/api/leaderboard') {
+    if (!env.DB) {
+      return jsonError('AUTH_DISABLED', 'Classifica non disponibile al momento.', 503, corsHeaders);
+    }
+    const gameType = normalizeGameType(url.searchParams.get('game'));
+    const sortBy = url.searchParams.get('sortBy');
+    const sortDir = url.searchParams.get('sortDir');
+    const limitParam = Number(url.searchParams.get('limit') ?? '100');
+    const token = extractAccountBearerOrHeaderToken(request);
+    const viewer = token ? await resolveSessionUser(env.DB, token, nowMs) : null;
+    const board = await getLeaderboard(env.DB, {
+      gameType,
+      sortBy,
+      sortDir,
+      limit: Number.isFinite(limitParam) ? limitParam : 100,
+      viewerUserId: viewer?.id ?? null,
+    });
+    return jsonResponse(board, 200, corsHeaders);
+  }
+
+  // Not an account/leaderboard route (fall through to room routes)
+  return null;
+}
+
+export { isOriginAllowed };

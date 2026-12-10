@@ -10,3 +10,9 @@ bindings = [
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["BiscaRoomDO"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "biscahub-db"
+database_id = "57b4dad6-639f-4fa4-8417-eed62320d303"
+migrations_dir = "migrations"

@@ -5,6 +5,7 @@ import {
   normalizeGameType,
   type GameType,
 } from '../../src/games/gameTypes';
+import { isSpecialRuleId, type SpecialRuleId } from '../../src/services/accountProtocol';
 import {
   extractMentionedUids,
   getChatBurstCooldownRemainingMs,
@@ -99,6 +100,10 @@ export interface ServerRoomState {
   gameType?: GameType;
   memberUids: string[];
   lobbyPlayers: LobbyPlayer[];
+  /** Room uid -> public account userId for Google-authenticated players. */
+  verifiedAccountsByUid?: Record<string, string>;
+  /** Server-private snapshot of active per-profile special rules by room uid. */
+  memberSpecialRulesByUid?: Record<string, SpecialRuleId[]>;
   rules: RoomRules;
   match: RoomMatchState | null;
   memberTokens: Record<string, string>;
@@ -270,6 +275,8 @@ export function createInitialRoomState(params: {
   gameType?: GameType;
   rules?: Partial<RoomRules>;
   reclaimSecret?: string | null;
+  accountUserId?: string | null;
+  specialRules?: readonly SpecialRuleId[] | null;
   nowMs?: number;
 }): { state: ServerRoomState; sessionToken: string } {
   const nowMs = params.nowMs ?? Date.now();
@@ -281,6 +288,11 @@ export function createInitialRoomState(params: {
   if (isValidReclaimSecret(params.reclaimSecret)) {
     memberSecrets[params.hostUid] = params.reclaimSecret;
   }
+  const verifiedAccountId =
+    typeof params.accountUserId === 'string' && params.accountUserId.trim().length > 0
+      ? params.accountUserId.trim()
+      : undefined;
+  const cleanSpecialRules = (params.specialRules ?? []).filter(isSpecialRuleId);
 
   const state: ServerRoomState = {
     roomCode: params.roomCode,
@@ -289,7 +301,19 @@ export function createInitialRoomState(params: {
     status: 'LOBBY',
     gameType: adapter.gameType,
     memberUids: [params.hostUid],
-    lobbyPlayers: [{ id: params.hostUid, name: cleanName, isBot: false }],
+    lobbyPlayers: [
+      {
+        id: params.hostUid,
+        name: cleanName,
+        isBot: false,
+        ...(verifiedAccountId ? { accountUserId: verifiedAccountId } : {}),
+      },
+    ],
+    verifiedAccountsByUid: verifiedAccountId ? { [params.hostUid]: verifiedAccountId } : {},
+    memberSpecialRulesByUid:
+      verifiedAccountId && cleanSpecialRules.length > 0
+        ? { [params.hostUid]: cleanSpecialRules }
+        : {},
     rules: normalizedRules,
     match: null,
     memberTokens: { [params.hostUid]: sessionToken },
@@ -349,10 +373,17 @@ export function joinOrRejoinRoom(params: {
   playerName: string;
   existingToken?: string | null;
   reclaimSecret?: string | null;
+  accountUserId?: string | null;
+  specialRules?: readonly SpecialRuleId[] | null;
   nowMs?: number;
 }): { ok: true; state: ServerRoomState; sessionToken: string } | RoomActionFailure {
   const { state, uid, playerName, existingToken, reclaimSecret } = params;
   const nowMs = params.nowMs ?? Date.now();
+  const verifiedAccountId =
+    typeof params.accountUserId === 'string' && params.accountUserId.trim().length > 0
+      ? params.accountUserId.trim()
+      : undefined;
+  const cleanSpecialRules = (params.specialRules ?? []).filter(isSpecialRuleId);
   if (!state) {
     return {
       ok: false,
@@ -492,7 +523,27 @@ export function joinOrRejoinRoom(params: {
 
   const sessionToken = generateSessionToken();
   state.memberUids = [...state.memberUids, uid];
-  state.lobbyPlayers = [...state.lobbyPlayers, { id: uid, name: cleanName, isBot: false }];
+  state.lobbyPlayers = [
+    ...state.lobbyPlayers,
+    {
+      id: uid,
+      name: cleanName,
+      isBot: false,
+      ...(verifiedAccountId ? { accountUserId: verifiedAccountId } : {}),
+    },
+  ];
+  if (verifiedAccountId) {
+    state.verifiedAccountsByUid = {
+      ...(state.verifiedAccountsByUid ?? {}),
+      [uid]: verifiedAccountId,
+    };
+    if (cleanSpecialRules.length > 0) {
+      state.memberSpecialRulesByUid = {
+        ...(state.memberSpecialRulesByUid ?? {}),
+        [uid]: cleanSpecialRules,
+      };
+    }
+  }
   state.pastLobbyMembers = pruneRecordToLimit(
     {
       ...(state.pastLobbyMembers ?? {}),
@@ -836,6 +887,12 @@ export function applyClientAction(params: {
         if (state.pushTokens) {
           delete state.pushTokens[targetId];
         }
+        if (state.verifiedAccountsByUid) {
+          delete state.verifiedAccountsByUid[targetId];
+        }
+        if (state.memberSpecialRulesByUid) {
+          delete state.memberSpecialRulesByUid[targetId];
+        }
         state.pastLobbyMembers = pruneRecordToLimit(
           {
             ...(state.pastLobbyMembers ?? {}),
@@ -995,6 +1052,12 @@ export function applyClientAction(params: {
       if (state.pushTokens) {
         delete state.pushTokens[uid];
       }
+      if (state.verifiedAccountsByUid) {
+        delete state.verifiedAccountsByUid[uid];
+      }
+      if (state.memberSpecialRulesByUid) {
+        delete state.memberSpecialRulesByUid[uid];
+      }
       state.rules = adapter.adjustRulesForLobbyCount(state.rules, state.lobbyPlayers.length);
       if (state.hostUid === uid) {
         const nextHost = pickNextOnlineHostUid(state, connectedUids, uid) ?? remainingMembers[0];
@@ -1030,6 +1093,12 @@ export function applyClientAction(params: {
       }
       if (state.pushTokens) {
         delete state.pushTokens[uid];
+      }
+      if (state.verifiedAccountsByUid) {
+        delete state.verifiedAccountsByUid[uid];
+      }
+      if (state.memberSpecialRulesByUid) {
+        delete state.memberSpecialRulesByUid[uid];
       }
       state.updatedAt = nowMs;
       return { ok: true, state, broadcastState: true };
@@ -1631,6 +1700,9 @@ export function buildClientRoomSnapshot(
     gameType: normalizeGameType(state.gameType),
     memberUids: [...state.memberUids],
     lobbyPlayers: state.lobbyPlayers.map((p) => ({ ...p })),
+    ...(state.verifiedAccountsByUid && Object.keys(state.verifiedAccountsByUid).length > 0
+      ? { verifiedAccountsByUid: { ...state.verifiedAccountsByUid } }
+      : {}),
     rules: { ...state.rules },
     match: state.match ? adapter.sanitizeMatchForViewer(state.match, viewerUid) : null,
     hostPingAt: effectivePings[state.hostUid] ?? state.updatedAt,

@@ -1,10 +1,14 @@
 import { BiscaRoomDO, type WorkerEnv } from './BiscaRoomDO';
+import { handleAccountHttpRequest } from './auth/authRouter';
+import { isNicknameReservedByAccount, resolveSessionUser } from './auth/accountStore';
+import { extractAccountHeaderToken } from './auth/googleAuth';
 import {
   buildCorsHeaders,
   generateRandomRoomCode,
   isOriginAllowed,
   isValidRoomCode,
   MAX_HTTP_BODY_BYTES,
+  sanitizePlayerName,
   sanitizeRoomCode,
 } from './security';
 
@@ -67,6 +71,12 @@ export default {
       return jsonError('FORBIDDEN_ORIGIN', 'Origine non autorizzata.', 403, corsHeaders);
     }
 
+    // Account, Profile, and Global Leaderboard routes
+    const accountResponse = await handleAccountHttpRequest(request, url, env, corsHeaders);
+    if (accountResponse) {
+      return accountResponse;
+    }
+
     // POST /api/rooms — create a new room with a collision-free code
     if (request.method === 'POST' && url.pathname === '/api/rooms') {
       const contentLen = Number(request.headers.get('Content-Length') ?? '0');
@@ -92,11 +102,46 @@ export default {
         return jsonError('INVALID_BODY', 'Richiesta JSON non valida.', 400, corsHeaders);
       }
       const body = parsedBody as Record<string, unknown>;
+      let resolvedHostName = body.hostName;
+      let verifiedAccountUserId: string | undefined;
+      let verifiedSpecialRules: string[] | undefined;
+
+      if (env.DB) {
+        try {
+          const accountToken = extractAccountHeaderToken(request);
+          const authUser = accountToken ? await resolveSessionUser(env.DB, accountToken) : null;
+          if (authUser?.nickname) {
+            resolvedHostName = authUser.nickname;
+            verifiedAccountUserId = authUser.id;
+            verifiedSpecialRules = authUser.specialRules;
+          } else {
+            const candidateName = sanitizePlayerName(
+              typeof body.hostName === 'string' ? body.hostName : '',
+              'Capitano'
+            );
+            if (await isNicknameReservedByAccount(env.DB, candidateName)) {
+              return jsonError(
+                'DUPLICATE_NAME',
+                `Il nickname "${candidateName}" appartiene a un account registrato. Scegli un altro nome o accedi con Google!`,
+                409,
+                corsHeaders
+              );
+            }
+          }
+        } catch {
+          // Never block anonymous room creation if D1 is momentarily unavailable
+        }
+      }
+
       const allowlistedPayload = {
         hostUid: body.hostUid,
-        hostName: body.hostName,
+        hostName: resolvedHostName,
         rules: body.rules,
         ...(typeof body.reclaimSecret === 'string' ? { reclaimSecret: body.reclaimSecret } : {}),
+        ...(verifiedAccountUserId ? { accountUserId: verifiedAccountUserId } : {}),
+        ...(verifiedSpecialRules && verifiedSpecialRules.length > 0
+          ? { specialRules: verifiedSpecialRules }
+          : {}),
       };
 
       for (let attempt = 0; attempt < 6; attempt++) {
@@ -179,6 +224,60 @@ export default {
       if (rawText.length > MAX_HTTP_BODY_BYTES) {
         return jsonError('PAYLOAD_TOO_LARGE', 'Richiesta troppo grande.', 413, corsHeaders);
       }
+      let parsedJoin: unknown;
+      try {
+        parsedJoin = JSON.parse(rawText);
+      } catch {
+        return jsonError('INVALID_BODY', 'Richiesta JSON non valida.', 400, corsHeaders);
+      }
+      if (!parsedJoin || typeof parsedJoin !== 'object' || Array.isArray(parsedJoin)) {
+        return jsonError('INVALID_BODY', 'Richiesta JSON non valida.', 400, corsHeaders);
+      }
+      const joinBody = parsedJoin as Record<string, unknown>;
+      let resolvedPlayerName = joinBody.playerName;
+      let verifiedAccountUserId: string | undefined;
+      let verifiedSpecialRules: string[] | undefined;
+
+      if (env.DB) {
+        try {
+          const accountToken = extractAccountHeaderToken(request);
+          const authUser = accountToken ? await resolveSessionUser(env.DB, accountToken) : null;
+          if (authUser?.nickname) {
+            resolvedPlayerName = authUser.nickname;
+            verifiedAccountUserId = authUser.id;
+            verifiedSpecialRules = authUser.specialRules;
+          } else if (!request.headers.get('Authorization')) {
+            const candidateName = sanitizePlayerName(
+              typeof joinBody.playerName === 'string' ? joinBody.playerName : '',
+              'Corsaro'
+            );
+            if (await isNicknameReservedByAccount(env.DB, candidateName)) {
+              return jsonError(
+                'DUPLICATE_NAME',
+                `Il nickname "${candidateName}" appartiene a un account registrato. Scegli un altro nome o accedi con Google!`,
+                409,
+                corsHeaders
+              );
+            }
+          }
+        } catch {
+          // Never block anonymous room joins if D1 is momentarily unavailable
+        }
+      }
+
+      // Always strip any client-supplied accountUserId/specialRules and forward only verified fields
+      const forwardedJoinBody = JSON.stringify({
+        uid: joinBody.uid,
+        playerName: resolvedPlayerName,
+        ...(typeof joinBody.reclaimSecret === 'string'
+          ? { reclaimSecret: joinBody.reclaimSecret }
+          : {}),
+        ...(verifiedAccountUserId ? { accountUserId: verifiedAccountUserId } : {}),
+        ...(verifiedSpecialRules && verifiedSpecialRules.length > 0
+          ? { specialRules: verifiedSpecialRules }
+          : {}),
+      });
+
       const res = await stub.fetch('https://room.internal/join', {
         method: 'POST',
         headers: {
@@ -187,7 +286,7 @@ export default {
             ? { Authorization: request.headers.get('Authorization')! }
             : {}),
         },
-        body: rawText,
+        body: forwardedJoinBody,
       });
       return withCors(res, corsHeaders);
     }

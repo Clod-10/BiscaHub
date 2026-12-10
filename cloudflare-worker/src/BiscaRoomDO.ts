@@ -4,6 +4,7 @@ import {
   type ClientWsMessage,
   type ServerWsMessage,
 } from '../../src/services/realtimeProtocol';
+import type { SpecialRuleId } from '../../src/services/accountProtocol';
 import {
   applyClientAction,
   buildClientRoomSnapshot,
@@ -48,8 +49,12 @@ interface SocketAttachment {
 
 export interface WorkerEnv {
   BISCA_ROOMS: DurableObjectNamespace;
+  DB?: D1Database;
   ALLOWED_ORIGINS?: string;
   FCM_SERVICE_ACCOUNT_JSON?: string;
+  GOOGLE_CLIENT_ID?: string;
+  GOOGLE_CLIENT_SECRET?: string;
+  AUTH_SESSION_SECRET?: string;
 }
 
 export class BiscaRoomDO extends DurableObject<WorkerEnv> {
@@ -327,11 +332,15 @@ export class BiscaRoomDO extends DurableObject<WorkerEnv> {
         hostName?: string;
         rules?: Partial<RoomRules>;
         reclaimSecret?: string;
+        accountUserId?: string;
+        specialRules?: SpecialRuleId[];
       };
       const roomCode = typeof body.roomCode === 'string' ? body.roomCode : '';
       const hostUid = typeof body.hostUid === 'string' ? body.hostUid : '';
       const hostName = typeof body.hostName === 'string' ? body.hostName : '';
       const reclaimSecret = typeof body.reclaimSecret === 'string' ? body.reclaimSecret : null;
+      const accountUserId = typeof body.accountUserId === 'string' ? body.accountUserId : null;
+      const specialRules = Array.isArray(body.specialRules) ? body.specialRules : null;
       if (!isValidRoomCode(roomCode) || !isValidUserId(hostUid)) {
         return this.jsonResponse({ code: 'INVALID_CODE', message: 'Parametri stanza non validi.' }, 400);
       }
@@ -341,6 +350,8 @@ export class BiscaRoomDO extends DurableObject<WorkerEnv> {
         hostName,
         rules: body.rules,
         reclaimSecret,
+        accountUserId,
+        specialRules,
         nowMs,
       });
       await this.saveState(state);
@@ -368,10 +379,18 @@ export class BiscaRoomDO extends DurableObject<WorkerEnv> {
       if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
         return this.jsonResponse({ code: 'INVALID_BODY', message: 'Richiesta non valida.' }, 400);
       }
-      const body = parsed as { uid?: string; playerName?: string; reclaimSecret?: string };
+      const body = parsed as {
+        uid?: string;
+        playerName?: string;
+        reclaimSecret?: string;
+        accountUserId?: string;
+        specialRules?: SpecialRuleId[];
+      };
       const uid = typeof body.uid === 'string' ? body.uid : '';
       const playerName = typeof body.playerName === 'string' ? body.playerName : '';
       const reclaimSecret = typeof body.reclaimSecret === 'string' ? body.reclaimSecret : null;
+      const accountUserId = typeof body.accountUserId === 'string' ? body.accountUserId : null;
+      const specialRules = Array.isArray(body.specialRules) ? body.specialRules : null;
       const existingToken = extractBearerToken(request.headers.get('Authorization'));
       const result = joinOrRejoinRoom({
         state,
@@ -379,6 +398,8 @@ export class BiscaRoomDO extends DurableObject<WorkerEnv> {
         playerName,
         existingToken,
         reclaimSecret,
+        accountUserId,
+        specialRules,
         nowMs,
       });
       if (!result.ok) {

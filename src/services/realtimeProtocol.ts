@@ -6,6 +6,8 @@ export interface LobbyPlayer {
   id: string;
   name: string;
   isBot: boolean;
+  /** Present only for players authenticated with a Google account (gold checkmark + public profile). */
+  accountUserId?: string;
 }
 
 export const REALTIME_WS_SUBPROTOCOL = 'biscahub-v1';
@@ -49,6 +51,8 @@ export interface RealtimeRoomSnapshot {
   gameType?: GameType;
   memberUids: string[];
   lobbyPlayers: LobbyPlayer[];
+  /** Room uid -> public account userId for verified Google-logged players (gold checkmark & profile lookup). */
+  verifiedAccountsByUid?: Record<string, string>;
   rules: BiscaRules;
   match: BiscaMatchState | null;
   hostPingAt: number;

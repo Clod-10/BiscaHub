@@ -1,0 +1,739 @@
+import type { BotDifficulty } from '../../../src/games/bisca/biscaEngine';
+import { ALL_GAME_TYPES, type GameType } from '../../../src/games/gameTypes';
+import {
+  INITIAL_ELO,
+  isSpecialRuleId,
+  LEADERBOARD_MIN_GAMES,
+  LEADERBOARD_SORT_FIELDS,
+  NICKNAME_CHANGE_COOLDOWN_MS,
+  normalizeNicknameKey,
+  validateNickname,
+  type AuthUserSummary,
+  type BiscaStatsDetails,
+  type BriscolaStatsDetails,
+  type GameOfflineDifficultyStats,
+  type GameOnlineStatsSummary,
+  type LeaderboardEntry,
+  type LeaderboardResponse,
+  type PlayerGameProfileSection,
+  type PlayerProfileResponse,
+  type SpecialRuleId,
+  type TressetteStatsDetails,
+} from '../../../src/services/accountProtocol';
+import { generateSecureAccountToken, sha256Hex } from './googleAuth';
+
+const SESSION_TTL_MS = 90 * 24 * 60 * 60 * 1000; // 90 days
+const SESSION_TOUCH_INTERVAL_MS = 60 * 60 * 1000; // Refresh last_used_at at most hourly
+const EXCHANGE_CODE_TTL_MS = 60 * 1000; // 60 seconds single-use
+const BOT_DIFFICULTIES: readonly BotDifficulty[] = ['principiante', 'intermedio', 'difficile'];
+
+interface UserRow {
+  id: string;
+  google_sub: string;
+  nickname: string | null;
+  nickname_key: string | null;
+  nickname_changed_at: number | null;
+  created_at: number;
+  updated_at: number;
+}
+
+interface GameStatsRow {
+  user_id: string;
+  game_type: string;
+  elo: number;
+  games_played: number;
+  wins: number;
+  current_win_streak: number;
+  best_win_streak: number;
+  bisca_rounds_played: number;
+  bisca_exact_bids: number;
+  bisca_lives_lost: number;
+  tressette_hands_played: number;
+  tressette_points_total: number;
+  tressette_cappotti_made: number;
+  tressette_cappotti_suffered: number;
+  tressette_times_last: number;
+  briscola_auctions_won: number;
+  briscola_auctions_succeeded: number;
+  briscola_auction_bid_sum: number;
+  briscola_times_partner: number;
+  briscola_solo_wins: number;
+  updated_at: number;
+}
+
+interface OfflineStatsRow extends Omit<GameStatsRow, 'elo'> {
+  bot_difficulty: string;
+}
+
+interface BadgeRow {
+  user_id: string;
+  game_type: string;
+  mode: string;
+  badge_id: string;
+  count: number;
+}
+
+function round1(value: number): number {
+  return Math.round(value * 10) / 10;
+}
+
+function pct(numerator: number, denominator: number): number {
+  if (denominator <= 0) return 0;
+  return round1((numerator / denominator) * 100);
+}
+
+function computeNextNicknameChangeAt(row: Pick<UserRow, 'nickname' | 'nickname_changed_at'>): number | null {
+  if (!row.nickname || !row.nickname_changed_at) return null;
+  return row.nickname_changed_at + NICKNAME_CHANGE_COOLDOWN_MS;
+}
+
+function toAuthUserSummary(row: UserRow, specialRules: SpecialRuleId[]): AuthUserSummary {
+  return {
+    id: row.id,
+    nickname: row.nickname,
+    nicknameChangedAt: row.nickname_changed_at,
+    nextNicknameChangeAt: computeNextNicknameChangeAt(row),
+    needsNickname: !row.nickname,
+    specialRules,
+    createdAt: row.created_at,
+  };
+}
+
+function buildBiscaDetails(row?: Pick<GameStatsRow, 'games_played' | 'bisca_rounds_played' | 'bisca_exact_bids' | 'bisca_lives_lost'>): BiscaStatsDetails {
+  const rounds = row?.bisca_rounds_played ?? 0;
+  const exact = row?.bisca_exact_bids ?? 0;
+  const livesLost = row?.bisca_lives_lost ?? 0;
+  const games = row?.games_played ?? 0;
+  return {
+    roundsPlayed: rounds,
+    exactBids: exact,
+    exactBidRate: pct(exact, rounds),
+    livesLost,
+    livesLostPerGame: games > 0 ? round1(livesLost / games) : 0,
+  };
+}
+
+function buildTressetteDetails(row?: Pick<GameStatsRow, 'tressette_hands_played' | 'tressette_points_total' | 'tressette_cappotti_made' | 'tressette_cappotti_suffered' | 'tressette_times_last'>): TressetteStatsDetails {
+  const hands = row?.tressette_hands_played ?? 0;
+  const pts = row?.tressette_points_total ?? 0;
+  return {
+    handsPlayed: hands,
+    pointsTotal: pts,
+    avgPointsPerHand: hands > 0 ? round1(pts / hands) : 0,
+    cappottiMade: row?.tressette_cappotti_made ?? 0,
+    cappottiSuffered: row?.tressette_cappotti_suffered ?? 0,
+    timesLast: row?.tressette_times_last ?? 0,
+  };
+}
+
+function buildBriscolaDetails(row?: Pick<GameStatsRow, 'briscola_auctions_won' | 'briscola_auctions_succeeded' | 'briscola_auction_bid_sum' | 'briscola_times_partner' | 'briscola_solo_wins'>): BriscolaStatsDetails {
+  const won = row?.briscola_auctions_won ?? 0;
+  const ok = row?.briscola_auctions_succeeded ?? 0;
+  const bidSum = row?.briscola_auction_bid_sum ?? 0;
+  return {
+    auctionsWon: won,
+    auctionsSucceeded: ok,
+    auctionSuccessRate: pct(ok, won),
+    avgAuctionBid: won > 0 ? round1(bidSum / won) : 0,
+    timesPartner: row?.briscola_times_partner ?? 0,
+    soloWins: row?.briscola_solo_wins ?? 0,
+  };
+}
+
+export async function getSpecialRulesForGoogleSub(
+  db: D1Database,
+  googleSub: string
+): Promise<SpecialRuleId[]> {
+  const result = await db
+    .prepare('SELECT rule_id FROM profile_special_rules WHERE google_sub = ? AND enabled = 1')
+    .bind(googleSub)
+    .all<{ rule_id: string }>();
+  const out: SpecialRuleId[] = [];
+  for (const row of result.results ?? []) {
+    if (isSpecialRuleId(row.rule_id)) {
+      out.push(row.rule_id);
+    }
+  }
+  return out;
+}
+
+export async function upsertUserByGoogleSub(
+  db: D1Database,
+  googleSub: string,
+  nowMs: number = Date.now()
+): Promise<AuthUserSummary> {
+  const existing = await db
+    .prepare('SELECT * FROM users WHERE google_sub = ?')
+    .bind(googleSub)
+    .first<UserRow>();
+
+  let userRow: UserRow;
+  if (existing) {
+    userRow = existing;
+  } else {
+    const userId = `usr_${generateSecureAccountToken(12)}`;
+    await db
+      .prepare(
+        'INSERT INTO users (id, google_sub, nickname, nickname_key, nickname_changed_at, created_at, updated_at) VALUES (?, ?, NULL, NULL, NULL, ?, ?)'
+      )
+      .bind(userId, googleSub, nowMs, nowMs)
+      .run();
+    userRow = {
+      id: userId,
+      google_sub: googleSub,
+      nickname: null,
+      nickname_key: null,
+      nickname_changed_at: null,
+      created_at: nowMs,
+      updated_at: nowMs,
+    };
+  }
+
+  const specialRules = await getSpecialRulesForGoogleSub(db, googleSub);
+  return toAuthUserSummary(userRow, specialRules);
+}
+
+export async function createSession(
+  db: D1Database,
+  userId: string,
+  nowMs: number = Date.now()
+): Promise<string> {
+  const rawToken = generateSecureAccountToken(32);
+  const tokenHash = await sha256Hex(rawToken);
+  const expiresAt = nowMs + SESSION_TTL_MS;
+  await db
+    .prepare(
+      'INSERT INTO auth_sessions (token_hash, user_id, created_at, expires_at, last_used_at) VALUES (?, ?, ?, ?, ?)'
+    )
+    .bind(tokenHash, userId, nowMs, expiresAt, nowMs)
+    .run();
+  return rawToken;
+}
+
+export async function resolveSessionUser(
+  db: D1Database,
+  rawToken: string | null | undefined,
+  nowMs: number = Date.now()
+): Promise<AuthUserSummary | null> {
+  if (!rawToken) return null;
+  const tokenHash = await sha256Hex(rawToken);
+  const row = await db
+    .prepare(
+      `SELECT u.*, s.expires_at AS session_expires_at, s.last_used_at AS session_last_used_at
+       FROM auth_sessions s
+       JOIN users u ON u.id = s.user_id
+       WHERE s.token_hash = ?`
+    )
+    .bind(tokenHash)
+    .first<UserRow & { session_expires_at: number; session_last_used_at: number }>();
+
+  if (!row) return null;
+  if (row.session_expires_at <= nowMs) {
+    await db.prepare('DELETE FROM auth_sessions WHERE token_hash = ?').bind(tokenHash).run();
+    return null;
+  }
+
+  if (nowMs - row.session_last_used_at >= SESSION_TOUCH_INTERVAL_MS) {
+    await db
+      .prepare('UPDATE auth_sessions SET last_used_at = ?, expires_at = ? WHERE token_hash = ?')
+      .bind(nowMs, nowMs + SESSION_TTL_MS, tokenHash)
+      .run();
+  }
+
+  const specialRules = await getSpecialRulesForGoogleSub(db, row.google_sub);
+  return toAuthUserSummary(row, specialRules);
+}
+
+export async function revokeSession(db: D1Database, rawToken: string): Promise<void> {
+  const tokenHash = await sha256Hex(rawToken);
+  await db.prepare('DELETE FROM auth_sessions WHERE token_hash = ?').bind(tokenHash).run();
+}
+
+export async function createExchangeCode(
+  db: D1Database,
+  userId: string,
+  nowMs: number = Date.now()
+): Promise<string> {
+  const rawCode = generateSecureAccountToken(24);
+  const codeHash = await sha256Hex(rawCode);
+  await db
+    .prepare('INSERT INTO auth_exchange_codes (code_hash, user_id, expires_at) VALUES (?, ?, ?)')
+    .bind(codeHash, userId, nowMs + EXCHANGE_CODE_TTL_MS)
+    .run();
+  return rawCode;
+}
+
+export async function consumeExchangeCode(
+  db: D1Database,
+  rawCode: string,
+  nowMs: number = Date.now()
+): Promise<AuthUserSummary | null> {
+  if (!rawCode) return null;
+  const codeHash = await sha256Hex(rawCode);
+  const row = await db
+    .prepare(
+      `SELECT u.*, c.expires_at AS code_expires_at
+       FROM auth_exchange_codes c
+       JOIN users u ON u.id = c.user_id
+       WHERE c.code_hash = ?`
+    )
+    .bind(codeHash)
+    .first<UserRow & { code_expires_at: number }>();
+
+  await db.prepare('DELETE FROM auth_exchange_codes WHERE code_hash = ?').bind(codeHash).run();
+  if (!row || row.code_expires_at <= nowMs) return null;
+
+  const specialRules = await getSpecialRulesForGoogleSub(db, row.google_sub);
+  return toAuthUserSummary(row, specialRules);
+}
+
+export type SetNicknameResult =
+  | { ok: true; user: AuthUserSummary }
+  | {
+      ok: false;
+      code: 'INVALID_NICKNAME' | 'NICKNAME_TAKEN' | 'NICKNAME_COOLDOWN' | 'NOT_FOUND';
+      message: string;
+      httpStatus: number;
+      nextAllowedAt?: number;
+    };
+
+export async function setUserNickname(
+  db: D1Database,
+  userId: string,
+  rawNickname: unknown,
+  nowMs: number = Date.now()
+): Promise<SetNicknameResult> {
+  const validation = validateNickname(rawNickname);
+  if (!validation.ok) {
+    return {
+      ok: false,
+      code: 'INVALID_NICKNAME',
+      message: validation.message,
+      httpStatus: 400,
+    };
+  }
+
+  const current = await db
+    .prepare('SELECT * FROM users WHERE id = ?')
+    .bind(userId)
+    .first<UserRow>();
+  if (!current) {
+    return { ok: false, code: 'NOT_FOUND', message: 'Account non trovato.', httpStatus: 404 };
+  }
+
+  const isFirstChoice = !current.nickname;
+  if (!isFirstChoice && current.nickname_key === validation.nicknameKey && current.nickname === validation.nickname) {
+    const specialRules = await getSpecialRulesForGoogleSub(db, current.google_sub);
+    return { ok: true, user: toAuthUserSummary(current, specialRules) };
+  }
+
+  if (!isFirstChoice && current.nickname_changed_at) {
+    const nextAllowedAt = current.nickname_changed_at + NICKNAME_CHANGE_COOLDOWN_MS;
+    if (nowMs < nextAllowedAt) {
+      const daysLeft = Math.max(1, Math.ceil((nextAllowedAt - nowMs) / (24 * 60 * 60 * 1000)));
+      return {
+        ok: false,
+        code: 'NICKNAME_COOLDOWN',
+        message: `Puoi cambiare nickname tra ${daysLeft} ${daysLeft === 1 ? 'giorno' : 'giorni'} (massimo una volta ogni 30 giorni).`,
+        httpStatus: 429,
+        nextAllowedAt,
+      };
+    }
+  }
+
+  const collision = await db
+    .prepare('SELECT id FROM users WHERE nickname_key = ? AND id != ?')
+    .bind(validation.nicknameKey, userId)
+    .first<{ id: string }>();
+  if (collision) {
+    return {
+      ok: false,
+      code: 'NICKNAME_TAKEN',
+      message: `Il nickname "${validation.nickname}" è già in uso da un altro pirata. Scegline un altro!`,
+      httpStatus: 409,
+    };
+  }
+
+  const nextChangedAt = isFirstChoice ? null : nowMs;
+  try {
+    await db
+      .prepare(
+        'UPDATE users SET nickname = ?, nickname_key = ?, nickname_changed_at = ?, updated_at = ? WHERE id = ?'
+      )
+      .bind(validation.nickname, validation.nicknameKey, nextChangedAt, nowMs, userId)
+      .run();
+  } catch {
+    return {
+      ok: false,
+      code: 'NICKNAME_TAKEN',
+      message: `Il nickname "${validation.nickname}" è già in uso da un altro pirata. Scegline un altro!`,
+      httpStatus: 409,
+    };
+  }
+
+  const updated: UserRow = {
+    ...current,
+    nickname: validation.nickname,
+    nickname_key: validation.nicknameKey,
+    nickname_changed_at: nextChangedAt,
+    updated_at: nowMs,
+  };
+  const specialRules = await getSpecialRulesForGoogleSub(db, current.google_sub);
+  return { ok: true, user: toAuthUserSummary(updated, specialRules) };
+}
+
+export async function deleteUserAccount(db: D1Database, userId: string): Promise<boolean> {
+  // Explicitly remove child rows too in case PRAGMA foreign_keys is off on a connection
+  await db.batch([
+    db.prepare('DELETE FROM auth_sessions WHERE user_id = ?').bind(userId),
+    db.prepare('DELETE FROM auth_exchange_codes WHERE user_id = ?').bind(userId),
+    db.prepare('DELETE FROM user_game_stats WHERE user_id = ?').bind(userId),
+    db.prepare('DELETE FROM user_offline_stats WHERE user_id = ?').bind(userId),
+    db.prepare('DELETE FROM user_badges WHERE user_id = ?').bind(userId),
+    db.prepare('DELETE FROM users WHERE id = ?').bind(userId),
+  ]);
+  return true;
+}
+
+export async function isNicknameReservedByAccount(
+  db: D1Database,
+  rawName: string,
+  excludeUserId?: string
+): Promise<boolean> {
+  const key = normalizeNicknameKey(rawName);
+  if (!key) return false;
+  const row = excludeUserId
+    ? await db
+        .prepare('SELECT id FROM users WHERE nickname_key = ? AND id != ?')
+        .bind(key, excludeUserId)
+        .first<{ id: string }>()
+    : await db
+        .prepare('SELECT id FROM users WHERE nickname_key = ?')
+        .bind(key)
+        .first<{ id: string }>();
+  return Boolean(row);
+}
+
+export async function getPlayerProfile(
+  db: D1Database,
+  targetUserId: string,
+  viewerUserId: string | null
+): Promise<PlayerProfileResponse | null> {
+  const userRow = await db
+    .prepare('SELECT * FROM users WHERE id = ?')
+    .bind(targetUserId)
+    .first<UserRow>();
+  if (!userRow || !userRow.nickname) return null;
+
+  const isSelf = viewerUserId === userRow.id;
+  const [onlineRes, offlineRes, badgesRes] = await Promise.all([
+    db
+      .prepare('SELECT * FROM user_game_stats WHERE user_id = ?')
+      .bind(targetUserId)
+      .all<GameStatsRow>(),
+    db
+      .prepare('SELECT * FROM user_offline_stats WHERE user_id = ?')
+      .bind(targetUserId)
+      .all<OfflineStatsRow>(),
+    db
+      .prepare('SELECT * FROM user_badges WHERE user_id = ?')
+      .bind(targetUserId)
+      .all<BadgeRow>(),
+  ]);
+
+  const onlineByGame = new Map<string, GameStatsRow>();
+  for (const row of onlineRes.results ?? []) {
+    onlineByGame.set(row.game_type, row);
+  }
+
+  const offlineByKey = new Map<string, OfflineStatsRow>();
+  for (const row of offlineRes.results ?? []) {
+    offlineByKey.set(`${row.game_type}:${row.bot_difficulty}`, row);
+  }
+
+  const badgesByGameMode = new Map<string, Record<string, number>>();
+  for (const row of badgesRes.results ?? []) {
+    const k = `${row.game_type}:${row.mode}`;
+    const map = badgesByGameMode.get(k) ?? {};
+    map[row.badge_id] = row.count;
+    badgesByGameMode.set(k, map);
+  }
+
+  const games = {} as Record<GameType, PlayerGameProfileSection>;
+  for (const gameType of ALL_GAME_TYPES) {
+    const onlineRow = onlineByGame.get(gameType);
+    const gamesPlayed = onlineRow?.games_played ?? 0;
+    const elo = Math.round(onlineRow?.elo ?? INITIAL_ELO);
+    const eligible = gamesPlayed >= LEADERBOARD_MIN_GAMES;
+
+    let rank: number | null = null;
+    if (eligible && onlineRow) {
+      const ahead = await db
+        .prepare(
+          `SELECT COUNT(*) AS cnt
+           FROM user_game_stats s
+           JOIN users u ON u.id = s.user_id
+           WHERE s.game_type = ?
+             AND s.games_played >= ?
+             AND u.nickname IS NOT NULL
+             AND (s.elo > ? OR (s.elo = ? AND s.wins > ?))`
+        )
+        .bind(gameType, LEADERBOARD_MIN_GAMES, onlineRow.elo, onlineRow.elo, onlineRow.wins)
+        .first<{ cnt: number }>();
+      rank = Number(ahead?.cnt ?? 0) + 1;
+    }
+
+    const online: GameOnlineStatsSummary = {
+      gameType,
+      elo,
+      rank,
+      leaderboardEligible: eligible,
+      gamesPlayed,
+      wins: onlineRow?.wins ?? 0,
+      winRate: pct(onlineRow?.wins ?? 0, gamesPlayed),
+      currentWinStreak: onlineRow?.current_win_streak ?? 0,
+      bestWinStreak: onlineRow?.best_win_streak ?? 0,
+      ...(gameType === 'bisca' ? { bisca: buildBiscaDetails(onlineRow) } : {}),
+      ...(gameType === 'tressette_perdere' ? { tressette: buildTressetteDetails(onlineRow) } : {}),
+      ...(gameType === 'briscola_chiamata' ? { briscola: buildBriscolaDetails(onlineRow) } : {}),
+      badges: badgesByGameMode.get(`${gameType}:online`) ?? {},
+    };
+
+    const offlineByDifficulty = {} as Record<BotDifficulty, GameOfflineDifficultyStats>;
+    for (const diff of BOT_DIFFICULTIES) {
+      const offRow = offlineByKey.get(`${gameType}:${diff}`);
+      const offGames = offRow?.games_played ?? 0;
+      const offWins = offRow?.wins ?? 0;
+      offlineByDifficulty[diff] = {
+        botDifficulty: diff,
+        gamesPlayed: offGames,
+        wins: offWins,
+        winRate: pct(offWins, offGames),
+        currentWinStreak: offRow?.current_win_streak ?? 0,
+        bestWinStreak: offRow?.best_win_streak ?? 0,
+        ...(gameType === 'bisca' ? { bisca: buildBiscaDetails(offRow) } : {}),
+        ...(gameType === 'tressette_perdere' ? { tressette: buildTressetteDetails(offRow) } : {}),
+        ...(gameType === 'briscola_chiamata' ? { briscola: buildBriscolaDetails(offRow) } : {}),
+      };
+    }
+
+    games[gameType] = {
+      online,
+      offlineByDifficulty,
+      offlineBadges: badgesByGameMode.get(`${gameType}:offline`) ?? {},
+    };
+  }
+
+  const specialRules = isSelf
+    ? await getSpecialRulesForGoogleSub(db, userRow.google_sub)
+    : undefined;
+
+  return {
+    user: {
+      id: userRow.id,
+      nickname: userRow.nickname,
+      createdAt: userRow.created_at,
+    },
+    isSelf,
+    ...(isSelf
+      ? {
+          nicknameChangedAt: userRow.nickname_changed_at,
+          nextNicknameChangeAt: computeNextNicknameChangeAt(userRow),
+          specialRules,
+        }
+      : {}),
+    games,
+  };
+}
+
+function getEntrySortValue(entry: LeaderboardEntry, sortBy: string): number {
+  if (sortBy.startsWith('badge:')) {
+    const badgeId = sortBy.slice('badge:'.length);
+    return entry.bisca?.badges[badgeId] ?? 0;
+  }
+  switch (sortBy) {
+    case 'elo':
+      return entry.elo;
+    case 'gamesPlayed':
+      return entry.gamesPlayed;
+    case 'wins':
+      return entry.wins;
+    case 'winRate':
+      return entry.winRate;
+    case 'bestWinStreak':
+      return entry.bestWinStreak;
+    case 'exactBidRate':
+      return entry.bisca?.exactBidRate ?? 0;
+    case 'livesLostPerGame':
+      return entry.bisca?.livesLostPerGame ?? 0;
+    case 'avgPointsPerHand':
+      return entry.tressette?.avgPointsPerHand ?? 0;
+    case 'cappottiMade':
+      return entry.tressette?.cappottiMade ?? 0;
+    case 'cappottiSuffered':
+      return entry.tressette?.cappottiSuffered ?? 0;
+    case 'timesLast':
+      return entry.tressette?.timesLast ?? 0;
+    case 'auctionsWon':
+      return entry.briscola?.auctionsWon ?? 0;
+    case 'auctionSuccessRate':
+      return entry.briscola?.auctionSuccessRate ?? 0;
+    case 'avgAuctionBid':
+      return entry.briscola?.avgAuctionBid ?? 0;
+    case 'timesPartner':
+      return entry.briscola?.timesPartner ?? 0;
+    case 'soloWins':
+      return entry.briscola?.soloWins ?? 0;
+    default:
+      return entry.elo;
+  }
+}
+
+export function normalizeLeaderboardSortBy(raw: string | null | undefined): string {
+  if (!raw) return 'elo';
+  const trimmed = raw.trim();
+  if (LEADERBOARD_SORT_FIELDS.has(trimmed)) return trimmed;
+  if (/^badge:[a-z0-9_]{1,40}$/.test(trimmed)) return trimmed;
+  return 'elo';
+}
+
+export async function getLeaderboard(
+  db: D1Database,
+  params: {
+    gameType: GameType;
+    sortBy?: string | null;
+    sortDir?: string | null;
+    limit?: number;
+    viewerUserId?: string | null;
+  }
+): Promise<LeaderboardResponse> {
+  const { gameType, viewerUserId } = params;
+  const sortBy = normalizeLeaderboardSortBy(params.sortBy);
+  const sortDir: 'asc' | 'desc' = params.sortDir === 'asc' ? 'asc' : 'desc';
+  const limit = Math.max(1, Math.min(200, Math.floor(params.limit ?? 100)));
+
+  const [statsRes, badgesRes] = await Promise.all([
+    db
+      .prepare(
+        `SELECT s.*, u.nickname AS user_nickname
+         FROM user_game_stats s
+         JOIN users u ON u.id = s.user_id
+         WHERE s.game_type = ?
+           AND s.games_played >= ?
+           AND u.nickname IS NOT NULL`
+      )
+      .bind(gameType, LEADERBOARD_MIN_GAMES)
+      .all<GameStatsRow & { user_nickname: string }>(),
+    db
+      .prepare(
+        `SELECT b.user_id, b.badge_id, b.count
+         FROM user_badges b
+         JOIN user_game_stats s ON s.user_id = b.user_id AND s.game_type = b.game_type
+         WHERE b.game_type = ?
+           AND b.mode = 'online'
+           AND s.games_played >= ?`
+      )
+      .bind(gameType, LEADERBOARD_MIN_GAMES)
+      .all<{ user_id: string; badge_id: string; count: number }>(),
+  ]);
+
+  const badgesByUser = new Map<string, Record<string, number>>();
+  for (const row of badgesRes.results ?? []) {
+    const map = badgesByUser.get(row.user_id) ?? {};
+    map[row.badge_id] = row.count;
+    badgesByUser.set(row.user_id, map);
+  }
+
+  const rawEntries: LeaderboardEntry[] = (statsRes.results ?? []).map((row) => ({
+    rank: 0,
+    userId: row.user_id,
+    nickname: row.user_nickname,
+    elo: Math.round(row.elo),
+    gamesPlayed: row.games_played,
+    wins: row.wins,
+    winRate: pct(row.wins, row.games_played),
+    bestWinStreak: row.best_win_streak,
+    ...(gameType === 'bisca'
+      ? {
+          bisca: {
+            ...buildBiscaDetails(row),
+            badges: badgesByUser.get(row.user_id) ?? {},
+          },
+        }
+      : {}),
+    ...(gameType === 'tressette_perdere' ? { tressette: buildTressetteDetails(row) } : {}),
+    ...(gameType === 'briscola_chiamata' ? { briscola: buildBriscolaDetails(row) } : {}),
+  }));
+
+  const dirMul = sortDir === 'asc' ? 1 : -1;
+  rawEntries.sort((a, b) => {
+    const diff = getEntrySortValue(a, sortBy) - getEntrySortValue(b, sortBy);
+    if (diff !== 0) return diff * dirMul;
+    if (b.elo !== a.elo) return b.elo - a.elo;
+    if (b.wins !== a.wins) return b.wins - a.wins;
+    return a.nickname.localeCompare(b.nickname, 'it');
+  });
+
+  rawEntries.forEach((entry, idx) => {
+    entry.rank = idx + 1;
+  });
+
+  let selfEntry: (LeaderboardEntry & { leaderboardEligible: boolean }) | null = null;
+  if (viewerUserId) {
+    const found = rawEntries.find((e) => e.userId === viewerUserId);
+    if (found) {
+      selfEntry = { ...found, leaderboardEligible: true };
+    } else {
+      const selfUser = await db
+        .prepare('SELECT id, nickname FROM users WHERE id = ?')
+        .bind(viewerUserId)
+        .first<{ id: string; nickname: string | null }>();
+      if (selfUser?.nickname) {
+        const selfRow = await db
+          .prepare('SELECT * FROM user_game_stats WHERE user_id = ? AND game_type = ?')
+          .bind(viewerUserId, gameType)
+          .first<GameStatsRow>();
+        const selfBadgesRes = await db
+          .prepare('SELECT badge_id, count FROM user_badges WHERE user_id = ? AND game_type = ? AND mode = ?')
+          .bind(viewerUserId, gameType, 'online')
+          .all<{ badge_id: string; count: number }>();
+        const selfBadges: Record<string, number> = {};
+        for (const br of selfBadgesRes.results ?? []) {
+          selfBadges[br.badge_id] = br.count;
+        }
+        const gp = selfRow?.games_played ?? 0;
+        const w = selfRow?.wins ?? 0;
+        selfEntry = {
+          rank: 0,
+          userId: selfUser.id,
+          nickname: selfUser.nickname,
+          elo: Math.round(selfRow?.elo ?? INITIAL_ELO),
+          gamesPlayed: gp,
+          wins: w,
+          winRate: pct(w, gp),
+          bestWinStreak: selfRow?.best_win_streak ?? 0,
+          ...(gameType === 'bisca'
+            ? { bisca: { ...buildBiscaDetails(selfRow ?? undefined), badges: selfBadges } }
+            : {}),
+          ...(gameType === 'tressette_perdere'
+            ? { tressette: buildTressetteDetails(selfRow ?? undefined) }
+            : {}),
+          ...(gameType === 'briscola_chiamata'
+            ? { briscola: buildBriscolaDetails(selfRow ?? undefined) }
+            : {}),
+          leaderboardEligible: false,
+        };
+      }
+    }
+  }
+
+  return {
+    gameType,
+    minGamesRequired: LEADERBOARD_MIN_GAMES,
+    sortBy,
+    sortDir,
+    entries: rawEntries.slice(0, limit),
+    totalEligible: rawEntries.length,
+    selfEntry,
+  };
+}
