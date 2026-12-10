@@ -1,4 +1,5 @@
 import type { AceDenariChoice, BiscaMatchState, BiscaRules } from '../game/biscaEngine';
+import type { GameType } from '../games/gameTypes';
 import type { RoomChatMetaSnapshot } from '../utils/liveChat';
 
 export interface LobbyPlayer {
@@ -44,6 +45,8 @@ export interface RealtimeRoomSnapshot {
   hostUid: string;
   hostName: string;
   status: 'LOBBY' | 'PLAYING';
+  /** Missing on older servers: treat as 'bisca'. */
+  gameType?: GameType;
   memberUids: string[];
   lobbyPlayers: LobbyPlayer[];
   rules: BiscaRules;

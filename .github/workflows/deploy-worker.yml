@@ -8,6 +8,7 @@ on:
     paths:
       - 'cloudflare-worker/**'
       - 'src/game/**'
+      - 'src/games/**'
       - 'src/utils/liveChat.ts'
       - 'src/utils/handHelpers.ts'
       - 'src/services/realtimeProtocol.ts'

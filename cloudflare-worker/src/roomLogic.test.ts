@@ -538,6 +538,11 @@ describe('Anti-cheat projection & full server-authoritative match flow', () => {
     const snap = buildClientRoomSnapshot(state, 'pirate_host_0001', connected, now);
     assert.equal(snap.offlineUids.includes('pirate_host_0001'), false);
     assert.equal(snap.roomCode, 'GAME42');
+    assert.equal(state.gameType, 'bisca');
+    assert.equal(snap.gameType, 'bisca');
+    // Rooms persisted before multi-game support (no gameType) are exposed as Bisca
+    const legacyState = { ...state, gameType: undefined };
+    assert.equal(buildClientRoomSnapshot(legacyState, 'pirate_host_0001', connected, now).gameType, 'bisca');
   });
 
   it('detects stale silently-killed lobby members via heartbeat timeout and marks them offline', () => {

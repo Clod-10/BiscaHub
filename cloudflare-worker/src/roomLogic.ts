@@ -25,6 +25,7 @@ import {
   evaluateBotTrickReaction,
 } from '../../src/game/botReactions';
 import { getPendingRematchPlayerIds } from '../../src/game/rematch';
+import { DEFAULT_GAME_TYPE, normalizeGameType, type GameType } from '../../src/games/gameTypes';
 import {
   extractMentionedUids,
   getChatBurstCooldownRemainingMs,
@@ -106,6 +107,8 @@ export interface ServerRoomState {
   hostUid: string;
   hostName: string;
   status: 'LOBBY' | 'PLAYING';
+  /** Missing on rooms persisted before multi-game support: treat as 'bisca'. */
+  gameType?: GameType;
   memberUids: string[];
   lobbyPlayers: LobbyPlayer[];
   rules: BiscaRules;
@@ -483,6 +486,7 @@ export function createInitialRoomState(params: {
     hostUid: params.hostUid,
     hostName: cleanName,
     status: 'LOBBY',
+    gameType: DEFAULT_GAME_TYPE,
     memberUids: [params.hostUid],
     lobbyPlayers: [{ id: params.hostUid, name: cleanName, isBot: false }],
     rules: normalizedRules,
@@ -2163,6 +2167,7 @@ export function buildClientRoomSnapshot(
     hostUid: state.hostUid,
     hostName: state.hostName,
     status: state.status,
+    gameType: normalizeGameType(state.gameType),
     memberUids: [...state.memberUids],
     lobbyPlayers: state.lobbyPlayers.map((p) => ({ ...p })),
     rules: { ...state.rules },
