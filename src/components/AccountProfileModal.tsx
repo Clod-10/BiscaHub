@@ -1,0 +1,704 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import {
+  AlertTriangle,
+  Award,
+  Bot,
+  Edit3,
+  Globe,
+  LogOut,
+  RefreshCw,
+  Trash2,
+  Trophy,
+  X,
+} from 'lucide-react';
+import {
+  PIRATE_AWARD_DEFINITIONS,
+  type BotDifficulty,
+} from '../games/bisca/biscaEngine';
+import {
+  ALL_GAME_TYPES,
+  GAME_CATALOG,
+  isPlayableGameType,
+  type GameType,
+} from '../games/gameTypes';
+import {
+  LEADERBOARD_MIN_GAMES,
+  NICKNAME_CHANGE_COOLDOWN_DAYS,
+  NICKNAME_MAX_LENGTH,
+  NICKNAME_MIN_LENGTH,
+  validateNickname,
+  type AuthUserSummary,
+  type PlayerProfileResponse,
+} from '../services/accountProtocol';
+import { AccountApiError, fetchPlayerProfile } from '../services/accountService';
+import { VerifiedAccountBadge } from './VerifiedAccountBadge';
+
+export interface AccountProfileModalProps {
+  userId: string | null;
+  isSelfFallback?: boolean;
+  busy: boolean;
+  onClose: () => void;
+  onOpenLeaderboard?: (gameType: GameType) => void;
+  onSaveNickname: (
+    nickname: string
+  ) => Promise<{ ok: true; user: AuthUserSummary } | { ok: false; message: string }>;
+  onLogout: () => Promise<void>;
+  onDeleteAccount: () => Promise<{ ok: true } | { ok: false; message: string }>;
+}
+
+const BOT_DIFFICULTY_ROWS: { key: BotDifficulty; label: string }[] = [
+  { key: 'principiante', label: 'Principiante' },
+  { key: 'intermedio', label: 'Intermedio' },
+  { key: 'difficile', label: 'Avanzato' },
+];
+
+function formatItalianDate(tsMs: number): string {
+  try {
+    return new Intl.DateTimeFormat('it-IT', {
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+    }).format(new Date(tsMs));
+  } catch {
+    return new Date(tsMs).toLocaleDateString();
+  }
+}
+
+export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
+  userId,
+  isSelfFallback = false,
+  busy,
+  onClose,
+  onOpenLeaderboard,
+  onSaveNickname,
+  onLogout,
+  onDeleteAccount,
+}) => {
+  const [profile, setProfile] = useState<PlayerProfileResponse | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [selectedGame, setSelectedGame] = useState<GameType>('bisca');
+  const [badgeScope, setBadgeScope] = useState<'all' | 'online' | 'offline'>('all');
+
+  // Self-account management sub-states
+  const [editingNick, setEditingNick] = useState(false);
+  const [nickDraft, setNickDraft] = useState('');
+  const [nickError, setNickError] = useState<string | null>(null);
+  const [nickSuccess, setNickSuccess] = useState<string | null>(null);
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+
+  const loadProfile = useCallback(async (targetId: string) => {
+    setLoading(true);
+    setLoadError(null);
+    try {
+      const data = await fetchPlayerProfile(targetId);
+      setProfile(data);
+    } catch (err) {
+      setProfile(null);
+      setLoadError(
+        err instanceof AccountApiError
+          ? err.message
+          : 'Impossibile caricare il profilo. Controlla la connessione.'
+      );
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!userId) {
+      setProfile(null);
+      setLoadError(null);
+      setEditingNick(false);
+      setConfirmDeleteOpen(false);
+      setNickError(null);
+      setNickSuccess(null);
+      setDeleteError(null);
+      return;
+    }
+    setEditingNick(false);
+    setConfirmDeleteOpen(false);
+    setNickError(null);
+    setNickSuccess(null);
+    setDeleteError(null);
+    void loadProfile(userId);
+  }, [userId, loadProfile]);
+
+  useEffect(() => {
+    if (!userId) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !busy) {
+        if (confirmDeleteOpen) {
+          setConfirmDeleteOpen(false);
+          return;
+        }
+        if (editingNick) {
+          setEditingNick(false);
+          return;
+        }
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [userId, busy, confirmDeleteOpen, editingNick, onClose]);
+
+  const activeGameMeta = GAME_CATALOG[selectedGame];
+  const isActiveGamePlayable = isPlayableGameType(selectedGame);
+
+  if (!userId) return null;
+
+  const gameSection = profile?.games?.[selectedGame] ?? null;
+  const nextNickChangeAt = profile?.nextNicknameChangeAt ?? null;
+  const nickCooldownActive = Boolean(nextNickChangeAt && nextNickChangeAt > Date.now());
+
+  const handleSubmitNickname = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const check = validateNickname(nickDraft);
+    if (!check.ok) {
+      setNickError(check.message);
+      return;
+    }
+    setNickError(null);
+    setNickSuccess(null);
+    const res = await onSaveNickname(check.nickname);
+    if (!res.ok) {
+      setNickError(res.message);
+      return;
+    }
+    setEditingNick(false);
+    setNickSuccess('Nickname aggiornato!');
+    if (userId) {
+      void loadProfile(userId);
+    }
+  };
+
+  const handleConfirmDelete = async () => {
+    setDeleteError(null);
+    const res = await onDeleteAccount();
+    if (!res.ok) {
+      setDeleteError(res.message);
+      return;
+    }
+    setConfirmDeleteOpen(false);
+    onClose();
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-[65] flex items-center justify-center bg-black/80 p-3 sm:p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="account-profile-title"
+      data-testid="account-profile-modal"
+      onClick={(e) => {
+        if (e.target === e.currentTarget && !busy) onClose();
+      }}
+    >
+      <div className="w-full max-w-2xl max-h-[90dvh] flex flex-col rounded-xl bg-[#19120d] border border-[#d4a74a]/45 shadow-2xl text-[#f5ecd8] overflow-hidden">
+        {/* Header */}
+        <div className="flex items-start justify-between gap-3 px-4 sm:px-6 py-4 border-b border-white/10 bg-[#140e0a] shrink-0">
+          <div className="min-w-0">
+            <div className="flex items-center gap-2 min-w-0">
+              <h2
+                id="account-profile-title"
+                className="font-display text-xl sm:text-2xl font-bold text-[#fdf8ec] truncate"
+              >
+                {profile ? profile.user.nickname : 'Profilo Giocatore'}
+              </h2>
+              {profile && <VerifiedAccountBadge />}
+              {profile && !profile.isSelf && (
+                <span className="hidden sm:inline-flex items-center px-2 py-0.5 rounded-full bg-white/5 border border-white/10 text-[10px] font-medium text-[#cbbba0] shrink-0">
+                  Profilo pubblico
+                </span>
+              )}
+            </div>
+            {profile && (
+              <p className="text-[11px] text-[#9e8d73] mt-0.5">
+                A bordo dal {formatItalianDate(profile.user.createdAt)}
+              </p>
+            )}
+          </div>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={onClose}
+            aria-label="Chiudi profilo"
+            className="p-2 rounded-lg text-[#cbbba0] hover:text-white hover:bg-white/10 disabled:opacity-40 cursor-pointer shrink-0"
+          >
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        {/* Scrollable Body */}
+        <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-4 sm:py-5 space-y-5">
+          {loading && !profile && (
+            <div className="py-12 text-center text-sm text-[#cbbba0]">
+              Caricamento profilo...
+            </div>
+          )}
+
+          {loadError && !profile && (
+            <div className="rounded-xl bg-[#2a1212] border border-[#f87171]/40 p-4 text-center space-y-3">
+              <p className="text-xs text-[#fca5a5]">{loadError}</p>
+              <div className="flex flex-wrap items-center justify-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => void loadProfile(userId)}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#d4a74a] text-[#140e09] text-xs font-semibold hover:bg-[#e5b95f] cursor-pointer"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  Riprova
+                </button>
+                {isSelfFallback && (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => {
+                      void onLogout().then(() => onClose());
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-white/20 text-xs font-medium text-[#f5ecd8] hover:bg-white/10 cursor-pointer"
+                  >
+                    <LogOut className="w-3.5 h-3.5" />
+                    Esci
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
+          {profile && (
+            <>
+              {/* Game Tabs */}
+              <div
+                role="tablist"
+                aria-label="Statistiche per gioco"
+                className="grid grid-cols-3 gap-1.5 p-1 rounded-xl bg-[#110c09] border border-white/10"
+              >
+                {ALL_GAME_TYPES.map((gid) => {
+                  const game = GAME_CATALOG[gid];
+                  const playable = isPlayableGameType(gid);
+                  const active = gid === selectedGame;
+                  return (
+                    <button
+                      key={gid}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      onClick={() => setSelectedGame(gid)}
+                      className={`py-2 px-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer flex flex-col sm:flex-row items-center justify-center gap-1 ${
+                        active
+                          ? 'bg-[#d4a74a] text-[#140e09]'
+                          : 'text-[#cbbba0] hover:text-white hover:bg-white/5'
+                      }`}
+                    >
+                      <span className="truncate">{game.label}</span>
+                      {!playable && (
+                        <span
+                          className={`text-[9px] uppercase tracking-wider px-1.5 py-0.2 rounded ${
+                            active
+                              ? 'bg-[#140e09]/15 text-[#140e09]'
+                              : 'bg-white/5 text-[#8f7e64]'
+                          }`}
+                        >
+                          Presto
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {!isActiveGamePlayable && (
+                <div className="rounded-xl bg-[#110c09] border border-white/10 p-5 text-center space-y-1.5">
+                  <div className="font-display text-base font-bold text-[#e7c97f]">
+                    {activeGameMeta.label} — In arrivo
+                  </div>
+                  <p className="text-xs text-[#a6957a]">
+                    Le statistiche online, offline e la classifica ELO di {activeGameMeta.label} si attiveranno appena il gioco salirà a bordo.
+                  </p>
+                </div>
+              )}
+
+              {isActiveGamePlayable && gameSection && (
+                <>
+                  {/* Hero ELO & Rank Card */}
+                  <div className="rounded-xl bg-gradient-to-br from-[#231910] via-[#19120d] to-[#120d09] border border-[#d4a74a]/40 p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                    <div className="flex items-center gap-3.5">
+                      <div className="w-12 h-12 rounded-xl bg-[#d4a74a]/15 border border-[#d4a74a]/50 flex items-center justify-center shrink-0">
+                        <Trophy className="w-6 h-6 text-[#f5d078]" />
+                      </div>
+                      <div>
+                        <div className="text-[11px] uppercase tracking-wider text-[#b4a489] font-semibold">
+                          ELO {activeGameMeta.label}
+                        </div>
+                        <div className="flex items-baseline gap-2.5">
+                          <span className="font-mono-num text-2xl sm:text-3xl font-bold text-[#f5d078]">
+                            {gameSection.online.elo}
+                          </span>
+                          {gameSection.online.leaderboardEligible &&
+                          gameSection.online.rank !== null ? (
+                            <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-[#0f291c] border border-[#34d399]/50 text-xs font-mono-num font-bold text-[#6ee7b7]">
+                              #{gameSection.online.rank} in classifica
+                            </span>
+                          ) : (
+                            <span className="text-xs font-mono-num text-[#cbbba0]">
+                              {gameSection.online.gamesPlayed}/{LEADERBOARD_MIN_GAMES} partite per la classifica
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+
+                    {onOpenLeaderboard && (
+                      <button
+                        type="button"
+                        onClick={() => onOpenLeaderboard(selectedGame)}
+                        className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg border border-[#d4a74a]/45 bg-[#120d09] text-xs font-semibold text-[#f5d078] hover:bg-[#231910] transition-colors cursor-pointer shrink-0"
+                      >
+                        <Trophy className="w-3.5 h-3.5" />
+                        Vedi Classifica
+                      </button>
+                    )}
+                  </div>
+
+                  {/* Online Stats */}
+                  <section className="space-y-2.5">
+                    <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[#d4a74a]">
+                      <Globe className="w-3.5 h-3.5" />
+                      Statistiche Online (Classificate)
+                    </div>
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                      <StatTile label="Partite" value={String(gameSection.online.gamesPlayed)} />
+                      <StatTile
+                        label="Vittorie"
+                        value={`${gameSection.online.wins} (${gameSection.online.winRate}%)`}
+                      />
+                      <StatTile
+                        label="Serie vittorie max"
+                        value={String(gameSection.online.bestWinStreak)}
+                        sub={
+                          gameSection.online.currentWinStreak > 0
+                            ? `Attuale: ${gameSection.online.currentWinStreak}`
+                            : undefined
+                        }
+                      />
+                      {selectedGame === 'bisca' && gameSection.online.bisca && (
+                        <>
+                          <StatTile
+                            label="Dichiarazioni esatte"
+                            value={`${gameSection.online.bisca.exactBidRate}%`}
+                            sub={`${gameSection.online.bisca.exactBids}/${gameSection.online.bisca.roundsPlayed} round`}
+                          />
+                          <StatTile
+                            label="Vite perse / partita"
+                            value={String(gameSection.online.bisca.livesLostPerGame)}
+                            sub={`${gameSection.online.bisca.livesLost} totali`}
+                          />
+                        </>
+                      )}
+                    </div>
+                  </section>
+
+                  {/* Offline Stats split by Bot Difficulty */}
+                  <section className="space-y-2.5">
+                    <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[#d4a74a]">
+                      <Bot className="w-3.5 h-3.5" />
+                      Statistiche Offline (contro Bot)
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                      {BOT_DIFFICULTY_ROWS.map(({ key, label }) => {
+                        const off = gameSection.offlineByDifficulty[key];
+                        return (
+                          <div
+                            key={key}
+                            className="rounded-lg bg-[#110c09] border border-white/10 p-3 space-y-2"
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-xs font-semibold text-[#e7c97f]">{label}</span>
+                              <span className="font-mono-num text-[11px] text-[#9e8d73]">
+                                {off.gamesPlayed} {off.gamesPlayed === 1 ? 'partita' : 'partite'}
+                              </span>
+                            </div>
+                            <div className="space-y-1 text-[11px] font-mono-num">
+                              <div className="flex justify-between">
+                                <span className="text-[#9e8d73]">Vittorie</span>
+                                <span className="text-[#fdf8ec]">
+                                  {off.wins} ({off.winRate}%)
+                                </span>
+                              </div>
+                              <div className="flex justify-between">
+                                <span className="text-[#9e8d73]">Serie max</span>
+                                <span className="text-[#fdf8ec]">{off.bestWinStreak}</span>
+                              </div>
+                              {selectedGame === 'bisca' && off.bisca && (
+                                <>
+                                  <div className="flex justify-between">
+                                    <span className="text-[#9e8d73]">Dich. esatte</span>
+                                    <span className="text-[#fdf8ec]">{off.bisca.exactBidRate}%</span>
+                                  </div>
+                                  <div className="flex justify-between">
+                                    <span className="text-[#9e8d73]">Vite perse/p</span>
+                                    <span className="text-[#fdf8ec]">
+                                      {off.bisca.livesLostPerGame}
+                                    </span>
+                                  </div>
+                                </>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </section>
+
+                  {/* Pirate Badges (Bisca only) */}
+                  {selectedGame === 'bisca' && (
+                    <section className="space-y-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[#d4a74a]">
+                          <Award className="w-3.5 h-3.5" />
+                          Badge Pirata
+                        </div>
+                        <div className="inline-flex rounded-lg bg-[#110c09] border border-white/10 p-0.5 text-[10px]">
+                          {(
+                            [
+                              { id: 'all', label: 'Tutti' },
+                              { id: 'online', label: 'Online' },
+                              { id: 'offline', label: 'Offline' },
+                            ] as const
+                          ).map((tab) => (
+                            <button
+                              key={tab.id}
+                              type="button"
+                              onClick={() => setBadgeScope(tab.id)}
+                              className={`px-2 py-0.5 rounded-md font-semibold transition-colors cursor-pointer ${
+                                badgeScope === tab.id
+                                  ? 'bg-[#d4a74a] text-[#140e09]'
+                                  : 'text-[#cbbba0] hover:text-white'
+                              }`}
+                            >
+                              {tab.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                      <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                        {PIRATE_AWARD_DEFINITIONS.map((def) => {
+                          const onCount = gameSection.online.badges[def.id] ?? 0;
+                          const offCount = gameSection.offlineBadges[def.id] ?? 0;
+                          const count =
+                            badgeScope === 'online'
+                              ? onCount
+                              : badgeScope === 'offline'
+                                ? offCount
+                                : onCount + offCount;
+                          return (
+                            <div
+                              key={def.id}
+                              title={def.description}
+                              className={`rounded-lg border px-2.5 py-2 flex items-center justify-between gap-2 text-xs ${
+                                count > 0
+                                  ? 'bg-[#22180f] border-[#d4a74a]/40 text-[#fdf8ec]'
+                                  : 'bg-[#110c09] border-white/8 text-[#7e725f]'
+                              }`}
+                            >
+                              <span className="truncate font-medium">{def.label}</span>
+                              <span
+                                className={`font-mono-num font-bold shrink-0 ${
+                                  count > 0 ? 'text-[#f5d078]' : 'text-[#6c604e]'
+                                }`}
+                              >
+                                {count}
+                              </span>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </section>
+                  )}
+                </>
+              )}
+
+              {/* Private Account Controls (self profile only) */}
+              {profile.isSelf && (
+                <section className="pt-3 border-t border-white/10 space-y-3">
+                  <div className="text-xs font-semibold uppercase tracking-wider text-[#cbbba0]">
+                    Gestione Account
+                  </div>
+
+                  {nickSuccess && (
+                    <div className="rounded-lg bg-[#0f2419] border border-[#34d399]/40 px-3 py-2 text-xs text-[#6ee7b7]">
+                      {nickSuccess}
+                    </div>
+                  )}
+
+                  {editingNick ? (
+                    <form
+                      onSubmit={(e) => void handleSubmitNickname(e)}
+                      className="rounded-xl bg-[#110c09] border border-[#d4a74a]/35 p-3.5 space-y-3"
+                    >
+                      <div>
+                        <label
+                          htmlFor="profile-nickname-input"
+                          className="block text-xs font-medium text-[#cbbba0] mb-1"
+                        >
+                          Nuovo nickname ({NICKNAME_MIN_LENGTH}–{NICKNAME_MAX_LENGTH} caratteri)
+                        </label>
+                        <input
+                          id="profile-nickname-input"
+                          type="text"
+                          value={nickDraft}
+                          disabled={busy}
+                          maxLength={NICKNAME_MAX_LENGTH}
+                          onChange={(e) => {
+                            setNickDraft(e.target.value);
+                            if (nickError) setNickError(null);
+                          }}
+                          className="w-full rounded-lg bg-[#19120d] border border-white/15 px-3 py-2 text-sm text-[#fdf8ec] focus:outline-none focus:border-[#d4a74a]"
+                        />
+                        <p className="text-[11px] text-[#9e8d73] mt-1">
+                          Dopo il cambio dovrai attendere {NICKNAME_CHANGE_COOLDOWN_DAYS} giorni prima di cambiarlo di nuovo.
+                        </p>
+                      </div>
+                      {nickError && (
+                        <div className="rounded-lg bg-[#2a1212] border border-[#f87171]/40 px-3 py-1.5 text-xs text-[#fca5a5]">
+                          {nickError}
+                        </div>
+                      )}
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="submit"
+                          disabled={busy}
+                          className="px-3.5 py-2 rounded-lg bg-[#d4a74a] text-[#140e09] text-xs font-semibold hover:bg-[#e5b95f] disabled:opacity-50 cursor-pointer"
+                        >
+                          {busy ? 'Salvataggio...' : 'Salva Nickname'}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => {
+                            setEditingNick(false);
+                            setNickError(null);
+                          }}
+                          className="px-3 py-2 rounded-lg border border-white/15 text-xs text-[#cbbba0] hover:text-white cursor-pointer"
+                        >
+                          Annulla
+                        </button>
+                      </div>
+                    </form>
+                  ) : null}
+
+                  {confirmDeleteOpen ? (
+                    <div className="rounded-xl bg-[#241010] border border-[#f87171]/55 p-4 space-y-3">
+                      <div className="flex items-start gap-2.5">
+                        <AlertTriangle className="w-4 h-4 text-[#f87171] shrink-0 mt-0.5" />
+                        <div className="text-xs text-[#fecaca] leading-relaxed">
+                          <strong>Eliminazione definitiva:</strong> verranno cancellati per sempre il tuo profilo, l’ELO, tutte le statistiche online/offline e i badge, e il tuo nickname tornerà libero. Vuoi procedere?
+                        </div>
+                      </div>
+                      {deleteError && (
+                        <p className="text-xs text-[#fca5a5] font-medium">{deleteError}</p>
+                      )}
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          disabled={busy}
+                          data-testid="confirm-delete-account-btn"
+                          onClick={() => void handleConfirmDelete()}
+                          className="px-3.5 py-2 rounded-lg bg-[#dc2626] text-white text-xs font-semibold hover:bg-[#ef4444] disabled:opacity-50 cursor-pointer"
+                        >
+                          {busy ? 'Eliminazione...' : 'Conferma eliminazione definitiva'}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => {
+                            setConfirmDeleteOpen(false);
+                            setDeleteError(null);
+                          }}
+                          className="px-3 py-2 rounded-lg border border-white/15 text-xs text-[#e6dac3] hover:bg-white/10 cursor-pointer"
+                        >
+                          Annulla
+                        </button>
+                      </div>
+                    </div>
+                  ) : null}
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={busy || nickCooldownActive}
+                      onClick={() => {
+                        setNickDraft(profile.user.nickname);
+                        setNickError(null);
+                        setNickSuccess(null);
+                        setEditingNick((v) => !v);
+                      }}
+                      title={
+                        nickCooldownActive && nextNickChangeAt
+                          ? `Prossimo cambio disponibile dal ${formatItalianDate(nextNickChangeAt)}`
+                          : 'Modifica il tuo nickname'
+                      }
+                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-[#d4a74a]/40 bg-[#110c09] text-xs font-semibold text-[#f5d078] hover:bg-[#231910] disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer"
+                    >
+                      <Edit3 className="w-3.5 h-3.5" />
+                      {nickCooldownActive && nextNickChangeAt
+                        ? `Cambia nick (dal ${formatItalianDate(nextNickChangeAt)})`
+                        : 'Cambia nickname'}
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={busy}
+                      data-testid="profile-logout-btn"
+                      onClick={() => {
+                        void onLogout().then(() => onClose());
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-white/15 bg-[#110c09] text-xs font-medium text-[#e6dac3] hover:bg-white/10 disabled:opacity-50 cursor-pointer"
+                    >
+                      <LogOut className="w-3.5 h-3.5" />
+                      Esci
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={busy}
+                      data-testid="profile-delete-btn"
+                      onClick={() => {
+                        setEditingNick(false);
+                        setDeleteError(null);
+                        setConfirmDeleteOpen(true);
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-[#f87171]/35 bg-[#1a0d0d] text-xs font-medium text-[#fca5a5] hover:bg-[#2a1212] disabled:opacity-50 cursor-pointer sm:ml-auto"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      Elimina account
+                    </button>
+                  </div>
+                </section>
+              )}
+            </>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};
+
+const StatTile: React.FC<{ label: string; value: string; sub?: string }> = ({
+  label,
+  value,
+  sub,
+}) => (
+  <div className="rounded-lg bg-[#110c09] border border-white/10 px-3 py-2.5">
+    <div className="text-[11px] text-[#9e8d73] truncate">{label}</div>
+    <div className="font-mono-num text-base sm:text-lg font-bold text-[#fdf8ec] mt-0.5">
+      {value}
+    </div>
+    {sub && <div className="font-mono-num text-[10px] text-[#cbbba0] mt-0.5">{sub}</div>}
+  </div>
+);
+
+export default AccountProfileModal;

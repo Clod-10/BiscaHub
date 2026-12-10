@@ -205,6 +205,8 @@ function pickNextCrewBot(
 
 const loadBiscaTable = () => import('./games/bisca/BiscaTable');
 const BiscaTable = lazy(loadBiscaTable);
+const AccountProfileModal = lazy(() => import('./components/AccountProfileModal'));
+const LeaderboardModal = lazy(() => import('./components/LeaderboardModal'));
 
 export default function App() {
   const [screen, setScreen] = useState<ScreenMode>('TITLE');
@@ -234,6 +236,7 @@ export default function App() {
   const [rulesOpen, setRulesOpen] = useState(false);
   const [privacyOpen, setPrivacyOpen] = useState(false);
   const [leaderboardOpen, setLeaderboardOpen] = useState(false);
+  const [leaderboardInitialGame, setLeaderboardInitialGame] = useState<GameType>('bisca');
   const [profileModalUserId, setProfileModalUserId] = useState<string | null>(null);
   const accountAuth = useAccountAuth();
   const prevVerifiedNicknameRef = useRef<string | null>(null);
@@ -1867,7 +1870,10 @@ export default function App() {
                   <button
                     type="button"
                     data-testid="homepage-leaderboard-btn"
-                    onClick={() => setLeaderboardOpen(true)}
+                    onClick={() => {
+                      setLeaderboardInitialGame(activeGameType);
+                      setLeaderboardOpen(true);
+                    }}
                     className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-lg bg-[#120d09] border border-white/12 text-xs font-semibold text-[#e7c97f] hover:border-[#d4a74a]/55 hover:bg-[#1d150e] transition-colors cursor-pointer"
                   >
                     <Trophy className="w-3.5 h-3.5 text-[#d4a74a]" />
@@ -2059,77 +2065,43 @@ export default function App() {
         onLogout={accountAuth.logout}
       />
 
-      {/* Temporary minimal holders for Tappa 6 Profile & Leaderboard modals */}
       {profileModalUserId && (
-        <div
-          className="fixed inset-0 z-[65] flex items-center justify-center bg-black/75 p-4"
-          role="dialog"
-          aria-modal="true"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setProfileModalUserId(null);
-          }}
-        >
-          <div className="w-full max-w-sm rounded-xl bg-[#19120d] border border-[#d4a74a]/45 p-5 text-[#f5ecd8] space-y-4">
-            <div className="flex items-center justify-between">
-              <h2 className="font-display text-lg font-bold text-[#fdf8ec]">
-                Profilo Giocatore
-              </h2>
-              <button
-                type="button"
-                onClick={() => setProfileModalUserId(null)}
-                aria-label="Chiudi profilo"
-                className="p-1.5 rounded-lg text-[#cbbba0] hover:text-white hover:bg-white/10 cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            <p className="text-xs text-[#cbbba0]">
-              Schermata profilo completa in arrivo nella prossima tappa (Tappa 6).
-            </p>
-            {accountAuth.user && profileModalUserId === accountAuth.user.id && (
-              <button
-                type="button"
-                disabled={accountAuth.busy}
-                onClick={() => {
-                  void accountAuth.logout().then(() => setProfileModalUserId(null));
-                }}
-                className="w-full py-2 rounded-lg border border-[#f87171]/45 text-xs font-semibold text-[#fca5a5] hover:bg-[#2a1212] cursor-pointer"
-              >
-                Esci dall’account
-              </button>
-            )}
-          </div>
-        </div>
+        <Suspense fallback={null}>
+          <AccountProfileModal
+            userId={profileModalUserId}
+            isSelfFallback={Boolean(accountAuth.user && profileModalUserId === accountAuth.user.id)}
+            busy={accountAuth.busy}
+            onClose={() => setProfileModalUserId(null)}
+            onOpenLeaderboard={(gt) => {
+              setProfileModalUserId(null);
+              setLeaderboardInitialGame(gt);
+              setLeaderboardOpen(true);
+            }}
+            onSaveNickname={accountAuth.saveNickname}
+            onLogout={accountAuth.logout}
+            onDeleteAccount={accountAuth.deleteAccount}
+          />
+        </Suspense>
       )}
 
       {leaderboardOpen && (
-        <div
-          className="fixed inset-0 z-[65] flex items-center justify-center bg-black/75 p-4"
-          role="dialog"
-          aria-modal="true"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setLeaderboardOpen(false);
-          }}
-        >
-          <div className="w-full max-w-sm rounded-xl bg-[#19120d] border border-[#d4a74a]/45 p-5 text-[#f5ecd8] space-y-3">
-            <div className="flex items-center justify-between">
-              <h2 className="font-display text-lg font-bold text-[#fdf8ec]">
-                Classifica Globale
-              </h2>
-              <button
-                type="button"
-                onClick={() => setLeaderboardOpen(false)}
-                aria-label="Chiudi classifica"
-                className="p-1.5 rounded-lg text-[#cbbba0] hover:text-white hover:bg-white/10 cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            <p className="text-xs text-[#cbbba0]">
-              Classifica completa in arrivo nella prossima tappa (Tappa 6).
-            </p>
-          </div>
-        </div>
+        <Suspense fallback={null}>
+          <LeaderboardModal
+            isOpen={leaderboardOpen}
+            initialGameType={leaderboardInitialGame}
+            currentUserId={accountAuth.user?.id ?? null}
+            isLoggedIn={accountAuth.isLoggedIn}
+            onSignIn={() => {
+              setLeaderboardOpen(false);
+              void accountAuth.startSignIn();
+            }}
+            onSelectPlayer={(uid) => {
+              setLeaderboardOpen(false);
+              setProfileModalUserId(uid);
+            }}
+            onClose={() => setLeaderboardOpen(false)}
+          />
+        </Suspense>
       )}
 
       <AppUpdateBanner />
