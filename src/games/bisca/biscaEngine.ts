@@ -1695,6 +1695,7 @@ export function computeMatchStandings(state: BiscaMatchState): PlayerStanding[] 
 export function getFinalStandingsAwardSuffix(award: PirateAward): string | null {
   if (
     (award.id === 'attonnato' ||
+      award.id === 'piccionato' ||
       award.id === 'serpiente' ||
       award.id === 'marraffa' ||
       award.id === 'all_in' ||

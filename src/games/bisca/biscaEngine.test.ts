@@ -2300,7 +2300,7 @@ test('victim receives attonnato when trapped by a killer who already exceeded bi
   );
 });
 
-test('computeMatchStandings exposes count and getFinalStandingsAwardSuffix renders x2/x3 only for repeated serpiente and attonnato badges', () => {
+test('computeMatchStandings exposes count and getFinalStandingsAwardSuffix renders x2/x3 for repeated trap/countable badges', () => {
   const base = createMatch(
     [
       { id: 'p0', name: 'Jack', isBot: false },
@@ -2360,14 +2360,24 @@ test('computeMatchStandings exposes count and getFinalStandingsAwardSuffix rende
   assert.equal(getFinalStandingsAwardSuffix(jackSerpente!), 'x3');
   assert.equal(barbossaAttonnato?.count, 2);
   assert.equal(getFinalStandingsAwardSuffix(barbossaAttonnato!), 'x2');
-  // Other badges (e.g. piccionato) do not render xN suffix
-  assert.equal(getFinalStandingsAwardSuffix(barbossaPiccionato!), null);
+  assert.equal(barbossaPiccionato?.count, 2);
+  assert.equal(getFinalStandingsAwardSuffix(barbossaPiccionato!), 'x2');
+  // Other badges (e.g. armadio) do not render xN suffix
+  assert.equal(
+    getFinalStandingsAwardSuffix({
+      id: 'armadio',
+      label: 'Armadio',
+      description: 'Tutte le 3 figure dello stesso seme (2x)',
+      count: 2,
+    }),
+    null
+  );
   // Single occurrence stays without x1
   assert.equal(
     getFinalStandingsAwardSuffix({
-      id: 'attonnato',
-      label: 'Attonnato',
-      description: 'Beffato di misura (1x)',
+      id: 'piccionato',
+      label: 'Piccionato',
+      description: 'Beffato dall’Asso di Denari (1x)',
       count: 1,
     }),
     null
