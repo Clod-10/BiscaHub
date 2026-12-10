@@ -1,5 +1,5 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { BookOpen, Bot, Globe, RotateCcw, Smartphone, Trophy, X } from 'lucide-react';
+import { BookOpen, Bot, ChevronRight, Globe, RotateCcw, Smartphone, Trophy, User, X } from 'lucide-react';
 import {
   BOT_CREW_ROSTER,
   buildRandomizedBotRoster,
@@ -38,10 +38,7 @@ import { AppUpdateBanner } from './components/AppUpdateBanner';
 import { LaunchSplash } from './components/LaunchSplash';
 import { getOrCreatePlayerUid } from './services/playerIdentity';
 import { soundFx } from './utils/sound';
-import {
-  shouldPlayHomepageThemeMusic,
-  shouldToggleMusicOnKeydown,
-} from './utils/handHelpers';
+import { shouldPlayHomepageThemeMusic } from './utils/handHelpers';
 import {
   buildAndroidAppIntentUrl,
   detectIsAndroidBrowser,
@@ -242,9 +239,6 @@ export default function App() {
   const prevVerifiedNicknameRef = useRef<string | null>(null);
   const offlineMatchIdRef = useRef<number>(0);
   const reportedOfflineMatchIdRef = useRef<number>(0);
-  const [homepageMusicOn, setHomepageMusicOn] = useState(
-    () => soundFx.homepageMusicEnabled && !soundFx.muted
-  );
 
   // Sync playerName with verified Google account nickname (clear on logout so guest never hits registered-nick conflict)
   const verifiedAccountNickname = accountAuth.user?.nickname ?? null;
@@ -957,7 +951,6 @@ export default function App() {
     soundFx.setHomepageActive(
       shouldPlayHomepageThemeMusic({ screen, matchPhase: activeMatch?.phase })
     );
-    setHomepageMusicOn(soundFx.homepageMusicEnabled && !soundFx.muted);
   }, [screen, activeMatch?.phase]);
 
   useEffect(() => {
@@ -965,45 +958,6 @@ export default function App() {
       soundFx.setHomepageActive(false);
     };
   }, []);
-
-  const handleToggleHomepageMusic = useCallback(() => {
-    if (soundFx.muted) {
-      soundFx.setMuted(false);
-      if (!soundFx.homepageMusicEnabled) {
-        soundFx.toggleHomepageMusic();
-      }
-    } else {
-      soundFx.toggleHomepageMusic();
-    }
-    setHomepageMusicOn(soundFx.homepageMusicEnabled && !soundFx.muted);
-  }, []);
-
-  // Spacebar toggles homepage/lobby music (ignored while typing or during a match)
-  useEffect(() => {
-    if (screen !== 'TITLE' && screen !== 'LOBBY') return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      const target = e.target as HTMLElement | null;
-      if (
-        !shouldToggleMusicOnKeydown({
-          screen,
-          key: e.key,
-          code: e.code,
-          repeat: e.repeat,
-          metaKey: e.metaKey,
-          ctrlKey: e.ctrlKey,
-          altKey: e.altKey,
-          targetTagName: target?.tagName,
-          isContentEditable: Boolean(target?.isContentEditable),
-        })
-      ) {
-        return;
-      }
-      e.preventDefault();
-      handleToggleHomepageMusic();
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [screen, handleToggleHomepageMusic]);
 
   const startQuickMatch = useCallback(
     (nameOverride?: string) => {
@@ -1541,80 +1495,14 @@ export default function App() {
           <header className="relative z-10 max-w-6xl w-full mx-auto px-3 pt-3 pb-1 sm:px-6 sm:pt-6 sm:pb-2 flex items-center justify-between gap-2 sm:gap-4 shrink-0">
             <div className="flex flex-1 items-center gap-2 sm:flex-initial sm:gap-3 min-w-0">
               <PirateCompassIcon className="w-8 h-8 sm:w-11 sm:h-11 shrink-0" />
-              <div className="mobile-brand-container flex-1 min-w-0 pr-1 sm:flex-initial sm:pr-0">
-                <span className="mobile-brand-text block font-mono-num uppercase tracking-[0.02em] sm:tracking-[0.2em] leading-tight text-[#d4a74a] whitespace-nowrap">
+              <div className="mobile-brand-container flex-1 min-w-0 overflow-hidden pr-0.5 sm:flex-initial sm:overflow-visible sm:pr-0">
+                <span className="mobile-brand-text block font-mono-num uppercase tracking-[0.01em] sm:tracking-[0.2em] leading-tight text-[#d4a74a] whitespace-nowrap">
                   Pirates of the Technopole
                 </span>
               </div>
             </div>
 
             <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-              <button
-                type="button"
-                onClick={handleToggleHomepageMusic}
-                aria-pressed={homepageMusicOn}
-                aria-label={homepageMusicOn ? 'Disattiva musica homepage' : 'Attiva musica homepage'}
-                title={homepageMusicOn ? 'Tema pirata attivo (clicca per spegnere)' : 'Attiva tema pirata'}
-                data-testid="homepage-music-toggle"
-                className={`inline-flex items-center justify-center w-8 h-8 sm:w-9 sm:h-9 rounded-lg border transition-colors cursor-pointer shrink-0 ${
-                  homepageMusicOn
-                    ? 'border-[#d4a74a]/60 bg-[#231910] text-[#f5d078] hover:bg-[#2d2115]'
-                    : 'border-white/15 bg-[#18110c]/85 text-[#d6cbb8] hover:text-white hover:bg-white/10'
-                }`}
-              >
-                <svg
-                  viewBox="0 0 24 24"
-                  className={`w-4 h-4 sm:w-[18px] sm:h-[18px] transition-opacity ${homepageMusicOn ? 'opacity-100' : 'opacity-65'}`}
-                  fill="none"
-                  aria-hidden="true"
-                >
-                  {/* Cork stopper */}
-                  <rect
-                    x="9.5"
-                    y="2"
-                    width="5"
-                    height="3"
-                    rx="0.8"
-                    fill={homepageMusicOn ? '#c07a38' : '#78716c'}
-                    stroke="currentColor"
-                    strokeWidth="1.2"
-                  />
-                  {/* Rum bottle neck & rounded pirate flask body */}
-                  <path
-                    d="M10 5h4v2.7c0 .6.3 1.1.8 1.5l1.6 1.2c1 .8 1.6 2 1.6 3.3V19a2.5 2.5 0 0 1-2.5 2.5h-7A2.5 2.5 0 0 1 6 19v-5.3c0-1.3.6-2.5 1.6-3.3l1.6-1.2c.5-.4.8-.9.8-1.5V5z"
-                    fill={homepageMusicOn ? '#4a2511' : '#1f1814'}
-                    stroke="currentColor"
-                    strokeWidth="1.5"
-                    strokeLinejoin="round"
-                  />
-                  {/* Bottle rim */}
-                  <line x1="9" y1="5.2" x2="15" y2="5.2" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
-                  {/* Parchment label */}
-                  <rect
-                    x="8.2"
-                    y="13"
-                    width="7.6"
-                    height="5.2"
-                    rx="0.8"
-                    fill={homepageMusicOn ? '#f5d078' : '#a8a29e'}
-                    fillOpacity={homepageMusicOn ? '0.92' : '0.45'}
-                  />
-                  {/* Pirate 'X' rum mark on label */}
-                  <path
-                    d="M10.6 14.3l2.8 2.6m0-2.6l-2.8 2.6"
-                    stroke={homepageMusicOn ? '#3b1d0a' : '#1c1917'}
-                    strokeWidth="1.3"
-                    strokeLinecap="round"
-                  />
-                  {/* Mute diagonal slash when turned off */}
-                  {!homepageMusicOn && (
-                    <>
-                      <line x1="4" y1="20" x2="20" y2="4" stroke="#18110c" strokeWidth="3.2" strokeLinecap="round" />
-                      <line x1="4" y1="20" x2="20" y2="4" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
-                    </>
-                  )}
-                </svg>
-              </button>
               <button
                 type="button"
                 onClick={() => setRulesOpen(true)}
@@ -1628,11 +1516,15 @@ export default function App() {
                   type="button"
                   data-testid="homepage-account-btn"
                   onClick={() => setProfileModalUserId(accountAuth.user!.id)}
-                  title="Apri il tuo profilo"
-                  className="inline-flex items-center justify-center gap-1.5 h-8 sm:h-9 px-2 sm:px-3 rounded-lg border border-[#d4a74a]/55 bg-[#231910] text-[11px] sm:text-xs font-semibold text-[#f5d078] hover:bg-[#2d2115] transition-colors cursor-pointer whitespace-nowrap shrink-0 max-w-[128px] sm:max-w-[176px]"
+                  aria-label="Apri il tuo profilo"
+                  title={
+                    accountAuth.user.nickname
+                      ? `Profilo di ${accountAuth.user.nickname}`
+                      : 'Apri il tuo profilo'
+                  }
+                  className="inline-flex items-center justify-center w-8 h-8 sm:w-9 sm:h-9 rounded-lg border border-[#d4a74a]/60 bg-[#231910] text-[#f5d078] hover:bg-[#2d2115] hover:border-[#f5d078]/85 transition-colors cursor-pointer shrink-0"
                 >
-                  <VerifiedAccountBadge size="xs" />
-                  <span className="truncate">{accountAuth.user.nickname ?? 'Profilo'}</span>
+                  <User className="w-4 h-4 sm:w-[18px] sm:h-[18px]" />
                 </button>
               ) : accountAuth.authConfig?.enabled !== false ? (
                 <button
@@ -1640,9 +1532,11 @@ export default function App() {
                   data-testid="homepage-signin-btn"
                   disabled={accountAuth.busy}
                   onClick={() => void accountAuth.startSignIn()}
+                  aria-label="Accedi con Google"
+                  title="Accedi con Google"
                   className="inline-flex items-center justify-center gap-1.5 h-8 sm:h-9 px-2 sm:px-3 rounded-lg border border-[#d4a74a]/45 bg-[#18110c]/90 text-[11px] sm:text-xs font-semibold text-[#fdf8ec] hover:bg-[#241a12] hover:border-[#d4a74a]/80 disabled:opacity-50 transition-colors cursor-pointer whitespace-nowrap shrink-0"
                 >
-                  <GoogleGIcon className="w-3.5 h-3.5" />
+                  <GoogleGIcon className="w-3.5 h-3.5 shrink-0" />
                   <span>{accountAuth.busy ? '...' : 'Accedi'}</span>
                 </button>
               ) : null}
@@ -1724,35 +1618,55 @@ export default function App() {
                       </button>
                     </div>
                   )}
-                  <div className="flex items-center justify-between gap-2">
-                    <label htmlFor="player-name-input" className="block text-xs font-medium text-[#cbbba0]">
-                      Il tuo nome, pirata?
-                    </label>
-                    {accountAuth.user?.nickname && (
-                      <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[#f5d078]">
-                        <VerifiedAccountBadge size="xs" />
-                        Verificato
+                  {accountAuth.isLoggedIn && accountAuth.user?.nickname ? (
+                    <button
+                      type="button"
+                      data-testid="homepage-logged-in-card"
+                      onClick={() => setProfileModalUserId(accountAuth.user!.id)}
+                      className="group w-full rounded-xl bg-gradient-to-r from-[#231910] via-[#1c140d] to-[#150f0a] border border-[#d4a74a]/35 hover:border-[#d4a74a]/70 px-3.5 py-2.5 flex items-center justify-between gap-3 text-left transition-colors cursor-pointer"
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div className="w-9 h-9 rounded-full bg-[#d4a74a]/15 border border-[#d4a74a]/50 flex items-center justify-center text-[#f5d078] shrink-0">
+                          <User className="w-4 h-4" />
+                        </div>
+                        <div className="min-w-0">
+                          <div className="text-[10px] font-medium uppercase tracking-[0.14em] text-[#a6957a] leading-none">
+                            A bordo come
+                          </div>
+                          <div className="flex items-center gap-1.5 mt-1 min-w-0">
+                            <span className="font-display text-base font-bold text-[#fdf8ec] truncate leading-tight">
+                              {accountAuth.user.nickname}
+                            </span>
+                            <VerifiedAccountBadge size="xs" />
+                          </div>
+                        </div>
+                      </div>
+                      <span className="inline-flex items-center gap-0.5 text-[11px] font-semibold text-[#e7c97f] group-hover:text-[#fdf8ec] transition-colors shrink-0">
+                        Profilo
+                        <ChevronRight className="w-3.5 h-3.5" />
                       </span>
-                    )}
-                  </div>
-                  <input
-                    id="player-name-input"
-                    type="text"
-                    value={playerName}
-                    readOnly={Boolean(accountAuth.user?.nickname)}
-                    onChange={(e) => {
-                      if (accountAuth.user?.nickname) return;
-                      setPlayerName(e.target.value);
-                      if (roomError) setRoomError(null);
-                    }}
-                    placeholder="Inserisci il tuo nome"
-                    maxLength={24}
-                    className={`w-full rounded-lg bg-[#100b08] border px-3.5 py-2.5 text-base sm:text-sm text-[#fdf8ec] placeholder:text-[#7c6d56] focus:outline-none ${
-                      accountAuth.user?.nickname
-                        ? 'border-[#d4a74a]/45 text-[#f5d078] font-medium cursor-default'
-                        : 'border-white/15 focus:border-[#d4a74a]'
-                    }`}
-                  />
+                    </button>
+                  ) : (
+                    <>
+                      <div className="flex items-center justify-between gap-2">
+                        <label htmlFor="player-name-input" className="block text-xs font-medium text-[#cbbba0]">
+                          Il tuo nome, pirata?
+                        </label>
+                      </div>
+                      <input
+                        id="player-name-input"
+                        type="text"
+                        value={playerName}
+                        onChange={(e) => {
+                          setPlayerName(e.target.value);
+                          if (roomError) setRoomError(null);
+                        }}
+                        placeholder="Inserisci il tuo nome"
+                        maxLength={24}
+                        className="w-full rounded-lg bg-[#100b08] border border-white/15 focus:border-[#d4a74a] px-3.5 py-2.5 text-base sm:text-sm text-[#fdf8ec] placeholder:text-[#7c6d56] focus:outline-none"
+                      />
+                    </>
+                  )}
 
                   <div className="grid grid-cols-2 gap-1.5 p-1 rounded-lg bg-[#100b08] border border-white/10">
                     <button

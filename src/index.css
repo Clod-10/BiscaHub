@@ -44,7 +44,7 @@
 }
 
 .mobile-brand-text {
-  font-size: clamp(9.5px, 6cqi, 16px);
+  font-size: clamp(6px, 6.2cqi, 15px);
 }
 
 .lobby-subtitle-container {

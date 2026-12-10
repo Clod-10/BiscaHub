@@ -371,7 +371,11 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
                       <Globe className="w-3.5 h-3.5" />
                       Statistiche Online (Classificate)
                     </div>
-                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                    <div
+                      className={`grid grid-cols-2 ${
+                        selectedGame === 'bisca' ? 'sm:grid-cols-4' : 'sm:grid-cols-3'
+                      } gap-2.5`}
+                    >
                       <StatTile label="Partite" value={String(gameSection.online.gamesPlayed)} />
                       <StatTile
                         label="Vittorie"
@@ -387,18 +391,11 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
                         }
                       />
                       {selectedGame === 'bisca' && gameSection.online.bisca && (
-                        <>
-                          <StatTile
-                            label="Dichiarazioni esatte"
-                            value={`${gameSection.online.bisca.exactBidRate}%`}
-                            sub={`${gameSection.online.bisca.exactBids}/${gameSection.online.bisca.roundsPlayed} round`}
-                          />
-                          <StatTile
-                            label="Vite perse / partita"
-                            value={String(gameSection.online.bisca.livesLostPerGame)}
-                            sub={`${gameSection.online.bisca.livesLost} totali`}
-                          />
-                        </>
+                        <StatTile
+                          label="Dichiarazioni esatte"
+                          value={`${gameSection.online.bisca.exactBidRate}%`}
+                          sub={`${gameSection.online.bisca.exactBids}/${gameSection.online.bisca.roundsPlayed} round`}
+                        />
                       )}
                     </div>
                   </section>
@@ -407,7 +404,7 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
                   <section className="space-y-2.5">
                     <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[#d4a74a]">
                       <Bot className="w-3.5 h-3.5" />
-                      Statistiche Offline (contro Bot)
+                      Statistiche Offline
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                       {BOT_DIFFICULTY_ROWS.map(({ key, label }) => {
@@ -435,18 +432,10 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
                                 <span className="text-[#fdf8ec]">{off.bestWinStreak}</span>
                               </div>
                               {selectedGame === 'bisca' && off.bisca && (
-                                <>
-                                  <div className="flex justify-between">
-                                    <span className="text-[#9e8d73]">Dich. esatte</span>
-                                    <span className="text-[#fdf8ec]">{off.bisca.exactBidRate}%</span>
-                                  </div>
-                                  <div className="flex justify-between">
-                                    <span className="text-[#9e8d73]">Vite perse/p</span>
-                                    <span className="text-[#fdf8ec]">
-                                      {off.bisca.livesLostPerGame}
-                                    </span>
-                                  </div>
-                                </>
+                                <div className="flex justify-between">
+                                  <span className="text-[#9e8d73]">Dich. esatte</span>
+                                  <span className="text-[#fdf8ec]">{off.bisca.exactBidRate}%</span>
+                                </div>
                               )}
                             </div>
                           </div>

@@ -35,7 +35,6 @@ function getHomepageThemeVolume(): number {
 }
 
 const AUDIO_MUTED_KEY = 'biscahub_audio_muted_v1';
-const AUDIO_MUSIC_KEY = 'biscahub_homepage_music_v1';
 const AUDIO_AMBIENT_KEY = 'biscahub_ambient_waves_v1';
 
 function readBoolPref(key: string, fallback: boolean): boolean {
@@ -71,9 +70,9 @@ class SoundEngine {
   // Waves default disabled; persisted once toggled by the user.
   public ambientEnabled = readBoolPref(AUDIO_AMBIENT_KEY, false);
 
-  // Real "He's a Pirate" homepage theme state (Web Audio GainNode guarantees uniform low volume on iOS/Android/Desktop)
+  // Real "He's a Pirate" homepage theme state (always enabled; users control volume via device)
   public homepageActive = false;
-  public homepageMusicEnabled = readBoolPref(AUDIO_MUSIC_KEY, true);
+  public readonly homepageMusicEnabled = true;
   private themeAudio: HTMLAudioElement | null = null;
   private themeSource: AudioBufferSourceNode | null = null;
   private themeGain: GainNode | null = null;
@@ -241,15 +240,11 @@ class SoundEngine {
   }
 
   toggleHomepageMusic(): boolean {
-    this.homepageMusicEnabled = !this.homepageMusicEnabled;
-    writeBoolPref(AUDIO_MUSIC_KEY, this.homepageMusicEnabled);
-    if (this.homepageMusicEnabled && this.homepageActive && !this.muted && !this.isAppHidden()) {
+    if (this.homepageActive && !this.muted && !this.isAppHidden()) {
       this.unlocked = true;
       this.startHomepageTheme();
-    } else {
-      this.stopHomepageTheme();
     }
-    return this.homepageMusicEnabled;
+    return true;
   }
 
   private startDecodedThemeBuffer(ctx: AudioContext, buffer: AudioBuffer) {
