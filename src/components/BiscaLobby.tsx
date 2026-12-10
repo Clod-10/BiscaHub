@@ -19,6 +19,7 @@ import {
 } from '../games/gameTypes';
 import { LobbyGameSelector } from './LobbyGameSelector';
 import { RoomLiveChat } from './RoomLiveChat';
+import { VerifiedAccountBadge } from './VerifiedAccountBadge';
 
 export type { LobbyPlayer } from '../services/realtimeProtocol';
 import type { LobbyPlayer } from '../services/realtimeProtocol';
@@ -32,6 +33,8 @@ interface BiscaLobbyProps {
   isLocalNetworkOnline?: boolean;
   hostUid?: string;
   offlineUids?: readonly string[];
+  verifiedAccountsByUid?: Record<string, string>;
+  onOpenPlayerProfile?: (accountUserId: string) => void;
   serverClockOffsetMs?: number;
   players: LobbyPlayer[];
   gameType?: GameType;
@@ -76,6 +79,8 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
   isLocalNetworkOnline = true,
   hostUid,
   offlineUids,
+  verifiedAccountsByUid,
+  onOpenPlayerProfile,
   serverClockOffsetMs = 0,
   players,
   gameType = DEFAULT_GAME_TYPE,
@@ -357,14 +362,36 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
                   className="flex items-center justify-between gap-3 rounded-lg bg-[#110c09] border border-white/10 px-4 py-3"
                 >
                   <div className="min-w-0">
-                    <div className="flex items-center gap-2">
-                      <span className="font-medium text-sm text-[#fdf8ec] truncate">{p.name}</span>
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      {(() => {
+                        const accountId = !p.isBot
+                          ? verifiedAccountsByUid?.[p.id] ?? p.accountUserId
+                          : undefined;
+                        if (accountId && onOpenPlayerProfile) {
+                          return (
+                            <button
+                              type="button"
+                              onClick={() => onOpenPlayerProfile(accountId)}
+                              className="inline-flex items-center gap-1.5 min-w-0 font-medium text-sm text-[#fdf8ec] hover:text-[#f5d078] transition-colors cursor-pointer"
+                            >
+                              <span className="truncate">{p.name}</span>
+                              <VerifiedAccountBadge size="xs" />
+                            </button>
+                          );
+                        }
+                        return (
+                          <span className="inline-flex items-center gap-1.5 min-w-0 font-medium text-sm text-[#fdf8ec]">
+                            <span className="truncate">{p.name}</span>
+                            {accountId && <VerifiedAccountBadge size="xs" />}
+                          </span>
+                        );
+                      })()}
                       {isSeatHost && (
-                        <span className="text-[11px] font-mono-num text-[#d4a74a]">Host</span>
+                        <span className="text-[11px] font-mono-num text-[#d4a74a] shrink-0">Host</span>
                       )}
                       {isOnline && !p.isBot && (
                         <span
-                          className={`inline-block w-2 h-2 rounded-full ${
+                          className={`inline-block w-2 h-2 rounded-full shrink-0 ${
                             isSeatOnline ? 'bg-[#34d399]' : 'bg-[#ef4444]'
                           }`}
                           title={isSeatOnline ? 'Online' : 'Offline'}
@@ -755,6 +782,8 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
             'Pirata'
           }
           hostUid={hostUid}
+          verifiedAccountsByUid={verifiedAccountsByUid}
+          onOpenPlayerProfile={onOpenPlayerProfile}
           participants={players
             .filter((p) => !p.isBot)
             .map((p) => ({ id: p.id, name: p.name }))}

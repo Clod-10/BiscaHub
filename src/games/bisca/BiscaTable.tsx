@@ -43,7 +43,10 @@ import { ParrotFlightOverlay } from './ParrotFlightOverlay';
 import { HistoryDrawer } from './HistoryDrawer';
 import { TableFeltBackground } from '../../components/TableFeltBackground';
 import { RoomLiveChat } from '../../components/RoomLiveChat';
+import { VerifiedAccountBadge } from '../../components/VerifiedAccountBadge';
+import type { AbandonVerdict } from '../../services/accountProtocol';
 import {
+  AbandonVerdictModal,
   ConfirmLeaveModal,
   ConvertToBotPopover,
   DealerCompassBadge,
@@ -123,6 +126,9 @@ interface GameTableProps {
   isLocalNetworkOnline?: boolean;
   hostUid?: string;
   offlineUids?: readonly string[];
+  isRankedMatch?: boolean;
+  verifiedAccountsByUid?: Record<string, string>;
+  onOpenPlayerProfile?: (accountUserId: string) => void;
   serverClockOffsetMs?: number;
   turnStartedAt?: number | null;
   turnDeadlineAt?: number | null;
@@ -145,7 +151,7 @@ interface GameTableProps {
   onToggleChat?: () => void;
   onCloseChat?: () => void;
   onSendReaction?: (emoji: string, text: string) => void;
-  onConvertPlayerToBot?: (playerId: string) => void;
+  onConvertPlayerToBot?: (playerId: string, abandonVerdict?: AbandonVerdict) => void;
   onToggleRematchReady?: (ready: boolean) => Promise<void> | void;
   onlineActions?: OnlineGameActions;
   onMatchTransition: (
@@ -166,6 +172,9 @@ export const GameTable: React.FC<GameTableProps> = ({
   isLocalNetworkOnline = true,
   hostUid,
   offlineUids,
+  isRankedMatch = false,
+  verifiedAccountsByUid,
+  onOpenPlayerProfile,
   serverClockOffsetMs = 0,
   turnStartedAt = null,
   turnDeadlineAt = null,
@@ -243,6 +252,10 @@ export const GameTable: React.FC<GameTableProps> = ({
   const [sortMode, setSortMode] = useState<HandSortMode>('deal');
   const [confirmBotId, setConfirmBotId] = useState<string | null>(null);
   const [botMenuOppId, setBotMenuOppId] = useState<string | null>(null);
+  const [pendingAbandonTarget, setPendingAbandonTarget] = useState<{
+    id: string;
+    name: string;
+  } | null>(null);
   const [confirmLeaveOpen, setConfirmLeaveOpen] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [lastCompletedTrick, setLastCompletedTrick] = useState<{
@@ -727,6 +740,7 @@ export const GameTable: React.FC<GameTableProps> = ({
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        if (pendingAbandonTarget) return;
         setSelectedCardId(null);
         if (!isActiveHumanSingleAceChoice) {
           setPendingAceCardId(null);
@@ -743,7 +757,16 @@ export const GameTable: React.FC<GameTableProps> = ({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isActiveHumanSingleAceChoice]);
+  }, [isActiveHumanSingleAceChoice, pendingAbandonTarget]);
+
+  // Clear pending abandon verdict modal if the match ends or target was already replaced/eliminated
+  useEffect(() => {
+    if (!pendingAbandonTarget) return;
+    const seat = match.players.find((p) => p.id === pendingAbandonTarget.id);
+    if (!isOnline || !isHost || match.phase === 'GAME_OVER' || !seat || seat.isBot || seat.eliminated) {
+      setPendingAbandonTarget(null);
+    }
+  }, [pendingAbandonTarget, isOnline, isHost, match.phase, match.players]);
 
   // Show +X/-X bid balance banner for 5s right after the dealer finishes bidding (skipped in 1-card blind rounds)
   useEffect(() => {
@@ -1881,6 +1904,7 @@ export const GameTable: React.FC<GameTableProps> = ({
       rulesOpen ||
       historyOpen ||
       confirmLeaveOpen ||
+      Boolean(pendingAbandonTarget) ||
       themeMenuOpen ||
       audioMenuOpen ||
       Boolean(pendingPremoveCardId) ||
@@ -2155,6 +2179,23 @@ export const GameTable: React.FC<GameTableProps> = ({
                             >
                               {opp.name}
                             </span>
+                            {!opp.isBot && verifiedAccountsByUid?.[opp.id] && (
+                              onOpenPlayerProfile ? (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    onOpenPlayerProfile(verifiedAccountsByUid[opp.id]);
+                                  }}
+                                  aria-label={`Apri profilo di ${opp.name}`}
+                                  className="inline-flex items-center shrink-0 hover:scale-110 transition-transform cursor-pointer"
+                                >
+                                  <VerifiedAccountBadge size="xs" />
+                                </button>
+                              ) : (
+                                <VerifiedAccountBadge size="xs" />
+                              )
+                            )}
                             {isPerpetualLeggeIvanActiveForPlayer(match, opp.id) && (
                               <PerpetualIvanBadge playerId={opp.id} compact />
                             )}
@@ -2205,6 +2246,16 @@ export const GameTable: React.FC<GameTableProps> = ({
                           onConfirm={() => {
                             setConfirmBotId(null);
                             setBotMenuOppId(null);
+                            const requiresVerdict = Boolean(
+                              isOnline &&
+                                isRankedMatch &&
+                                !opp.isBot &&
+                                verifiedAccountsByUid?.[opp.id]
+                            );
+                            if (requiresVerdict) {
+                              setPendingAbandonTarget({ id: opp.id, name: opp.name });
+                              return;
+                            }
                             onConvertPlayerToBot?.(opp.id);
                           }}
                           onCancel={() => {
@@ -2621,6 +2672,23 @@ export const GameTable: React.FC<GameTableProps> = ({
                   <div className="font-semibold text-xs sm:text-sm text-[#fdf8ec] truncate flex items-center gap-1 sm:gap-1.5">
                     {isOnline && <OnlineStatusDot isOnline={isHumanOnline} />}
                     <span className="truncate max-w-[140px] sm:max-w-[180px]">{humanPlayer.name}</span>
+                    {!humanPlayer.isBot && verifiedAccountsByUid?.[humanPlayer.id] && (
+                      onOpenPlayerProfile ? (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onOpenPlayerProfile(verifiedAccountsByUid[humanPlayer.id]);
+                          }}
+                          aria-label="Apri il tuo profilo"
+                          className="inline-flex items-center shrink-0 hover:scale-110 transition-transform cursor-pointer"
+                        >
+                          <VerifiedAccountBadge size="xs" />
+                        </button>
+                      ) : (
+                        <VerifiedAccountBadge size="xs" />
+                      )
+                    )}
                     <span className="text-[#d4a74a] text-[11px] sm:text-xs font-normal shrink-0">(Tu)</span>
                     {isPerpetualLeggeIvanActiveForPlayer(match, humanPlayer.id) && (
                       <PerpetualIvanBadge playerId={humanPlayer.id} />
@@ -3162,6 +3230,9 @@ export const GameTable: React.FC<GameTableProps> = ({
                       <span className="font-medium text-[#fdf8ec] truncate max-w-full">
                         {r.name}
                       </span>
+                      {verifiedAccountsByUid?.[r.playerId] && (
+                        <VerifiedAccountBadge size="xs" />
+                      )}
                       {isPerpetualLeggeIvanActiveForPlayer(match, r.playerId) && (
                         <PerpetualIvanBadge playerId={r.playerId} compact />
                       )}
@@ -3314,6 +3385,20 @@ export const GameTable: React.FC<GameTableProps> = ({
                       <div className="flex items-center gap-2 min-w-0">
                         <span className="font-mono-num font-bold text-[#d4a74a]">#{s.rank}</span>
                         <span className="font-semibold text-[#fdf8ec] truncate">{s.name}</span>
+                        {!s.isBot && verifiedAccountsByUid?.[s.playerId] && (
+                          onOpenPlayerProfile ? (
+                            <button
+                              type="button"
+                              onClick={() => onOpenPlayerProfile(verifiedAccountsByUid[s.playerId])}
+                              aria-label={`Apri profilo di ${s.name}`}
+                              className="inline-flex items-center shrink-0 hover:scale-110 transition-transform cursor-pointer"
+                            >
+                              <VerifiedAccountBadge size="xs" />
+                            </button>
+                          ) : (
+                            <VerifiedAccountBadge size="xs" />
+                          )
+                        )}
                         {s.isBot && (
                           <span className="text-[10px] text-[#9e8d73]">Bot</span>
                         )}
@@ -3402,6 +3487,17 @@ export const GameTable: React.FC<GameTableProps> = ({
         }}
       />
 
+      <AbandonVerdictModal
+        playerName={pendingAbandonTarget?.name ?? null}
+        onSelectVerdict={(verdict) => {
+          const target = pendingAbandonTarget;
+          setPendingAbandonTarget(null);
+          if (target) {
+            onConvertPlayerToBot?.(target.id, verdict);
+          }
+        }}
+      />
+
       <HistoryDrawer
         isOpen={historyOpen}
         onClose={() => setHistoryOpen(false)}
@@ -3433,6 +3529,8 @@ export const GameTable: React.FC<GameTableProps> = ({
             'Pirata'
           }
           hostUid={hostUid}
+          verifiedAccountsByUid={verifiedAccountsByUid}
+          onOpenPlayerProfile={onOpenPlayerProfile}
           participants={match.players
             .filter((p) => !p.isBot)
             .map((p) => ({ id: p.id, name: p.name }))}

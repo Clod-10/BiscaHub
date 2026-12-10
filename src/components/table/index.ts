@@ -31,3 +31,4 @@ export {
   type RematchSeatLike,
 } from './OnlineRematchPanel';
 export { ConfirmLeaveModal, type ConfirmLeaveModalProps } from './ConfirmLeaveModal';
+export { AbandonVerdictModal, type AbandonVerdictModalProps } from './AbandonVerdictModal';

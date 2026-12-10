@@ -1,5 +1,5 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { BookOpen, Bot, Globe, RotateCcw, Smartphone, X } from 'lucide-react';
+import { BookOpen, Bot, Globe, RotateCcw, Smartphone, Trophy, X } from 'lucide-react';
 import {
   BOT_CREW_ROSTER,
   buildRandomizedBotRoster,
@@ -13,6 +13,13 @@ import {
   type BiscaMatchState,
   type BiscaRules,
 } from './games/bisca/biscaEngine';
+import { buildBiscaMatchPlayerStats } from './games/elo';
+import type { AbandonVerdict } from './services/accountProtocol';
+import { submitOfflineMatchStats } from './services/accountService';
+import { useAccountAuth } from './hooks/useAccountAuth';
+import { GoogleGIcon, VerifiedAccountBadge } from './components/VerifiedAccountBadge';
+import { GoogleSignInModal } from './components/GoogleSignInModal';
+import { NicknameOnboardingModal } from './components/NicknameOnboardingModal';
 import {
   getSavedLastGameType,
   isPlayableGameType,
@@ -226,9 +233,27 @@ export default function App() {
   const [match, setMatch] = useState<BiscaMatchState | null>(null);
   const [rulesOpen, setRulesOpen] = useState(false);
   const [privacyOpen, setPrivacyOpen] = useState(false);
+  const [leaderboardOpen, setLeaderboardOpen] = useState(false);
+  const [profileModalUserId, setProfileModalUserId] = useState<string | null>(null);
+  const accountAuth = useAccountAuth();
+  const prevVerifiedNicknameRef = useRef<string | null>(null);
+  const offlineMatchIdRef = useRef<number>(0);
+  const reportedOfflineMatchIdRef = useRef<number>(0);
   const [homepageMusicOn, setHomepageMusicOn] = useState(
     () => soundFx.homepageMusicEnabled && !soundFx.muted
   );
+
+  // Sync playerName with verified Google account nickname (clear on logout so guest never hits registered-nick conflict)
+  const verifiedAccountNickname = accountAuth.user?.nickname ?? null;
+  useEffect(() => {
+    const prev = prevVerifiedNicknameRef.current;
+    prevVerifiedNicknameRef.current = verifiedAccountNickname;
+    if (verifiedAccountNickname) {
+      setPlayerName(verifiedAccountNickname);
+    } else if (prev) {
+      setPlayerName((curr) => (curr === prev ? '' : curr));
+    }
+  }, [verifiedAccountNickname]);
 
   useEffect(() => installMobileKeyboardAutoScroll(), []);
   useEffect(() => installFirstOpenNotificationPrompt(), []);
@@ -274,6 +299,13 @@ export default function App() {
   rulesOpenRef.current = rulesOpen;
   const privacyOpenRef = useRef(privacyOpen);
   privacyOpenRef.current = privacyOpen;
+  const accountOverlayOpenRef = useRef(false);
+  accountOverlayOpenRef.current = Boolean(
+    accountAuth.webSignInModalOpen ||
+      accountAuth.user?.needsNickname ||
+      profileModalUserId ||
+      leaderboardOpen
+  );
   const onlineRoomCodeRef = useRef(onlineRoomCode);
   onlineRoomCodeRef.current = onlineRoomCode;
   const chatOpenRef = useRef(chatOpen);
@@ -477,6 +509,7 @@ export default function App() {
           hasBlockingOverlayOpen:
             rulesOpenRef.current ||
             privacyOpenRef.current ||
+            accountOverlayOpenRef.current ||
             (typeof document !== 'undefined' && document.documentElement.dataset.apkDownloading === '1'),
         }),
         onCloseChat: handleCloseChat,
@@ -830,6 +863,38 @@ export default function App() {
         (playerName.trim() || 'Pirata'))
     : (lobbyPlayers[0]?.name ?? 'Pirata');
 
+  const activeVerifiedAccountsByUid = useMemo<Record<string, string> | undefined>(() => {
+    if (isOnline) {
+      return onlineRoom?.verifiedAccountsByUid;
+    }
+    if (accountAuth.user && !accountAuth.user.needsNickname) {
+      return { [activeHumanId]: accountAuth.user.id };
+    }
+    return undefined;
+  }, [isOnline, onlineRoom?.verifiedAccountsByUid, accountAuth.user, activeHumanId]);
+
+  // Report completed offline Bisca matches to server stats when logged in (once per match; silent offline)
+  useEffect(() => {
+    if (isOnline || !match || match.phase !== 'GAME_OVER') return;
+    if (!accountAuth.user || accountAuth.user.needsNickname) return;
+    const currentMatchId = offlineMatchIdRef.current;
+    if (currentMatchId === 0 || reportedOfflineMatchIdRef.current === currentMatchId) return;
+    const humanRow = buildBiscaMatchPlayerStats(match).find((row) => row.playerId === activeHumanId);
+    if (!humanRow) return;
+    reportedOfflineMatchIdRef.current = currentMatchId;
+    void submitOfflineMatchStats({
+      gameType: 'bisca',
+      botDifficulty: match.rules.botDifficulty,
+      won: humanRow.isWinner,
+      bisca: {
+        roundsPlayed: humanRow.roundsPlayed,
+        exactBids: humanRow.exactBids,
+        livesLost: humanRow.livesLost,
+      },
+      badges: humanRow.badges,
+    });
+  }, [isOnline, match, accountAuth.user, activeHumanId]);
+
   // Keep savedAt timestamp fresh while actively connected so 60s quick rejoin stays warm on accidental refresh
   useEffect(() => {
     if (!isOnline || !onlineRoom) return;
@@ -939,16 +1004,28 @@ export default function App() {
 
   const startQuickMatch = useCallback(
     (nameOverride?: string) => {
-      const cleanName = sanitizePlayerName(nameOverride ?? playerName, 'Pirata');
+      const cleanName = sanitizePlayerName(
+        nameOverride ?? accountAuth.user?.nickname ?? playerName,
+        'Pirata'
+      );
       const randomCrew = buildRandomizedBotRoster();
       const crew: LobbyPlayer[] = [
-        { id: 'human-1', name: cleanName, isBot: false },
+        {
+          id: 'human-1',
+          name: cleanName,
+          isBot: false,
+          ...(accountAuth.user && !accountAuth.user.needsNickname
+            ? { accountUserId: accountAuth.user.id }
+            : {}),
+        },
         ...randomCrew.slice(0, 3).map((b, i) => ({
           id: `bot-${i + 1}`,
           name: b.name,
           isBot: true,
         })),
       ];
+      const specialRules = accountAuth.user?.specialRules;
+      offlineMatchIdRef.current += 1;
       setOnlineRoomCode(null);
       setOnlineRoom(null);
       setLobbyPlayers(crew);
@@ -956,11 +1033,14 @@ export default function App() {
         createMatch(crew, rules, Math.random, {
           randomizeSeating: true,
           randomizeDealer: true,
+          ...(specialRules && specialRules.length > 0
+            ? { specialRulesByPlayer: { 'human-1': specialRules } }
+            : {}),
         })
       );
       setScreen('PLAYING');
     },
-    [playerName, rules]
+    [playerName, rules, accountAuth.user]
   );
 
   // Support ?autostart=1, ?room=CODE, PWA launchQueue, and Capacitor Android App Links / deep links
@@ -978,6 +1058,9 @@ export default function App() {
 
     applyDeepLinkUrl(window.location.href);
     const params = new URLSearchParams(window.location.search);
+    if (params.get('privacy') === '1' || params.get('termini') === '1') {
+      setPrivacyOpen(true);
+    }
     if (params.get('autostart') === '1') {
       startQuickMatch('Pirata');
     }
@@ -1181,7 +1264,14 @@ export default function App() {
     const randomizedRoster = buildRandomizedBotRoster();
     botLobbyQueueRef.current = randomizedRoster;
     setLobbyPlayers([
-      { id: 'human-1', name: trimmedName, isBot: false },
+      {
+        id: 'human-1',
+        name: trimmedName,
+        isBot: false,
+        ...(accountAuth.user && !accountAuth.user.needsNickname
+          ? { accountUserId: accountAuth.user.id }
+          : {}),
+      },
       ...randomizedRoster.slice(0, 3).map((bot, idx) => ({
         id: `bot-${idx + 1}`,
         name: bot.name,
@@ -1289,10 +1379,16 @@ export default function App() {
       lobbyPlayers.length <= 2
         ? { ...rules, bonusLifeOnBlindWin: false }
         : rules;
+    const localHumanId = lobbyPlayers[0]?.id ?? 'human-1';
+    const localSpecialRules = accountAuth.user?.specialRules;
+    offlineMatchIdRef.current += 1;
     setMatch(
       createMatch(lobbyPlayers, localResolvedRules, Math.random, {
         randomizeSeating: true,
         randomizeDealer: true,
+        ...(localSpecialRules && localSpecialRules.length > 0
+          ? { specialRulesByPlayer: { [localHumanId]: localSpecialRules } }
+          : {}),
       })
     );
     setScreen('PLAYING');
@@ -1339,9 +1435,9 @@ export default function App() {
   );
 
   const handleConvertPlayerToBot = useCallback(
-    (targetPlayerId: string) => {
+    (targetPlayerId: string, abandonVerdict?: AbandonVerdict) => {
       if (!isOnline || !isHost || !onlineRoomCode) return;
-      if (!sendOnlineConvertPlayerToBot(onlineRoomCode, targetPlayerId)) {
+      if (!sendOnlineConvertPlayerToBot(onlineRoomCode, targetPlayerId, abandonVerdict)) {
         setRoomError('Impossibile affidare il posto al bot in questo momento. Riprova.');
       }
     },
@@ -1371,10 +1467,16 @@ export default function App() {
       lobbyPlayers.length <= 2
         ? { ...rules, bonusLifeOnBlindWin: false }
         : rules;
+    const localHumanId = lobbyPlayers[0]?.id ?? 'human-1';
+    const localSpecialRules = accountAuth.user?.specialRules;
+    offlineMatchIdRef.current += 1;
     setMatch(
       createMatch(lobbyPlayers, localResolvedRules, Math.random, {
         randomizeSeating: true,
         randomizeDealer: true,
+        ...(localSpecialRules && localSpecialRules.length > 0
+          ? { specialRulesByPlayer: { [localHumanId]: localSpecialRules } }
+          : {}),
       })
     );
   };
@@ -1518,6 +1620,29 @@ export default function App() {
                 <BookOpen className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
                 Regole
               </button>
+              {accountAuth.isLoggedIn && accountAuth.user ? (
+                <button
+                  type="button"
+                  data-testid="homepage-account-btn"
+                  onClick={() => setProfileModalUserId(accountAuth.user!.id)}
+                  title="Apri il tuo profilo"
+                  className="inline-flex items-center justify-center gap-1.5 h-8 sm:h-9 px-2 sm:px-3 rounded-lg border border-[#d4a74a]/55 bg-[#231910] text-[11px] sm:text-xs font-semibold text-[#f5d078] hover:bg-[#2d2115] transition-colors cursor-pointer whitespace-nowrap shrink-0 max-w-[128px] sm:max-w-[176px]"
+                >
+                  <VerifiedAccountBadge size="xs" />
+                  <span className="truncate">{accountAuth.user.nickname ?? 'Profilo'}</span>
+                </button>
+              ) : accountAuth.authConfig?.enabled !== false ? (
+                <button
+                  type="button"
+                  data-testid="homepage-signin-btn"
+                  disabled={accountAuth.busy}
+                  onClick={() => void accountAuth.startSignIn()}
+                  className="inline-flex items-center justify-center gap-1.5 h-8 sm:h-9 px-2 sm:px-3 rounded-lg border border-[#d4a74a]/45 bg-[#18110c]/90 text-[11px] sm:text-xs font-semibold text-[#fdf8ec] hover:bg-[#241a12] hover:border-[#d4a74a]/80 disabled:opacity-50 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  <GoogleGIcon className="w-3.5 h-3.5" />
+                  <span>{accountAuth.busy ? '...' : 'Accedi'}</span>
+                </button>
+              ) : null}
             </div>
           </header>
 
@@ -1580,22 +1705,50 @@ export default function App() {
 
                 {/* Entry Card */}
                 <div className="rounded-xl bg-[#18110c] border border-[#d4a74a]/30 p-5 space-y-4 max-w-md shadow-2xl">
+                  {accountAuth.error && !accountAuth.webSignInModalOpen && (
+                    <div
+                      role="alert"
+                      className="rounded-lg bg-[#2a1212] border border-[#f87171]/40 px-3 py-2 text-xs text-[#fca5a5] flex items-center justify-between gap-2"
+                    >
+                      <span>{accountAuth.error}</span>
+                      <button
+                        type="button"
+                        onClick={accountAuth.clearError}
+                        aria-label="Chiudi errore accesso"
+                        className="p-0.5 text-[#fca5a5] hover:text-white cursor-pointer shrink-0"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  )}
                   <div className="flex items-center justify-between gap-2">
                     <label htmlFor="player-name-input" className="block text-xs font-medium text-[#cbbba0]">
                       Il tuo nome, pirata?
                     </label>
+                    {accountAuth.user?.nickname && (
+                      <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[#f5d078]">
+                        <VerifiedAccountBadge size="xs" />
+                        Verificato
+                      </span>
+                    )}
                   </div>
                   <input
                     id="player-name-input"
                     type="text"
                     value={playerName}
+                    readOnly={Boolean(accountAuth.user?.nickname)}
                     onChange={(e) => {
+                      if (accountAuth.user?.nickname) return;
                       setPlayerName(e.target.value);
                       if (roomError) setRoomError(null);
                     }}
                     placeholder="Inserisci il tuo nome"
                     maxLength={24}
-                    className="w-full rounded-lg bg-[#100b08] border border-white/15 px-3.5 py-2.5 text-base sm:text-sm text-[#fdf8ec] placeholder:text-[#7c6d56] focus:outline-none focus:border-[#d4a74a]"
+                    className={`w-full rounded-lg bg-[#100b08] border px-3.5 py-2.5 text-base sm:text-sm text-[#fdf8ec] placeholder:text-[#7c6d56] focus:outline-none ${
+                      accountAuth.user?.nickname
+                        ? 'border-[#d4a74a]/45 text-[#f5d078] font-medium cursor-default'
+                        : 'border-white/15 focus:border-[#d4a74a]'
+                    }`}
                   />
 
                   <div className="grid grid-cols-2 gap-1.5 p-1 rounded-lg bg-[#100b08] border border-white/10">
@@ -1710,6 +1863,16 @@ export default function App() {
                       Gioca coi Bot
                     </button>
                   </div>
+
+                  <button
+                    type="button"
+                    data-testid="homepage-leaderboard-btn"
+                    onClick={() => setLeaderboardOpen(true)}
+                    className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-lg bg-[#120d09] border border-white/12 text-xs font-semibold text-[#e7c97f] hover:border-[#d4a74a]/55 hover:bg-[#1d150e] transition-colors cursor-pointer"
+                  >
+                    <Trophy className="w-3.5 h-3.5 text-[#d4a74a]" />
+                    Classifica Globale
+                  </button>
                 </div>
               </div>
 
@@ -1783,6 +1946,8 @@ export default function App() {
           isLocalNetworkOnline={isNetworkOnline && isWsConnected}
           hostUid={onlineRoom?.hostUid}
           offlineUids={onlineRoom?.offlineUids}
+          verifiedAccountsByUid={activeVerifiedAccountsByUid}
+          onOpenPlayerProfile={(accountId) => setProfileModalUserId(accountId)}
           serverClockOffsetMs={serverClockOffsetMs}
           players={activeLobbyPlayers}
           gameType={activeGameType}
@@ -1827,6 +1992,9 @@ export default function App() {
             isLocalNetworkOnline={isNetworkOnline && isWsConnected}
             hostUid={onlineRoom?.hostUid}
             offlineUids={onlineRoom?.offlineUids}
+            isRankedMatch={Boolean(onlineRoom?.isRankedMatch)}
+            verifiedAccountsByUid={activeVerifiedAccountsByUid}
+            onOpenPlayerProfile={(accountId) => setProfileModalUserId(accountId)}
             serverClockOffsetMs={serverClockOffsetMs}
             turnStartedAt={onlineRoom?.turnStartedAt ?? null}
             turnDeadlineAt={onlineRoom?.turnDeadlineAt ?? null}
@@ -1873,6 +2041,95 @@ export default function App() {
 
       {privacyOpen && (
         <PrivacyModal isOpen={privacyOpen} onClose={() => setPrivacyOpen(false)} />
+      )}
+
+      <GoogleSignInModal
+        isOpen={accountAuth.webSignInModalOpen}
+        googleClientId={accountAuth.authConfig?.googleClientId ?? null}
+        busy={accountAuth.busy}
+        error={accountAuth.error}
+        onIdToken={accountAuth.completeGoogleIdTokenLogin}
+        onClose={accountAuth.closeWebSignInModal}
+      />
+
+      <NicknameOnboardingModal
+        isOpen={Boolean(accountAuth.user?.needsNickname)}
+        busy={accountAuth.busy}
+        onSubmitNickname={accountAuth.saveNickname}
+        onLogout={accountAuth.logout}
+      />
+
+      {/* Temporary minimal holders for Tappa 6 Profile & Leaderboard modals */}
+      {profileModalUserId && (
+        <div
+          className="fixed inset-0 z-[65] flex items-center justify-center bg-black/75 p-4"
+          role="dialog"
+          aria-modal="true"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setProfileModalUserId(null);
+          }}
+        >
+          <div className="w-full max-w-sm rounded-xl bg-[#19120d] border border-[#d4a74a]/45 p-5 text-[#f5ecd8] space-y-4">
+            <div className="flex items-center justify-between">
+              <h2 className="font-display text-lg font-bold text-[#fdf8ec]">
+                Profilo Giocatore
+              </h2>
+              <button
+                type="button"
+                onClick={() => setProfileModalUserId(null)}
+                aria-label="Chiudi profilo"
+                className="p-1.5 rounded-lg text-[#cbbba0] hover:text-white hover:bg-white/10 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <p className="text-xs text-[#cbbba0]">
+              Schermata profilo completa in arrivo nella prossima tappa (Tappa 6).
+            </p>
+            {accountAuth.user && profileModalUserId === accountAuth.user.id && (
+              <button
+                type="button"
+                disabled={accountAuth.busy}
+                onClick={() => {
+                  void accountAuth.logout().then(() => setProfileModalUserId(null));
+                }}
+                className="w-full py-2 rounded-lg border border-[#f87171]/45 text-xs font-semibold text-[#fca5a5] hover:bg-[#2a1212] cursor-pointer"
+              >
+                Esci dall’account
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {leaderboardOpen && (
+        <div
+          className="fixed inset-0 z-[65] flex items-center justify-center bg-black/75 p-4"
+          role="dialog"
+          aria-modal="true"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setLeaderboardOpen(false);
+          }}
+        >
+          <div className="w-full max-w-sm rounded-xl bg-[#19120d] border border-[#d4a74a]/45 p-5 text-[#f5ecd8] space-y-3">
+            <div className="flex items-center justify-between">
+              <h2 className="font-display text-lg font-bold text-[#fdf8ec]">
+                Classifica Globale
+              </h2>
+              <button
+                type="button"
+                onClick={() => setLeaderboardOpen(false)}
+                aria-label="Chiudi classifica"
+                className="p-1.5 rounded-lg text-[#cbbba0] hover:text-white hover:bg-white/10 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <p className="text-xs text-[#cbbba0]">
+              Classifica completa in arrivo nella prossima tappa (Tappa 6).
+            </p>
+          </div>
+        </div>
       )}
 
       <AppUpdateBanner />

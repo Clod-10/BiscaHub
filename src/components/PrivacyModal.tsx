@@ -68,7 +68,7 @@ export const PrivacyModal: React.FC<PrivacyModalProps> = ({ isOpen, onClose }) =
               2. Dati Personali e Identificativo Anonimo
             </h3>
             <p className="text-[#cbbba0]">
-              Il sito e l’app non richiedono creazione di account né raccolgono nome reale, indirizzo email, numero di telefono o altri dati personali identificativi. Per il gioco online viene generato localmente un identificativo tecnico anonimo e una chiave segreta di riconnessione salvati sul dispositivo, necessari unicamente a proteggere il tuo posto in stanza; il nickname visualizzato al tavolo è scelto liberamente dall’utente.
+              Il sito e l’app possono essere usati liberamente da anonimi senza registrazione: in questo caso viene generato localmente solo un identificativo tecnico anonimo e una chiave di riconnessione sul dispositivo. Se scegli facoltativamente di accedere con Google per salvare profilo, statistiche e classifica ELO, BiscaHub memorizza esclusivamente l’identificativo tecnico numerico di Google e il nickname che scegli tu: il tuo nome reale, la tua email e la foto del tuo account Google non vengono mai salvati né mostrati. Puoi eliminare il tuo account e tutti i dati associati in qualsiasi momento dal tuo Profilo.
             </p>
           </section>
 

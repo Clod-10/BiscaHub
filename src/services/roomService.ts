@@ -26,6 +26,7 @@ import {
   type RoomChatReactionMeta,
 } from '../utils/liveChat';
 import { getOrCreatePlayerReclaimSecret } from './playerIdentity';
+import { getStoredAccountToken } from './accountService';
 
 export {
   collectIncomingReactions,
@@ -181,9 +182,13 @@ export async function createOnlineRoom(
 ): Promise<{ roomCode: string; room: OnlineRoomDoc }> {
   const cleanName = sanitizePlayerName(hostName, 'Capitano');
   const reclaimSecret = getOrCreatePlayerReclaimSecret();
+  const accountToken = getStoredAccountToken();
   const data = await fetchJsonWithTimeout<CreateRoomHttpResponse>('/api/rooms', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: {
+      'Content-Type': 'application/json',
+      ...(accountToken ? { 'X-Account-Token': accountToken } : {}),
+    },
     body: JSON.stringify({
       hostUid,
       hostName: cleanName,
@@ -210,11 +215,13 @@ export async function joinOnlineRoom(
   const cleanName = sanitizePlayerName(playerName, 'Pirata');
   const existingToken = getSessionToken(code);
   const reclaimSecret = getOrCreatePlayerReclaimSecret();
+  const accountToken = getStoredAccountToken();
   const data = await fetchJsonWithTimeout<JoinRoomHttpResponse>(`/api/rooms/${code}/join`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
       ...(existingToken ? { Authorization: `Bearer ${existingToken}` } : {}),
+      ...(accountToken ? { 'X-Account-Token': accountToken } : {}),
     },
     body: JSON.stringify({
       uid,

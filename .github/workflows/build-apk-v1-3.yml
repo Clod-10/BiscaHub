@@ -714,10 +714,25 @@ jobs:
               'import android.os.Vibrator;',
               'import android.os.VibratorManager;',
               'import android.provider.Settings;',
+              'import androidx.annotation.NonNull;',
               'import androidx.core.app.NotificationCompat;',
               'import androidx.core.app.NotificationManagerCompat;',
               'import androidx.core.content.ContextCompat;',
               'import androidx.core.content.FileProvider;',
+              'import androidx.credentials.ClearCredentialStateRequest;',
+              'import androidx.credentials.Credential;',
+              'import androidx.credentials.CredentialManager;',
+              'import androidx.credentials.CredentialManagerCallback;',
+              'import androidx.credentials.CustomCredential;',
+              'import androidx.credentials.GetCredentialRequest;',
+              'import androidx.credentials.GetCredentialResponse;',
+              'import androidx.credentials.exceptions.ClearCredentialException;',
+              'import androidx.credentials.exceptions.GetCredentialCancellationException;',
+              'import androidx.credentials.exceptions.GetCredentialException;',
+              'import androidx.credentials.exceptions.NoCredentialException;',
+              'import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption;',
+              'import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential;',
+              'import com.google.android.libraries.identity.googleid.GoogleIdTokenParsingException;',
               'import com.getcapacitor.JSArray;',
               'import com.getcapacitor.JSObject;',
               'import com.getcapacitor.Plugin;',
@@ -1749,6 +1764,118 @@ jobs:
               '            call.resolve(res);',
               '        }',
               '    }',
+              '',
+              '    @PluginMethod',
+              '    public void signInWithGoogle(PluginCall call) {',
+              '        String serverClientId = call.getString("serverClientId");',
+              '        if (serverClientId == null || serverClientId.trim().isEmpty()) {',
+              '            call.reject("Configurazione Google Sign-In mancante.");',
+              '            return;',
+              '        }',
+              '        final Activity activity = getActivity();',
+              '        if (activity == null) {',
+              '            call.reject("Attività Android non disponibile.");',
+              '            return;',
+              '        }',
+              '        final String cleanClientId = serverClientId.trim();',
+              '        activity.runOnUiThread(() -> {',
+              '            try {',
+              '                GetSignInWithGoogleOption signInOption = new GetSignInWithGoogleOption.Builder(cleanClientId).build();',
+              '                GetCredentialRequest request = new GetCredentialRequest.Builder()',
+              '                    .addCredentialOption(signInOption)',
+              '                    .build();',
+              '                CredentialManager credentialManager = CredentialManager.create(activity);',
+              '                credentialManager.getCredentialAsync(',
+              '                    activity,',
+              '                    request,',
+              '                    null,',
+              '                    ContextCompat.getMainExecutor(activity),',
+              '                    new CredentialManagerCallback<GetCredentialResponse, GetCredentialException>() {',
+              '                        @Override',
+              '                        public void onResult(GetCredentialResponse result) {',
+              '                            try {',
+              '                                Credential credential = result != null ? result.getCredential() : null;',
+              '                                if (credential instanceof CustomCredential',
+              '                                        && GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL.equals(credential.getType())) {',
+              '                                    GoogleIdTokenCredential googleCred = GoogleIdTokenCredential.createFrom(((CustomCredential) credential).getData());',
+              '                                    String idToken = googleCred.getIdToken();',
+              '                                    if (idToken == null || idToken.trim().isEmpty()) {',
+              '                                        call.reject("Token Google vuoto. Riprova.");',
+              '                                        return;',
+              '                                    }',
+              '                                    JSObject res = new JSObject();',
+              '                                    res.put("idToken", idToken);',
+              '                                    res.put("cancelled", false);',
+              '                                    call.resolve(res);',
+              '                                } else {',
+              '                                    call.reject("Tipo credenziale Google non supportato.");',
+              '                                }',
+              '                            } catch (GoogleIdTokenParsingException e) {',
+              '                                call.reject("Impossibile leggere il token Google.", e);',
+              '                            } catch (Exception e) {',
+              '                                call.reject("Errore durante l\\u2019accesso Google.", e);',
+              '                            }',
+              '                        }',
+              '',
+              '                        @Override',
+              '                        public void onError(@NonNull GetCredentialException e) {',
+              '                            if (e instanceof GetCredentialCancellationException) {',
+              '                                JSObject res = new JSObject();',
+              '                                res.put("cancelled", true);',
+              '                                call.resolve(res);',
+              '                            } else if (e instanceof NoCredentialException) {',
+              '                                call.reject("Nessun account Google disponibile sul dispositivo.");',
+              '                            } else {',
+              '                                String detail = e.getMessage() != null ? e.getMessage() : "Accesso Google non riuscito.";',
+              '                                call.reject("Accesso Google non riuscito: " + detail, e);',
+              '                            }',
+              '                        }',
+              '                    }',
+              '                );',
+              '            } catch (Exception e) {',
+              '                call.reject("Impossibile avviare Google Sign-In nativo.", e);',
+              '            }',
+              '        });',
+              '    }',
+              '',
+              '    @PluginMethod',
+              '    public void signOutGoogle(PluginCall call) {',
+              '        final Activity activity = getActivity();',
+              '        final Context ctx = activity != null ? activity : getContext();',
+              '        if (ctx == null) {',
+              '            JSObject res = new JSObject();',
+              '            res.put("ok", true);',
+              '            call.resolve(res);',
+              '            return;',
+              '        }',
+              '        try {',
+              '            CredentialManager credentialManager = CredentialManager.create(ctx);',
+              '            credentialManager.clearCredentialStateAsync(',
+              '                new ClearCredentialStateRequest(),',
+              '                null,',
+              '                ContextCompat.getMainExecutor(ctx),',
+              '                new CredentialManagerCallback<Void, ClearCredentialException>() {',
+              '                    @Override',
+              '                    public void onResult(Void result) {',
+              '                        JSObject res = new JSObject();',
+              '                        res.put("ok", true);',
+              '                        call.resolve(res);',
+              '                    }',
+              '',
+              '                    @Override',
+              '                    public void onError(@NonNull ClearCredentialException e) {',
+              '                        JSObject res = new JSObject();',
+              '                        res.put("ok", false);',
+              '                        call.resolve(res);',
+              '                    }',
+              '                }',
+              '            );',
+              '        } catch (Exception e) {',
+              '            JSObject res = new JSObject();',
+              '            res.put("ok", false);',
+              '            call.resolve(res);',
+              '        }',
+              '    }',
               '}',
               '',
             ].join('\n')
@@ -1926,6 +2053,13 @@ jobs:
             }
           }
 
+          if (!/androidx\.credentials:credentials:/.test(gradle)) {
+            gradle = gradle.replace(
+              /(\bdependencies\s*\{)/,
+              "$1\n    implementation 'androidx.credentials:credentials:1.3.0'\n    implementation 'androidx.credentials:credentials-play-services-auth:1.3.0'\n    implementation 'com.google.android.libraries.identity.googleid:googleid:1.1.1'"
+            );
+          }
+
           if (process.env.FCM_READY === '1') {
             if (!/com\.google\.firebase:firebase-messaging/.test(gradle)) {
               gradle = gradle.replace(
@@ -1984,16 +2118,22 @@ jobs:
             cp app/build/outputs/apk/debug/app-debug.apk ../BiscaHub.apk
           fi
 
-      - name: Print APK SHA-256 fingerprint for Android App Links
+      - name: Print APK SHA-1 and SHA-256 fingerprints
         run: |
+          SHA1="$(keytool -printcert -jarfile BiscaHub.apk | grep -m1 'SHA1:' | sed 's/.*SHA1:[[:space:]]*//')"
           SHA256="$(keytool -printcert -jarfile BiscaHub.apk | grep -m1 'SHA256:' | sed 's/.*SHA256:[[:space:]]*//')"
+          echo "BiscaHub APK SHA-1: $SHA1"
           echo "BiscaHub APK SHA-256: $SHA256"
           {
-            echo "### BiscaHub APK Signing SHA-256"
+            echo "### BiscaHub APK Signing Fingerprints"
+            echo "**SHA-1** (for Google Cloud Android OAuth Client \`com.biscahub.app\`):"
+            echo "\`\`\`"
+            echo "$SHA1"
+            echo "\`\`\`"
+            echo "**SHA-256** (for \`public/.well-known/assetlinks.json\` Android App Links):"
             echo "\`\`\`"
             echo "$SHA256"
             echo "\`\`\`"
-            echo "Add this fingerprint to \`public/.well-known/assetlinks.json\` (under \`sha256_cert_fingerprints\`) for zero-tap Android App Links opening."
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload BiscaHub APK artifact

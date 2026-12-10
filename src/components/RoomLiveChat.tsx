@@ -38,6 +38,7 @@ import {
   type ChatTypingParticipant,
 } from '../utils/liveChat';
 import { getSavedVibrationEnabled, triggerMobileVibration } from '../utils/handHelpers';
+import { VerifiedAccountBadge } from './VerifiedAccountBadge';
 
 interface RoomLiveChatProps {
   isOpen: boolean;
@@ -46,6 +47,8 @@ interface RoomLiveChatProps {
   currentUserId: string;
   currentPlayerName: string;
   hostUid?: string;
+  verifiedAccountsByUid?: Record<string, string>;
+  onOpenPlayerProfile?: (accountUserId: string) => void;
   participants?: ChatMentionCandidate[];
   initialUnreadCount?: number;
   onConsumeInitialUnread?: () => void;
@@ -64,6 +67,8 @@ export const RoomLiveChat: React.FC<RoomLiveChatProps> = ({
   currentUserId,
   currentPlayerName,
   hostUid,
+  verifiedAccountsByUid,
+  onOpenPlayerProfile,
   participants,
   initialUnreadCount = 0,
   onConsumeInitialUnread,
@@ -990,10 +995,35 @@ export const RoomLiveChat: React.FC<RoomLiveChatProps> = ({
                     }`}
                   >
                     <div className="flex items-baseline justify-between gap-2 text-[10px] mb-0.5">
-                      <span className="font-semibold text-[#e7c97f] truncate">
-                        {authorLabel}
-                        {isSenderHost ? ' · Host' : ''}
-                      </span>
+                      {(() => {
+                        const senderAccountId = verifiedAccountsByUid?.[msg.senderUid];
+                        const content = (
+                          <>
+                            <span className="truncate">{authorLabel}</span>
+                            {senderAccountId && <VerifiedAccountBadge size="xs" />}
+                            {isSenderHost ? <span className="shrink-0">· Host</span> : null}
+                          </>
+                        );
+                        if (senderAccountId && onOpenPlayerProfile) {
+                          return (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onOpenPlayerProfile(senderAccountId);
+                              }}
+                              className="inline-flex items-center gap-1 font-semibold text-[#e7c97f] hover:text-[#fef08a] min-w-0 cursor-pointer"
+                            >
+                              {content}
+                            </button>
+                          );
+                        }
+                        return (
+                          <span className="inline-flex items-center gap-1 font-semibold text-[#e7c97f] min-w-0">
+                            {content}
+                          </span>
+                        );
+                      })()}
                       {timeLabel && (
                         <span className="text-[#8f7e64] font-mono-num shrink-0">{timeLabel}</span>
                       )}
