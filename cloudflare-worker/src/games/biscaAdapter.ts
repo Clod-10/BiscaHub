@@ -29,6 +29,7 @@ import {
 import { buildBiscaMatchPlayerStats } from '../../../src/games/elo';
 import type { ClientWsMessage, LobbyPlayer } from '../../../src/services/realtimeProtocol';
 import type {
+  CreateServerMatchOptions,
   GameActionResult,
   GameNudgeTarget,
   GameSeatSummary,
@@ -397,11 +398,13 @@ export const biscaServerAdapter: ServerGameAdapter<BiscaRules, BiscaMatchState> 
   createMatch(
     lobbyPlayers: readonly LobbyPlayer[],
     rules: BiscaRules,
-    rng: () => number
+    rng: () => number,
+    options?: CreateServerMatchOptions
   ): BiscaMatchState {
     return createBiscaMatch([...lobbyPlayers], rules, rng, {
       randomizeSeating: true,
       randomizeDealer: true,
+      specialRulesByPlayer: options?.specialRulesByPlayer,
     });
   },
 

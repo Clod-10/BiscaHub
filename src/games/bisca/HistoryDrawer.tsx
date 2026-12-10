@@ -68,7 +68,9 @@ export const HistoryDrawer: React.FC<HistoryDrawerProps> = React.memo(({ isOpen,
                 </div>
                 {entry.leggeIvanTriggered && (
                   <div className="text-[11px] text-[#34d399]">
-                    Legge Ivan: rientro con 1 ♥
+                    {entry.leggeIvanPerpetualTriggered
+                      ? 'Ivan risorge, la Legge Ivan resta attiva!'
+                      : 'Legge Ivan: rientro con 1 ♥'}
                   </div>
                 )}
                 {entry.blindBonusTriggered && (

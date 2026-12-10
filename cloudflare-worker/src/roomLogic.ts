@@ -498,6 +498,20 @@ export function joinOrRejoinRoom(params: {
     state.offlineUids = state.offlineUids.filter((id) => id !== uid);
     state.playerPings[uid] = nowMs;
     state.allDisconnectedSince = null;
+    if (verifiedAccountId) {
+      state.verifiedAccountsByUid = {
+        ...(state.verifiedAccountsByUid ?? {}),
+        [uid]: verifiedAccountId,
+      };
+      if (cleanSpecialRules.length > 0) {
+        state.memberSpecialRulesByUid = {
+          ...(state.memberSpecialRulesByUid ?? {}),
+          [uid]: cleanSpecialRules,
+        };
+      } else if (state.memberSpecialRulesByUid && uid in state.memberSpecialRulesByUid) {
+        delete state.memberSpecialRulesByUid[uid];
+      }
+    }
     if (state.hostUid === uid) {
       state.hostFailoverAt = null;
     }
@@ -987,6 +1001,7 @@ export function applyClientAction(params: {
         state.lobbyPlayers.length
       );
       const participantsSnapshot: Record<string, { accountUserId?: string; isInitialBot: boolean }> = {};
+      const specialRulesSnapshot: Record<string, SpecialRuleId[]> = {};
       let verifiedHumansCount = 0;
       let hasInitialBots = false;
       for (const p of state.lobbyPlayers) {
@@ -997,6 +1012,10 @@ export function applyClientAction(params: {
           const accountUserId = state.verifiedAccountsByUid?.[p.id] ?? p.accountUserId;
           if (accountUserId) {
             verifiedHumansCount += 1;
+            const memberRules = (state.memberSpecialRulesByUid?.[p.id] ?? []).filter(isSpecialRuleId);
+            if (memberRules.length > 0) {
+              specialRulesSnapshot[p.id] = memberRules;
+            }
           }
           participantsSnapshot[p.id] = {
             ...(accountUserId ? { accountUserId } : {}),
@@ -1028,7 +1047,10 @@ export function applyClientAction(params: {
       state.turnStartedAt = null;
       state.lastNudgeAt = null;
       state.nextBeersAt = null;
-      state.match = adapter.createMatch(state.lobbyPlayers, resolvedRules, createCryptoRng());
+      state.match = adapter.createMatch(state.lobbyPlayers, resolvedRules, createCryptoRng(), {
+        specialRulesByPlayer:
+          Object.keys(specialRulesSnapshot).length > 0 ? specialRulesSnapshot : undefined,
+      });
       refreshMatchSchedules(state, nowMs);
       state.updatedAt = nowMs;
       return { ok: true, state, broadcastState: true };
@@ -1138,12 +1160,6 @@ export function applyClientAction(params: {
       }
       if (state.pushTokens) {
         delete state.pushTokens[uid];
-      }
-      if (state.verifiedAccountsByUid) {
-        delete state.verifiedAccountsByUid[uid];
-      }
-      if (state.memberSpecialRulesByUid) {
-        delete state.memberSpecialRulesByUid[uid];
       }
       state.updatedAt = nowMs;
       return { ok: true, state, broadcastState: true };

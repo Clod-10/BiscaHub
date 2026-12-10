@@ -20,6 +20,7 @@ export {
   SeatBotBadge,
   OpponentTurnBadge,
   HumanTurnPill,
+  PerpetualIvanBadge,
   DealerCompassBadge,
   ConvertToBotPopover,
   type ConvertToBotPopoverProps,

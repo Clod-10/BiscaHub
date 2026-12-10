@@ -1,3 +1,5 @@
+import type { SpecialRuleId } from '../../services/accountProtocol';
+
 export type EngineSuit = 'denari' | 'coppe' | 'spade' | 'bastoni';
 export type EngineRank = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10;
 
@@ -51,6 +53,7 @@ export interface RoundHistoryEntry {
   cardsCount: number;
   isBlind: boolean;
   leggeIvanTriggered: boolean;
+  leggeIvanPerpetualTriggered?: boolean;
   blindBonusTriggered?: boolean;
   results: {
     playerId: string;
@@ -155,10 +158,39 @@ export interface BiscaMatchState {
   lastTrickWinnerId: string | null;
   lastTrickMessage: string | null;
   leggeIvanUsed: boolean;
+  /**
+   * Snapshotted per-player special rules for this match (keyed by seat playerId).
+   * Populated server-side from verified profile rules (or offline cache) at match start.
+   * Never contains Google sub or email.
+   */
+  specialRulesByPlayer?: Record<string, SpecialRuleId[]>;
   history: RoundHistoryEntry[];
   winnerIds: string[];
   awardEvents?: MatchAwardEvent[];
   premoves?: MatchPremove[];
+}
+
+export function playerHasSpecialRule(
+  state: Pick<BiscaMatchState, 'specialRulesByPlayer'>,
+  playerId: string,
+  ruleId: SpecialRuleId
+): boolean {
+  const rules = state.specialRulesByPlayer?.[playerId];
+  return Boolean(rules && rules.includes(ruleId));
+}
+
+export function isPerpetualLeggeIvanActiveForPlayer(
+  state: Pick<BiscaMatchState, 'rules' | 'leggeIvanUsed' | 'specialRulesByPlayer' | 'players'>,
+  playerId: string
+): boolean {
+  if (state.rules.initialLives <= 1 || state.leggeIvanUsed) {
+    return false;
+  }
+  const player = state.players.find((p) => p.id === playerId);
+  if (!player || player.isBot || player.eliminated) {
+    return false;
+  }
+  return playerHasSpecialRule(state, playerId, 'legge_ivan_perpetua');
 }
 
 // Gerarchia fissa dei semi: Denari > Coppe > Spade > Bastoni
@@ -400,6 +432,7 @@ export function getForbiddenDeclaration(
 export interface CreateMatchOptions {
   randomizeSeating?: boolean;
   randomizeDealer?: boolean;
+  specialRulesByPlayer?: Record<string, readonly SpecialRuleId[]>;
 }
 
 export function createMatch(
@@ -422,6 +455,23 @@ export function createMatch(
     declaration: null,
     tricksWon: 0,
   }));
+
+  let specialRulesByPlayer: Record<string, SpecialRuleId[]> | undefined;
+  if (options.specialRulesByPlayer) {
+    const cleaned: Record<string, SpecialRuleId[]> = {};
+    for (const p of players) {
+      if (p.isBot) continue;
+      const rawList = options.specialRulesByPlayer[p.id];
+      if (!rawList || rawList.length === 0) continue;
+      const deduped = Array.from(new Set(rawList));
+      if (deduped.length > 0) {
+        cleaned[p.id] = deduped;
+      }
+    }
+    if (Object.keys(cleaned).length > 0) {
+      specialRulesByPlayer = cleaned;
+    }
+  }
 
   const dealerIndex =
     options.randomizeDealer && players.length > 0
@@ -451,6 +501,7 @@ export function createMatch(
     lastTrickWinnerId: null,
     lastTrickMessage: null,
     leggeIvanUsed: false,
+    ...(specialRulesByPlayer ? { specialRulesByPlayer } : {}),
     history: [],
     winnerIds: [],
     awardEvents: [],
@@ -926,11 +977,21 @@ export function advanceAfterTrick(state: BiscaMatchState): BiscaMatchState {
     };
   });
 
-  const anyWouldDie = provisional.some((item) => !item.player.eliminated && item.wouldDie);
+  const dyingItems = provisional.filter((item) => !item.player.eliminated && item.wouldDie);
+  const anyWouldDie = dyingItems.length > 0;
   // Legge Ivan non vale se la partita inizia con una sola vita a testa
   const leggeIvanEligible = state.rules.initialLives > 1;
   const leggeIvanTriggered = leggeIvanEligible && !state.leggeIvanUsed && anyWouldDie;
-  const nextLeggeIvanUsed = state.leggeIvanUsed || leggeIvanTriggered;
+  // Legge Ivan perpetua: se muore SOLO il giocatore con la regola speciale (e nessun altro),
+  // torna con 1 vita e la Legge Ivan resta attiva (non si consuma). Se muore insieme ad altri
+  // o muoiono solo altri, tornano tutti con 1 vita e la legge si consuma normalmente.
+  const leggeIvanPerpetualTriggered =
+    leggeIvanTriggered &&
+    dyingItems.length === 1 &&
+    !dyingItems[0].player.isBot &&
+    playerHasSpecialRule(state, dyingItems[0].player.id, 'legge_ivan_perpetua');
+  const nextLeggeIvanUsed =
+    state.leggeIvanUsed || (leggeIvanTriggered && !leggeIvanPerpetualTriggered);
 
   const roundResults: RoundHistoryEntry['results'] = [];
   const updatedPlayers: PlayerState[] = provisional.map((item) => {
@@ -969,6 +1030,7 @@ export function advanceAfterTrick(state: BiscaMatchState): BiscaMatchState {
     cardsCount,
     isBlind,
     leggeIvanTriggered,
+    ...(leggeIvanPerpetualTriggered ? { leggeIvanPerpetualTriggered: true } : {}),
     blindBonusTriggered,
     results: roundResults,
   };
@@ -1112,7 +1174,7 @@ export function convertPlayerToBot(
   if (!target || target.isBot) {
     return state;
   }
-  return {
+  const nextState: BiscaMatchState = {
     ...state,
     players: state.players.map((p) =>
       p.id === playerId
@@ -1127,6 +1189,16 @@ export function convertPlayerToBot(
       (ev) => !(ev.kind === 'offline' && ev.playerId === playerId)
     ),
   };
+  if (state.specialRulesByPlayer && playerId in state.specialRulesByPlayer) {
+    const remaining = { ...state.specialRulesByPlayer };
+    delete remaining[playerId];
+    if (Object.keys(remaining).length > 0) {
+      nextState.specialRulesByPlayer = remaining;
+    } else {
+      delete nextState.specialRulesByPlayer;
+    }
+  }
+  return nextState;
 }
 
 export type PirateAwardId =

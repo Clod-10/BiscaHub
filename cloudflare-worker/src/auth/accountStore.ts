@@ -157,6 +157,36 @@ export async function getSpecialRulesForGoogleSub(
   return out;
 }
 
+export async function getSpecialRulesForUserIds(
+  db: D1Database,
+  userIds: readonly string[]
+): Promise<Record<string, SpecialRuleId[]>> {
+  const uniqueIds = Array.from(
+    new Set(userIds.filter((id) => typeof id === 'string' && id.trim().length > 0))
+  );
+  if (uniqueIds.length === 0) return {};
+  const placeholders = uniqueIds.map(() => '?').join(', ');
+  const result = await db
+    .prepare(
+      `SELECT u.id AS user_id, r.rule_id
+       FROM users u
+       JOIN profile_special_rules r ON r.google_sub = u.google_sub
+       WHERE r.enabled = 1 AND u.id IN (${placeholders})`
+    )
+    .bind(...uniqueIds)
+    .all<{ user_id: string; rule_id: string }>();
+  const out: Record<string, SpecialRuleId[]> = {};
+  for (const row of result.results ?? []) {
+    if (!isSpecialRuleId(row.rule_id)) continue;
+    const list = out[row.user_id] ?? [];
+    if (!list.includes(row.rule_id)) {
+      list.push(row.rule_id);
+    }
+    out[row.user_id] = list;
+  }
+  return out;
+}
+
 export async function upsertUserByGoogleSub(
   db: D1Database,
   googleSub: string,

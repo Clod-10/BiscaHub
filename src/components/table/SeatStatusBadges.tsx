@@ -80,6 +80,23 @@ export const HumanTurnPill: React.FC = () => (
   </span>
 );
 
+export const PerpetualIvanBadge: React.FC<{ playerId: string; compact?: boolean }> = ({
+  playerId,
+  compact = false,
+}) => (
+  <span
+    data-testid={`perpetual-ivan-badge-${playerId}`}
+    title="Legge Ivan perpetua attiva"
+    aria-label="Legge Ivan perpetua attiva"
+    className={`inline-flex items-center justify-center rounded-full bg-[#0f291c] border border-[#34d399]/70 text-[#6ee7b7] font-mono-num font-bold shrink-0 shadow-[0_0_8px_rgba(52,211,153,0.35)] ${
+      compact ? 'px-1 py-0 text-[10px] leading-[14px]' : 'px-1.5 py-0.5 text-[11px] leading-none gap-0.5'
+    }`}
+  >
+    <span aria-hidden="true">∞</span>
+    {!compact && <span className="hidden sm:inline text-[9px] uppercase tracking-wider">Ivan</span>}
+  </span>
+);
+
 export const DealerCompassBadge: React.FC<{ showLabel?: boolean }> = ({ showLabel = false }) => (
   <span
     title="Mazziere di questo round"

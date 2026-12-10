@@ -19,6 +19,7 @@ import {
   getLegalCardsForPlay,
   getLeggeIvanPlayerIds,
   isAceOfDenari,
+  isPerpetualLeggeIvanActiveForPlayer,
   PIRATE_AWARD_DEFINITIONS,
   playCard,
   resolveTrickWinner,
@@ -55,6 +56,7 @@ import {
   OnlineStatusDot,
   OpponentReactionBubble,
   OpponentTurnBadge,
+  PerpetualIvanBadge,
   ReactionsDrawer,
   ReactionsToggleButton,
   SeatBotBadge,
@@ -2153,6 +2155,9 @@ export const GameTable: React.FC<GameTableProps> = ({
                             >
                               {opp.name}
                             </span>
+                            {isPerpetualLeggeIvanActiveForPlayer(match, opp.id) && (
+                              <PerpetualIvanBadge playerId={opp.id} compact />
+                            )}
                             {isTurn && <OpponentTurnBadge playerId={opp.id} />}
                           </div>
                           {isDealer && <DealerCompassBadge />}
@@ -2617,6 +2622,9 @@ export const GameTable: React.FC<GameTableProps> = ({
                     {isOnline && <OnlineStatusDot isOnline={isHumanOnline} />}
                     <span className="truncate max-w-[140px] sm:max-w-[180px]">{humanPlayer.name}</span>
                     <span className="text-[#d4a74a] text-[11px] sm:text-xs font-normal shrink-0">(Tu)</span>
+                    {isPerpetualLeggeIvanActiveForPlayer(match, humanPlayer.id) && (
+                      <PerpetualIvanBadge playerId={humanPlayer.id} />
+                    )}
                     {(isHumanTurnToBid || canHumanPlayNow) && <HumanTurnPill />}
                     {match.players[match.dealerIndex]?.id === humanPlayer.id && (
                       <DealerCompassBadge showLabel />
@@ -3097,9 +3105,20 @@ export const GameTable: React.FC<GameTableProps> = ({
             </div>
 
             {match.history[match.history.length - 1]?.leggeIvanTriggered && (() => {
-              const revived = match.history[match.history.length - 1].results.filter(
+              const latestRound = match.history[match.history.length - 1];
+              const revived = latestRound.results.filter(
                 (r) => r.revivedByLeggeIvan
               );
+              if (latestRound.leggeIvanPerpetualTriggered) {
+                return (
+                  <div
+                    data-testid="legge-ivan-perpetual-banner"
+                    className="rounded-lg bg-[#0f2419] border border-[#34d399]/55 px-3.5 py-2.5 text-xs font-semibold text-[#6ee7b7]"
+                  >
+                    Ivan risorge, la Legge Ivan resta attiva!
+                  </div>
+                );
+              }
               return (
                 <div className="rounded-lg bg-[#0f2419] border border-[#34d399]/40 px-3.5 py-2.5 text-xs text-[#6ee7b7]">
                   <strong>Legge Ivan attivata:</strong>{' '}
@@ -3143,6 +3162,9 @@ export const GameTable: React.FC<GameTableProps> = ({
                       <span className="font-medium text-[#fdf8ec] truncate max-w-full">
                         {r.name}
                       </span>
+                      {isPerpetualLeggeIvanActiveForPlayer(match, r.playerId) && (
+                        <PerpetualIvanBadge playerId={r.playerId} compact />
+                      )}
                       {r.revivedByLeggeIvan && (
                         <span className="text-xs font-medium text-[#34d399] whitespace-nowrap">
                           Legge Ivan · 1 ♥

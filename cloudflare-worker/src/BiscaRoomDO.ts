@@ -30,6 +30,7 @@ import {
   type SocketLivenessEntry,
 } from './roomLogic';
 import { sendFcmDataPush } from './fcm';
+import { getSpecialRulesForUserIds } from './auth/accountStore';
 import { recordRankedOnlineMatch } from './auth/statsStore';
 import {
   extractBearerToken,
@@ -657,6 +658,31 @@ export class BiscaRoomDO extends DurableObject<WorkerEnv> {
         message: 'Troppe azioni ravvicinate. Attendi un attimo.',
       });
       return;
+    }
+
+    // Refresh profile special rules from D1 right before snapshotting a new match
+    // so server-side admin toggles apply cleanly from the very next match.
+    if (
+      (parsed.type === 'start_match' || parsed.type === 'restart_match') &&
+      state.hostUid === att.uid &&
+      this.env.DB &&
+      state.verifiedAccountsByUid &&
+      Object.keys(state.verifiedAccountsByUid).length > 0
+    ) {
+      try {
+        const accountIds = Object.values(state.verifiedAccountsByUid);
+        const rulesByUserId = await getSpecialRulesForUserIds(this.env.DB, accountIds);
+        const refreshed: Record<string, SpecialRuleId[]> = {};
+        for (const [memberUid, accountUserId] of Object.entries(state.verifiedAccountsByUid)) {
+          const rules = rulesByUserId[accountUserId];
+          if (rules && rules.length > 0) {
+            refreshed[memberUid] = rules;
+          }
+        }
+        state.memberSpecialRulesByUid = refreshed;
+      } catch {
+        // Keep existing snapshotted rules if D1 is temporarily unreachable
+      }
     }
 
     const prevAlertState = captureRoomAlertState(state, nowMs);

@@ -1743,6 +1743,85 @@ describe('Server game adapter & registry', () => {
     assert.equal(ignorePayload.humans[0].accountUserId, 'usr_claudio');
     assert.equal(ignorePayload.bots.length, 1);
   });
+
+  it('snapshots server specialRules into Bisca match, preserves account info across leave/rejoin, and clears rule on bot takeover', () => {
+    const t0 = 1_700_000_000_000;
+    const { state } = createInitialRoomState({
+      roomCode: 'IVAN99',
+      hostUid: 'pirate_host_0001',
+      hostName: 'Claudio',
+      accountUserId: 'usr_claudio',
+      rules: { ...DEFAULT_BISCA_RULES, initialLives: 2 },
+      nowMs: t0,
+    });
+    const joinRes = joinOrRejoinRoom({
+      state,
+      uid: 'pirate_ivan_0002',
+      playerName: 'Ivan',
+      accountUserId: 'usr_ivan',
+      specialRules: ['legge_ivan_perpetua'],
+      reclaimSecret: 'reclaim_secret_ivan_123456',
+      nowMs: t0 + 100,
+    });
+    assert.equal(joinRes.ok, true);
+    const connected = new Set(['pirate_host_0001', 'pirate_ivan_0002']);
+
+    // Start match -> server snapshots Ivan's legge_ivan_perpetua into match
+    const startRes = applyClientAction({
+      state,
+      uid: 'pirate_host_0001',
+      msg: { type: 'start_match' },
+      connectedUids: connected,
+      nowMs: t0 + 200,
+    });
+    assert.equal(startRes.ok, true);
+    assert.ok(state.match);
+    assert.deepEqual(state.match.specialRulesByPlayer, {
+      pirate_ivan_0002: ['legge_ivan_perpetua'],
+    });
+
+    // Opponent snapshot sees match.specialRulesByPlayer (for visible marker) while room-level map stays private
+    const snapForClaudio = buildClientRoomSnapshot(state, 'pirate_host_0001', connected, t0 + 250);
+    assert.deepEqual(snapForClaudio.match?.specialRulesByPlayer, {
+      pirate_ivan_0002: ['legge_ivan_perpetua'],
+    });
+    assert.equal('memberSpecialRulesByUid' in snapForClaudio, false);
+
+    // Non-host leaves game temporarily -> verifiedAccountsByUid & memberSpecialRulesByUid stay intact for rejoin
+    applyClientAction({
+      state,
+      uid: 'pirate_ivan_0002',
+      msg: { type: 'leave_game' },
+      connectedUids: new Set(['pirate_host_0001']),
+      nowMs: t0 + 300,
+    });
+    assert.equal(state.verifiedAccountsByUid?.pirate_ivan_0002, 'usr_ivan');
+    assert.deepEqual(state.memberSpecialRulesByUid?.pirate_ivan_0002, ['legge_ivan_perpetua']);
+
+    // Rejoin succeeds and refreshes specialRules if updated server-side
+    const rejoinRes = joinOrRejoinRoom({
+      state,
+      uid: 'pirate_ivan_0002',
+      playerName: 'Ivan',
+      reclaimSecret: 'reclaim_secret_ivan_123456',
+      accountUserId: 'usr_ivan',
+      specialRules: ['legge_ivan_perpetua'],
+      nowMs: t0 + 400,
+    });
+    assert.equal(rejoinRes.ok, true);
+    assert.deepEqual(state.memberSpecialRulesByUid?.pirate_ivan_0002, ['legge_ivan_perpetua']);
+
+    // Converting Ivan to bot strips his special rule from the active match
+    const convRes = applyClientAction({
+      state,
+      uid: 'pirate_host_0001',
+      msg: { type: 'convert_to_bot', targetPlayerId: 'pirate_ivan_0002', abandonVerdict: 'ignore' },
+      connectedUids: connected,
+      nowMs: t0 + 500,
+    });
+    assert.equal(convRes.ok, true);
+    assert.equal(state.match.specialRulesByPlayer, undefined);
+  });
 });
 
 

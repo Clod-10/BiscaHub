@@ -1,5 +1,6 @@
 import type { BiscaMatchState, BiscaRules } from '../../../src/games/bisca/biscaEngine';
 import type { GameType } from '../../../src/games/gameTypes';
+import type { SpecialRuleId } from '../../../src/services/accountProtocol';
 import type {
   ClientWsMessage,
   LobbyPlayer,
@@ -102,6 +103,10 @@ export interface MatchPlayerScoreSummary {
   badges?: Record<string, number>;
 }
 
+export interface CreateServerMatchOptions {
+  specialRulesByPlayer?: Record<string, readonly SpecialRuleId[]>;
+}
+
 export interface ServerGameAdapter<TRules = RoomRules, TMatch = RoomMatchState> {
   readonly gameType: GameType;
   readonly minPlayers: number;
@@ -116,7 +121,12 @@ export interface ServerGameAdapter<TRules = RoomRules, TMatch = RoomMatchState> 
   isBotDifficultyRanked(rules: TRules): boolean;
 
   // Match lifecycle & game-agnostic inspection
-  createMatch(lobbyPlayers: readonly LobbyPlayer[], rules: TRules, rng: () => number): TMatch;
+  createMatch(
+    lobbyPlayers: readonly LobbyPlayer[],
+    rules: TRules,
+    rng: () => number,
+    options?: CreateServerMatchOptions
+  ): TMatch;
   isGameOver(match: TMatch): boolean;
   extractMatchScoreSummary(match: TMatch): MatchPlayerScoreSummary[];
   getPhase(match: TMatch): string;

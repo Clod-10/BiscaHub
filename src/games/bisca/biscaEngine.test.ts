@@ -20,7 +20,9 @@ import {
   getLobbyCardOptions,
   getMaxCardsForCrew,
   getPazzoMinDeclaration,
+  isPerpetualLeggeIvanActiveForPlayer,
   PIRATE_AWARD_DEFINITIONS,
+  playerHasSpecialRule,
   playCard,
   resolveTrickWinner,
   setMatchPremove,
@@ -2531,4 +2533,203 @@ test('Kamikaze and Vile are proportional to declared ratio per cards dealt acros
 
   assert.ok(!early?.awards.some((a) => a.id === 'kamikaze'));
   assert.ok(!early?.awards.some((a) => a.id === 'vile'));
+});
+
+test('Legge Ivan perpetua: solo death revives Ivan indefinitely without consuming the law, until another player dies', () => {
+  let state = createMatch(
+    [
+      { id: 'ivan', name: 'Ivan', isBot: false },
+      { id: 'mario', name: 'Mario', isBot: false },
+      { id: 'luigi', name: 'Luigi', isBot: true },
+    ],
+    { ...DEFAULT_BISCA_RULES, initialLives: 2, initialCards: 3 },
+    () => 0.1,
+    { specialRulesByPlayer: { ivan: ['legge_ivan_perpetua'] } }
+  );
+
+  assert.equal(playerHasSpecialRule(state, 'ivan', 'legge_ivan_perpetua'), true);
+  assert.equal(isPerpetualLeggeIvanActiveForPlayer(state, 'ivan'), true);
+  assert.equal(isPerpetualLeggeIvanActiveForPlayer(state, 'mario'), false);
+  assert.equal(isPerpetualLeggeIvanActiveForPlayer(state, 'luigi'), false);
+
+  // Simulate 5 consecutive solo deaths by Ivan: must resurrect with 1 life and keep Legge Ivan active every time
+  for (let r = 0; r < 5; r++) {
+    const endOfTrickState = {
+      ...state,
+      phase: 'TRICK_COMPLETE' as const,
+      players: state.players.map((p) =>
+        p.id === 'ivan'
+          ? { ...p, hand: [], lives: 1, declaration: 2, tricksWon: 0 }
+          : { ...p, hand: [], lives: 2, declaration: 0, tricksWon: 0 }
+      ),
+    };
+    const afterRound = advanceAfterTrick(endOfTrickState);
+    assert.equal(afterRound.phase, 'ROUND_SUMMARY');
+    assert.equal(afterRound.leggeIvanUsed, false, `round ${r + 1} must NOT consume Legge Ivan`);
+    const latest = afterRound.history[afterRound.history.length - 1];
+    assert.equal(latest.leggeIvanTriggered, true);
+    assert.equal(latest.leggeIvanPerpetualTriggered, true);
+    const ivanRes = latest.results.find((res) => res.playerId === 'ivan')!;
+    assert.equal(ivanRes.revivedByLeggeIvan, true);
+    assert.equal(ivanRes.livesAfter, 1);
+    assert.equal(ivanRes.eliminatedNow, false);
+    assert.equal(isPerpetualLeggeIvanActiveForPlayer(afterRound, 'ivan'), true);
+
+    state = startNextRound(afterRound, () => 0.1);
+  }
+
+  // Now Mario dies alone: Mario revives with 1 life and Legge Ivan IS CONSUMED
+  const marioDiesState = {
+    ...state,
+    phase: 'TRICK_COMPLETE' as const,
+    players: state.players.map((p) =>
+      p.id === 'mario'
+        ? { ...p, hand: [], lives: 1, declaration: 1, tricksWon: 0 }
+        : { ...p, hand: [], lives: p.id === 'ivan' ? 1 : 2, declaration: 0, tricksWon: 0 }
+    ),
+  };
+  const afterMario = advanceAfterTrick(marioDiesState);
+  assert.equal(afterMario.phase, 'ROUND_SUMMARY');
+  assert.equal(afterMario.leggeIvanUsed, true);
+  const marioRound = afterMario.history[afterMario.history.length - 1];
+  assert.equal(marioRound.leggeIvanTriggered, true);
+  assert.equal(marioRound.leggeIvanPerpetualTriggered, undefined);
+  assert.equal(afterMario.players.find((p) => p.id === 'mario')?.lives, 1);
+  assert.equal(isPerpetualLeggeIvanActiveForPlayer(afterMario, 'ivan'), false);
+
+  // Next round Ivan dies alone AFTER law was consumed -> Ivan is eliminated normally!
+  const nextRound = startNextRound(afterMario, () => 0.1);
+  const ivanDiesForReal = {
+    ...nextRound,
+    phase: 'TRICK_COMPLETE' as const,
+    players: nextRound.players.map((p) =>
+      p.id === 'ivan'
+        ? { ...p, hand: [], lives: 1, declaration: 1, tricksWon: 0 }
+        : { ...p, hand: [], lives: 2, declaration: 0, tricksWon: 0 }
+    ),
+  };
+  const afterFinal = advanceAfterTrick(ivanDiesForReal);
+  const ivanFinal = afterFinal.players.find((p) => p.id === 'ivan')!;
+  assert.equal(ivanFinal.eliminated, true);
+  assert.equal(ivanFinal.lives, 0);
+  const lastEntry = afterFinal.history[afterFinal.history.length - 1];
+  assert.equal(lastEntry.leggeIvanTriggered, false);
+  assert.equal(lastEntry.leggeIvanPerpetualTriggered, undefined);
+
+  // Existing badge rule check: revived earlier + first eliminated => Ivano badge
+  const gameOverState = {
+    ...afterFinal,
+    phase: 'GAME_OVER' as const,
+    winnerIds: ['luigi'],
+  };
+  const standings = computeMatchStandings(gameOverState);
+  const ivanStanding = standings.find((s) => s.playerId === 'ivan')!;
+  assert.ok(ivanStanding.awards.some((a) => a.id === 'ivano'));
+});
+
+test('Legge Ivan perpetua: Ivan dying together with another player consumes the law, and Miracolato badge works as usual', () => {
+  let state = createMatch(
+    [
+      { id: 'ivan', name: 'Ivan', isBot: false },
+      { id: 'mario', name: 'Mario', isBot: false },
+      { id: 'luigi', name: 'Luigi', isBot: true },
+    ],
+    { ...DEFAULT_BISCA_RULES, initialLives: 2, initialCards: 3 },
+    () => 0.2,
+    { specialRulesByPlayer: { ivan: ['legge_ivan_perpetua'] } }
+  );
+
+  // Round 1: Ivan and Mario BOTH die simultaneously
+  const bothDieState = {
+    ...state,
+    phase: 'TRICK_COMPLETE' as const,
+    players: state.players.map((p) =>
+      p.id === 'luigi'
+        ? { ...p, hand: [], lives: 2, declaration: 0, tricksWon: 0 }
+        : { ...p, hand: [], lives: 1, declaration: 2, tricksWon: 0 }
+    ),
+  };
+  const afterBoth = advanceAfterTrick(bothDieState);
+  assert.equal(afterBoth.phase, 'ROUND_SUMMARY');
+  assert.equal(afterBoth.leggeIvanUsed, true, 'simultaneous death with another player must consume law');
+  const entry = afterBoth.history[afterBoth.history.length - 1];
+  assert.equal(entry.leggeIvanTriggered, true);
+  assert.equal(entry.leggeIvanPerpetualTriggered, undefined);
+  assert.equal(afterBoth.players.find((p) => p.id === 'ivan')?.lives, 1);
+  assert.equal(afterBoth.players.find((p) => p.id === 'mario')?.lives, 1);
+  assert.equal(isPerpetualLeggeIvanActiveForPlayer(afterBoth, 'ivan'), false);
+
+  // Round 2: Mario and Luigi die, Ivan survives and wins -> Ivan gets Miracolato (not Re dei Pirati)
+  state = startNextRound(afterBoth, () => 0.2);
+  const ivanWinsState = {
+    ...state,
+    phase: 'TRICK_COMPLETE' as const,
+    players: state.players.map((p) =>
+      p.id === 'ivan'
+        ? { ...p, hand: [], lives: 1, declaration: 0, tricksWon: 0 }
+        : { ...p, hand: [], lives: 1, declaration: 2, tricksWon: 0 }
+    ),
+  };
+  const gameOver = advanceAfterTrick(ivanWinsState);
+  assert.equal(gameOver.phase, 'GAME_OVER');
+  assert.deepEqual(gameOver.winnerIds, ['ivan']);
+  const standings = computeMatchStandings(gameOver);
+  const ivanStanding = standings.find((s) => s.playerId === 'ivan')!;
+  assert.ok(ivanStanding.awards.some((a) => a.id === 'miracolato'));
+  assert.ok(!ivanStanding.awards.some((a) => a.id === 're_dei_pirati'));
+});
+
+test('Legge Ivan perpetua: disabled in 1-life matches, ignored for bots, and stripped when converted to bot', () => {
+  // 1-life match: no Legge Ivan and no perpetual bonus for anyone
+  const oneLife = createMatch(
+    [
+      { id: 'ivan', name: 'Ivan', isBot: false },
+      { id: 'bot1', name: 'Bot', isBot: true },
+    ],
+    { ...DEFAULT_BISCA_RULES, initialLives: 1, initialCards: 3 },
+    () => 0.3,
+    { specialRulesByPlayer: { ivan: ['legge_ivan_perpetua'], bot1: ['legge_ivan_perpetua'] } }
+  );
+  assert.equal(playerHasSpecialRule(oneLife, 'bot1', 'legge_ivan_perpetua'), false);
+  assert.equal(isPerpetualLeggeIvanActiveForPlayer(oneLife, 'ivan'), false);
+
+  const oneLifeEnd = advanceAfterTrick({
+    ...oneLife,
+    phase: 'TRICK_COMPLETE',
+    players: oneLife.players.map((p) =>
+      p.id === 'ivan'
+        ? { ...p, hand: [], lives: 1, declaration: 1, tricksWon: 0 }
+        : { ...p, hand: [], lives: 1, declaration: 0, tricksWon: 0 }
+    ),
+  });
+  assert.equal(oneLifeEnd.phase, 'GAME_OVER');
+  assert.equal(oneLifeEnd.players.find((p) => p.id === 'ivan')?.eliminated, true);
+  assert.equal(oneLifeEnd.history[0].leggeIvanTriggered, false);
+
+  // Converting Ivan to bot strips his special rule so replacement bot does not get infinite revives
+  const multiLife = createMatch(
+    [
+      { id: 'ivan', name: 'Ivan', isBot: false },
+      { id: 'mario', name: 'Mario', isBot: false },
+    ],
+    { ...DEFAULT_BISCA_RULES, initialLives: 2, initialCards: 3 },
+    () => 0.3,
+    { specialRulesByPlayer: { ivan: ['legge_ivan_perpetua'] } }
+  );
+  assert.equal(isPerpetualLeggeIvanActiveForPlayer(multiLife, 'ivan'), true);
+  const converted = convertPlayerToBot(multiLife, 'ivan');
+  assert.equal(isPerpetualLeggeIvanActiveForPlayer(converted, 'ivan'), false);
+  assert.equal(converted.specialRulesByPlayer, undefined);
+
+  const afterBotIvanDeath = advanceAfterTrick({
+    ...converted,
+    phase: 'TRICK_COMPLETE',
+    players: converted.players.map((p) =>
+      p.id === 'ivan'
+        ? { ...p, hand: [], lives: 1, declaration: 1, tricksWon: 0 }
+        : { ...p, hand: [], lives: 2, declaration: 0, tricksWon: 0 }
+    ),
+  });
+  assert.equal(afterBotIvanDeath.leggeIvanUsed, true);
+  assert.equal(afterBotIvanDeath.history[0].leggeIvanPerpetualTriggered, undefined);
 });
