@@ -98,7 +98,7 @@ export const NicknameOnboardingModal: React.FC<NicknameOnboardingModalProps> = (
               className="w-full rounded-lg bg-[#100b08] border border-white/15 px-3.5 py-2.5 text-base sm:text-sm text-[#fdf8ec] placeholder:text-[#7c6d56] focus:outline-none focus:border-[#d4a74a]"
             />
             <p className="text-[11px] text-[#9e8d73] mt-1.5">
-              Potrai modificarlo al massimo una volta ogni {NICKNAME_CHANGE_COOLDOWN_DAYS} giorni.
+              Potrai cambiarlo liberamente una prima volta, e poi una volta ogni {NICKNAME_CHANGE_COOLDOWN_DAYS} giorni.
             </p>
           </div>
 
