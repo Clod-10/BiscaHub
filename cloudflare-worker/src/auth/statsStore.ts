@@ -157,12 +157,33 @@ export async function recordRankedOnlineMatch(
     return { recorded: false };
   }
 
+  // Verify which participating accounts still exist in `users` so deleting an account
+  // mid-match never triggers a FOREIGN KEY rollback that wipes ELO for everyone else.
+  const humanIds = Array.from(new Set(payload.humans.map((h) => h.accountUserId)));
+  const idPlaceholders = humanIds.map(() => '?').join(', ');
+  const aliveUsersRes = await db
+    .prepare(`SELECT id FROM users WHERE id IN (${idPlaceholders})`)
+    .bind(...humanIds)
+    .all<{ id: string }>();
+  const aliveUserIds = new Set((aliveUsersRes.results ?? []).map((r) => r.id));
+  if (aliveUserIds.size === 0) {
+    return { recorded: false };
+  }
+
   // Load current ELO & streak for every participating logged human
   const existingByUser = new Map<
     string,
     { elo: number; currentWinStreak: number; bestWinStreak: number }
   >();
   for (const h of payload.humans) {
+    if (!aliveUserIds.has(h.accountUserId)) {
+      existingByUser.set(h.accountUserId, {
+        elo: INITIAL_ELO,
+        currentWinStreak: 0,
+        bestWinStreak: 0,
+      });
+      continue;
+    }
     const row = await db
       .prepare(
         'SELECT elo, current_win_streak, best_win_streak FROM user_game_stats WHERE user_id = ? AND game_type = ?'
@@ -199,6 +220,9 @@ export async function recordRankedOnlineMatch(
   ];
 
   for (const h of payload.humans) {
+    if (!aliveUserIds.has(h.accountUserId)) {
+      continue;
+    }
     const prev = existingByUser.get(h.accountUserId) ?? {
       elo: INITIAL_ELO,
       currentWinStreak: 0,

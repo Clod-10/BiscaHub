@@ -36,6 +36,7 @@ import { VerifiedAccountBadge } from './VerifiedAccountBadge';
 export interface AccountProfileModalProps {
   userId: string | null;
   isSelfFallback?: boolean;
+  isInOnlineRoom?: boolean;
   busy: boolean;
   onClose: () => void;
   onOpenLeaderboard?: (gameType: GameType) => void;
@@ -67,6 +68,7 @@ function formatItalianDate(tsMs: number): string {
 export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
   userId,
   isSelfFallback = false,
+  isInOnlineRoom = false,
   busy,
   onClose,
   onOpenLeaderboard,
@@ -251,7 +253,7 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
                   <RefreshCw className="w-3.5 h-3.5" />
                   Riprova
                 </button>
-                {isSelfFallback && (
+                {isSelfFallback && !isInOnlineRoom && (
                   <button
                     type="button"
                     disabled={busy}
@@ -528,6 +530,12 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
                     Gestione Account
                   </div>
 
+                  {isInOnlineRoom && (
+                    <div className="rounded-lg bg-[#231910] border border-[#d4a74a]/30 px-3 py-2 text-[11px] text-[#e7c97f]">
+                      Esci dalla stanza online per cambiare nickname, disconnetterti o eliminare l’account.
+                    </div>
+                  )}
+
                   {nickSuccess && (
                     <div className="rounded-lg bg-[#0f2419] border border-[#34d399]/40 px-3 py-2 text-xs text-[#6ee7b7]">
                       {nickSuccess}
@@ -629,7 +637,7 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
                   <div className="flex flex-wrap items-center gap-2">
                     <button
                       type="button"
-                      disabled={busy || nickCooldownActive}
+                      disabled={busy || nickCooldownActive || isInOnlineRoom}
                       onClick={() => {
                         setNickDraft(profile.user.nickname);
                         setNickError(null);
@@ -637,9 +645,11 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
                         setEditingNick((v) => !v);
                       }}
                       title={
-                        nickCooldownActive && nextNickChangeAt
-                          ? `Prossimo cambio disponibile dal ${formatItalianDate(nextNickChangeAt)}`
-                          : 'Modifica il tuo nickname'
+                        isInOnlineRoom
+                          ? 'Esci dalla stanza online per cambiare nickname'
+                          : nickCooldownActive && nextNickChangeAt
+                            ? `Prossimo cambio disponibile dal ${formatItalianDate(nextNickChangeAt)}`
+                            : 'Modifica il tuo nickname'
                       }
                       className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-[#d4a74a]/40 bg-[#110c09] text-xs font-semibold text-[#f5d078] hover:bg-[#231910] disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer"
                     >
@@ -651,12 +661,12 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
 
                     <button
                       type="button"
-                      disabled={busy}
+                      disabled={busy || isInOnlineRoom}
                       data-testid="profile-logout-btn"
                       onClick={() => {
                         void onLogout().then(() => onClose());
                       }}
-                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-white/15 bg-[#110c09] text-xs font-medium text-[#e6dac3] hover:bg-white/10 disabled:opacity-50 cursor-pointer"
+                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-white/15 bg-[#110c09] text-xs font-medium text-[#e6dac3] hover:bg-white/10 disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer"
                     >
                       <LogOut className="w-3.5 h-3.5" />
                       Esci
@@ -664,14 +674,14 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
 
                     <button
                       type="button"
-                      disabled={busy}
+                      disabled={busy || isInOnlineRoom}
                       data-testid="profile-delete-btn"
                       onClick={() => {
                         setEditingNick(false);
                         setDeleteError(null);
                         setConfirmDeleteOpen(true);
                       }}
-                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-[#f87171]/35 bg-[#1a0d0d] text-xs font-medium text-[#fca5a5] hover:bg-[#2a1212] disabled:opacity-50 cursor-pointer sm:ml-auto"
+                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-[#f87171]/35 bg-[#1a0d0d] text-xs font-medium text-[#fca5a5] hover:bg-[#2a1212] disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer sm:ml-auto"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                       Elimina account

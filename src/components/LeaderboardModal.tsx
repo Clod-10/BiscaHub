@@ -324,7 +324,7 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
               <div className="text-[#d1fae5]">
                 {data.selfEntry.leaderboardEligible ? (
                   <>
-                    La tua posizione:{' '}
+                    {sortBy === 'elo' && sortDir === 'desc' ? 'La tua posizione:' : 'In questo ordinamento:'}{' '}
                     <strong className="font-mono-num text-[#f5d078]">#{data.selfEntry.rank}</strong>{' '}
                     · ELO{' '}
                     <strong className="font-mono-num text-[#f5d078]">{data.selfEntry.elo}</strong>

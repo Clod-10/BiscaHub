@@ -2070,6 +2070,7 @@ export default function App() {
           <AccountProfileModal
             userId={profileModalUserId}
             isSelfFallback={Boolean(accountAuth.user && profileModalUserId === accountAuth.user.id)}
+            isInOnlineRoom={isOnline}
             busy={accountAuth.busy}
             onClose={() => setProfileModalUserId(null)}
             onOpenLeaderboard={(gt) => {

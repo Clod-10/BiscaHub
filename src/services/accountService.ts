@@ -13,6 +13,7 @@ import {
 
 const ACCOUNT_TOKEN_STORAGE_KEY = 'biscahub_account_token_v1';
 const ACCOUNT_USER_STORAGE_KEY = 'biscahub_account_user_v1';
+const OAUTH_NONCE_STORAGE_KEY = 'biscahub_oauth_nonce_v1';
 
 export class AccountApiError extends Error {
   readonly code: string;
@@ -165,7 +166,7 @@ export function clearStoredAccountSession(): void {
 
 export function extractAuthCallbackHash(
   rawHash: string
-): { code?: string; error?: string } | null {
+): { code?: string; nonce?: string; error?: string } | null {
   if (!rawHash) return null;
   const trimmed = rawHash.startsWith('#') ? rawHash.slice(1) : rawHash;
   if (!trimmed.includes('auth_code=') && !trimmed.includes('auth_error=')) {
@@ -173,16 +174,49 @@ export function extractAuthCallbackHash(
   }
   const params = new URLSearchParams(trimmed);
   const code = params.get('auth_code')?.trim();
+  const nonce = params.get('auth_nonce')?.trim() || undefined;
   const error = params.get('auth_error')?.trim();
-  if (code) return { code };
+  if (code) return { code, ...(nonce ? { nonce } : {}) };
   if (error) return { error };
   return null;
 }
 
-export function buildGoogleRedirectFallbackUrl(returnTo: string): string | null {
+export function createAndStoreOAuthClientNonce(): string {
+  const bytes = new Uint8Array(16);
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+    crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < bytes.length; i++) {
+      bytes[i] = Math.floor(Math.random() * 256);
+    }
+  }
+  const nonce = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+  if (typeof window !== 'undefined') {
+    try {
+      window.sessionStorage.setItem(OAUTH_NONCE_STORAGE_KEY, nonce);
+    } catch {
+      // Ignore private-mode storage failures
+    }
+  }
+  return nonce;
+}
+
+export function consumeAndVerifyOAuthClientNonce(returnedNonce: string | undefined): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    const expected = window.sessionStorage.getItem(OAUTH_NONCE_STORAGE_KEY);
+    window.sessionStorage.removeItem(OAUTH_NONCE_STORAGE_KEY);
+    return Boolean(expected && returnedNonce && expected === returnedNonce);
+  } catch {
+    return false;
+  }
+}
+
+export function buildGoogleRedirectFallbackUrl(returnTo: string, nonce?: string): string | null {
   if (!isRealtimeConfigured()) return null;
   const baseUrl = getRealtimeBaseUrl();
-  return `${baseUrl}/api/auth/google/start?returnTo=${encodeURIComponent(returnTo)}`;
+  const nonceParam = nonce ? `&nonce=${encodeURIComponent(nonce)}` : '';
+  return `${baseUrl}/api/auth/google/start?returnTo=${encodeURIComponent(returnTo)}${nonceParam}`;
 }
 
 async function accountFetchJson<T>(

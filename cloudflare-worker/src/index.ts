@@ -237,6 +237,7 @@ export default {
       let resolvedPlayerName = joinBody.playerName;
       let verifiedAccountUserId: string | undefined;
       let verifiedSpecialRules: string[] | undefined;
+      let nicknameReservedByAccount = false;
 
       if (env.DB) {
         try {
@@ -246,26 +247,21 @@ export default {
             resolvedPlayerName = authUser.nickname;
             verifiedAccountUserId = authUser.id;
             verifiedSpecialRules = authUser.specialRules;
-          } else if (!request.headers.get('Authorization')) {
+          } else {
+            // Always verify against D1 regardless of Authorization header; the Durable Object
+            // enforces this strictly for new joins while still permitting verified seat rejoins.
             const candidateName = sanitizePlayerName(
               typeof joinBody.playerName === 'string' ? joinBody.playerName : '',
               'Corsaro'
             );
-            if (await isNicknameReservedByAccount(env.DB, candidateName)) {
-              return jsonError(
-                'DUPLICATE_NAME',
-                `Il nickname "${candidateName}" appartiene a un account registrato. Scegli un altro nome o accedi con Google!`,
-                409,
-                corsHeaders
-              );
-            }
+            nicknameReservedByAccount = await isNicknameReservedByAccount(env.DB, candidateName);
           }
         } catch {
           // Never block anonymous room joins if D1 is momentarily unavailable
         }
       }
 
-      // Always strip any client-supplied accountUserId/specialRules and forward only verified fields
+      // Always strip any client-supplied accountUserId/specialRules/nicknameReservedByAccount and forward only verified fields
       const forwardedJoinBody = JSON.stringify({
         uid: joinBody.uid,
         playerName: resolvedPlayerName,
@@ -276,6 +272,7 @@ export default {
         ...(verifiedSpecialRules && verifiedSpecialRules.length > 0
           ? { specialRules: verifiedSpecialRules }
           : {}),
+        ...(nicknameReservedByAccount ? { nicknameReservedByAccount: true } : {}),
       });
 
       const res = await stub.fetch('https://room.internal/join', {

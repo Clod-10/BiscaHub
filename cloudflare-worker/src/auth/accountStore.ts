@@ -5,6 +5,7 @@ import {
   isSpecialRuleId,
   LEADERBOARD_MIN_GAMES,
   LEADERBOARD_SORT_FIELDS,
+  NICKNAME_CHANGE_COOLDOWN_DAYS,
   NICKNAME_CHANGE_COOLDOWN_MS,
   normalizeNicknameKey,
   validateNickname,
@@ -364,7 +365,7 @@ export async function setUserNickname(
       return {
         ok: false,
         code: 'NICKNAME_COOLDOWN',
-        message: `Puoi cambiare nickname tra ${daysLeft} ${daysLeft === 1 ? 'giorno' : 'giorni'} (massimo una volta ogni 30 giorni).`,
+        message: `Puoi cambiare nickname tra ${daysLeft} ${daysLeft === 1 ? 'giorno' : 'giorni'} (massimo una volta ogni ${NICKNAME_CHANGE_COOLDOWN_DAYS} giorni).`,
         httpStatus: 429,
         nextAllowedAt,
       };
@@ -498,6 +499,7 @@ export async function getPlayerProfile(
 
     let rank: number | null = null;
     if (eligible && onlineRow) {
+      const targetKey = userRow.nickname_key ?? userRow.nickname.toLowerCase();
       const ahead = await db
         .prepare(
           `SELECT COUNT(*) AS cnt
@@ -506,9 +508,22 @@ export async function getPlayerProfile(
            WHERE s.game_type = ?
              AND s.games_played >= ?
              AND u.nickname IS NOT NULL
-             AND (s.elo > ? OR (s.elo = ? AND s.wins > ?))`
+             AND (
+               ROUND(s.elo) > ?
+               OR (ROUND(s.elo) = ? AND s.wins > ?)
+               OR (ROUND(s.elo) = ? AND s.wins = ? AND LOWER(COALESCE(u.nickname_key, u.nickname)) < ?)
+             )`
         )
-        .bind(gameType, LEADERBOARD_MIN_GAMES, onlineRow.elo, onlineRow.elo, onlineRow.wins)
+        .bind(
+          gameType,
+          LEADERBOARD_MIN_GAMES,
+          elo,
+          elo,
+          onlineRow.wins,
+          elo,
+          onlineRow.wins,
+          targetKey
+        )
         .first<{ cnt: number }>();
       rank = Number(ahead?.cnt ?? 0) + 1;
     }
@@ -701,7 +716,9 @@ export async function getLeaderboard(
     if (diff !== 0) return diff * dirMul;
     if (b.elo !== a.elo) return b.elo - a.elo;
     if (b.wins !== a.wins) return b.wins - a.wins;
-    return a.nickname.localeCompare(b.nickname, 'it');
+    const ak = a.nickname.toLowerCase();
+    const bk = b.nickname.toLowerCase();
+    return ak < bk ? -1 : ak > bk ? 1 : 0;
   });
 
   rawEntries.forEach((entry, idx) => {

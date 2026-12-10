@@ -29,8 +29,8 @@ test('validateNickname enforces 3-16 chars, allowed characters, and case-insensi
     assert.equal(ok2.nicknameKey, normalizeNicknameKey('ivan_99-pro.1'));
   }
 
-  assert.equal(NICKNAME_CHANGE_COOLDOWN_DAYS, 30);
-  assert.equal(NICKNAME_CHANGE_COOLDOWN_MS, 30 * 24 * 60 * 60 * 1000);
+  assert.equal(NICKNAME_CHANGE_COOLDOWN_DAYS, 7);
+  assert.equal(NICKNAME_CHANGE_COOLDOWN_MS, 7 * 24 * 60 * 60 * 1000);
 });
 
 test('isSpecialRuleId accepts only known server special rules', () => {

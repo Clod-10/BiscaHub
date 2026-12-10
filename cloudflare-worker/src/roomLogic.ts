@@ -386,6 +386,7 @@ export function joinOrRejoinRoom(params: {
   reclaimSecret?: string | null;
   accountUserId?: string | null;
   specialRules?: readonly SpecialRuleId[] | null;
+  nicknameReservedByAccount?: boolean;
   nowMs?: number;
 }): { ok: true; state: ServerRoomState; sessionToken: string } | RoomActionFailure {
   const { state, uid, playerName, existingToken, reclaimSecret } = params;
@@ -533,6 +534,15 @@ export function joinOrRejoinRoom(params: {
       ok: false,
       code: 'ROOM_FULL',
       message: `La stanza ${state.roomCode} è già al completo (8/8 pirati).`,
+      httpStatus: 409,
+    };
+  }
+
+  if (params.nicknameReservedByAccount && !verifiedAccountId) {
+    return {
+      ok: false,
+      code: 'DUPLICATE_NAME',
+      message: `Il nickname "${cleanName}" appartiene a un account registrato. Scegli un altro nome o accedi con Google!`,
       httpStatus: 409,
     };
   }
@@ -1876,10 +1886,15 @@ export function buildOnlineMatchScoringPayload(
       accountUserId: info.accountUserId,
       rank: isForcedLoss ? abandonLossRank : s.rank,
       isWinner: isForcedLoss ? false : s.isWinner,
-      bisca: s.bisca,
-      tressette: s.tressette,
-      briscola: s.briscola,
-      badges: s.badges,
+      // Do not pollute an abandoned player's profile with stats or badges earned by the replacement bot
+      ...(isForcedLoss
+        ? {}
+        : {
+            bisca: s.bisca,
+            tressette: s.tressette,
+            briscola: s.briscola,
+            badges: s.badges,
+          }),
     });
   }
 

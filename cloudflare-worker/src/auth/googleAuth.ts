@@ -231,10 +231,18 @@ export function isAllowedAuthReturnTo(raw: string, extraOriginsCsv?: string): bo
   try {
     const parsed = new URL(raw);
     if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return false;
+    // Strip credentials or tricky paths; only exact trusted origins allowed
+    if (parsed.username || parsed.password) return false;
     return isOriginAllowed(parsed.origin, extraOriginsCsv);
   } catch {
     return false;
   }
+}
+
+export function sanitizeClientAuthNonce(raw: string | null | undefined): string | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  return /^[A-Za-z0-9_-]{16,64}$/.test(trimmed) ? trimmed : null;
 }
 
 async function importHmacKey(secret: string): Promise<CryptoKey> {
@@ -249,13 +257,16 @@ async function importHmacKey(secret: string): Promise<CryptoKey> {
 
 export async function signOAuthState(params: {
   returnTo: string;
+  clientNonce?: string | null;
   secret: string;
   nowMs?: number;
 }): Promise<string> {
   const nowMs = params.nowMs ?? Date.now();
+  const cleanClientNonce = sanitizeClientAuthNonce(params.clientNonce);
   const payload = {
     r: params.returnTo,
     n: generateSecureAccountToken(12),
+    ...(cleanClientNonce ? { c: cleanClientNonce } : {}),
     exp: nowMs + OAUTH_STATE_TTL_MS,
   };
   const payloadB64 = uint8ArrayToBase64Url(new TextEncoder().encode(JSON.stringify(payload)));
@@ -269,7 +280,7 @@ export async function verifyOAuthState(params: {
   state: string;
   secret: string;
   nowMs?: number;
-}): Promise<{ returnTo: string } | null> {
+}): Promise<{ returnTo: string; clientNonce?: string } | null> {
   const nowMs = params.nowMs ?? Date.now();
   const parts = params.state.split('.');
   if (parts.length !== 2) return null;
@@ -285,7 +296,11 @@ export async function verifyOAuthState(params: {
   if (!decoded) return null;
   if (typeof decoded.r !== 'string' || typeof decoded.exp !== 'number') return null;
   if (decoded.exp < nowMs) return null;
-  return { returnTo: decoded.r };
+  const clientNonce = sanitizeClientAuthNonce(typeof decoded.c === 'string' ? decoded.c : null);
+  return {
+    returnTo: decoded.r,
+    ...(clientNonce ? { clientNonce } : {}),
+  };
 }
 
 export function buildGoogleOAuthAuthorizeUrl(params: {
@@ -326,12 +341,19 @@ export async function exchangeGoogleAuthCodeForIdToken(params: {
   return typeof data.id_token === 'string' && data.id_token.length > 20 ? data.id_token : null;
 }
 
-export function buildReturnRedirectUrl(returnTo: string, authCode: string): string {
+export function buildReturnRedirectUrl(
+  returnTo: string,
+  authCode: string,
+  clientNonce?: string | null
+): string {
+  const cleanNonce = sanitizeClientAuthNonce(clientNonce);
   if (returnTo.startsWith('biscahub://')) {
     const sep = returnTo.includes('?') ? '&' : '?';
-    return `${returnTo}${sep}code=${encodeURIComponent(authCode)}`;
+    const nonceSuffix = cleanNonce ? `&nonce=${encodeURIComponent(cleanNonce)}` : '';
+    return `${returnTo}${sep}code=${encodeURIComponent(authCode)}${nonceSuffix}`;
   }
   const url = new URL(returnTo);
-  url.hash = `auth_code=${encodeURIComponent(authCode)}`;
+  const nonceSuffix = cleanNonce ? `&auth_nonce=${encodeURIComponent(cleanNonce)}` : '';
+  url.hash = `auth_code=${encodeURIComponent(authCode)}${nonceSuffix}`;
   return url.toString();
 }

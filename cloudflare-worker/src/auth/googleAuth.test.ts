@@ -121,11 +121,15 @@ describe('Google OIDC ID token verification & OAuth helpers', () => {
     const nowMs = 1_750_000_000_000;
     const state = await signOAuthState({
       returnTo: 'https://biscahub.ai.studio',
+      clientNonce: 'abcdef0123456789abcdef0123456789',
       secret,
       nowMs,
     });
     const ok = await verifyOAuthState({ state, secret, nowMs: nowMs + 5_000 });
-    assert.deepEqual(ok, { returnTo: 'https://biscahub.ai.studio' });
+    assert.deepEqual(ok, {
+      returnTo: 'https://biscahub.ai.studio',
+      clientNonce: 'abcdef0123456789abcdef0123456789',
+    });
 
     assert.equal(
       await verifyOAuthState({ state: `${state}x`, secret, nowMs: nowMs + 5_000 }),
@@ -137,8 +141,16 @@ describe('Google OIDC ID token verification & OAuth helpers', () => {
     );
 
     assert.equal(isAllowedAuthReturnTo('https://biscahub.ai.studio'), true);
+    assert.equal(
+      isAllowedAuthReturnTo('https://ais-pre-njisdsqgo5exmlqk2e3rxa-267297260159.europe-west2.run.app'),
+      true
+    );
     assert.equal(isAllowedAuthReturnTo('biscahub://auth/callback'), true);
     assert.equal(isAllowedAuthReturnTo('http://localhost:3000'), true);
+    // Strict closed allowlist: wildcards MUST be rejected!
+    assert.equal(isAllowedAuthReturnTo('https://attacker.run.app'), false);
+    assert.equal(isAllowedAuthReturnTo('https://attacker.ai.studio'), false);
+    assert.equal(isAllowedAuthReturnTo('https://biscahub-evil.workers.dev'), false);
     assert.equal(isAllowedAuthReturnTo('https://evil.example.com'), false);
     assert.equal(isAllowedAuthReturnTo('javascript:alert(1)'), false);
 
@@ -151,8 +163,8 @@ describe('Google OIDC ID token verification & OAuth helpers', () => {
     assert.doesNotMatch(authUrl, /email|profile/);
 
     assert.equal(
-      buildReturnRedirectUrl('https://biscahub.ai.studio', 'abc123'),
-      'https://biscahub.ai.studio/#auth_code=abc123'
+      buildReturnRedirectUrl('https://biscahub.ai.studio', 'abc123', 'abcdef0123456789abcdef0123456789'),
+      'https://biscahub.ai.studio/#auth_code=abc123&auth_nonce=abcdef0123456789abcdef0123456789'
     );
     assert.equal(
       buildReturnRedirectUrl('biscahub://auth/callback', 'abc123'),

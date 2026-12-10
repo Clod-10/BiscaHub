@@ -67,6 +67,7 @@ export class BiscaRoomDO extends DurableObject<WorkerEnv> {
   private wsRateBuckets = new WeakMap<WebSocket, { windowStartMs: number; count: number }>();
   private lastTypingAtByUid = new Map<string, number>();
   private lastReactAtByUid = new Map<string, number>();
+  private recordingMatchKeys = new Set<string>();
 
   constructor(ctx: DurableObjectState, env: WorkerEnv) {
     super(ctx, env);
@@ -388,12 +389,14 @@ export class BiscaRoomDO extends DurableObject<WorkerEnv> {
         reclaimSecret?: string;
         accountUserId?: string;
         specialRules?: SpecialRuleId[];
+        nicknameReservedByAccount?: boolean;
       };
       const uid = typeof body.uid === 'string' ? body.uid : '';
       const playerName = typeof body.playerName === 'string' ? body.playerName : '';
       const reclaimSecret = typeof body.reclaimSecret === 'string' ? body.reclaimSecret : null;
       const accountUserId = typeof body.accountUserId === 'string' ? body.accountUserId : null;
       const specialRules = Array.isArray(body.specialRules) ? body.specialRules : null;
+      const nicknameReservedByAccount = body.nicknameReservedByAccount === true;
       const existingToken = extractBearerToken(request.headers.get('Authorization'));
       const result = joinOrRejoinRoom({
         state,
@@ -403,6 +406,7 @@ export class BiscaRoomDO extends DurableObject<WorkerEnv> {
         reclaimSecret,
         accountUserId,
         specialRules,
+        nicknameReservedByAccount,
         nowMs,
       });
       if (!result.ok) {
@@ -921,15 +925,24 @@ export class BiscaRoomDO extends DurableObject<WorkerEnv> {
     if (!this.env.DB) return;
     const payload = buildOnlineMatchScoringPayload(state);
     if (!payload) return;
-    state.matchResultRecorded = true;
+    if (this.recordingMatchKeys.has(payload.matchKey)) return;
+    this.recordingMatchKeys.add(payload.matchKey);
     const db = this.env.DB;
+    const expectedMatchSeq = state.matchSeq;
     this.ctx.waitUntil(
       (async () => {
         try {
-          await this.ctx.storage.put(ROOM_STORAGE_KEY, state);
           await recordRankedOnlineMatch(db, payload, nowMs);
+          const latest = await this.loadState();
+          if (latest && latest.matchSeq === expectedMatchSeq && !latest.matchResultRecorded) {
+            latest.matchResultRecorded = true;
+            await this.ctx.storage.put(ROOM_STORAGE_KEY, latest);
+          }
         } catch {
-          // Never crash live gameplay on transient D1 errors
+          // Leave matchResultRecorded = false so a transient D1 failure can be retried;
+          // `recorded_matches` guarantees idempotency if D1 already committed.
+        } finally {
+          this.recordingMatchKeys.delete(payload.matchKey);
         }
       })()
     );

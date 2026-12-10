@@ -15,7 +15,7 @@ export function isSpecialRuleId(value: unknown): value is SpecialRuleId {
 
 export const NICKNAME_MIN_LENGTH = 3;
 export const NICKNAME_MAX_LENGTH = 16;
-export const NICKNAME_CHANGE_COOLDOWN_DAYS = 30;
+export const NICKNAME_CHANGE_COOLDOWN_DAYS = 7;
 export const NICKNAME_CHANGE_COOLDOWN_MS = NICKNAME_CHANGE_COOLDOWN_DAYS * 24 * 60 * 60 * 1000;
 export const LEADERBOARD_MIN_GAMES = 10;
 export const INITIAL_ELO = 1000;

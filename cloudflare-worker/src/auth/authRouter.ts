@@ -20,11 +20,53 @@ import {
   exchangeGoogleAuthCodeForIdToken,
   extractAccountBearerOrHeaderToken,
   isAllowedAuthReturnTo,
+  sanitizeClientAuthNonce,
   signOAuthState,
   verifyGoogleIdToken,
   verifyOAuthState,
 } from './googleAuth';
 import type { WorkerEnv } from '../BiscaRoomDO';
+
+const HTTP_RATE_WINDOW_MS = 60_000;
+const HTTP_RATE_MAX_BUCKETS = 1_000;
+const httpRateBuckets = new Map<string, number[]>();
+
+export function resetAccountHttpRateLimitsForTest(): void {
+  httpRateBuckets.clear();
+}
+
+function getClientIp(request: Request): string {
+  return (
+    request.headers.get('CF-Connecting-IP')?.trim() ||
+    request.headers.get('X-Forwarded-For')?.split(',')[0]?.trim() ||
+    'unknown'
+  );
+}
+
+function checkAccountHttpRateLimit(
+  request: Request,
+  bucket: 'auth_write' | 'profile_write' | 'public_read',
+  maxPerMinute: number,
+  nowMs: number
+): boolean {
+  const key = `${bucket}:${getClientIp(request)}`;
+  const cutoff = nowMs - HTTP_RATE_WINDOW_MS;
+  const recent = (httpRateBuckets.get(key) ?? []).filter((ts) => ts > cutoff);
+  if (recent.length >= maxPerMinute) {
+    httpRateBuckets.set(key, recent);
+    return false;
+  }
+  recent.push(nowMs);
+  httpRateBuckets.set(key, recent);
+  if (httpRateBuckets.size > HTTP_RATE_MAX_BUCKETS) {
+    for (const [k, list] of httpRateBuckets.entries()) {
+      const kept = list.filter((ts) => ts > cutoff);
+      if (kept.length === 0) httpRateBuckets.delete(k);
+      else httpRateBuckets.set(k, kept);
+    }
+  }
+  return true;
+}
 
 function jsonResponse(
   data: unknown,
@@ -108,6 +150,9 @@ export async function handleAccountHttpRequest(
 
   // 2. Direct Google ID Token login (used by Native Android Credential Manager & Web GIS popup)
   if (method === 'POST' && path === '/api/auth/google/token') {
+    if (!checkAccountHttpRateLimit(request, 'auth_write', 20, nowMs)) {
+      return jsonError('RATE_LIMITED', 'Troppi tentativi di accesso. Attendi un minuto e riprova.', 429, corsHeaders);
+    }
     if (!env.DB || !env.GOOGLE_CLIENT_ID) {
       return jsonError('AUTH_DISABLED', 'Accesso con Google non ancora configurato sul server.', 503, corsHeaders);
     }
@@ -131,6 +176,9 @@ export async function handleAccountHttpRequest(
 
   // 3. Web redirect OAuth fallback: start
   if (method === 'GET' && path === '/api/auth/google/start') {
+    if (!checkAccountHttpRateLimit(request, 'auth_write', 20, nowMs)) {
+      return jsonError('RATE_LIMITED', 'Troppi tentativi di accesso. Attendi un minuto e riprova.', 429, corsHeaders);
+    }
     if (!env.DB || !env.GOOGLE_CLIENT_ID || !env.GOOGLE_CLIENT_SECRET || !env.AUTH_SESSION_SECRET) {
       return jsonError('AUTH_DISABLED', 'Accesso con Google non ancora configurato sul server.', 503, corsHeaders);
     }
@@ -138,8 +186,10 @@ export async function handleAccountHttpRequest(
     if (!isAllowedAuthReturnTo(returnTo, env.ALLOWED_ORIGINS)) {
       return jsonError('INVALID_RETURN_URL', 'Indirizzo di ritorno non consentito.', 400, corsHeaders);
     }
+    const clientNonce = sanitizeClientAuthNonce(url.searchParams.get('nonce'));
     const state = await signOAuthState({
       returnTo,
+      clientNonce,
       secret: env.AUTH_SESSION_SECRET,
       nowMs,
     });
@@ -196,11 +246,17 @@ export async function handleAccountHttpRequest(
 
     const user = await upsertUserByGoogleSub(env.DB, verified.googleSub, nowMs);
     const exchangeCode = await createExchangeCode(env.DB, user.id, nowMs);
-    return Response.redirect(buildReturnRedirectUrl(verifiedState.returnTo, exchangeCode), 302);
+    return Response.redirect(
+      buildReturnRedirectUrl(verifiedState.returnTo, exchangeCode, verifiedState.clientNonce),
+      302
+    );
   }
 
   // 5. Exchange single-use redirect code for bearer session token
   if (method === 'POST' && path === '/api/auth/exchange') {
+    if (!checkAccountHttpRateLimit(request, 'auth_write', 20, nowMs)) {
+      return jsonError('RATE_LIMITED', 'Troppi tentativi di accesso. Attendi un minuto e riprova.', 429, corsHeaders);
+    }
     if (!env.DB) {
       return jsonError('AUTH_DISABLED', 'Database account non disponibile.', 503, corsHeaders);
     }
@@ -238,8 +294,11 @@ export async function handleAccountHttpRequest(
     return jsonResponse(payload, 200, corsHeaders);
   }
 
-  // 8. Set or update unique nickname (3–16 chars, 30-day cooldown after initial choice)
+  // 8. Set or update unique nickname (3–16 chars, 1 free change then cooldown)
   if (method === 'POST' && path === '/api/me/nickname') {
+    if (!checkAccountHttpRateLimit(request, 'profile_write', 15, nowMs)) {
+      return jsonError('RATE_LIMITED', 'Troppe richieste ravvicinate. Attendi un minuto e riprova.', 429, corsHeaders);
+    }
     if (!env.DB) {
       return jsonError('AUTH_DISABLED', 'Database account non disponibile.', 503, corsHeaders);
     }
@@ -267,6 +326,9 @@ export async function handleAccountHttpRequest(
 
   // 9. Delete account permanently (frees nickname & wipes all stats/sessions)
   if (method === 'DELETE' && path === '/api/me') {
+    if (!checkAccountHttpRateLimit(request, 'profile_write', 15, nowMs)) {
+      return jsonError('RATE_LIMITED', 'Troppe richieste ravvicinate. Attendi un minuto e riprova.', 429, corsHeaders);
+    }
     if (!env.DB) {
       return jsonError('AUTH_DISABLED', 'Database account non disponibile.', 503, corsHeaders);
     }
@@ -282,6 +344,9 @@ export async function handleAccountHttpRequest(
   // 10. Public (or self) player profile: GET /api/profile/:userId
   const profileMatch = /^\/api\/profile\/([A-Za-z0-9_-]{6,64})$/.exec(path);
   if (method === 'GET' && profileMatch) {
+    if (!checkAccountHttpRateLimit(request, 'public_read', 60, nowMs)) {
+      return jsonError('RATE_LIMITED', 'Troppe richieste. Attendi un attimo e riprova.', 429, corsHeaders);
+    }
     if (!env.DB) {
       return jsonError('AUTH_DISABLED', 'Profili non disponibili al momento.', 503, corsHeaders);
     }
@@ -297,6 +362,9 @@ export async function handleAccountHttpRequest(
 
   // 11. Global Leaderboard (public read-only, optional selfEntry when authenticated)
   if (method === 'GET' && path === '/api/leaderboard') {
+    if (!checkAccountHttpRateLimit(request, 'public_read', 60, nowMs)) {
+      return jsonError('RATE_LIMITED', 'Troppe richieste. Attendi un attimo e riprova.', 429, corsHeaders);
+    }
     if (!env.DB) {
       return jsonError('AUTH_DISABLED', 'Classifica non disponibile al momento.', 503, corsHeaders);
     }
@@ -318,6 +386,9 @@ export async function handleAccountHttpRequest(
 
   // 12. Record offline stats vs bots for an authenticated user (never enters leaderboard)
   if (method === 'POST' && path === '/api/stats/offline') {
+    if (!checkAccountHttpRateLimit(request, 'profile_write', 15, nowMs)) {
+      return jsonError('RATE_LIMITED', 'Troppe richieste ravvicinate. Attendi un minuto e riprova.', 429, corsHeaders);
+    }
     if (!env.DB) {
       return jsonError('AUTH_DISABLED', 'Database account non disponibile.', 503, corsHeaders);
     }

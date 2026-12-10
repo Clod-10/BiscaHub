@@ -3,6 +3,8 @@ export const MAX_WS_MESSAGE_BYTES = 8_192;
 
 const DEFAULT_ALLOWED_ORIGINS = new Set<string>([
   'https://biscahub.ai.studio',
+  'https://ais-pre-njisdsqgo5exmlqk2e3rxa-267297260159.europe-west2.run.app',
+  'https://ais-dev-njisdsqgo5exmlqk2e3rxa-267297260159.europe-west2.run.app',
   'http://localhost:3000',
   'http://127.0.0.1:3000',
   'https://localhost',
@@ -14,24 +16,6 @@ export function isOriginAllowed(origin: string | null, extraOriginsCsv?: string)
   if (!origin) return false;
   if (DEFAULT_ALLOWED_ORIGINS.has(origin)) {
     return true;
-  }
-  try {
-    const parsed = new URL(origin);
-    if (parsed.protocol === 'https:' && parsed.hostname.endsWith('.run.app')) {
-      return true;
-    }
-    if (parsed.protocol === 'https:' && parsed.hostname.endsWith('.ai.studio')) {
-      return true;
-    }
-    if (
-      parsed.protocol === 'https:' &&
-      parsed.hostname.endsWith('.workers.dev') &&
-      parsed.hostname.startsWith('biscahub')
-    ) {
-      return true;
-    }
-  } catch {
-    return false;
   }
   if (extraOriginsCsv) {
     const extras = extraOriginsCsv

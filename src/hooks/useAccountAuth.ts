@@ -3,6 +3,7 @@ import type { AuthConfigResponse, AuthUserSummary } from '../services/accountPro
 import {
   AccountApiError,
   clearStoredAccountSession,
+  consumeAndVerifyOAuthClientNonce,
   deleteCurrentAccount,
   exchangeAuthCode,
   extractAuthCallbackHash,
@@ -92,16 +93,22 @@ export function useAccountAuth(): UseAccountAuthReturn {
             // Ignore history restrictions
           }
           if (hashPayload.code) {
-            try {
-              const session = await exchangeAuthCode(hashPayload.code);
+            if (!consumeAndVerifyOAuthClientNonce(hashPayload.nonce)) {
               if (!cancelled) {
-                saveAccountSession(session.sessionToken, session.user);
-                setUser(session.user);
-                setError(null);
+                setError('Sessione di accesso non valida o scaduta. Riprova ad accedere.');
               }
-            } catch (err) {
-              if (!cancelled && err instanceof AccountApiError) {
-                setError(err.message);
+            } else {
+              try {
+                const session = await exchangeAuthCode(hashPayload.code);
+                if (!cancelled) {
+                  saveAccountSession(session.sessionToken, session.user);
+                  setUser(session.user);
+                  setError(null);
+                }
+              } catch (err) {
+                if (!cancelled && err instanceof AccountApiError) {
+                  setError(err.message);
+                }
               }
             }
           } else if (hashPayload.error && hashPayload.error !== 'cancelled' && !cancelled) {

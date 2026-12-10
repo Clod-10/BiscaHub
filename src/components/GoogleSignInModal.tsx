@@ -1,6 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ShieldCheck, X } from 'lucide-react';
-import { buildGoogleRedirectFallbackUrl } from '../services/accountService';
+import {
+  buildGoogleRedirectFallbackUrl,
+  createAndStoreOAuthClientNonce,
+} from '../services/accountService';
 
 interface GoogleIdentityCredentialResponse {
   credential?: string;
@@ -155,10 +158,22 @@ export const GoogleSignInModal: React.FC<GoogleSignInModalProps> = ({
 
   if (!isOpen) return null;
 
-  const fallbackRedirectUrl =
-    typeof window !== 'undefined'
-      ? buildGoogleRedirectFallbackUrl(`${window.location.origin}${window.location.pathname}`)
-      : null;
+  const handleStartFallbackRedirect = () => {
+    if (typeof window === 'undefined') return;
+    const nonce = createAndStoreOAuthClientNonce();
+    const targetUrl = buildGoogleRedirectFallbackUrl(
+      `${window.location.origin}${window.location.pathname}`,
+      nonce
+    );
+    if (targetUrl) {
+      window.location.assign(targetUrl);
+    }
+  };
+
+  const canUseFallbackRedirect = Boolean(
+    typeof window !== 'undefined' &&
+      buildGoogleRedirectFallbackUrl(`${window.location.origin}${window.location.pathname}`)
+  );
 
   return (
     <div
@@ -209,13 +224,14 @@ export const GoogleSignInModal: React.FC<GoogleSignInModalProps> = ({
               <p className="text-xs text-[#fca5a5]">
                 Il pulsante Google è stato bloccato dal browser o da un ad-blocker.
               </p>
-              {fallbackRedirectUrl && (
-                <a
-                  href={fallbackRedirectUrl}
-                  className="inline-flex items-center justify-center px-4 py-2.5 rounded-lg bg-[#d4a74a] text-[#140e09] text-xs font-semibold hover:bg-[#e5b95f] transition-colors"
+              {canUseFallbackRedirect && (
+                <button
+                  type="button"
+                  onClick={handleStartFallbackRedirect}
+                  className="inline-flex items-center justify-center px-4 py-2.5 rounded-lg bg-[#d4a74a] text-[#140e09] text-xs font-semibold hover:bg-[#e5b95f] transition-colors cursor-pointer"
                 >
                   Continua con accesso alternativo
-                </a>
+                </button>
               )}
             </div>
           )}

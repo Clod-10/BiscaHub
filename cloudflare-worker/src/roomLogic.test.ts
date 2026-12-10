@@ -45,10 +45,16 @@ import {
 describe('Cloudflare Worker security helpers', () => {
   it('enforces strict CORS origin allowlist', () => {
     assert.equal(isOriginAllowed('https://biscahub.ai.studio'), true);
+    assert.equal(
+      isOriginAllowed('https://ais-pre-njisdsqgo5exmlqk2e3rxa-267297260159.europe-west2.run.app'),
+      true
+    );
     assert.equal(isOriginAllowed('http://localhost:3000'), true);
     assert.equal(isOriginAllowed('capacitor://localhost'), true);
-    assert.equal(isOriginAllowed('https://preview-123.run.app'), true);
-    assert.equal(isOriginAllowed('https://biscahub-realtime.example.workers.dev'), true);
+    // Wildcards on run.app, ai.studio, workers.dev are strictly rejected
+    assert.equal(isOriginAllowed('https://preview-123.run.app'), false);
+    assert.equal(isOriginAllowed('https://evil.ai.studio'), false);
+    assert.equal(isOriginAllowed('https://biscahub-realtime.example.workers.dev'), false);
     assert.equal(isOriginAllowed('https://evil.example.com'), false);
     assert.equal(isOriginAllowed(null), false);
     assert.equal(
@@ -1733,6 +1739,8 @@ describe('Server game adapter & registry', () => {
     const ivanScore = payload.humans.find((h) => h.accountUserId === 'usr_ivan')!;
     const claudioScore = payload.humans.find((h) => h.accountUserId === 'usr_claudio')!;
     assert.equal(ivanScore.isWinner, false);
+    assert.equal(ivanScore.bisca, undefined, 'abandoned loss must not inherit replacement bot bisca stats');
+    assert.equal(ivanScore.badges, undefined, 'abandoned loss must not inherit replacement bot badges');
     assert.ok(ivanScore.rank > claudioScore.rank, 'abandoned loss must rank strictly below finishing players');
 
     // If verdict were 'ignore', Ivan is completely excluded while Claudio vs initial Avanzato bot still scores
@@ -1821,6 +1829,44 @@ describe('Server game adapter & registry', () => {
     });
     assert.equal(convRes.ok, true);
     assert.equal(state.match.specialRulesByPlayer, undefined);
+  });
+
+  it('blocks anonymous new joins with reserved nicknames even when a fake Authorization token is sent, while permitting real rejoins', () => {
+    const t0 = 1_700_000_000_000;
+    const hostReclaimSecret = 'a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4';
+    const { state } = createInitialRoomState({
+      roomCode: 'RESRV1',
+      hostUid: 'pirate_host_0001',
+      hostName: 'Claudio',
+      reclaimSecret: hostReclaimSecret,
+      nowMs: t0,
+    });
+
+    // Anonymous new join with reserved nickname + fake existingToken must be rejected (409 DUPLICATE_NAME)
+    const spoofed = joinOrRejoinRoom({
+      state,
+      uid: 'pirate_spoof_0002',
+      playerName: 'Lolboy',
+      existingToken: 'a'.repeat(48),
+      nicknameReservedByAccount: true,
+      nowMs: t0 + 100,
+    });
+    assert.equal(spoofed.ok, false);
+    if (!spoofed.ok) {
+      assert.equal(spoofed.code, 'DUPLICATE_NAME');
+      assert.equal(spoofed.httpStatus, 409);
+    }
+
+    // Legitimate existing room member rejoining via reclaimSecret is still allowed even if name was reserved later
+    const realRejoin = joinOrRejoinRoom({
+      state,
+      uid: 'pirate_host_0001',
+      playerName: 'Claudio',
+      reclaimSecret: hostReclaimSecret,
+      nicknameReservedByAccount: true,
+      nowMs: t0 + 200,
+    });
+    assert.equal(realRejoin.ok, true);
   });
 });
 
