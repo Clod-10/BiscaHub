@@ -241,8 +241,9 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
               >
                 Classifica Globale
               </h2>
-              <p className="text-[11px] text-[#9e8d73] truncate">
-                Tocca un’intestazione per ordinare · tocca un giocatore per aprire il profilo
+              <p className="text-[11px] leading-snug text-[#9e8d73] mt-0.5">
+                <span className="block">Tocca un’intestazione per ordinare</span>
+                <span className="block">Tocca un giocatore per aprire il profilo</span>
               </p>
             </div>
           </div>
