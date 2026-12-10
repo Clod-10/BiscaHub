@@ -1,29 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowUpDown,
-  AtSign,
   Award,
-  Bell,
-  BellOff,
-  BellRing,
-  BookOpen,
-  Bot,
-  Check,
   Eye,
   EyeOff,
   Heart,
-  History,
   Lock,
-  LogOut,
-  MessageCircle,
-  MessageSquare,
-  Palette,
-  RotateCcw,
-  Vibrate,
-  Volume2,
-  VolumeX,
-  Waves,
-  X,
 } from 'lucide-react';
 import {
   advanceAfterTrick,
@@ -57,12 +39,30 @@ import {
   COTTON_PARROT_FLYING_SPRITE,
 } from '../data/deck';
 import { PirateCard } from './PirateCard';
-import { PirateCompassIcon } from './PirateCompassIcon';
 import { ParrotFlightOverlay } from './ParrotFlightOverlay';
 import { HistoryDrawer } from './HistoryDrawer';
-import { prebakePokemonWatermarks } from './PokemonWatermark';
 import { TableFeltBackground } from './TableFeltBackground';
 import { RoomLiveChat } from './RoomLiveChat';
+import {
+  ConfirmLeaveModal,
+  ConvertToBotPopover,
+  DealerCompassBadge,
+  GameTableHeader,
+  getHumanDockClass,
+  getHumanInfoBoxClass,
+  getOpponentSeatBoxClass,
+  HumanTurnPill,
+  OnlineRematchControls,
+  OnlineStatusDot,
+  OpponentReactionBubble,
+  OpponentTurnBadge,
+  ReactionsDrawer,
+  ReactionsToggleButton,
+  SeatBotBadge,
+  SelfReactionBubble,
+  ShipBellNudgeButton,
+  TurnNudgeBanner,
+} from './table';
 import { shouldShowRoomLiveChat } from '../utils/liveChat';
 import { soundFx } from '../utils/sound';
 import {
@@ -70,13 +70,10 @@ import {
   getCounterClockwiseOpponentLayout,
   getDesktopHandContainerClass,
   getMobileFanMetrics,
-  getSavedVibrationEnabled,
   getTrickCompleteTimings,
   PARROT_FLIGHT_DURATION_MS,
-  PIRATE_QUICK_REACTIONS,
   resolveGameTableKeyAction,
   resolvePremoveConfirmationTransition,
-  saveVibrationEnabled,
   shouldAceDenariShowParrotFled,
   shouldPlayCountdownTick,
   shouldShowBidBalanceBanner,
@@ -86,22 +83,6 @@ import {
   type HandSortMode,
 } from '../utils/handHelpers';
 import {
-  getSavedTableTheme,
-  getTableThemeConfig,
-  preloadTableThemeAssets,
-  saveTableTheme,
-  TABLE_THEMES,
-  type TableThemeId,
-} from '../utils/tableThemes';
-import {
-  CARD_BACK_OPTIONS,
-  getSavedCardBack,
-  preloadCardBackAssets,
-  saveCardBack,
-  type CardBackId,
-} from '../utils/cardBacks';
-import {
-  collectIncomingReactions,
   resolveOnlinePlayerStatus,
   type RoomBotReaction,
   type RoomReaction,
@@ -113,16 +94,10 @@ import {
   collectAutoBidReactions,
   evaluateBotTrickReaction,
 } from '../game/botReactions';
-import { getPendingRematchPlayerIds } from '../game/rematch';
-import { useNotificationControl } from '../hooks/useNotificationControl';
-import { createWakeLockController } from '../utils/wakeLock';
-
-interface VisibleReactionBubble {
-  emoji: string;
-  text: string;
-  key: string;
-  expiresAt: number;
-}
+import { useTablePreferences } from '../hooks/useTablePreferences';
+import { useTurnAlert } from '../hooks/useTurnAlert';
+import { useShipBellNudge } from '../hooks/useShipBellNudge';
+import { useTableReactions } from '../hooks/useTableReactions';
 
 export interface OnlineGameActions {
   bid: (value: number, roundIndex: number, turnIndex: number) => boolean;
@@ -220,36 +195,26 @@ export const GameTable: React.FC<GameTableProps> = ({
   onOpenRules,
   onLeave,
 }) => {
-  const [muted, setMuted] = useState(soundFx.muted);
-  const [ambientEnabled, setAmbientEnabled] = useState(soundFx.ambientEnabled);
-  const [vibrationEnabled, setVibrationEnabled] = useState(() => getSavedVibrationEnabled());
-  const notif = useNotificationControl();
-  const wakeLockCtrlRef = useRef<ReturnType<typeof createWakeLockController> | null>(null);
-  const [tableThemeId, setTableThemeId] = useState<TableThemeId>(() => getSavedTableTheme());
-  const [cardBackId, setCardBackId] = useState<CardBackId>(() => getSavedCardBack());
-  const [themeMenuOpen, setThemeMenuOpen] = useState(false);
-  const [audioMenuOpen, setAudioMenuOpen] = useState(false);
-  const [viewportWidth, setViewportWidth] = useState(() =>
-    typeof window !== 'undefined' ? window.innerWidth : 390
-  );
+  const {
+    muted,
+    ambientEnabled,
+    vibrationEnabled,
+    tableThemeId,
+    activeTableTheme,
+    isLightTableTheme,
+    cardBackId,
+    themeMenuOpen,
+    setThemeMenuOpen,
+    audioMenuOpen,
+    setAudioMenuOpen,
+    viewportWidth,
+    toggleMute,
+    handleToggleVibration,
+    handleToggleAmbient,
+    handleSelectTheme,
+    handleSelectCardBack,
+  } = useTablePreferences({ isMatchActive: match.phase !== 'GAME_OVER' });
 
-  useEffect(() => {
-    preloadTableThemeAssets();
-    prebakePokemonWatermarks();
-    preloadCardBackAssets();
-    const criesTimer = window.setTimeout(() => {
-      soundFx.preloadPokemonCries();
-    }, 900);
-    if (typeof window === 'undefined') {
-      return () => window.clearTimeout(criesTimer);
-    }
-    const onResize = () => setViewportWidth(window.innerWidth);
-    window.addEventListener('resize', onResize);
-    return () => {
-      window.clearTimeout(criesTimer);
-      window.removeEventListener('resize', onResize);
-    };
-  }, []);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [pendingAceCardId, setPendingAceCardId] = useState<string | null>(null);
   const pendingAceCardIdRef = useRef<string | null>(pendingAceCardId);
@@ -274,30 +239,7 @@ export const GameTable: React.FC<GameTableProps> = ({
   const [keyboardBidDraft, setKeyboardBidDraft] = useState<number | null>(null);
   const [aceDraftChoice, setAceDraftChoice] = useState<AceDenariChoice | null>(null);
   const [ghostViewEnabled, setGhostViewEnabled] = useState(true);
-  const [rematchBusy, setRematchBusy] = useState(false);
-  const rematchPendingCount =
-    isOnline && match.phase === 'GAME_OVER'
-      ? getPendingRematchPlayerIds(match.players, hostUid, offlineUids, rematchReadyUids).length
-      : 0;
   const [sortMode, setSortMode] = useState<HandSortMode>('deal');
-  const [reactionsOpen, setReactionsOpen] = useState(false);
-  const [visibleReactions, setVisibleReactions] = useState<Record<string, VisibleReactionBubble>>({});
-  const [humanRoundReactions, setHumanRoundReactions] = useState<{ roundIndex: number; count: number }>({
-    roundIndex: match.roundIndex,
-    count: 0,
-  });
-  const [nudgeBanner, setNudgeBanner] = useState<{
-    key: string;
-    isForMe: boolean;
-    message: string;
-  } | null>(null);
-  const [nudgeBellFlash, setNudgeBellFlash] = useState(false);
-  const [localNudgeSentAt, setLocalNudgeSentAt] = useState<number | null>(null);
-  const lastHandledNudgeAtRef = useRef<number>(0);
-  const localTurnStartRef = useRef<{ turnKey: string; startedAt: number }>({
-    turnKey: '',
-    startedAt: Date.now(),
-  });
   const [confirmBotId, setConfirmBotId] = useState<string | null>(null);
   const [botMenuOppId, setBotMenuOppId] = useState<string | null>(null);
   const [confirmLeaveOpen, setConfirmLeaveOpen] = useState(false);
@@ -327,8 +269,6 @@ export const GameTable: React.FC<GameTableProps> = ({
   >(null);
   const playedIvanSoundRoundRef = useRef<number | null>(null);
   const playedBlindBonusSoundRoundRef = useRef<number | null>(null);
-  const seenReactionSigsRef = useRef<Set<string>>(new Set());
-  const reactionsInitializedRef = useRef<boolean>(false);
   const initializedFreshMatchRef = useRef<boolean>(false);
   const prevBidDeclsRef = useRef<Record<string, number | null>>({});
   const prevBidRoundRef = useRef<number | null>(null);
@@ -345,7 +285,6 @@ export const GameTable: React.FC<GameTableProps> = ({
     phase: BiscaMatchState['phase'];
     roundIndex: number;
   }>({ phase: match.phase, roundIndex: match.roundIndex });
-  const prevIsMyTurnRef = useRef(false);
   const prevAwardCountRef = useRef(
     (match.awardEvents ?? []).filter(
       (ev) => ev.kind === 'attonnato' || ev.kind === 'piccionato' || ev.kind === 'serpente'
@@ -511,25 +450,67 @@ export const GameTable: React.FC<GameTableProps> = ({
   const completedTricksInRound = match.players.reduce((acc, p) => acc + p.tricksWon, 0);
   const currentTrickKey = `${match.roundIndex}-${completedTricksInRound}`;
 
-  const MAX_HUMAN_REACTIONS_PER_ROUND = 3;
-  const NUDGE_ELIGIBLE_AFTER_MS = 10_000;
-  const NUDGE_COOLDOWN_MS = 10_000;
-
-  const localRoundReactionCount =
-    humanRoundReactions.roundIndex === match.roundIndex ? humanRoundReactions.count : 0;
-  const serverRoundReactionCount = isOnline
-    ? reactionCountsThisRound?.[humanPlayer.id] ?? 0
-    : 0;
-  const usedReactionsThisRound = Math.max(localRoundReactionCount, serverRoundReactionCount);
-  const remainingReactionsThisRound = Math.max(
-    0,
-    MAX_HUMAN_REACTIONS_PER_ROUND - usedReactionsThisRound
+  const isWaitingOtherHumanOnline = Boolean(
+    isOnline &&
+      onNudgeTurn &&
+      (match.phase === 'BIDDING' || (match.phase === 'PLAYING' && !isBidPauseActive)) &&
+      activePlayer &&
+      !activePlayer.isBot &&
+      !activePlayer.eliminated &&
+      activePlayer.id !== humanPlayer.id
   );
-  const reactionLockedThisRound = remainingReactionsThisRound <= 0;
 
-  if (localTurnStartRef.current.turnKey !== turnKey) {
-    localTurnStartRef.current = { turnKey, startedAt: Date.now() };
-  }
+  const {
+    reactionsOpen,
+    setReactionsOpen,
+    hasVisibleBubbles,
+    remainingReactionsThisRound,
+    reactionLockedThisRound,
+    maxReactionsPerRound,
+    handlePickReaction,
+    getActiveReaction,
+    scheduleReactionBubble,
+    pruneExpiredBubbles,
+    resetReactionsState,
+  } = useTableReactions({
+    isOnline,
+    humanId: humanPlayer.id,
+    roundIndex: match.roundIndex,
+    reactions,
+    botReaction,
+    reactionCountsThisRound,
+    serverClockOffsetMs,
+    onSendReaction,
+    unmountedRef,
+    pendingTimersRef: pendingBotTimersRef,
+  });
+
+  const {
+    nudgeBanner,
+    nudgeBellFlash,
+    showShipBellButton,
+    nudgeCooldownSecLeft,
+    handleRingShipBell,
+    resetNudgeState,
+  } = useShipBellNudge({
+    humanId: humanPlayer.id,
+    turnKey,
+    isWaitingOtherHumanOnline,
+    turnStartedAt,
+    lastNudgeAt,
+    serverClockOffsetMs,
+    activeTurnNudge,
+    vibrationEnabled,
+    nowMs,
+    onNudgeTurn,
+  });
+
+  useTurnAlert({
+    isMyTurn:
+      (match.phase === 'BIDDING' || (match.phase === 'PLAYING' && !isBidPauseActive)) &&
+      activePlayer?.id === humanPlayer.id,
+    vibrationEnabled,
+  });
 
   const resolvedTrickWinnerId = useMemo(() => {
     if (match.lastTrickWinnerId) return match.lastTrickWinnerId;
@@ -568,54 +549,13 @@ export const GameTable: React.FC<GameTableProps> = ({
         prevBidRoundRef.current = null;
         piccionatoFlightSigRef.current = null;
         setPiccionatoParrotFlight(null);
-        setHumanRoundReactions({ roundIndex: 0, count: 0 });
-        setNudgeBanner(null);
-        setNudgeBellFlash(false);
-        setLocalNudgeSentAt(null);
+        resetReactionsState();
+        resetNudgeState();
       }
     } else {
       initializedFreshMatchRef.current = false;
     }
-  }, [isAtFreshMatchStart]);
-
-  // Close reactions drawer automatically if all 3 round reactions have been used
-  useEffect(() => {
-    if (reactionLockedThisRound && reactionsOpen) {
-      setReactionsOpen(false);
-    }
-  }, [reactionLockedThisRound, reactionsOpen]);
-
-  // Handle incoming online "Suona la Campana!" nudge events
-  useEffect(() => {
-    if (!activeTurnNudge || activeTurnNudge.sentAt <= lastHandledNudgeAtRef.current) return;
-    lastHandledNudgeAtRef.current = activeTurnNudge.sentAt;
-    // Ignore stale nudges (e.g. leftover from a previous match before remount)
-    const approxAgeMs = Date.now() + serverClockOffsetMs - activeTurnNudge.sentAt;
-    if (approxAgeMs > 6_000) return;
-
-    const isForMe = activeTurnNudge.targetUid === humanPlayer.id;
-    soundFx.playShipBell(!isForMe);
-    if (isForMe && vibrationEnabled) {
-      triggerMobileVibration([140, 80, 220]);
-    }
-    setNudgeBanner({
-      key: `nudge-${activeTurnNudge.sentAt}`,
-      isForMe,
-      message: isForMe
-        ? `${activeTurnNudge.fromName} ha suonato la campana — tocca a te!`
-        : `${activeTurnNudge.fromName} ha suonato la campana per ${activeTurnNudge.targetName}`,
-    });
-    if (isForMe) {
-      setNudgeBellFlash(true);
-    }
-    const timer = window.setTimeout(() => {
-      setNudgeBanner((prev) => (prev?.key === `nudge-${activeTurnNudge.sentAt}` ? null : prev));
-      if (isForMe) {
-        setNudgeBellFlash(false);
-      }
-    }, isForMe ? 3800 : 3000);
-    return () => window.clearTimeout(timer);
-  }, [activeTurnNudge, humanPlayer.id, serverClockOffsetMs, vibrationEnabled]);
+  }, [isAtFreshMatchStart, resetReactionsState, resetNudgeState]);
 
   // Trigger SFX on incoming server match deltas
   useEffect(() => {
@@ -658,16 +598,6 @@ export const GameTable: React.FC<GameTableProps> = ({
   }, [match, isOnline, humanPlayer.id]);
 
   // Periodic clock ONLY when actually needed (5s bid pause, active reaction bubbles, or online bell eligibility/cooldown)
-  const hasVisibleBubbles = Object.keys(visibleReactions).length > 0;
-  const isWaitingOtherHumanOnline = Boolean(
-    isOnline &&
-      onNudgeTurn &&
-      (match.phase === 'BIDDING' || (match.phase === 'PLAYING' && !isBidPauseActive)) &&
-      activePlayer &&
-      !activePlayer.isBot &&
-      !activePlayer.eliminated &&
-      activePlayer.id !== humanPlayer.id
-  );
   useEffect(() => {
     if (!hasVisibleBubbles && !isBidPauseActive && !isWaitingOtherHumanOnline) return;
     const tickMs = isBidPauseActive || hasVisibleBubbles ? 500 : 1000;
@@ -677,22 +607,11 @@ export const GameTable: React.FC<GameTableProps> = ({
         setNowMs(now);
       }
       if (hasVisibleBubbles) {
-        setVisibleReactions((prev) => {
-          let changed = false;
-          const next: Record<string, VisibleReactionBubble> = {};
-          for (const [pid, bubble] of Object.entries(prev)) {
-            if (bubble.expiresAt > now) {
-              next[pid] = bubble;
-            } else {
-              changed = true;
-            }
-          }
-          return changed ? next : prev;
-        });
+        pruneExpiredBubbles(now);
       }
     }, tickMs);
     return () => clearInterval(interval);
-  }, [hasVisibleBubbles, isBidPauseActive, isWaitingOtherHumanOnline]);
+  }, [hasVisibleBubbles, isBidPauseActive, isWaitingOtherHumanOnline, pruneExpiredBubbles]);
 
   // Play audio chime + subtle haptic when Legge Ivan or Blind Bonus triggers on round summary
   useEffect(() => {
@@ -715,43 +634,6 @@ export const GameTable: React.FC<GameTableProps> = ({
       }
     }
   }, [match.phase, match.history, vibrationEnabled]);
-
-  // Keep screen awake while match is in progress; release on GAME_OVER or unmount
-  useEffect(() => {
-    const ctrl = createWakeLockController();
-    wakeLockCtrlRef.current = ctrl;
-    return () => {
-      ctrl.dispose();
-      wakeLockCtrlRef.current = null;
-    };
-  }, []);
-
-  useEffect(() => {
-    wakeLockCtrlRef.current?.setActive(match.phase !== 'GAME_OVER');
-  }, [match.phase]);
-
-  // Stop ambient ocean audio when leaving the game table
-  useEffect(() => {
-    return () => {
-      soundFx.stopAmbient();
-    };
-  }, []);
-
-  // Discrete audio chime and soft haptic tap when turn transitions to the human player (online & offline).
-  // Background/OS turn notifications are dispatched authoritatively from App.tsx onState + FCM push.
-  useEffect(() => {
-    const isMyTurn =
-      (match.phase === 'BIDDING' || (match.phase === 'PLAYING' && !isBidPauseActive)) &&
-      activePlayer?.id === humanPlayer.id;
-    const wasMyTurn = prevIsMyTurnRef.current;
-    if (isMyTurn && !wasMyTurn) {
-      soundFx.playTurnAlert();
-      if (vibrationEnabled) {
-        triggerMobileVibration(32, 165);
-      }
-    }
-    prevIsMyTurnRef.current = isMyTurn;
-  }, [match.phase, activePlayer?.id, humanPlayer.id, isBidPauseActive, vibrationEnabled]);
 
   // Clear selected card & pending premove modal when no longer applicable or on Escape
   useEffect(() => {
@@ -1070,62 +952,13 @@ export const GameTable: React.FC<GameTableProps> = ({
     return () => clearTimeout(timer);
   }, [piccionatoParrotFlight?.key]);
 
-  // Universal online reaction listener (immune to device clock skew)
-  useEffect(() => {
-    const isInitialSync = !reactionsInitializedRef.current;
-    reactionsInitializedRef.current = true;
-    const estimatedServerNowMs =
-      serverClockOffsetMs !== 0 ? Date.now() + serverClockOffsetMs : null;
-
-    const incomingList = collectIncomingReactions({
-      reactions,
-      botReaction,
-      humanPlayerId: humanPlayer.id,
-      seenSigs: seenReactionSigsRef.current,
-      isInitialSync,
-      estimatedServerNowMs,
-    });
-
-    if (incomingList.length > 0) {
-      const now = Date.now();
-      setVisibleReactions((prev) => {
-        const next = { ...prev };
-        for (const item of incomingList) {
-          next[item.playerId] = {
-            emoji: item.emoji,
-            text: item.text,
-            key: item.sig,
-            expiresAt: now + 4000,
-          };
-        }
-        return next;
-      });
-      soundFx.playEmote();
-    }
-  }, [reactions, botReaction, humanPlayer.id, serverClockOffsetMs]);
-
   const scheduleBotReaction = (
     botId: string,
     emoji: string,
     text: string,
     delayMs: number
   ) => {
-    const timer = setTimeout(() => {
-      pendingBotTimersRef.current.delete(timer);
-      if (unmountedRef.current) return;
-      const now = Date.now();
-      setVisibleReactions((prev) => ({
-        ...prev,
-        [botId]: {
-          emoji,
-          text,
-          key: `bot-${botId}-${now}`,
-          expiresAt: now + 4000,
-        },
-      }));
-      soundFx.playEmote();
-    }, delayMs);
-    pendingBotTimersRef.current.add(timer);
+    scheduleReactionBubble(botId, emoji, text, 'bot', delayMs);
   };
 
   const scheduleLocalBidReaction = (
@@ -1134,22 +967,7 @@ export const GameTable: React.FC<GameTableProps> = ({
     text: string,
     delayMs: number
   ) => {
-    const timer = setTimeout(() => {
-      pendingBotTimersRef.current.delete(timer);
-      if (unmountedRef.current) return;
-      const now = Date.now();
-      setVisibleReactions((prev) => ({
-        ...prev,
-        [playerId]: {
-          emoji,
-          text,
-          key: `bid-${playerId}-${now}`,
-          expiresAt: now + 4000,
-        },
-      }));
-      soundFx.playEmote();
-    }, delayMs);
-    pendingBotTimersRef.current.add(timer);
+    scheduleReactionBubble(playerId, emoji, text, 'bid', delayMs);
   };
 
   // Universal automatic bid phrases for BOTH bots and human players (does NOT consume manual phrase cooldown):
@@ -2002,78 +1820,6 @@ export const GameTable: React.FC<GameTableProps> = ({
     }
   };
 
-  const toggleMute = () => {
-    soundFx.setMuted(!soundFx.muted);
-    setMuted(soundFx.muted);
-  };
-
-  const handleToggleVibration = () => {
-    const next = !vibrationEnabled;
-    setVibrationEnabled(next);
-    saveVibrationEnabled(next);
-    if (next) {
-      triggerMobileVibration(18);
-    }
-  };
-
-  const handleToggleAmbient = () => {
-    const next = soundFx.toggleAmbient();
-    setAmbientEnabled(next);
-  };
-
-  const handleSelectTheme = (id: TableThemeId) => {
-    if (id !== tableThemeId) {
-      soundFx.playPokemonCry(id);
-    }
-    setTableThemeId(id);
-    saveTableTheme(id);
-    setThemeMenuOpen(false);
-  };
-
-  const handleSelectCardBack = (id: CardBackId) => {
-    if (id !== cardBackId) {
-      soundFx.playCardSelect();
-    }
-    setCardBackId(id);
-    saveCardBack(id);
-    setThemeMenuOpen(false);
-  };
-
-  const handlePickReaction = (emoji: string, text: string) => {
-    if (reactionLockedThisRound) return;
-    setReactionsOpen(false);
-    setHumanRoundReactions((prev) => ({
-      roundIndex: match.roundIndex,
-      count: (prev.roundIndex === match.roundIndex ? prev.count : 0) + 1,
-    }));
-    const now = Date.now();
-    setVisibleReactions((prev) => ({
-      ...prev,
-      [humanPlayer.id]: {
-        emoji,
-        text,
-        key: `local-${now}`,
-        expiresAt: now + 4000,
-      },
-    }));
-    soundFx.playEmote();
-    if (isOnline && onSendReaction) {
-      onSendReaction(emoji, text);
-    }
-  };
-
-  const handleRingShipBell = () => {
-    if (!isWaitingOtherHumanOnline || !onNudgeTurn) return;
-    setLocalNudgeSentAt(Date.now());
-    onNudgeTurn();
-  };
-
-  const getActiveReaction = (playerId: string): { emoji: string; text: string; key: string } | null => {
-    const entry = visibleReactions[playerId];
-    if (!entry || entry.expiresAt <= Date.now()) return null;
-    return { emoji: entry.emoji, text: entry.text, key: entry.key };
-  };
-
   const standings = useMemo(
     () => (match.phase === 'GAME_OVER' ? computeMatchStandings(match) : []),
     [match]
@@ -2091,25 +1837,6 @@ export const GameTable: React.FC<GameTableProps> = ({
   const oppLayout = useMemo(
     () => getCounterClockwiseOpponentLayout(opponents.length),
     [opponents.length]
-  );
-  const activeTableTheme = getTableThemeConfig(tableThemeId);
-  const isLightTableTheme =
-    tableThemeId === 'togepi' || tableThemeId === 'jigglypuff' || tableThemeId === 'upisdown';
-  const estServerNowMs = nowMs + serverClockOffsetMs;
-  const effectiveTurnStartServerMs =
-    turnStartedAt ?? localTurnStartRef.current.startedAt + serverClockOffsetMs;
-  const turnElapsedMs = Math.max(0, estServerNowMs - effectiveTurnStartServerMs);
-  const effectiveLastNudgeMs = Math.max(
-    lastNudgeAt ?? 0,
-    localNudgeSentAt ? localNudgeSentAt + serverClockOffsetMs : 0
-  );
-  const nudgeCooldownLeftMs =
-    effectiveLastNudgeMs > 0
-      ? Math.max(0, NUDGE_COOLDOWN_MS - (estServerNowMs - effectiveLastNudgeMs))
-      : 0;
-  const nudgeCooldownSecLeft = Math.ceil(nudgeCooldownLeftMs / 1000);
-  const showShipBellButton = Boolean(
-    isWaitingOtherHumanOnline && turnElapsedMs >= NUDGE_ELIGIBLE_AFTER_MS
   );
   const displayedHand = useMemo(() => {
     const filtered =
@@ -2262,349 +1989,44 @@ export const GameTable: React.FC<GameTableProps> = ({
         if (confirmBotId) setConfirmBotId(null);
       }}
     >
-      {/* Compact Game HUD Header */}
-      <header className="flex items-center justify-between gap-2 sm:gap-4 px-2.5 min-[390px]:px-3 sm:px-5 py-2 sm:py-2.5 border-b border-white/10 bg-[#140e0a]">
-        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-          <img
-            src="/favicon.png"
-            alt="BiscaHub"
-            className="w-5 h-5 sm:w-6 sm:h-6 rounded-full shrink-0"
-          />
-          <span className="font-display text-sm sm:text-base font-bold text-[#fdf8ec] whitespace-nowrap">
-            BiscaHub
-          </span>
-        </div>
-
-        <div className="game-header-actions-container flex-1 min-w-0 sm:flex-none">
-          <div className="game-header-actions-row flex items-center justify-end w-full sm:w-auto relative">
-          {shouldShowRoomLiveChat(isOnline) && onToggleChat && (
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                onToggleChat();
-              }}
-              data-testid="gametable-live-chat-toggle"
-              aria-pressed={chatOpen}
-              aria-label={
-                chatOpen
-                  ? 'Chiudi Circus LiveChat'
-                  : chatUnreadCount > 0
-                    ? chatUnreadMentioned
-                      ? `Apri Circus LiveChat (${chatUnreadCount} nuovi messaggi, hai menzioni o risposte)`
-                      : `Apri Circus LiveChat (${chatUnreadCount} nuovi messaggi)`
-                    : 'Apri Circus LiveChat'
-              }
-              title={
-                chatOpen
-                  ? 'Chiudi Circus LiveChat'
-                  : chatUnreadCount > 0
-                    ? chatUnreadMentioned
-                      ? `${chatUnreadCount} nuovi messaggi (menzione o risposta)`
-                      : `${chatUnreadCount} nuovi messaggi in LiveChat`
-                    : 'Apri Circus LiveChat'
-              }
-              className={`game-header-action-slot game-header-action-btn relative inline-flex items-center sm:gap-1.5 rounded-lg border text-xs cursor-pointer whitespace-nowrap transition-all ${
-                chatOpen
-                  ? 'border-[#d4a74a] bg-[#241912] text-[#f5d078]'
-                  : chatUnreadCount > 0
-                    ? 'border-[#f5c451] bg-gradient-to-r from-[#452a0c] via-[#5c3911] to-[#452a0c] text-[#fef08a] shadow-[0_0_16px_rgba(245,196,81,0.45)] animate-chat-unread'
-                    : 'border-white/12 text-[#d6cbb8] hover:text-white hover:bg-white/5'
-              }`}
-            >
-              <MessageSquare className="game-header-action-icon" />
-              <span className="hidden sm:inline">Chat</span>
-              {!chatOpen && chatUnreadCount > 0 && (
-                <span className="absolute -top-2 -right-1.5 inline-flex items-center gap-0.5 pointer-events-none">
-                  {chatUnreadMentioned && (
-                    <span
-                      data-testid="gametable-live-chat-mention"
-                      aria-label="Menzione o risposta a un tuo messaggio"
-                      className="inline-flex items-center justify-center w-[14px] h-[14px] sm:w-[15px] sm:h-[15px] rounded-full bg-[#fbbf24] text-[#140e09] shadow ring-1 ring-[#fef3c7]/60"
-                    >
-                      <AtSign
-                        className="w-[10px] h-[10px] sm:w-[10.5px] sm:h-[10.5px] block"
-                        strokeWidth={2.75}
-                        aria-hidden="true"
-                      />
-                    </span>
-                  )}
-                  <span
-                    data-testid="gametable-live-chat-unread"
-                    className="min-w-[14px] h-[14px] sm:min-w-[15px] sm:h-[15px] px-1 rounded-full bg-[#fbbf24] text-[#140e09] text-[9px] font-bold font-mono-num flex items-center justify-center shadow ring-1 ring-[#fef3c7]/60"
-                  >
-                    {chatUnreadCount}
-                  </span>
-                </span>
-              )}
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={() => setHistoryOpen(true)}
-            aria-label="Apri diario"
-            className="game-header-action-slot game-header-action-btn inline-flex items-center sm:gap-1.5 rounded-lg border border-white/12 text-xs text-[#d6cbb8] hover:text-white hover:bg-white/5 cursor-pointer whitespace-nowrap"
-          >
-            <History className="game-header-action-icon" />
-            <span className="hidden sm:inline">Diario</span>
-          </button>
-          <button
-            type="button"
-            onClick={onOpenRules}
-            aria-label="Apri regole"
-            className="game-header-action-slot game-header-action-btn inline-flex items-center sm:gap-1.5 rounded-lg border border-white/12 text-xs text-[#d6cbb8] hover:text-white hover:bg-white/5 cursor-pointer whitespace-nowrap"
-          >
-            <BookOpen className="game-header-action-icon" />
-            <span className="hidden sm:inline">Regole</span>
-          </button>
-          <div className="game-header-action-slot relative" onClick={(e) => e.stopPropagation()}>
-            <button
-              type="button"
-              onClick={() => {
-                setAudioMenuOpen(false);
-                setThemeMenuOpen((v) => !v);
-              }}
-              aria-label="Personalizza tavolo e dorso carte"
-              title="Cambia sfondo del tavolo o dorso delle carte"
-              className={`game-header-action-btn game-header-action-btn-icon-only w-full sm:w-auto inline-flex items-center rounded-lg border text-xs cursor-pointer transition-colors ${
-                themeMenuOpen
-                  ? 'border-[#d4a74a] bg-[#241912] text-[#f5d078]'
-                  : 'border-white/12 text-[#d6cbb8] hover:text-white hover:bg-white/5'
-              }`}
-            >
-              <Palette className="game-header-action-icon" />
-            </button>
-            {themeMenuOpen && (
-              <div
-                data-testid="customization-popover"
-                className="fixed inset-x-2 top-12 mx-auto w-[min(340px,calc(100vw-1rem))] sm:inset-x-auto sm:mx-0 sm:absolute sm:right-0 sm:top-full sm:mt-1.5 sm:w-[328px] z-50 rounded-xl bg-[#19120d] border border-[#d4a74a]/45 p-2.5 shadow-2xl grid grid-cols-2 gap-2"
-              >
-                {/* Left Column: Table Background */}
-                <div className="min-w-0 pr-2 border-r border-white/10 space-y-1">
-                  <div className="px-2 py-0.5 text-[10px] uppercase tracking-wider text-[#9e8d73] font-semibold">
-                    Sfondo Tavolo
-                  </div>
-                  {TABLE_THEMES.map((theme) => (
-                    <button
-                      key={theme.id}
-                      type="button"
-                      onClick={() => handleSelectTheme(theme.id)}
-                      className={`w-full flex items-center gap-2 px-2 py-1.5 rounded-lg text-xs text-left cursor-pointer transition-colors whitespace-nowrap ${
-                        tableThemeId === theme.id
-                          ? 'bg-[#2a1f16] text-[#f5d078] font-semibold'
-                          : 'text-[#e6dac3] hover:bg-white/5'
-                      }`}
-                    >
-                      <span
-                        className="w-3 h-3 rounded-full border border-white/25 shrink-0"
-                        style={{ backgroundColor: theme.swatchColor }}
-                      />
-                      <span className="truncate">{theme.label}</span>
-                    </button>
-                  ))}
-                </div>
-
-                {/* Right Column: Card Back */}
-                <div className="min-w-0 space-y-1">
-                  <div className="px-2 py-0.5 text-[10px] uppercase tracking-wider text-[#9e8d73] font-semibold">
-                    Dorso Carte
-                  </div>
-                  {CARD_BACK_OPTIONS.map((back) => (
-                    <button
-                      key={back.id}
-                      type="button"
-                      onClick={() => handleSelectCardBack(back.id)}
-                      className={`w-full flex items-center gap-2 px-2 py-1.5 rounded-lg text-xs text-left cursor-pointer transition-colors whitespace-nowrap ${
-                        cardBackId === back.id
-                          ? 'bg-[#2a1f16] text-[#f5d078] font-semibold'
-                          : 'text-[#e6dac3] hover:bg-white/5'
-                      }`}
-                    >
-                      <span
-                        className="w-2.5 h-3.5 rounded-[2px] border border-white/30 shrink-0"
-                        style={{ backgroundColor: back.swatchColor }}
-                      />
-                      <span className="truncate">{back.label}</span>
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
-          </div>
-          {isOnline && notif.supported && (
-            <button
-              type="button"
-              data-testid="game-notifications-toggle"
-              onClick={() => void notif.toggleNotifications()}
-              aria-pressed={notif.isActive}
-              aria-label={
-                notif.permission === 'denied'
-                  ? 'Notifiche bloccate dal browser'
-                  : notif.isActive
-                    ? 'Disattiva avvisi turno'
-                    : 'Attiva avvisi turno'
-              }
-              title={
-                notif.permission === 'denied'
-                  ? 'Notifiche bloccate dalle impostazioni del browser'
-                  : notif.isActive
-                    ? 'Avvisi turno attivi (quando cambi scheda o app)'
-                    : 'Attiva avvisi turno in background'
-              }
-              className={`game-header-action-slot game-header-action-btn game-header-action-btn-icon-only inline-flex items-center rounded-lg border cursor-pointer transition-colors ${
-                notif.isActive
-                  ? 'border-[#d4a74a]/60 bg-[#231910] text-[#f5d078]'
-                  : notif.permission === 'denied'
-                    ? 'border-white/10 text-[#7e725f]'
-                    : 'border-white/12 text-[#d6cbb8] hover:text-white hover:bg-white/5'
-              }`}
-            >
-              {notif.isActive ? (
-                <Bell className="game-header-action-icon" />
-              ) : (
-                <BellOff className="game-header-action-icon" />
-              )}
-            </button>
-          )}
-          <div className="game-header-action-slot relative" onClick={(e) => e.stopPropagation()}>
-            <button
-              type="button"
-              onClick={() => {
-                setThemeMenuOpen(false);
-                setAudioMenuOpen((v) => !v);
-              }}
-              data-testid="audio-controls-toggle"
-              aria-expanded={audioMenuOpen}
-              aria-haspopup="menu"
-              aria-label="Opzioni audio, vibrazione e onde"
-              title="Suoni, vibrazione e onde"
-              className={`game-header-action-btn game-header-action-btn-icon-only w-full sm:w-auto inline-flex items-center rounded-lg border cursor-pointer transition-colors ${
-                audioMenuOpen
-                  ? 'border-[#d4a74a] bg-[#241912] text-[#f5d078]'
-                  : !muted
-                    ? 'border-[#d4a74a]/60 bg-[#231910] text-[#f5d078]'
-                    : 'border-white/12 text-[#d6cbb8] hover:text-white hover:bg-white/5'
-              }`}
-            >
-              {muted ? (
-                <VolumeX className="game-header-action-icon" />
-              ) : (
-                <Volume2 className="game-header-action-icon" />
-              )}
-            </button>
-            {audioMenuOpen && (
-              <div
-                data-testid="audio-controls-popover"
-                role="menu"
-                aria-label="Controlli audio e vibrazione"
-                className="absolute right-0 top-full mt-1.5 w-[178px] z-50 rounded-xl bg-[#19120d] border border-[#d4a74a]/45 p-2 shadow-2xl space-y-1"
-              >
-                <div className="px-2 py-0.5 text-[10px] uppercase tracking-wider text-[#9e8d73] font-semibold">
-                  Audio e Feedback
-                </div>
-                <button
-                  type="button"
-                  role="menuitemcheckbox"
-                  aria-checked={!muted}
-                  onClick={toggleMute}
-                  className={`w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg text-xs text-left cursor-pointer transition-colors whitespace-nowrap ${
-                    !muted
-                      ? 'bg-[#2a1f16] text-[#f5d078] font-semibold'
-                      : 'text-[#e6dac3] hover:bg-white/5'
-                  }`}
-                >
-                  <span className="inline-flex items-center gap-2 min-w-0">
-                    {muted ? (
-                      <VolumeX className="w-3.5 h-3.5 shrink-0" />
-                    ) : (
-                      <Volume2 className="w-3.5 h-3.5 shrink-0" />
-                    )}
-                    <span className="truncate">Suoni</span>
-                  </span>
-                  <span className="text-[10px] font-mono-num uppercase opacity-80">
-                    {muted ? 'Off' : 'On'}
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  role="menuitemcheckbox"
-                  aria-checked={vibrationEnabled}
-                  onClick={handleToggleVibration}
-                  className={`w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg text-xs text-left cursor-pointer transition-colors whitespace-nowrap ${
-                    vibrationEnabled
-                      ? 'bg-[#2a1f16] text-[#f5d078] font-semibold'
-                      : 'text-[#e6dac3] hover:bg-white/5'
-                  }`}
-                >
-                  <span className="inline-flex items-center gap-2 min-w-0">
-                    <Vibrate className="w-3.5 h-3.5 shrink-0" />
-                    <span className="truncate">Vibrazione</span>
-                  </span>
-                  <span className="text-[10px] font-mono-num uppercase opacity-80">
-                    {vibrationEnabled ? 'On' : 'Off'}
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  role="menuitemcheckbox"
-                  aria-checked={ambientEnabled && !muted}
-                  onClick={handleToggleAmbient}
-                  className={`w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg text-xs text-left cursor-pointer transition-colors whitespace-nowrap ${
-                    ambientEnabled && !muted
-                      ? 'bg-[#2a1f16] text-[#f5d078] font-semibold'
-                      : 'text-[#e6dac3] hover:bg-white/5'
-                  }`}
-                >
-                  <span className="inline-flex items-center gap-2 min-w-0">
-                    <Waves className="w-3.5 h-3.5 shrink-0" />
-                    <span className="truncate">Onde</span>
-                  </span>
-                  <span className="text-[10px] font-mono-num uppercase opacity-80">
-                    {ambientEnabled && !muted ? 'On' : 'Off'}
-                  </span>
-                </button>
-              </div>
-            )}
-          </div>
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              if (match.phase === 'GAME_OVER') {
-                onLeave();
-              } else {
-                setConfirmLeaveOpen(true);
-              }
-            }}
-            aria-label="Esci dalla partita"
-            className="game-header-action-slot game-header-action-btn inline-flex items-center sm:gap-1.5 rounded-lg border border-white/12 text-xs text-[#d6cbb8] hover:text-white hover:bg-white/5 cursor-pointer whitespace-nowrap"
-          >
-            <LogOut className="game-header-action-icon" />
-            <span className="hidden sm:inline">Esci</span>
-          </button>
-          </div>
-        </div>
-      </header>
-
-      {roomError && (
-        <div
-          role="alert"
-          data-testid="gametable-sync-error"
-          className="mx-2 sm:mx-6 mt-2 max-w-7xl self-center w-[calc(100%-1rem)] sm:w-[calc(100%-3rem)] rounded-lg bg-[#2a1212] border border-[#f87171]/45 px-3 py-2 text-xs text-[#fca5a5] flex items-center justify-between gap-2 shadow-lg"
-        >
-          <span>{roomError}</span>
-          {onDismissRoomError && (
-            <button
-              type="button"
-              onClick={onDismissRoomError}
-              aria-label="Chiudi avviso"
-              className="p-1 rounded hover:bg-white/10 text-[#fca5a5] hover:text-white cursor-pointer shrink-0"
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
-          )}
-        </div>
-      )}
+      <GameTableHeader
+        isOnline={isOnline}
+        chatOpen={chatOpen}
+        chatUnreadCount={chatUnreadCount}
+        chatUnreadMentioned={chatUnreadMentioned}
+        onToggleChat={onToggleChat}
+        onOpenHistory={() => setHistoryOpen(true)}
+        onOpenRules={onOpenRules}
+        themeMenuOpen={themeMenuOpen}
+        onToggleThemeMenu={() => {
+          setAudioMenuOpen(false);
+          setThemeMenuOpen((v) => !v);
+        }}
+        tableThemeId={tableThemeId}
+        onSelectTheme={handleSelectTheme}
+        cardBackId={cardBackId}
+        onSelectCardBack={handleSelectCardBack}
+        audioMenuOpen={audioMenuOpen}
+        onToggleAudioMenu={() => {
+          setThemeMenuOpen(false);
+          setAudioMenuOpen((v) => !v);
+        }}
+        muted={muted}
+        onToggleMute={toggleMute}
+        vibrationEnabled={vibrationEnabled}
+        onToggleVibration={handleToggleVibration}
+        ambientEnabled={ambientEnabled}
+        onToggleAmbient={handleToggleAmbient}
+        onRequestLeave={() => {
+          if (match.phase === 'GAME_OVER') {
+            onLeave();
+          } else {
+            setConfirmLeaveOpen(true);
+          }
+        }}
+        roomError={roomError}
+        onDismissRoomError={onDismissRoomError}
+      />
 
       {/* Main Felt Table */}
       <main className="flex-1 flex flex-col justify-between p-2 sm:p-6 gap-2 sm:gap-4 max-w-7xl w-full mx-auto">
@@ -2674,14 +2096,7 @@ export const GameTable: React.FC<GameTableProps> = ({
                     className={`relative flex flex-col items-center gap-1 sm:gap-2 min-w-0 ${slot.gridClass}`}
                   >
                     {activeBubble && (
-                      <div
-                        key={activeBubble.key}
-                        data-testid={`opponent-bubble-${opp.id}`}
-                        className="animate-emote-pop absolute bottom-full mb-1 left-1/2 -translate-x-1/2 z-30 pointer-events-none w-max max-w-full rounded-xl bg-[#19120d]/95 border border-[#d4a74a] px-2 py-0.5 text-[10px] sm:text-[11px] font-semibold text-[#fdf8ec] shadow-xl text-center leading-tight break-words"
-                      >
-                        <span className="mr-1">{activeBubble.emoji}</span>
-                        {activeBubble.text}
-                      </div>
+                      <OpponentReactionBubble playerId={opp.id} bubble={activeBubble} />
                     )}
 
                     <div className="relative group/opp w-full min-w-0 lg:w-auto">
@@ -2716,33 +2131,22 @@ export const GameTable: React.FC<GameTableProps> = ({
                               : 'Giocatore offline · clicca per passare a Bot'
                             : undefined
                         }
-                        className={`rounded-xl px-2 py-1.5 sm:px-3.5 sm:py-2 border text-[11px] sm:text-xs w-full min-w-0 lg:w-auto ${
-                          oppLayout.compactDesktop
-                            ? 'lg:min-w-[116px] xl:min-w-[144px]'
-                            : 'lg:min-w-[156px]'
-                        } transition-all duration-200 ${
-                          opp.eliminated ? 'opacity-40' : ''
-                        } ${canManageOppBot ? 'cursor-pointer' : ''} ${
-                          isTurn
-                            ? 'bg-gradient-to-br from-[#5c3d11]/95 via-[#432b0b]/95 to-[#2b1a07]/95 border-[#f8cf6a] ring-1 ring-[#f8cf6a]/55 shadow-[0_0_24px_rgba(245,196,81,0.52)] animate-turn-glow'
-                            : isOnline && !opp.isBot && !isOppOnline && !opp.eliminated
-                              ? 'bg-[#1b0e0e]/90 border-[#f87171]/65'
-                              : 'bg-[#120d0a]/85 border-white/10'
-                        }`}
+                        className={getOpponentSeatBoxClass({
+                          isTurn,
+                          isOfflineHuman: Boolean(
+                            isOnline && !opp.isBot && !isOppOnline && !opp.eliminated
+                          ),
+                          eliminated: opp.eliminated,
+                          compactDesktop: oppLayout.compactDesktop,
+                          clickable: canManageOppBot,
+                        })}
                       >
                         <div className="flex items-center justify-between gap-1.5">
                           <div className="flex items-center gap-1.5 min-w-0">
                             {isOnline && !opp.isBot && (
-                              <span
-                                className={`inline-block w-1.5 h-1.5 sm:w-2 sm:h-2 rounded-full shrink-0 ${
-                                  isOppOnline ? 'bg-[#34d399]' : 'bg-[#ef4444]'
-                                }`}
-                                title={isOppOnline ? 'Online' : 'Offline'}
-                              />
+                              <OnlineStatusDot isOnline={isOppOnline} compact />
                             )}
-                            {opp.isBot && isOnline && (
-                              <Bot className="w-3 h-3 text-[#d4a74a] shrink-0" aria-hidden="true" />
-                            )}
+                            {opp.isBot && isOnline && <SeatBotBadge />}
                             <span
                               className={`font-semibold truncate ${
                                 isTurn ? 'text-[#fef3c7]' : 'text-[#fdf8ec]'
@@ -2750,25 +2154,9 @@ export const GameTable: React.FC<GameTableProps> = ({
                             >
                               {opp.name}
                             </span>
-                            {isTurn && (
-                              <span
-                                data-testid={`opponent-turn-badge-${opp.id}`}
-                                className="hidden sm:inline-flex items-center px-1.5 py-0.2 rounded-full bg-[#f5c451]/25 border border-[#f8cf6a]/60 text-[9px] font-bold uppercase tracking-wider text-[#fef08a] shrink-0"
-                              >
-                                Turno
-                              </span>
-                            )}
+                            {isTurn && <OpponentTurnBadge playerId={opp.id} />}
                           </div>
-                          {isDealer && (
-                            <span
-                              title="Mazziere di questo round"
-                              aria-label="Mazziere di questo round"
-                              data-testid="dealer-compass-icon"
-                              className="inline-flex items-center justify-center shrink-0"
-                            >
-                              <PirateCompassIcon className="w-3.5 h-3.5" />
-                            </span>
-                          )}
+                          {isDealer && <DealerCompassBadge />}
                         </div>
 
                         <div className="flex items-center justify-between gap-1 sm:gap-2 mt-0.5 sm:mt-1 text-[10px] sm:text-[11px] font-mono-num">
@@ -2801,62 +2189,25 @@ export const GameTable: React.FC<GameTableProps> = ({
                       </div>
 
                       {canManageOppBot && (
-                        <div
-                          onClick={(e) => e.stopPropagation()}
-                          className={`absolute ${mobilePopoverAlignClass} top-full pt-1 z-30 ${
-                            isBotMenuVisible ? 'flex' : 'hidden sm:group-hover/opp:flex'
-                          }`}
-                        >
-                          <div
-                            className={`rounded-lg bg-[#19120d]/95 border px-2.5 py-1.5 sm:py-1 shadow-2xl whitespace-nowrap ${
-                              isBotMenuVisible || !isOppOnline
-                                ? 'border-[#d4a74a]/75'
-                                : 'border-white/20'
-                            }`}
-                          >
-                            {confirmBotId === opp.id ? (
-                              <div className="flex items-center gap-2.5 sm:gap-2 text-[11px] sm:text-[10px]">
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setConfirmBotId(null);
-                                    setBotMenuOppId(null);
-                                    onConvertPlayerToBot?.(opp.id);
-                                  }}
-                                  className="py-0.5 font-semibold text-[#f5d078] hover:underline cursor-pointer"
-                                >
-                                  Conferma Bot
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setConfirmBotId(null);
-                                    setBotMenuOppId(null);
-                                  }}
-                                  className="py-0.5 text-[#9e8d73] hover:text-white cursor-pointer"
-                                >
-                                  Annulla
-                                </button>
-                              </div>
-                            ) : (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setBotMenuOppId(opp.id);
-                                  setConfirmBotId(opp.id);
-                                }}
-                                className={`inline-flex items-center gap-1 py-0.5 text-[11px] sm:text-[10px] cursor-pointer transition-colors ${
-                                  isOppOnline
-                                    ? 'text-[#e6dac3] hover:text-[#f5d078]'
-                                    : 'text-[#f87171] font-semibold hover:text-[#fca5a5]'
-                                }`}
-                              >
-                                <Bot className="w-3 h-3 sm:w-2.5 sm:h-2.5 shrink-0" />
-                                {isOppOnline ? 'Passa a Bot' : 'Offline · Passa a Bot'}
-                              </button>
-                            )}
-                          </div>
-                        </div>
+                        <ConvertToBotPopover
+                          mobilePopoverAlignClass={mobilePopoverAlignClass}
+                          isMenuVisible={isBotMenuVisible}
+                          isConfirming={confirmBotId === opp.id}
+                          isOppOnline={isOppOnline}
+                          onStartConfirm={() => {
+                            setBotMenuOppId(opp.id);
+                            setConfirmBotId(opp.id);
+                          }}
+                          onConfirm={() => {
+                            setConfirmBotId(null);
+                            setBotMenuOppId(null);
+                            onConvertPlayerToBot?.(opp.id);
+                          }}
+                          onCancel={() => {
+                            setConfirmBotId(null);
+                            setBotMenuOppId(null);
+                          }}
+                        />
                       )}
                     </div>
 
@@ -2956,22 +2307,7 @@ export const GameTable: React.FC<GameTableProps> = ({
                 </div>
               )}
 
-              {nudgeBanner && (
-                <div
-                  key={nudgeBanner.key}
-                  role="status"
-                  aria-live="polite"
-                  data-testid="turn-nudge-banner"
-                  className={`animate-card-enter inline-flex items-center gap-2 rounded-full px-3.5 py-1.5 text-xs font-semibold shadow-2xl border ${
-                    nudgeBanner.isForMe
-                      ? 'bg-gradient-to-r from-[#58370c] via-[#754911] to-[#58370c] border-[#fde047]/85 text-[#fef9c3] shadow-[0_0_24px_rgba(250,204,21,0.5)]'
-                      : 'bg-[#1d140c]/95 border-[#d4a74a]/65 text-[#f5d078]'
-                  }`}
-                >
-                  <BellRing className="w-4 h-4 text-[#fde047] animate-bell-swing shrink-0" />
-                  <span>{nudgeBanner.message}</span>
-                </div>
-              )}
+              {nudgeBanner && <TurnNudgeBanner banner={nudgeBanner} />}
 
               <div
                 aria-live="polite"
@@ -3039,42 +2375,11 @@ export const GameTable: React.FC<GameTableProps> = ({
                   </div>
                 )}
                 {showShipBellButton && activePlayer && (
-                  <div className="mt-1.5 flex justify-center">
-                    <button
-                      type="button"
-                      data-testid="ship-bell-nudge-button"
-                      disabled={nudgeCooldownSecLeft > 0}
-                      onClick={handleRingShipBell}
-                      aria-label={
-                        nudgeCooldownSecLeft > 0
-                          ? `Campana in ricarica (${nudgeCooldownSecLeft}s)`
-                          : `Suona la campana per svegliare ${activePlayer.name}`
-                      }
-                      title={
-                        nudgeCooldownSecLeft > 0
-                          ? `Puoi risuonare la campana tra ${nudgeCooldownSecLeft}s`
-                          : `Invia un avviso sonoro/push a ${activePlayer.name}`
-                      }
-                      className={`group inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[11px] sm:text-xs font-semibold border transition-all ${
-                        nudgeCooldownSecLeft > 0
-                          ? 'bg-[#1a130c]/85 border-white/15 text-[#9e8d73] cursor-not-allowed'
-                          : 'bg-gradient-to-b from-[#5c3c13] via-[#3c250b] to-[#231507] border-[#f5c451]/85 text-[#fef08a] shadow-[0_4px_16px_rgba(245,196,81,0.35),inset_0_1px_0_rgba(254,243,199,0.35)] hover:from-[#704917] hover:via-[#4c2f0e] hover:border-[#fde047] active:scale-95 cursor-pointer'
-                      }`}
-                    >
-                      <BellRing
-                        className={`w-3.5 h-3.5 shrink-0 ${
-                          nudgeCooldownSecLeft > 0
-                            ? 'text-[#7e725f]'
-                            : 'text-[#fde047] animate-bell-swing'
-                        }`}
-                      />
-                      <span>
-                        {nudgeCooldownSecLeft > 0
-                          ? `Campana (${nudgeCooldownSecLeft}s)`
-                          : `Suona la campana a ${activePlayer.name}`}
-                      </span>
-                    </button>
-                  </div>
+                  <ShipBellNudgeButton
+                    targetPlayerName={activePlayer.name}
+                    cooldownSecLeft={nudgeCooldownSecLeft}
+                    onRing={handleRingShipBell}
+                  />
                 )}
                 {match.phase === 'TRICK_COMPLETE' && (
                   <div className="space-y-1">
@@ -3237,53 +2542,22 @@ export const GameTable: React.FC<GameTableProps> = ({
 
         {/* Bottom Player Dock */}
         <section
-          className={`relative rounded-2xl border p-2 sm:p-4 space-y-2 sm:space-y-4 transition-all duration-200 ${
-            nudgeBellFlash
-              ? 'bg-gradient-to-b from-[#3d260a] via-[#21160a] to-[#16100c] border-[#fde047] shadow-[0_-6px_30px_rgba(250,204,21,0.42)]'
-              : isHumanTurnToBid || canHumanPlayNow
-                ? 'bg-gradient-to-b from-[#0f2f23] via-[#141d18] to-[#140e0a] border-[#34d399]/75 shadow-[0_-6px_28px_rgba(16,185,129,0.28)]'
-                : 'bg-[#16100c] border-[#d4a74a]/25'
-          }`}
+          className={getHumanDockClass({
+            nudgeBellFlash,
+            isMyTurn: isHumanTurnToBid || canHumanPlayNow,
+          })}
         >
           {(() => {
             const myBubble = getActiveReaction(humanPlayer.id);
-            if (!myBubble) return null;
-            return (
-              <div
-                key={myBubble.key}
-                className="animate-emote-pop absolute -top-3 left-1/2 -translate-x-1/2 z-30 pointer-events-none rounded-full bg-[#19120d]/95 border border-[#d4a74a] px-3 py-1 text-xs font-semibold text-[#fdf8ec] shadow-xl whitespace-nowrap"
-              >
-                <span className="mr-1.5">{myBubble.emoji}</span>
-                {myBubble.text}
-              </div>
-            );
+            return myBubble ? <SelfReactionBubble bubble={myBubble} /> : null;
           })()}
 
           {reactionsOpen && (
-            <div
-              data-testid="reactions-drawer"
-              className="rounded-xl bg-[#1d140e] border border-[#d4a74a]/40 p-2 space-y-1.5"
-            >
-              <div className="text-[10px] font-mono-num text-[#cbbba0] text-center">
-                Frasi rimaste questo round:{' '}
-                <strong className="text-[#f5d078]">
-                  {remainingReactionsThisRound}/{MAX_HUMAN_REACTIONS_PER_ROUND}
-                </strong>
-              </div>
-              <div className="flex flex-wrap gap-1.5 justify-center">
-                {PIRATE_QUICK_REACTIONS.map((item) => (
-                  <button
-                    key={item.text}
-                    type="button"
-                    onClick={() => handlePickReaction(item.emoji, item.text)}
-                    className="inline-flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-lg bg-[#120d0a] border border-white/10 text-xs font-medium text-[#fdf8ec] hover:border-[#d4a74a]/60 hover:bg-[#2a1d14] transition-colors cursor-pointer whitespace-nowrap"
-                  >
-                    <span>{item.emoji}</span>
-                    <span>{item.text}</span>
-                  </button>
-                ))}
-              </div>
-            </div>
+            <ReactionsDrawer
+              remaining={remainingReactionsThisRound}
+              maxPerRound={maxReactionsPerRound}
+              onPick={handlePickReaction}
+            />
           )}
 
           {/* Bidding Prompt Bar when it's player's turn to declare */}
@@ -3334,44 +2608,19 @@ export const GameTable: React.FC<GameTableProps> = ({
               <div className="flex items-center gap-1.5 sm:gap-2 w-full min-w-0 xl:w-auto justify-between xl:justify-start">
               <div
                 data-testid="human-player-info-box"
-                className={`flex-1 min-w-0 xl:flex-initial rounded-xl px-2.5 py-2 sm:px-3.5 sm:py-2.5 border flex items-center justify-between xl:justify-start gap-2 sm:gap-2.5 text-xs transition-all duration-200 ${
-                  nudgeBellFlash
-                    ? 'bg-gradient-to-r from-[#5c3a0f] via-[#754b14] to-[#52330c] border-[#fde047] ring-2 ring-[#facc15]/75 shadow-[0_0_28px_rgba(250,204,21,0.58)]'
-                    : isHumanTurnToBid || canHumanPlayNow
-                      ? 'bg-gradient-to-r from-[#0e5239] via-[#136949] to-[#0c4430] border-[#5eead4] ring-2 ring-[#34d399]/70 shadow-[0_0_26px_rgba(52,211,153,0.52)] animate-turn-glow'
-                      : 'bg-[#110c09] border-white/10'
-                }`}
+                className={getHumanInfoBoxClass({
+                  nudgeBellFlash,
+                  isMyTurn: isHumanTurnToBid || canHumanPlayNow,
+                })}
               >
                 <div className="min-w-0">
                   <div className="font-semibold text-xs sm:text-sm text-[#fdf8ec] truncate flex items-center gap-1 sm:gap-1.5">
-                    {isOnline && (
-                      <span
-                        className={`inline-block w-2 h-2 rounded-full shrink-0 ${
-                          isHumanOnline ? 'bg-[#34d399]' : 'bg-[#ef4444]'
-                        }`}
-                        title={isHumanOnline ? 'Online' : 'Offline'}
-                      />
-                    )}
+                    {isOnline && <OnlineStatusDot isOnline={isHumanOnline} />}
                     <span className="truncate max-w-[140px] sm:max-w-[180px]">{humanPlayer.name}</span>
                     <span className="text-[#d4a74a] text-[11px] sm:text-xs font-normal shrink-0">(Tu)</span>
-                    {(isHumanTurnToBid || canHumanPlayNow) && (
-                      <span
-                        data-testid="human-turn-pill"
-                        className="inline-flex items-center px-1.5 py-0.5 rounded-full bg-[#34d399]/25 border border-[#6ee7b7]/75 text-[9px] sm:text-[10px] font-bold uppercase tracking-wider text-[#d1fae5] shrink-0"
-                      >
-                        Tocca a te
-                      </span>
-                    )}
+                    {(isHumanTurnToBid || canHumanPlayNow) && <HumanTurnPill />}
                     {match.players[match.dealerIndex]?.id === humanPlayer.id && (
-                      <span
-                        title="Mazziere di questo round"
-                        aria-label="Mazziere di questo round"
-                        data-testid="dealer-compass-icon"
-                        className="ml-0.5 inline-flex items-center gap-1 font-mono-num text-[10px] text-[#e7c97f] align-middle shrink-0"
-                      >
-                        <PirateCompassIcon className="w-3.5 h-3.5 shrink-0" />
-                        <span className="hidden sm:inline">Mazziere</span>
-                      </span>
+                      <DealerCompassBadge showLabel />
                     )}
                   </div>
                   {humanPlayer.eliminated && (
@@ -3462,35 +2711,13 @@ export const GameTable: React.FC<GameTableProps> = ({
                 </button>
               )}
 
-              <button
-                type="button"
-                disabled={reactionLockedThisRound}
-                onClick={() => setReactionsOpen((v) => !v)}
-                aria-expanded={reactionsOpen}
-                aria-label={`Invia frase pirata (${remainingReactionsThisRound} rimaste questo round)`}
-                title={
-                  reactionLockedThisRound
-                    ? `Hai usato tutte le ${MAX_HUMAN_REACTIONS_PER_ROUND} frasi di questo round`
-                    : `Invia una frase al tavolo (${remainingReactionsThisRound}/${MAX_HUMAN_REACTIONS_PER_ROUND} rimaste)`
-                }
-                className={`inline-flex items-center gap-1.5 px-2.5 py-2 sm:px-2.5 sm:py-2.5 rounded-xl border text-xs font-medium transition-colors shrink-0 ${
-                  reactionLockedThisRound
-                    ? 'bg-[#110c09] border-white/5 text-[#6d5f4b] cursor-not-allowed'
-                    : reactionsOpen
-                      ? 'bg-[#d4a74a] text-[#140e09] border-[#d4a74a] cursor-pointer'
-                      : 'bg-[#110c09] border-white/12 text-[#e7c97f] hover:border-[#d4a74a]/50 cursor-pointer'
-                }`}
-              >
-                <MessageCircle className="w-4 h-4" />
-                <span className="hidden sm:inline">
-                  {reactionLockedThisRound
-                    ? '0/3'
-                    : `Frasi (${remainingReactionsThisRound})`}
-                </span>
-                <span className="sm:hidden font-mono-num text-[10px]">
-                  {remainingReactionsThisRound}
-                </span>
-              </button>
+              <ReactionsToggleButton
+                open={reactionsOpen}
+                locked={reactionLockedThisRound}
+                remaining={remainingReactionsThisRound}
+                maxPerRound={maxReactionsPerRound}
+                onToggle={() => setReactionsOpen((v) => !v)}
+              />
             </div>
 
             {humanLockedPremove &&
@@ -4127,154 +3354,32 @@ export const GameTable: React.FC<GameTableProps> = ({
               </dl>
             </div>
 
-            {isOnline && (() => {
-              const humanCrew = match.players.filter((p) => !p.isBot);
-              const offlineSet = new Set(offlineUids ?? []);
-              const readySet = new Set(rematchReadyUids ?? []);
-              if (hostUid) readySet.add(hostUid);
-              const activeCrew = humanCrew.filter((p) => !offlineSet.has(p.id));
-              const readyCount = activeCrew.filter((p) => readySet.has(p.id)).length;
-              const isHumanReady = readySet.has(humanPlayer.id);
-              return (
-                <div
-                  data-testid="online-rematch-panel"
-                  className="text-left rounded-lg bg-[#110c09] border border-white/10 p-3.5 space-y-2.5"
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-[11px] font-semibold uppercase tracking-wider text-[#d4a74a]">
-                      Voto Rivincita · Pronti {readyCount}/{activeCrew.length}
-                    </span>
-                    {onToggleRematchReady && !isHost && (
-                      <button
-                        type="button"
-                        disabled={rematchBusy}
-                        data-testid="toggle-rematch-ready-btn"
-                        onClick={() => {
-                          if (rematchBusy) return;
-                          setRematchBusy(true);
-                          void Promise.resolve(onToggleRematchReady(!isHumanReady)).finally(() => {
-                            if (!unmountedRef.current) setRematchBusy(false);
-                          });
-                        }}
-                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer disabled:opacity-60 ${
-                          isHumanReady
-                            ? 'bg-[#123322] border border-[#34d399]/60 text-[#6ee7b7] hover:bg-[#17402b]'
-                            : 'bg-[#261b12] border border-[#d4a74a]/50 text-[#f5d078] hover:bg-[#332418]'
-                        }`}
-                      >
-                        <Check className="w-3.5 h-3.5 shrink-0" />
-                        {isHumanReady ? 'Pronto per rivincita' : 'Segnati pronto'}
-                      </button>
-                    )}
-                  </div>
-                  <div className="flex flex-wrap gap-1.5">
-                    {humanCrew.map((p) => {
-                      const ready = readySet.has(p.id);
-                      const isOffline = offlineSet.has(p.id);
-                      return (
-                        <span
-                          key={p.id}
-                          className={`inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] border ${
-                            ready
-                              ? 'bg-[#10261a] border-[#34d399]/45 text-[#6ee7b7]'
-                              : 'bg-[#19120d] border-white/10 text-[#9e8d73]'
-                          }${isOffline && !ready ? ' opacity-50' : ''}`}
-                        >
-                          {ready && <Check className="w-3 h-3 shrink-0" />}
-                          <span>{p.name}</span>
-                        </span>
-                      );
-                    })}
-                  </div>
-                </div>
-              );
-            })()}
-
-            <div className="flex gap-3 pt-1">
-              {(!isOnline || isHost) ? (
-                <>
-                  <button
-                    type="button"
-                    data-start="true"
-                    data-testid="restart-match-btn"
-                    onClick={onRestartMatch}
-                    disabled={rematchPendingCount > 0}
-                    className="flex-1 inline-flex items-center justify-center gap-2 py-3 rounded-lg bg-[#d4a74a] text-[#140e09] font-semibold text-sm hover:bg-[#e5b95f] cursor-pointer disabled:bg-[#3a2c1c] disabled:text-[#9e8d73] disabled:cursor-not-allowed"
-                  >
-                    <RotateCcw className="w-4 h-4" />
-                    {rematchPendingCount > 0 ? 'Attendi la ciurma' : 'Gioca Ancora'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={onLeave}
-                    className="px-4 py-3 rounded-lg border border-white/15 text-sm text-[#e6dac3] hover:bg-white/10 cursor-pointer"
-                  >
-                    Torna in Lobby
-                  </button>
-                </>
-              ) : (
-                <>
-                  <div className="flex-1 rounded-lg border border-[#d4a74a]/30 bg-[#110c09] py-3 px-3 text-xs text-[#e7c97f] flex items-center justify-center">
-                    In attesa dell’host per rigiocare o tornare in lobby...
-                  </div>
-                  <button
-                    type="button"
-                    onClick={onLeave}
-                    className="px-4 py-3 rounded-lg border border-white/15 text-sm text-[#e6dac3] hover:bg-white/10 cursor-pointer"
-                  >
-                    Lascia stanza
-                  </button>
-                </>
-              )}
-            </div>
+            <OnlineRematchControls
+              isOnline={isOnline}
+              isHost={isHost}
+              humanId={humanPlayer.id}
+              hostUid={hostUid}
+              players={match.players}
+              offlineUids={offlineUids}
+              rematchReadyUids={rematchReadyUids}
+              onToggleRematchReady={onToggleRematchReady}
+              onRestartMatch={onRestartMatch}
+              onLeave={onLeave}
+            />
           </div>
         </div>
       )}
 
-      {confirmLeaveOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="leave-confirm-title"
-          onClick={() => setConfirmLeaveOpen(false)}
-        >
-          <div
-            className="w-full max-w-sm rounded-xl bg-[#19120d] border border-[#d4a74a]/45 p-5 text-center space-y-4 shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <h3 id="leave-confirm-title" className="font-display text-xl font-bold text-[#fdf8ec]">
-              Abbandonare la partita?
-            </h3>
-            <p className="text-xs sm:text-sm text-[#cbbba0] leading-relaxed">
-              {isOnline
-                ? isHost
-                  ? 'Sei l’host della stanza: uscendo riporterai tutta la ciurma in lobby e la partita in corso verrà chiusa.'
-                  : 'La partita online è ancora in corso: se esci ora lascerai il tavolo.'
-                : 'La partita contro i bot è ancora in corso: uscendo perderai i progressi di questa mano.'}
-            </p>
-            <div className="grid grid-cols-2 gap-2.5 pt-1">
-              <button
-                type="button"
-                onClick={() => setConfirmLeaveOpen(false)}
-                className="py-2.5 px-3 rounded-lg border border-white/15 text-xs sm:text-sm font-medium text-[#e6dac3] hover:bg-white/10 cursor-pointer"
-              >
-                Resta al tavolo
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setConfirmLeaveOpen(false);
-                  onLeave();
-                }}
-                className="py-2.5 px-3 rounded-lg bg-[#b91c1c] text-white text-xs sm:text-sm font-semibold hover:bg-[#dc2626] cursor-pointer"
-              >
-                Esci davvero
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      <ConfirmLeaveModal
+        isOpen={confirmLeaveOpen}
+        isOnline={isOnline}
+        isHost={isHost}
+        onCancel={() => setConfirmLeaveOpen(false)}
+        onConfirm={() => {
+          setConfirmLeaveOpen(false);
+          onLeave();
+        }}
+      />
 
       <HistoryDrawer
         isOpen={historyOpen}
