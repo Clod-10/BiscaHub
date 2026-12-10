@@ -13,6 +13,11 @@ import { resolveOnlinePlayerStatus } from '../services/roomService';
 import { useNotificationControl } from '../hooks/useNotificationControl';
 import { buildRoomInviteShareData } from '../utils/pwaHelpers';
 import { shouldShowRoomLiveChat } from '../utils/liveChat';
+import {
+  DEFAULT_GAME_TYPE,
+  type GameType,
+} from '../games/gameTypes';
+import { LobbyGameSelector } from './LobbyGameSelector';
 import { RoomLiveChat } from './RoomLiveChat';
 
 export type { LobbyPlayer } from '../services/realtimeProtocol';
@@ -29,6 +34,7 @@ interface BiscaLobbyProps {
   offlineUids?: readonly string[];
   serverClockOffsetMs?: number;
   players: LobbyPlayer[];
+  gameType?: GameType;
   rules: BiscaRules;
   roomError?: string | null;
   startBusy?: boolean;
@@ -39,6 +45,7 @@ interface BiscaLobbyProps {
   onConsumeChatOpenUnread?: () => void;
   onToggleChat?: () => void;
   onCloseChat?: () => void;
+  onSelectGameType?: (next: GameType) => void;
   onUpdateRules: (next: BiscaRules) => void;
   onAddBot: () => void;
   onRemovePlayer: (id: string) => void;
@@ -71,6 +78,7 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
   offlineUids,
   serverClockOffsetMs = 0,
   players,
+  gameType = DEFAULT_GAME_TYPE,
   rules,
   roomError,
   startBusy = false,
@@ -81,6 +89,7 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
   onConsumeChatOpenUnread,
   onToggleChat,
   onCloseChat,
+  onSelectGameType,
   onUpdateRules,
   onAddBot,
   onRemovePlayer,
@@ -444,6 +453,16 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
                 </div>
               </div>
             </div>
+          )}
+
+          {/* Game Selector (hidden while only Bisca is playable) */}
+          {onSelectGameType && (
+            <LobbyGameSelector
+              selectedGame={gameType}
+              playerCount={players.length}
+              canEdit={canEdit}
+              onSelectGame={onSelectGameType}
+            />
           )}
 
           {/* Match Options */}

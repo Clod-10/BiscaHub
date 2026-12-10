@@ -73,6 +73,7 @@ export type ClientWsMessage =
   | { type: 'ping' }
   | { type: 'pong' }
   | { type: 'sync' }
+  | { type: 'set_game_type'; gameType: GameType }
   | { type: 'update_rules'; rules: BiscaRules }
   | { type: 'add_bot'; botName?: string }
   | { type: 'remove_player'; targetId: string }

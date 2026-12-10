@@ -1,4 +1,5 @@
 import type { AceDenariChoice, BiscaRules } from '../games/bisca/biscaEngine';
+import type { GameType } from '../games/gameTypes';
 import {
   getRealtimeBaseUrl,
   getRealtimeWsBaseUrl,
@@ -945,6 +946,12 @@ function getActiveConnForRoom(rawCode: string): ActiveRoomConnection | null {
 // ============================================================================
 // Semantic Room & Match WebSocket Actions
 // ============================================================================
+
+export function sendOnlineSetGameType(roomCode: string, gameType: GameType): boolean {
+  const conn = getActiveConnForRoom(roomCode);
+  if (!conn) return false;
+  return sendWsPayload(conn, { type: 'set_game_type', gameType });
+}
 
 export function sendOnlineUpdateRules(roomCode: string, rules: BiscaRules): boolean {
   const conn = getActiveConnForRoom(roomCode);

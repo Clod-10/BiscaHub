@@ -1529,6 +1529,55 @@ describe('Server game adapter & registry', () => {
     assert.equal(overPoll.active, false);
     assert.equal(overPoll.phase, 'GAME_OVER');
   });
+
+  it('enforces host-only LOBBY validation on set_game_type and rejects unimplemented games', () => {
+    const t0 = 1_700_000_000_000;
+    const { state } = createInitialRoomState({
+      roomCode: 'GAME06',
+      hostUid: 'pirate_host_0001',
+      hostName: 'Capitano',
+      nowMs: t0,
+    });
+    joinOrRejoinRoom({
+      state,
+      uid: 'pirate_guest_0002',
+      playerName: 'Mozzo',
+      nowMs: t0 + 100,
+    });
+    const connected = new Set(['pirate_host_0001', 'pirate_guest_0002']);
+
+    // Guest cannot change game type
+    const guestAttempt = applyClientAction({
+      state,
+      uid: 'pirate_guest_0002',
+      msg: { type: 'set_game_type', gameType: 'bisca' },
+      connectedUids: connected,
+      nowMs: t0 + 200,
+    });
+    assert.equal(guestAttempt.ok, false);
+
+    // Unimplemented game is rejected cleanly
+    const unimplemented = applyClientAction({
+      state,
+      uid: 'pirate_host_0001',
+      msg: { type: 'set_game_type', gameType: 'tressette_perdere' },
+      connectedUids: connected,
+      nowMs: t0 + 300,
+    });
+    assert.equal(unimplemented.ok, false);
+    assert.equal(state.gameType, 'bisca');
+
+    // Host setting bisca with 2 players succeeds
+    const hostOk = applyClientAction({
+      state,
+      uid: 'pirate_host_0001',
+      msg: { type: 'set_game_type', gameType: 'bisca' },
+      connectedUids: connected,
+      nowMs: t0 + 400,
+    });
+    assert.equal(hostOk.ok, true);
+    assert.equal(state.gameType, 'bisca');
+  });
 });
 
 

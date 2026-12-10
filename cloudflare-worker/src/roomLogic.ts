@@ -1,5 +1,10 @@
 import { getPendingRematchPlayerIds } from '../../src/games/rematch';
-import { normalizeGameType, type GameType } from '../../src/games/gameTypes';
+import {
+  getGameSeatEligibility,
+  isGameType,
+  normalizeGameType,
+  type GameType,
+} from '../../src/games/gameTypes';
 import {
   extractMentionedUids,
   getChatBurstCooldownRemainingMs,
@@ -30,7 +35,7 @@ import {
   sanitizeBiscaMatchForViewer,
 } from './games/biscaAdapter';
 import type { RoomMatchState, RoomRules } from './games/gameAdapter';
-import { getServerGameAdapter } from './games/registry';
+import { getServerGameAdapter, isServerGameRegistered } from './games/registry';
 import {
   constantTimeEqual,
   createCryptoRng,
@@ -722,6 +727,39 @@ export function applyClientAction(params: {
     case 'register_push_token':
     case 'clear_push_token':
       return { ok: true, state, broadcastState: false };
+
+    case 'set_game_type': {
+      if (state.hostUid !== uid || state.status !== 'LOBBY') {
+        return {
+          ok: false,
+          code: 'FORBIDDEN',
+          message: 'Solo l’host può cambiare il gioco in lobby.',
+        };
+      }
+      if (!isGameType(msg.gameType) || !isServerGameRegistered(msg.gameType)) {
+        return {
+          ok: false,
+          code: 'INVALID_ACTION',
+          message: 'Questo gioco non è ancora disponibile.',
+        };
+      }
+      const seatCheck = getGameSeatEligibility(msg.gameType, state.lobbyPlayers.length);
+      if (!seatCheck.eligible) {
+        return {
+          ok: false,
+          code: 'INVALID_ACTION',
+          message: seatCheck.reason ?? 'Numero di giocatori non compatibile con questo gioco.',
+        };
+      }
+      const nextAdapter = getServerGameAdapter(msg.gameType);
+      state.gameType = nextAdapter.gameType;
+      state.rules = nextAdapter.adjustRulesForLobbyCount(
+        nextAdapter.normalizeRules(state.rules),
+        state.lobbyPlayers.length
+      );
+      state.updatedAt = nowMs;
+      return { ok: true, state, broadcastState: true };
+    }
 
     case 'update_rules': {
       if (state.hostUid !== uid || state.status !== 'LOBBY') {

@@ -13,6 +13,13 @@ import {
   type BiscaMatchState,
   type BiscaRules,
 } from './games/bisca/biscaEngine';
+import {
+  getSavedLastGameType,
+  isPlayableGameType,
+  normalizeGameType,
+  saveLastGameType,
+  type GameType,
+} from './games/gameTypes';
 import { PirateCard, PirateCardBack } from './components/PirateCard';
 import { PirateCompassIcon } from './components/PirateCompassIcon';
 import { BiscaLobby, type LobbyPlayer } from './components/BiscaLobby';
@@ -83,6 +90,7 @@ import {
   sendOnlineRemovePlayer,
   sendOnlineRestartMatch,
   sendOnlineReturnToLobby,
+  sendOnlineSetGameType,
   sendOnlineSetPremove,
   sendOnlineStartMatch,
   sendOnlineUpdateRules,
@@ -204,6 +212,7 @@ export default function App() {
   const [joinCode, setJoinCode] = useState('');
   const [deepLinkedCode, setDeepLinkedCode] = useState<string | null>(null);
   const [roomCode, setRoomCode] = useState(() => generateRoomCode());
+  const [gameType, setGameType] = useState<GameType>(() => getSavedLastGameType());
   const [rules, setRules] = useState<BiscaRules>(DEFAULT_BISCA_RULES);
   const botLobbyQueueRef = useRef<BotCrewMember[]>(buildRandomizedBotRoster());
   const [lobbyPlayers, setLobbyPlayers] = useState<LobbyPlayer[]>(() => [
@@ -1182,6 +1191,27 @@ export default function App() {
     setScreen('LOBBY');
   };
 
+  const activeGameType: GameType = isOnline
+    ? normalizeGameType(onlineRoom?.gameType)
+    : gameType;
+
+  const handleSelectGameType = (nextGameType: GameType) => {
+    if (!isPlayableGameType(nextGameType)) return;
+    if (isOnline && onlineRoomCode) {
+      if (!isHost) return;
+      setRoomError(null);
+      const ok = sendOnlineSetGameType(onlineRoomCode, nextGameType);
+      if (!ok) {
+        setRoomError('Connessione instabile: impossibile cambiare gioco ora.');
+        return;
+      }
+      saveLastGameType(nextGameType);
+      return;
+    }
+    setGameType(nextGameType);
+    saveLastGameType(nextGameType);
+  };
+
   const handleUpdateRules = (nextRules: BiscaRules) => {
     const normalizedRules: BiscaRules = {
       ...nextRules,
@@ -1755,6 +1785,7 @@ export default function App() {
           offlineUids={onlineRoom?.offlineUids}
           serverClockOffsetMs={serverClockOffsetMs}
           players={activeLobbyPlayers}
+          gameType={activeGameType}
           rules={activeRules}
           roomError={roomError}
           startBusy={roomBusy}
@@ -1765,6 +1796,7 @@ export default function App() {
           onConsumeChatOpenUnread={handleConsumeChatOpenUnread}
           onToggleChat={isOnline ? handleToggleChat : undefined}
           onCloseChat={handleCloseChat}
+          onSelectGameType={handleSelectGameType}
           onUpdateRules={handleUpdateRules}
           onAddBot={handleAddBot}
           onRemovePlayer={handleRemovePlayer}
