@@ -19,7 +19,6 @@ import {
   getLeggeIvanPlayerIds,
   getLobbyCardOptions,
   getMaxCardsForCrew,
-  getPazzoMinDeclaration,
   isPerpetualLeggeIvanActiveForPlayer,
   PIRATE_AWARD_DEFINITIONS,
   playerHasSpecialRule,
@@ -607,20 +606,23 @@ test('convertPlayerToBot transfers human seat cleanly and computeMatchStandings 
       { kind: 'attonnato' as const, playerId: 'u2', roundNumber: 1 },
       { kind: 'serpente' as const, playerId: 'u1', roundNumber: 1 },
       { kind: 'piccionato' as const, playerId: 'b1', roundNumber: 2 },
-      { kind: 'serpente' as const, playerId: 'u1', roundNumber: 2 },
+      { kind: 'marraffa' as const, playerId: 'u1', roundNumber: 2 },
     ],
   };
 
   const standings = computeMatchStandings(finished);
   assert.equal(standings[0].playerId, 'u1');
   assert.ok(standings[0].awards.some((a) => a.id === 're_dei_pirati'));
+  assert.ok(standings[0].awards.some((a) => a.id === 'divinita'));
   assert.ok(standings[0].awards.some((a) => a.id === 'serpiente'));
+  assert.ok(standings[0].awards.some((a) => a.id === 'marraffa'));
   assert.ok(!standings[0].awards.some((a) => a.id === 'miracolato'));
 
   const luca = standings.find((s) => s.playerId === 'u2');
   assert.ok(luca?.awards.some((a) => a.id === 'kamikaze'));
   assert.ok(luca?.awards.some((a) => a.id === 'attonnato'));
   assert.ok(luca?.awards.some((a) => a.id === 'ivano'));
+  assert.ok(luca?.awards.some((a) => a.id === 'termopili'));
   assert.ok(!luca?.awards.some((a) => a.id === 'miracolato'));
   assert.ok(!luca?.awards.some((a) => a.id === 'vile'));
 
@@ -629,7 +631,7 @@ test('convertPlayerToBot transfers human seat cleanly and computeMatchStandings 
   assert.ok(jack?.awards.some((a) => a.id === 'vile'));
   assert.ok(!jack?.awards.some((a) => a.id === 'ivano'));
 
-  // Winner revived by Legge Ivan earns Miracolato instead of Re dei Pirati
+  // Winner revived by Legge Ivan earns Miracolato instead of Re dei Pirati (and never Divinità)
   const miracleWin = {
     ...finished,
     winnerIds: ['u2'],
@@ -643,22 +645,26 @@ test('convertPlayerToBot transfers human seat cleanly and computeMatchStandings 
   const miracleLuca = miracleStandings.find((s) => s.playerId === 'u2');
   assert.ok(miracleLuca?.awards.some((a) => a.id === 'miracolato'));
   assert.ok(!miracleLuca?.awards.some((a) => a.id === 're_dei_pirati'));
+  assert.ok(!miracleLuca?.awards.some((a) => a.id === 'divinita'));
 
-  assert.equal(PIRATE_AWARD_DEFINITIONS.length, 11);
+  assert.equal(PIRATE_AWARD_DEFINITIONS.length, 14);
   assert.deepEqual(
     PIRATE_AWARD_DEFINITIONS.map((d) => d.id),
     [
       're_dei_pirati',
-      'miracolato',
+      'divinita',
       'attonnato',
       'piccionato',
       'serpiente',
+      'marraffa',
       'armadio',
       'armadio_a_parete',
       'kamikaze',
       'vile',
-      'pazzo',
+      'miracolato',
       'ivano',
+      'all_in',
+      'termopili',
     ]
   );
   for (const def of PIRATE_AWARD_DEFINITIONS) {
@@ -671,144 +677,136 @@ test('convertPlayerToBot transfers human seat cleanly and computeMatchStandings 
   );
 });
 
-test('Pazzo badge requires >= 3 in 3+ player hands and >= 4 in 1vs1 hands', () => {
-  // Verify dynamic Pazzo thresholds across initialCards 3, 4, 5, 8 (3+ players vs 1vs1)
-  assert.equal(getPazzoMinDeclaration(3, false), 2);
-  assert.equal(getPazzoMinDeclaration(3, true), 3);
-  assert.equal(getPazzoMinDeclaration(4, false), 2);
-  assert.equal(getPazzoMinDeclaration(4, true), 3);
-  assert.equal(getPazzoMinDeclaration(5, false), 3);
-  assert.equal(getPazzoMinDeclaration(5, true), 4);
-  assert.equal(getPazzoMinDeclaration(8, false), 5);
-  assert.equal(getPazzoMinDeclaration(8, true), 6);
-
-  // Verify 8-card match enforces min 5 (multiplayer) and min 6 (1vs1)
-  const eightState = createMatch(
+test('Divinità, All-In, Termopili, and Marraffa badges enforce their exact conditions', () => {
+  // 1) Divinità: requires winning with 0 lives lost AND initialLives >= 2
+  const oneLifeBase = createMatch(
     [
       { id: 'p1', name: 'Uno', isBot: false },
       { id: 'p2', name: 'Due', isBot: false },
-      { id: 'p3', name: 'Tre', isBot: true },
     ],
-    { ...DEFAULT_BISCA_RULES, initialCards: 8 }
+    { ...DEFAULT_BISCA_RULES, initialLives: 1, initialCards: 3 }
   );
-  const eightBelow = {
-    ...eightState,
-    phase: 'GAME_OVER' as const,
-    winnerIds: ['p1'],
-    history: [
-      {
-        roundNumber: 1,
-        cardsCount: 8,
-        isBlind: false,
-        leggeIvanTriggered: false,
-        results: [
-          { playerId: 'p1', name: 'Uno', declared: 4, won: 4, livesDelta: 0, livesAfter: 3, eliminatedNow: false, revivedByLeggeIvan: false },
-          { playerId: 'p2', name: 'Due', declared: 3, won: 3, livesDelta: 0, livesAfter: 3, eliminatedNow: false, revivedByLeggeIvan: false },
-          { playerId: 'p3', name: 'Tre', declared: 0, won: 1, livesDelta: -1, livesAfter: 2, eliminatedNow: false, revivedByLeggeIvan: false },
-        ],
-      },
-      {
-        roundNumber: 2,
-        cardsCount: 7,
-        isBlind: false,
-        leggeIvanTriggered: false,
-        results: [
-          { playerId: 'p1', name: 'Uno', declared: 5, won: 5, livesDelta: 0, livesAfter: 3, eliminatedNow: false, revivedByLeggeIvan: false },
-          { playerId: 'p2', name: 'Due', declared: 1, won: 2, livesDelta: -1, livesAfter: 0, eliminatedNow: true, revivedByLeggeIvan: false },
-        ],
-      },
-    ],
-  };
-  assert.ok(computeMatchStandings(eightBelow).every((s) => !s.awards.some((a) => a.id === 'pazzo')));
-
-  const state = createMatch(
-    [
-      { id: 'p1', name: 'Uno', isBot: false },
-      { id: 'p2', name: 'Due', isBot: false },
-      { id: 'p3', name: 'Tre', isBot: true },
-    ],
-    { ...DEFAULT_BISCA_RULES, initialCards: 5 }
-  );
-
-  // Case A: max single-hand declaration is 2 in 3-player hand, and 3 in 1vs1 hand -> NO Pazzo awarded
-  const belowThreshold = {
-    ...state,
-    phase: 'GAME_OVER' as const,
+  const oneLifeStandings = computeMatchStandings({
+    ...oneLifeBase,
+    phase: 'GAME_OVER',
     winnerIds: ['p1'],
     players: [
-      { ...state.players[0], lives: 2, eliminated: false },
-      { ...state.players[1], lives: 0, eliminated: true },
-      { ...state.players[2], lives: 0, eliminated: true },
+      { ...oneLifeBase.players[0], lives: 1, eliminated: false },
+      { ...oneLifeBase.players[1], lives: 0, eliminated: true },
     ],
     history: [
       {
         roundNumber: 1,
-        cardsCount: 5,
+        cardsCount: 3,
         isBlind: false,
         leggeIvanTriggered: false,
         results: [
-          { playerId: 'p1', name: 'Uno', declared: 2, won: 2, livesDelta: 0, livesAfter: 3, eliminatedNow: false, revivedByLeggeIvan: false },
-          { playerId: 'p2', name: 'Due', declared: 2, won: 2, livesDelta: 0, livesAfter: 3, eliminatedNow: false, revivedByLeggeIvan: false },
-          { playerId: 'p3', name: 'Tre', declared: 0, won: 1, livesDelta: -1, livesAfter: 0, eliminatedNow: true, revivedByLeggeIvan: false },
-        ],
-      },
-      {
-        roundNumber: 2,
-        cardsCount: 4,
-        isBlind: false,
-        leggeIvanTriggered: false,
-        results: [
-          { playerId: 'p1', name: 'Uno', declared: 3, won: 3, livesDelta: 0, livesAfter: 3, eliminatedNow: false, revivedByLeggeIvan: false },
-          { playerId: 'p2', name: 'Due', declared: 2, won: 1, livesDelta: -1, livesAfter: 0, eliminatedNow: true, revivedByLeggeIvan: false },
-        ],
-      },
-    ],
-  };
-  const standingsA = computeMatchStandings(belowThreshold);
-  assert.ok(standingsA.every((s) => !s.awards.some((a) => a.id === 'pazzo')));
-
-  // Case B: p2 declares 3 in 3-player hand -> p2 earns Pazzo; p1 declaring 3 in 1vs1 still does not qualify
-  const p2ThreeInMultiplayer = {
-    ...belowThreshold,
-    history: [
-      {
-        roundNumber: 1,
-        cardsCount: 5,
-        isBlind: false,
-        leggeIvanTriggered: false,
-        results: [
-          { playerId: 'p1', name: 'Uno', declared: 1, won: 1, livesDelta: 0, livesAfter: 3, eliminatedNow: false, revivedByLeggeIvan: false },
-          { playerId: 'p2', name: 'Due', declared: 3, won: 3, livesDelta: 0, livesAfter: 3, eliminatedNow: false, revivedByLeggeIvan: false },
-          { playerId: 'p3', name: 'Tre', declared: 0, won: 1, livesDelta: -1, livesAfter: 0, eliminatedNow: true, revivedByLeggeIvan: false },
-        ],
-      },
-      belowThreshold.history[1],
-    ],
-  };
-  const standingsB = computeMatchStandings(p2ThreeInMultiplayer);
-  assert.ok(standingsB.find((s) => s.playerId === 'p2')?.awards.some((a) => a.id === 'pazzo'));
-  assert.ok(!standingsB.find((s) => s.playerId === 'p1')?.awards.some((a) => a.id === 'pazzo'));
-
-  // Case C: p1 declares 4 in 1vs1 hand -> qualifies and beats p2's 3
-  const p1FourIn1v1 = {
-    ...p2ThreeInMultiplayer,
-    history: [
-      p2ThreeInMultiplayer.history[0],
-      {
-        roundNumber: 2,
-        cardsCount: 4,
-        isBlind: false,
-        leggeIvanTriggered: false,
-        results: [
-          { playerId: 'p1', name: 'Uno', declared: 4, won: 4, livesDelta: 0, livesAfter: 3, eliminatedNow: false, revivedByLeggeIvan: false },
+          { playerId: 'p1', name: 'Uno', declared: 3, won: 3, livesDelta: 0, livesAfter: 1, eliminatedNow: false, revivedByLeggeIvan: false },
           { playerId: 'p2', name: 'Due', declared: 1, won: 0, livesDelta: -1, livesAfter: 0, eliminatedNow: true, revivedByLeggeIvan: false },
         ],
       },
     ],
-  };
-  const standingsC = computeMatchStandings(p1FourIn1v1);
-  assert.ok(standingsC.find((s) => s.playerId === 'p1')?.awards.some((a) => a.id === 'pazzo'));
-  assert.ok(!standingsC.find((s) => s.playerId === 'p2')?.awards.some((a) => a.id === 'pazzo'));
+  });
+  const p1OneLife = oneLifeStandings.find((s) => s.playerId === 'p1')!;
+  assert.ok(p1OneLife.awards.some((a) => a.id === 're_dei_pirati'));
+  assert.ok(!p1OneLife.awards.some((a) => a.id === 'divinita'), 'Divinità must not apply in 1-life matches');
+  assert.ok(p1OneLife.awards.some((a) => a.id === 'all_in'), '3/3 in a 3-card hand earns All-In');
+
+  // 2) Divinità with 3 initial lives: lost 1 life then healed via Bonus Balù -> NO Divinità!
+  const threeLifeBase = createMatch(
+    [
+      { id: 'p1', name: 'Uno', isBot: false },
+      { id: 'p2', name: 'Due', isBot: false },
+      { id: 'p3', name: 'Tre', isBot: true },
+    ],
+    { ...DEFAULT_BISCA_RULES, initialLives: 3, initialCards: 3, bonusLifeOnBlindWin: true }
+  );
+  const healedStandings = computeMatchStandings({
+    ...threeLifeBase,
+    phase: 'GAME_OVER',
+    winnerIds: ['p1'],
+    players: [
+      { ...threeLifeBase.players[0], lives: 3, eliminated: false },
+      { ...threeLifeBase.players[1], lives: 0, eliminated: true },
+      { ...threeLifeBase.players[2], lives: 0, eliminated: true },
+    ],
+    history: [
+      {
+        roundNumber: 1,
+        cardsCount: 3,
+        isBlind: false,
+        leggeIvanTriggered: false,
+        results: [
+          { playerId: 'p1', name: 'Uno', declared: 2, won: 1, livesDelta: -1, livesAfter: 2, eliminatedNow: false, revivedByLeggeIvan: false },
+          { playerId: 'p2', name: 'Due', declared: 0, won: 2, livesDelta: -2, livesAfter: 1, eliminatedNow: false, revivedByLeggeIvan: false },
+          { playerId: 'p3', name: 'Tre', declared: 0, won: 0, livesDelta: 0, livesAfter: 3, eliminatedNow: false, revivedByLeggeIvan: false },
+        ],
+      },
+      {
+        roundNumber: 2,
+        cardsCount: 2,
+        isBlind: false,
+        leggeIvanTriggered: false,
+        results: [
+          // 2/2 in a 2-card hand does NOT earn All-In (requires >= 3 cards)
+          { playerId: 'p1', name: 'Uno', declared: 2, won: 2, livesDelta: 0, livesAfter: 2, eliminatedNow: false, revivedByLeggeIvan: false },
+          { playerId: 'p2', name: 'Due', declared: 1, won: 0, livesDelta: -1, livesAfter: 0, eliminatedNow: true, revivedByLeggeIvan: false },
+          { playerId: 'p3', name: 'Tre', declared: 3, won: 0, livesDelta: -3, livesAfter: 0, eliminatedNow: true, revivedByLeggeIvan: false },
+        ],
+      },
+      {
+        roundNumber: 3,
+        cardsCount: 1,
+        isBlind: true,
+        leggeIvanTriggered: false,
+        blindBonusTriggered: true,
+        results: [
+          { playerId: 'p1', name: 'Uno', declared: 1, won: 1, livesDelta: 1, livesAfter: 3, eliminatedNow: false, revivedByLeggeIvan: false, bonusLifeByBlindWin: true },
+        ],
+      },
+    ],
+  });
+  const p1Healed = healedStandings.find((s) => s.playerId === 'p1')!;
+  const p2Term = healedStandings.find((s) => s.playerId === 'p2')!;
+  const p3Term = healedStandings.find((s) => s.playerId === 'p3')!;
+  assert.ok(!p1Healed.awards.some((a) => a.id === 'divinita'), 'losing a life earlier disqualifies Divinità even after Bonus Balù');
+  assert.ok(!p1Healed.awards.some((a) => a.id === 'all_in'), '2/2 in a 2-card hand must NOT award All-In');
+  assert.ok(!p1Healed.awards.some((a) => a.id === 'termopili'), 'losing only 1 life in a round must NOT award Termopili');
+  assert.equal(p2Term.awards.find((a) => a.id === 'termopili')?.count, 1, 'losing 2 lives in one round awards Termopili');
+  assert.equal(p3Term.awards.find((a) => a.id === 'termopili')?.count, 1, 'losing 3 lives in one round awards Termopili');
+
+  // 3) Marraffa requires killer losing 0 lives in the round (same rule as Serpiente)
+  const marraffaKillerLost = computeMatchStandings({
+    ...threeLifeBase,
+    phase: 'GAME_OVER',
+    winnerIds: ['p1'],
+    history: [
+      {
+        roundNumber: 1,
+        cardsCount: 3,
+        isBlind: false,
+        leggeIvanTriggered: false,
+        results: [
+          { playerId: 'p1', name: 'Uno', declared: 2, won: 1, livesDelta: -1, livesAfter: 2, eliminatedNow: false, revivedByLeggeIvan: false },
+          { playerId: 'p2', name: 'Due', declared: 1, won: 0, livesDelta: -1, livesAfter: 0, eliminatedNow: true, revivedByLeggeIvan: false },
+          { playerId: 'p3', name: 'Tre', declared: 1, won: 2, livesDelta: -1, livesAfter: 0, eliminatedNow: true, revivedByLeggeIvan: false },
+        ],
+      },
+    ],
+    awardEvents: [
+      { kind: 'piccionato', playerId: 'p2', roundNumber: 1, direction: 'up' },
+      { kind: 'marraffa', playerId: 'p1', roundNumber: 1, direction: 'up', targetPlayerId: 'p2' },
+    ],
+  });
+  assert.equal(
+    marraffaKillerLost.find((s) => s.playerId === 'p1')?.awards.some((a) => a.id === 'marraffa'),
+    false,
+    'Marraffa must NOT be awarded if killer lost lives in that round'
+  );
+  assert.equal(
+    marraffaKillerLost.find((s) => s.playerId === 'p2')?.awards.some((a) => a.id === 'piccionato'),
+    true
+  );
 });
 
 test('playCard records Attonnato, Piccionato, and Serpiente events for upward and downward traps', () => {
@@ -871,7 +869,8 @@ test('playCard records Attonnato, Piccionato, and Serpiente events for upward an
   s3 = playCard(s3, 'p2', 'denari-10');
   s3 = playCard(s3, 'p1', 'denari-1', 'max');
   assert.ok(s3.awardEvents?.some((e) => e.kind === 'piccionato' && e.playerId === 'p2'));
-  assert.ok(s3.awardEvents?.some((e) => e.kind === 'serpente' && e.playerId === 'p1'));
+  assert.ok(s3.awardEvents?.some((e) => e.kind === 'marraffa' && e.playerId === 'p1'));
+  assert.equal(s3.awardEvents?.some((e) => e.kind === 'serpente' && e.playerId === 'p1'), false);
 
   // Downward: 2 survivors left (p0 eliminated); p2 does NOT want trick, plays Asso di Bastoni -> forced to win by p1's Asso di Denari (MIN)
   const downPicState = {
@@ -887,7 +886,8 @@ test('playCard records Attonnato, Piccionato, and Serpiente events for upward an
   let s4 = playCard(downPicState, 'p2', 'bastoni-1');
   s4 = playCard(s4, 'p1', 'denari-1', 'min');
   assert.ok(s4.awardEvents?.some((e) => e.kind === 'piccionato' && e.playerId === 'p2'));
-  assert.ok(s4.awardEvents?.some((e) => e.kind === 'serpente' && e.playerId === 'p1'));
+  assert.ok(s4.awardEvents?.some((e) => e.kind === 'marraffa' && e.playerId === 'p1'));
+  assert.equal(s4.awardEvents?.some((e) => e.kind === 'serpente' && e.playerId === 'p1'), false);
 
   // 4) Generalized Attonnato across suits (10 di Coppe beaten by 2 di Denari) + requires losing a life in advanceAfterTrick
   const genLostState = {
@@ -1786,7 +1786,7 @@ test('attonnato, piccionato, and serpiente ignore play-order non-traps, doomed/w
   scTrap = playCard(scTrap, 'p2', 'bastoni-3');
   scTrap = playCard(scTrap, 'p1', 'bastoni-2');
   assert.ok(scTrap.awardEvents?.some((e) => e.kind === 'piccionato' && e.playerId === 'p3'));
-  assert.ok(scTrap.awardEvents?.some((e) => e.kind === 'serpente' && e.playerId === 'p0'));
+  assert.ok(scTrap.awardEvents?.some((e) => e.kind === 'marraffa' && e.playerId === 'p0'));
 
   // 3) Upward trap in Trick 1, then victim over-wins (2/1 -> won > declared, livesDelta = -1):
   // neither upward Attonnato nor Serpiente survives round end
@@ -1856,7 +1856,7 @@ test('attonnato, piccionato, and serpiente ignore play-order non-traps, doomed/w
   wdc = advanceAfterTrick(wdc);
   assert.equal((wdc.awardEvents ?? []).length, 0);
 
-  // 4) Two victims trapped in the same round: p3 recovers (Salvo), p2 loses -> only p0 loses serpente, p1 keeps serpente!
+  // 4) Two victims trapped in the same round: p3 recovers (Salvo), p2 loses -> only p0 loses serpente, p1 keeps marraffa!
   const multiVictimEnd = {
     ...base,
     phase: 'TRICK_COMPLETE' as const,
@@ -1870,13 +1870,13 @@ test('attonnato, piccionato, and serpiente ignore play-order non-traps, doomed/w
       { kind: 'attonnato' as const, playerId: 'p3', roundNumber: 1, direction: 'up' as const },
       { kind: 'serpente' as const, playerId: 'p0', roundNumber: 1, direction: 'up' as const, targetPlayerId: 'p3' },
       { kind: 'piccionato' as const, playerId: 'p2', roundNumber: 1, direction: 'up' as const },
-      { kind: 'serpente' as const, playerId: 'p1', roundNumber: 1, direction: 'up' as const, targetPlayerId: 'p2' },
+      { kind: 'marraffa' as const, playerId: 'p1', roundNumber: 1, direction: 'up' as const, targetPlayerId: 'p2' },
     ],
   };
   const multiAfter = advanceAfterTrick(multiVictimEnd);
   assert.equal(multiAfter.awardEvents?.some((e) => e.playerId === 'p0' && e.kind === 'serpente'), false);
   assert.equal(multiAfter.awardEvents?.some((e) => e.playerId === 'p3' && e.kind === 'attonnato'), false);
-  assert.equal(multiAfter.awardEvents?.some((e) => e.playerId === 'p1' && e.kind === 'serpente'), true);
+  assert.equal(multiAfter.awardEvents?.some((e) => e.playerId === 'p1' && e.kind === 'marraffa'), true);
   assert.equal(multiAfter.awardEvents?.some((e) => e.playerId === 'p2' && e.kind === 'piccionato'), true);
 });
 
@@ -1913,7 +1913,7 @@ test('generalized Piccionato awards badge when Asso di Denari traps another card
   u1 = playCard(u1, 'p2', 'denari-9');
   u1 = playCard(u1, 'p1', 'denari-1', 'max');
   assert.ok(u1.awardEvents?.some((e) => e.kind === 'piccionato' && e.playerId === 'p2' && e.direction === 'up'));
-  assert.ok(u1.awardEvents?.some((e) => e.kind === 'serpente' && e.playerId === 'p1' && e.targetPlayerId === 'p2'));
+  assert.ok(u1.awardEvents?.some((e) => e.kind === 'marraffa' && e.playerId === 'p1' && e.targetPlayerId === 'p2'));
 
   // 2) Upward negative: 9 di Denari beaten by Asso di Denari MAX when 10 di Denari was NOT played earlier in the round -> NO Piccionato!
   const upGenTenUnplayed = {
@@ -1969,7 +1969,7 @@ test('generalized Piccionato awards badge when Asso di Denari traps another card
   let d1 = playCard(downGenWithAceSpent, 'p2', 'bastoni-2');
   d1 = playCard(d1, 'p1', 'denari-1', 'min');
   assert.ok(d1.awardEvents?.some((e) => e.kind === 'piccionato' && e.playerId === 'p2' && e.direction === 'down'));
-  assert.ok(d1.awardEvents?.some((e) => e.kind === 'serpente' && e.playerId === 'p1' && e.targetPlayerId === 'p2'));
+  assert.ok(d1.awardEvents?.some((e) => e.kind === 'marraffa' && e.playerId === 'p1' && e.targetPlayerId === 'p2'));
 
   // 5) Downward negative: Asso di Bastoni NOT yet played -> NO Piccionato!
   const downGenUnspent = { ...downGenWithAceSpent, playedInRound: [] };

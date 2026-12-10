@@ -475,7 +475,7 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
                           ))}
                         </div>
                       </div>
-                      <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                      <div className="grid grid-cols-2 gap-2">
                         {PIRATE_AWARD_DEFINITIONS.map((def) => {
                           const onCount = gameSection.online.badges[def.id] ?? 0;
                           const offCount = gameSection.offlineBadges[def.id] ?? 0;

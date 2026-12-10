@@ -267,7 +267,7 @@ export const GameTable: React.FC<GameTableProps> = ({
   const [showLastTrick, setShowLastTrick] = useState(false);
   const [trickCollecting, setTrickCollecting] = useState(false);
   const [trickEvents, setTrickEvents] = useState<
-    { kind: 'attonnato' | 'piccionato' | 'serpente'; playerName: string }[]
+    { kind: 'attonnato' | 'piccionato' | 'serpente' | 'marraffa'; playerName: string }[]
   >([]);
   const [piccionatoParrotFlight, setPiccionatoParrotFlight] = useState<{
     key: string;
@@ -301,7 +301,11 @@ export const GameTable: React.FC<GameTableProps> = ({
   }>({ phase: match.phase, roundIndex: match.roundIndex });
   const prevAwardCountRef = useRef(
     (match.awardEvents ?? []).filter(
-      (ev) => ev.kind === 'attonnato' || ev.kind === 'piccionato' || ev.kind === 'serpente'
+      (ev) =>
+        ev.kind === 'attonnato' ||
+        ev.kind === 'piccionato' ||
+        ev.kind === 'serpente' ||
+        ev.kind === 'marraffa'
     ).length
   );
   const prevTrickCompleteSigRef = useRef<string>('');
@@ -840,8 +844,17 @@ export const GameTable: React.FC<GameTableProps> = ({
   const trickAddedAwards = useMemo(() => {
     if (match.phase !== 'TRICK_COMPLETE') return [];
     const all = (match.awardEvents ?? []).filter(
-      (ev): ev is { kind: 'attonnato' | 'piccionato' | 'serpente'; playerId: string; roundNumber: number } =>
-        ev.kind === 'attonnato' || ev.kind === 'piccionato' || ev.kind === 'serpente'
+      (
+        ev
+      ): ev is {
+        kind: 'attonnato' | 'piccionato' | 'serpente' | 'marraffa';
+        playerId: string;
+        roundNumber: number;
+      } =>
+        ev.kind === 'attonnato' ||
+        ev.kind === 'piccionato' ||
+        ev.kind === 'serpente' ||
+        ev.kind === 'marraffa'
     );
     return all.slice(prevAwardCountRef.current);
   }, [match.phase, match.awardEvents]);
@@ -856,7 +869,11 @@ export const GameTable: React.FC<GameTableProps> = ({
       setTrickCollecting(false);
       setTrickEvents([]);
       prevAwardCountRef.current = (match.awardEvents ?? []).filter(
-        (ev) => ev.kind === 'attonnato' || ev.kind === 'piccionato' || ev.kind === 'serpente'
+        (ev) =>
+          ev.kind === 'attonnato' ||
+          ev.kind === 'piccionato' ||
+          ev.kind === 'serpente' ||
+          ev.kind === 'marraffa'
       ).length;
       return;
     }
@@ -2447,16 +2464,20 @@ export const GameTable: React.FC<GameTableProps> = ({
                           <span
                             key={`${ev.kind}-${ev.playerName}-${idx}`}
                             className={`animate-event-stamp inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10px] sm:text-xs font-bold border shadow-md ${
-                              ev.kind === 'serpente'
-                                ? 'bg-[#0f291c] border-[#34d399]/70 text-[#6ee7b7]'
-                                : 'bg-[#2c1210] border-[#f87171]/70 text-[#fca5a5]'
+                              ev.kind === 'marraffa'
+                                ? 'bg-[#251b0c] border-[#f5d078]/80 text-[#fde68a]'
+                                : ev.kind === 'serpente'
+                                  ? 'bg-[#0f291c] border-[#34d399]/70 text-[#6ee7b7]'
+                                  : 'bg-[#2c1210] border-[#f87171]/70 text-[#fca5a5]'
                             }`}
                           >
                             {ev.kind === 'attonnato'
                               ? '🐟 Attonnato!'
                               : ev.kind === 'piccionato'
                                 ? '🐦 Piccionato!'
-                                : '🐍 Serpiente!'}{' '}
+                                : ev.kind === 'marraffa'
+                                  ? '🦅 Marraffa!'
+                                  : '🐍 Serpiente!'}{' '}
                             {ev.playerName}
                           </span>
                         ))}

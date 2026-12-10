@@ -65,10 +65,13 @@ export const PrivacyModal: React.FC<PrivacyModalProps> = ({ isOpen, onClose }) =
 
           <section>
             <h3 className="font-display text-base font-semibold text-[#e7c97f] mb-1.5">
-              2. Dati Personali e Identificativo Anonimo
+              2. Dati Personali, Uso Anonimo e Account Google Opzionale
             </h3>
             <p className="text-[#cbbba0]">
-              Il sito e l’app possono essere usati liberamente da anonimi senza registrazione: in questo caso viene generato localmente solo un identificativo tecnico anonimo e una chiave di riconnessione sul dispositivo. Se scegli facoltativamente di accedere con Google per salvare profilo, statistiche e classifica ELO, BiscaHub memorizza esclusivamente l’identificativo tecnico numerico di Google e il nickname che scegli tu: il tuo nome reale, la tua email e la foto del tuo account Google non vengono mai salvati né mostrati. Puoi eliminare il tuo account e tutti i dati associati in qualsiasi momento dal tuo Profilo.
+              Il sito e l’app possono essere usati liberamente da anonimi senza alcuna registrazione: in questo caso viene generato localmente solo un identificativo tecnico anonimo e una chiave di riconnessione sul dispositivo.
+            </p>
+            <p className="text-[#cbbba0] mt-2">
+              Se scegli facoltativamente di accedere con Google (tramite Google Identity Services su web/PWA o Google Credential Manager nativo su app Android) per salvare profilo, statistiche online/offline, badge pirata e classifica ELO, BiscaHub memorizza sul database Cloudflare D1 esclusivamente l’identificativo tecnico numerico di Google, il nickname che scegli tu (modificabile liberamente una volta dopo la creazione e poi ogni 7 giorni), i dati di gioco e l’hash cifrato della sessione di accesso. Il tuo nome reale, la tua email e la foto del tuo account Google non vengono mai richiesti, salvati né mostrati. Puoi disconnetterti o eliminare definitivamente il tuo account e tutti i dati associati in qualsiasi momento dalla schermata Profilo (quando non sei in una stanza online).
             </p>
           </section>
 
@@ -79,7 +82,7 @@ export const PrivacyModal: React.FC<PrivacyModalProps> = ({ isOpen, onClose }) =
               3. Cookie e Memoria Locale del Dispositivo
             </h3>
             <p className="text-[#cbbba0]">
-              BiscaHub non utilizza cookie di profilazione, analytics pubblicitari o sistemi di tracciamento di terze parti. Sul dispositivo vengono salvate esclusivamente preferenze tecniche locali (<code className="text-[#e7c97f]">localStorage</code>, <code className="text-[#e7c97f]">sessionStorage</code> e, su app Android, <code className="text-[#e7c97f]">SharedPreferences</code>) strettamente funzionali all’esperienza di gioco: tema scelto, impostazioni audio e notifiche, identificativo anonimo di sessione e codice dell’ultima stanza per permettere il rientro rapido.
+              BiscaHub non utilizza cookie di profilazione, analytics pubblicitari o sistemi di tracciamento di terze parti. Sul dispositivo vengono salvate esclusivamente preferenze tecniche locali (<code className="text-[#e7c97f]">localStorage</code>, <code className="text-[#e7c97f]">sessionStorage</code> e, su app Android, <code className="text-[#e7c97f]">SharedPreferences</code>) strettamente funzionali all’esperienza di gioco: tema del tavolo e dorso carte, impostazioni audio/vibrazione e notifiche, identificativo anonimo, token di sessione dell’eventuale account Google e codice dell’ultima stanza per permettere il rientro rapido.
             </p>
           </section>
 
@@ -90,10 +93,10 @@ export const PrivacyModal: React.FC<PrivacyModalProps> = ({ isOpen, onClose }) =
               4. Sincronizzazione Online, Notifiche Push e Aggiornamenti App
             </h3>
             <p className="text-[#cbbba0]">
-              Le modalità multiplayer si appoggiano a stanze effimere in tempo reale su infrastruttura Cloudflare Workers (Durable Objects e WebSocket) esclusivamente per trasmettere lo stato delle carte, le dichiarazioni, la chat temporanea e le reazioni rapide tra i partecipanti collegati al medesimo codice stanza. Le stanze vengono eliminate automaticamente dopo 10 minuti di inattività.
+              Le modalità multiplayer si appoggiano a stanze effimere in tempo reale su infrastruttura Cloudflare Workers (Durable Objects e WebSocket) esclusivamente per trasmettere lo stato delle carte, le dichiarazioni, la chat temporanea e le reazioni rapide tra i partecipanti collegati al medesimo codice stanza. Le stanze vengono eliminate automaticamente dopo 10 minuti di inattività, mentre i profili facoltativi e le classifiche globali sono archiviati su Cloudflare D1.
             </p>
             <p className="text-[#cbbba0] mt-2">
-              Sull’app Android, se autorizzi le notifiche, viene utilizzato Google Firebase Cloud Messaging (FCM) con il solo token tecnico del dispositivo per avvisarti quando inizia la partita, tocca a te o la ciurma suona la campana (puoi disattivarle in qualsiasi momento dall’icona campanella in app o dalle impostazioni Android). Inoltre l’app Android consulta l’API pubblica di GitHub Releases per verificare la disponibilità di nuove versioni APK. Non vengono effettuati incroci di dati, profilazioni né cessioni a terzi per finalità commerciali.
+              Sull’app Android, se autorizzi le notifiche, viene utilizzato Google Firebase Cloud Messaging (FCM) con il solo token tecnico del dispositivo per avvisarti quando inizia la partita, tocca a te, la ciurma suona la campana o ricevi menzioni/reazioni in chat (puoi disattivarle in qualsiasi momento dall’icona campanella in app o dalle impostazioni Android). Inoltre l’app Android consulta l’API pubblica di GitHub Releases per verificare la disponibilità di nuove versioni APK. Non vengono effettuati incroci di dati, profilazioni né cessioni a terzi per finalità commerciali.
             </p>
           </section>
 

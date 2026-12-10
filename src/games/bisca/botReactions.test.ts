@@ -182,10 +182,27 @@ test('evaluateBotTrickReaction maps serpente to attacker phrases, attonnato/picc
     );
   }
 
+  // Bot-1 is marraffa (Asso di Denari trap killer) -> also fires attacker phrases
+  const marraffaAwards: MatchAwardEvent[] = [
+    { kind: 'piccionato', playerId: 'human-1', roundNumber: 1 },
+    { kind: 'marraffa', playerId: 'bot-1', roundNumber: 1 },
+  ];
+  const marraffaDecision = evaluateBotTrickReaction({
+    trickAwards: marraffaAwards,
+    players,
+    rng: () => 0.2,
+  });
+  assert.ok(marraffaDecision);
+  assert.equal(marraffaDecision.botId, 'bot-1');
+  assert.equal(marraffaDecision.reason, 'attonnato_attacker');
+  assert.ok(
+    (BOT_ATTONNATO_ATTACKER_PHRASES as readonly string[]).includes(marraffaDecision.reaction.text)
+  );
+
   // Bot-2 is attonnato/piccionato victim -> only ['Lo zì...', 'Serpiente!']
   const victimAwards: MatchAwardEvent[] = [
     { kind: 'piccionato', playerId: 'bot-2', roundNumber: 2 },
-    { kind: 'serpente', playerId: 'human-1', roundNumber: 2 },
+    { kind: 'marraffa', playerId: 'human-1', roundNumber: 2 },
   ];
   for (const r of [0.0, 0.51, 0.99]) {
     const decision = evaluateBotTrickReaction({

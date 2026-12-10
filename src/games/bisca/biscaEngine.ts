@@ -80,6 +80,7 @@ export interface MatchAwardEvent {
     | 'attonnato'
     | 'piccionato'
     | 'serpente'
+    | 'marraffa'
     | 'armadio'
     | 'armadio_a_parete'
     | 'emote'
@@ -124,7 +125,7 @@ export function boundMatchAwardEventsForFirestore(
     }
   }
 
-  // Never discard real game awards (attonnato, piccionato, serpente, armadio, armadio_a_parete):
+  // Never discard real game awards (attonnato, piccionato, serpente, marraffa, armadio, armadio_a_parete):
   // dropping them breaks final badge counts and live trap stamp tracking in long matches.
   const keptReal = realAwards;
   let remaining = Math.max(0, maxLen - keptReal.length);
@@ -726,7 +727,7 @@ export function playCard(
     idx === winnerIdx ? { ...p, tricksWon: p.tricksWon + 1 } : p
   );
 
-  // Detect trick-level Attonnato / Piccionato / Serpiente events
+  // Detect trick-level Attonnato / Piccionato / Serpiente / Marraffa events
   const roundNumber = state.roundIndex + 1;
   const newAwardEvents: MatchAwardEvent[] = [];
   const winnerPlayer = players[winnerIdx];
@@ -789,7 +790,7 @@ export function playCard(
         });
         if (canKillerStayCleanAfterTrick(winningPlay.playerId)) {
           newAwardEvents.push({
-            kind: 'serpente',
+            kind: 'marraffa',
             playerId: winningPlay.playerId,
             roundNumber,
             direction: 'up',
@@ -845,7 +846,7 @@ export function playCard(
         });
         if (canKillerStayCleanAfterTrick(minAcePlay.playerId)) {
           newAwardEvents.push({
-            kind: 'serpente',
+            kind: 'marraffa',
             playerId: minAcePlay.playerId,
             roundNumber,
             direction: 'down',
@@ -1035,8 +1036,8 @@ export function advanceAfterTrick(state: BiscaMatchState): BiscaMatchState {
     results: roundResults,
   };
 
-  // Attonnato / Piccionato (and their paired Serpiente) only count if the victim actually lost lives
-  // in the corresponding direction (short of bid for 'up', over bid for 'down')
+  // Attonnato / Piccionato (and their paired Serpiente / Marraffa) only count if the victim
+  // actually lost lives in the corresponding direction (short of bid for 'up', over bid for 'down')
   const resultByPlayer = new Map(roundResults.map((r) => [r.playerId, r]));
   const currentRoundNum = historyEntry.roundNumber;
   const allAwards = state.awardEvents ?? [];
@@ -1063,10 +1064,11 @@ export function advanceAfterTrick(state: BiscaMatchState): BiscaMatchState {
     if (!validTrap) {
       removedPairIndices.add(i);
       const nextEv = allAwards[i + 1];
+      const expectedKillerKind = ev.kind === 'piccionato' ? 'marraffa' : 'serpente';
       if (
         nextEv &&
         nextEv.roundNumber === currentRoundNum &&
-        nextEv.kind === 'serpente' &&
+        (nextEv.kind === expectedKillerKind || nextEv.kind === 'serpente') &&
         (!nextEv.targetPlayerId || nextEv.targetPlayerId === ev.playerId)
       ) {
         removedPairIndices.add(i + 1);
@@ -1074,15 +1076,16 @@ export function advanceAfterTrick(state: BiscaMatchState): BiscaMatchState {
     }
   }
 
-  const survivingTargetsInRound = new Set<string>();
+  const survivingAttonnatoTargets = new Set<string>();
+  const survivingPiccionatoTargets = new Set<string>();
   for (let i = 0; i < allAwards.length; i++) {
     if (removedPairIndices.has(i)) continue;
     const ev = allAwards[i];
-    if (
-      ev.roundNumber === currentRoundNum &&
-      (ev.kind === 'attonnato' || ev.kind === 'piccionato')
-    ) {
-      survivingTargetsInRound.add(ev.playerId);
+    if (ev.roundNumber !== currentRoundNum) continue;
+    if (ev.kind === 'attonnato') {
+      survivingAttonnatoTargets.add(ev.playerId);
+    } else if (ev.kind === 'piccionato') {
+      survivingPiccionatoTargets.add(ev.playerId);
     }
   }
 
@@ -1093,15 +1096,20 @@ export function advanceAfterTrick(state: BiscaMatchState): BiscaMatchState {
     if (removedPairIndices.has(idx)) {
       return false;
     }
-    if (ev.roundNumber === currentRoundNum && ev.kind === 'serpente') {
+    if (
+      ev.roundNumber === currentRoundNum &&
+      (ev.kind === 'serpente' || ev.kind === 'marraffa')
+    ) {
       const killerRes = resultByPlayer.get(ev.playerId);
       if (killerRes && killerRes.livesDelta < 0) {
         return false;
       }
-      if (ev.targetPlayerId && !survivingTargetsInRound.has(ev.targetPlayerId)) {
+      const targetPool =
+        ev.kind === 'marraffa' ? survivingPiccionatoTargets : survivingAttonnatoTargets;
+      if (ev.targetPlayerId && !targetPool.has(ev.targetPlayerId)) {
         return false;
       }
-      if (!ev.targetPlayerId && survivingTargetsInRound.size === 0) {
+      if (!ev.targetPlayerId && targetPool.size === 0) {
         return false;
       }
     }
@@ -1203,16 +1211,19 @@ export function convertPlayerToBot(
 
 export type PirateAwardId =
   | 're_dei_pirati'
-  | 'miracolato'
+  | 'divinita'
   | 'attonnato'
   | 'piccionato'
   | 'serpiente'
+  | 'marraffa'
   | 'armadio'
   | 'armadio_a_parete'
   | 'kamikaze'
   | 'vile'
-  | 'pazzo'
-  | 'ivano';
+  | 'miracolato'
+  | 'ivano'
+  | 'all_in'
+  | 'termopili';
 
 export interface PirateAward {
   id: PirateAwardId;
@@ -1228,9 +1239,9 @@ export const PIRATE_AWARD_DEFINITIONS: PirateAward[] = [
     description: 'Vince senza usare la Legge Ivan.',
   },
   {
-    id: 'miracolato',
-    label: 'Miracolato',
-    description: 'Resuscitato dalla Legge Ivan e poi vincitore.',
+    id: 'divinita',
+    label: 'Divinità',
+    description: 'Vince la partita senza perdere nemmeno una vita (con almeno 2 vite iniziali).',
   },
   {
     id: 'attonnato',
@@ -1247,7 +1258,14 @@ export const PIRATE_AWARD_DEFINITIONS: PirateAward[] = [
   {
     id: 'serpiente',
     label: 'Serpiente',
-    description: 'Ha attonnato o piccionato un altro giocatore senza perdere vite nel round.',
+    description:
+      'Ha attonnato un altro giocatore (senza usare l’Asso di Denari) e senza perdere vite nel round.',
+  },
+  {
+    id: 'marraffa',
+    label: 'Marraffa',
+    description:
+      'Ha piccionato un altro giocatore con l’Asso di Denari senza perdere vite nel round.',
   },
   {
     id: 'armadio',
@@ -1272,15 +1290,24 @@ export const PIRATE_AWARD_DEFINITIONS: PirateAward[] = [
       'Media più bassa di prese dichiarate rispetto alle carte ricevute nei round giocati.',
   },
   {
-    id: 'pazzo',
-    label: 'Pazzo',
-    description:
-      'Più prese dichiarate in una mano (min. ≈ 60% delle carte iniziali, +1 in 1vs1).',
+    id: 'miracolato',
+    label: 'Miracolato',
+    description: 'Resuscitato dalla Legge Ivan e poi vincitore.',
   },
   {
     id: 'ivano',
     label: 'Ivano',
     description: 'Resuscitato dalla Legge Ivan e poi primo eliminato.',
+  },
+  {
+    id: 'all_in',
+    label: 'All-In',
+    description: 'Dichiara e centra tutte le prese in una mano da almeno 3 carte.',
+  },
+  {
+    id: 'termopili',
+    label: 'Termopili',
+    description: 'Perde 2 o più vite in un solo round.',
   },
 ];
 
@@ -1337,11 +1364,6 @@ export interface PlayerStanding {
   awards: PirateAward[];
 }
 
-export function getPazzoMinDeclaration(startingCards: number, isOneVsOne: boolean): number {
-  const base = Math.max(2, Math.round(startingCards * 0.6));
-  return base + (isOneVsOne ? 1 : 0);
-}
-
 export function computeMatchStandings(state: BiscaMatchState): PlayerStanding[] {
   const stats = new Map<
     string,
@@ -1350,16 +1372,19 @@ export function computeMatchStandings(state: BiscaMatchState): PlayerStanding[] 
       totalDeclared: number;
       playedRounds: number;
       totalCardsDealt: number;
-      maxQualifyingSingleDeclared: number;
       totalErrors: number;
+      everLostLife: boolean;
       survivedRounds: number;
       revivedByIvan: boolean;
       eliminatedRound: number | null;
       attonnatoCount: number;
       piccionatoCount: number;
       serpenteCount: number;
+      marraffaCount: number;
       armadioCount: number;
       armadioPareteCount: number;
+      allInCount: number;
+      termopiliCount: number;
     }
   >();
 
@@ -1369,16 +1394,19 @@ export function computeMatchStandings(state: BiscaMatchState): PlayerStanding[] 
       totalDeclared: 0,
       playedRounds: 0,
       totalCardsDealt: 0,
-      maxQualifyingSingleDeclared: 0,
       totalErrors: 0,
+      everLostLife: false,
       survivedRounds: 0,
       revivedByIvan: false,
       eliminatedRound: null,
       attonnatoCount: 0,
       piccionatoCount: 0,
       serpenteCount: 0,
+      marraffaCount: 0,
       armadioCount: 0,
       armadioPareteCount: 0,
+      allInCount: 0,
+      termopiliCount: 0,
     });
   }
 
@@ -1386,7 +1414,8 @@ export function computeMatchStandings(state: BiscaMatchState): PlayerStanding[] 
   const isTrapValidForRound = (ev: MatchAwardEvent): boolean => {
     const roundEntry = historyByRound.get(ev.roundNumber);
     if (!roundEntry) return true;
-    const victimId = ev.kind === 'serpente' ? ev.targetPlayerId : ev.playerId;
+    const victimId =
+      ev.kind === 'serpente' || ev.kind === 'marraffa' ? ev.targetPlayerId : ev.playerId;
     if (!victimId) return true;
     const victimResult = roundEntry.results.find((r) => r.playerId === victimId);
     if (!victimResult || victimResult.livesDelta >= 0) return false;
@@ -1395,13 +1424,21 @@ export function computeMatchStandings(state: BiscaMatchState): PlayerStanding[] 
     return true;
   };
 
-  const validTrapsByRound = new Map<number, Set<string>>();
+  const validAttonnatoByRound = new Map<number, Set<string>>();
+  const validPiccionatoByRound = new Map<number, Set<string>>();
   for (const ev of state.awardEvents ?? []) {
-    if ((ev.kind === 'piccionato' || ev.kind === 'attonnato') && isTrapValidForRound(ev)) {
-      let set = validTrapsByRound.get(ev.roundNumber);
+    if (ev.kind === 'attonnato' && isTrapValidForRound(ev)) {
+      let set = validAttonnatoByRound.get(ev.roundNumber);
       if (!set) {
         set = new Set<string>();
-        validTrapsByRound.set(ev.roundNumber, set);
+        validAttonnatoByRound.set(ev.roundNumber, set);
+      }
+      set.add(ev.playerId);
+    } else if (ev.kind === 'piccionato' && isTrapValidForRound(ev)) {
+      let set = validPiccionatoByRound.get(ev.roundNumber);
+      if (!set) {
+        set = new Set<string>();
+        validPiccionatoByRound.set(ev.roundNumber, set);
       }
       set.add(ev.playerId);
     }
@@ -1423,7 +1460,7 @@ export function computeMatchStandings(state: BiscaMatchState): PlayerStanding[] 
     } else if (ev.kind === 'serpente') {
       const roundEntry = historyByRound.get(ev.roundNumber);
       if (roundEntry) {
-        const targets = validTrapsByRound.get(ev.roundNumber);
+        const targets = validAttonnatoByRound.get(ev.roundNumber);
         if (!targets || targets.size === 0) continue;
         if (ev.targetPlayerId && !targets.has(ev.targetPlayerId)) continue;
         if (ev.direction && !isTrapValidForRound(ev)) continue;
@@ -1431,6 +1468,17 @@ export function computeMatchStandings(state: BiscaMatchState): PlayerStanding[] 
         if (killerResult && killerResult.livesDelta < 0) continue;
       }
       s.serpenteCount += 1;
+    } else if (ev.kind === 'marraffa') {
+      const roundEntry = historyByRound.get(ev.roundNumber);
+      if (roundEntry) {
+        const targets = validPiccionatoByRound.get(ev.roundNumber);
+        if (!targets || targets.size === 0) continue;
+        if (ev.targetPlayerId && !targets.has(ev.targetPlayerId)) continue;
+        if (ev.direction && !isTrapValidForRound(ev)) continue;
+        const killerResult = roundEntry.results.find((r) => r.playerId === ev.playerId);
+        if (killerResult && killerResult.livesDelta < 0) continue;
+      }
+      s.marraffaCount += 1;
     } else if (ev.kind === 'armadio') {
       s.armadioCount += 1;
     } else if (ev.kind === 'armadio_a_parete') {
@@ -1438,11 +1486,7 @@ export function computeMatchStandings(state: BiscaMatchState): PlayerStanding[] 
     }
   }
 
-  const startingCards = state.roundSequence?.[0] ?? state.rules?.initialCards ?? 5;
-
   for (const entry of state.history) {
-    const isOneVsOne = entry.results.length <= 2;
-    const minPazzoDeclared = getPazzoMinDeclaration(startingCards, isOneVsOne);
     for (const r of entry.results) {
       const s = stats.get(r.playerId);
       if (!s) continue;
@@ -1450,12 +1494,14 @@ export function computeMatchStandings(state: BiscaMatchState): PlayerStanding[] 
       s.playedRounds += 1;
       s.totalCardsDealt += Math.max(1, entry.cardsCount);
       s.totalDeclared += r.declared;
-      if (r.declared >= minPazzoDeclared && r.declared > s.maxQualifyingSingleDeclared) {
-        s.maxQualifyingSingleDeclared = r.declared;
-      }
       const err = Math.abs(r.declared - r.won);
       s.totalErrors += err;
       if (err === 0) s.exactRounds += 1;
+      if (r.livesDelta < 0) s.everLostLife = true;
+      if (r.livesDelta <= -2) s.termopiliCount += 1;
+      if (entry.cardsCount >= 3 && r.declared === entry.cardsCount && r.won === entry.cardsCount) {
+        s.allInCount += 1;
+      }
       if (r.revivedByLeggeIvan) s.revivedByIvan = true;
       if (r.eliminatedNow && s.eliminatedRound === null) {
         s.eliminatedRound = entry.roundNumber;
@@ -1471,14 +1517,11 @@ export function computeMatchStandings(state: BiscaMatchState): PlayerStanding[] 
     eligibleDeclaredRates.length > 0 ? Math.max(...eligibleDeclaredRates) : 0;
   const minDeclaredRate =
     eligibleDeclaredRates.length > 0 ? Math.min(...eligibleDeclaredRates) : 0;
-  const maxQualifyingSingle = Math.max(
-    0,
-    ...Array.from(stats.values()).map((s) => s.maxQualifyingSingleDeclared)
-  );
   const elimRounds = Array.from(stats.values())
     .map((s) => s.eliminatedRound)
     .filter((v): v is number => v !== null);
   const firstElimRound = elimRounds.length > 0 ? Math.min(...elimRounds) : null;
+  const initialLives = state.rules?.initialLives ?? 0;
 
   const rawList: Omit<PlayerStanding, 'rank'>[] = state.players.map((p) => {
     const s = stats.get(p.id)!;
@@ -1492,11 +1535,11 @@ export function computeMatchStandings(state: BiscaMatchState): PlayerStanding[] 
         description: 'Vince senza usare la Legge Ivan',
       });
     }
-    if (isWinner && s.revivedByIvan) {
+    if (isWinner && !s.everLostLife && s.playedRounds > 0 && initialLives >= 2) {
       awards.push({
-        id: 'miracolato',
-        label: 'Miracolato',
-        description: 'Resuscitato dalla Legge Ivan e poi vincitore',
+        id: 'divinita',
+        label: 'Divinità',
+        description: 'Vince la partita senza perdere nemmeno una vita',
       });
     }
     if (s.attonnatoCount > 0) {
@@ -1512,14 +1555,23 @@ export function computeMatchStandings(state: BiscaMatchState): PlayerStanding[] 
         id: 'piccionato',
         label: 'Piccionato',
         description: `Beffato dall’Asso di Denari (${s.piccionatoCount}x)`,
+        count: s.piccionatoCount,
       });
     }
     if (s.serpenteCount > 0) {
       awards.push({
         id: 'serpiente',
         label: 'Serpiente',
-        description: `Ha attonnato o piccionato (${s.serpenteCount}x)`,
+        description: `Ha attonnato un altro giocatore (${s.serpenteCount}x)`,
         count: s.serpenteCount,
+      });
+    }
+    if (s.marraffaCount > 0) {
+      awards.push({
+        id: 'marraffa',
+        label: 'Marraffa',
+        description: `Ha piccionato con l’Asso di Denari (${s.marraffaCount}x)`,
+        count: s.marraffaCount,
       });
     }
     if (s.armadioCount > 0) {
@@ -1527,6 +1579,7 @@ export function computeMatchStandings(state: BiscaMatchState): PlayerStanding[] 
         id: 'armadio',
         label: 'Armadio',
         description: `Tutte le 3 figure dello stesso seme (${s.armadioCount}x)`,
+        count: s.armadioCount,
       });
     }
     if (s.armadioPareteCount > 0) {
@@ -1534,6 +1587,7 @@ export function computeMatchStandings(state: BiscaMatchState): PlayerStanding[] 
         id: 'armadio_a_parete',
         label: 'ARMADIO',
         description: `Armadio + scala dello stesso seme (${s.armadioPareteCount}x)`,
+        count: s.armadioPareteCount,
       });
     }
     const declaredRate =
@@ -1564,11 +1618,11 @@ export function computeMatchStandings(state: BiscaMatchState): PlayerStanding[] 
         description: `${declaredRatePct}% delle carte dichiarate (${s.totalDeclared}/${s.totalCardsDealt} in ${s.playedRounds} round)`,
       });
     }
-    if (maxQualifyingSingle > 0 && s.maxQualifyingSingleDeclared === maxQualifyingSingle) {
+    if (isWinner && s.revivedByIvan) {
       awards.push({
-        id: 'pazzo',
-        label: 'Pazzo',
-        description: `${s.maxQualifyingSingleDeclared} prese dichiarate in una singola mano`,
+        id: 'miracolato',
+        label: 'Miracolato',
+        description: 'Resuscitato dalla Legge Ivan e poi vincitore',
       });
     }
     if (!isWinner && s.revivedByIvan && firstElimRound !== null && s.eliminatedRound === firstElimRound) {
@@ -1576,6 +1630,22 @@ export function computeMatchStandings(state: BiscaMatchState): PlayerStanding[] 
         id: 'ivano',
         label: 'Ivano',
         description: 'Primo eliminato in assoluto dopo aver usato la Legge Ivan',
+      });
+    }
+    if (s.allInCount > 0) {
+      awards.push({
+        id: 'all_in',
+        label: 'All-In',
+        description: `Tutte le prese centrate in una mano da 3+ carte (${s.allInCount}x)`,
+        count: s.allInCount,
+      });
+    }
+    if (s.termopiliCount > 0) {
+      awards.push({
+        id: 'termopili',
+        label: 'Termopili',
+        description: `2 o più vite perse in un solo round (${s.termopiliCount}x)`,
+        count: s.termopiliCount,
       });
     }
 
@@ -1624,7 +1694,11 @@ export function computeMatchStandings(state: BiscaMatchState): PlayerStanding[] 
 
 export function getFinalStandingsAwardSuffix(award: PirateAward): string | null {
   if (
-    (award.id === 'attonnato' || award.id === 'serpiente') &&
+    (award.id === 'attonnato' ||
+      award.id === 'serpiente' ||
+      award.id === 'marraffa' ||
+      award.id === 'all_in' ||
+      award.id === 'termopili') &&
     typeof award.count === 'number' &&
     award.count > 1
   ) {

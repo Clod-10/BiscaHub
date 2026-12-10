@@ -101,7 +101,11 @@ function getTrickCompleteAdvanceMs(
 
 function countLiveTrapAwards(match: BiscaMatchState): number {
   return (match.awardEvents ?? []).filter(
-    (ev) => ev.kind === 'attonnato' || ev.kind === 'piccionato' || ev.kind === 'serpente'
+    (ev) =>
+      ev.kind === 'attonnato' ||
+      ev.kind === 'piccionato' ||
+      ev.kind === 'serpente' ||
+      ev.kind === 'marraffa'
   ).length;
 }
 
@@ -233,8 +237,17 @@ function refreshBiscaMatchSchedules(
     schedule.impatientReactionAt = null;
     schedule.activeTurnKey = null;
     const allTraps = (match.awardEvents ?? []).filter(
-      (ev): ev is { kind: 'attonnato' | 'piccionato' | 'serpente'; playerId: string; roundNumber: number } =>
-        ev.kind === 'attonnato' || ev.kind === 'piccionato' || ev.kind === 'serpente'
+      (
+        ev
+      ): ev is {
+        kind: 'attonnato' | 'piccionato' | 'serpente' | 'marraffa';
+        playerId: string;
+        roundNumber: number;
+      } =>
+        ev.kind === 'attonnato' ||
+        ev.kind === 'piccionato' ||
+        ev.kind === 'serpente' ||
+        ev.kind === 'marraffa'
     );
     const newlyAdded = allTraps.slice(schedule.lastTrickAwardCount);
     const hasLiveStamps = newlyAdded.length > 0;

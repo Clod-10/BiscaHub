@@ -144,7 +144,11 @@ export function evaluateBotTrickReaction(params: {
   const attackerBotIds = Array.from(
     new Set(
       trickAwards
-        .filter((ev) => ev.kind === 'serpente' && botById.has(ev.playerId))
+        .filter(
+          (ev) =>
+            (ev.kind === 'serpente' || ev.kind === 'marraffa') &&
+            botById.has(ev.playerId)
+        )
         .map((ev) => ev.playerId)
     )
   );

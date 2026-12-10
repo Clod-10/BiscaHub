@@ -31,16 +31,19 @@ interface SortColumnDef {
 
 const BADGE_SHORT_LABELS: Record<string, string> = {
   re_dei_pirati: 'Re Pirati',
-  miracolato: 'Miracol.',
+  divinita: 'Divinità',
   attonnato: 'Attonn.',
   piccionato: 'Piccion.',
   serpiente: 'Serpiente',
+  marraffa: 'Marraffa',
   armadio: 'Armadio',
   armadio_a_parete: 'ARMADIO',
   kamikaze: 'Kamikaze',
   vile: 'Vile',
-  pazzo: 'Pazzo',
+  miracolato: 'Miracol.',
   ivano: 'Ivano',
+  all_in: 'All-In',
+  termopili: 'Termopili',
 };
 
 function getColumnsForGame(gameType: GameType): SortColumnDef[] {
