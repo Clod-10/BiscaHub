@@ -1,5 +1,4 @@
 import { DurableObject } from 'cloudflare:workers';
-import type { BiscaRules } from '../../src/game/biscaEngine';
 import {
   REALTIME_WS_SUBPROTOCOL,
   type ClientWsMessage,
@@ -11,8 +10,10 @@ import {
   captureRoomAlertState,
   createInitialRoomState,
   evaluateRejoinStatus,
+  evaluateRoomPollStatus,
   evaluateRoomPushAlerts,
   getNextScheduledAlarmMs,
+  getRoomMemberDisplayName,
   handleMemberConnected,
   handleMemberDisconnected,
   HEARTBEAT_STALE_MS,
@@ -22,6 +23,7 @@ import {
   processServerAlarmTick,
   verifyMemberToken,
   type RoomPushAlertIntent,
+  type RoomRules,
   type ServerRoomState,
   type SocketLivenessEntry,
 } from './roomLogic';
@@ -323,7 +325,7 @@ export class BiscaRoomDO extends DurableObject<WorkerEnv> {
         roomCode?: string;
         hostUid?: string;
         hostName?: string;
-        rules?: Partial<BiscaRules>;
+        rules?: Partial<RoomRules>;
         reclaimSecret?: string;
       };
       const roomCode = typeof body.roomCode === 'string' ? body.roomCode : '';
@@ -416,28 +418,7 @@ export class BiscaRoomDO extends DurableObject<WorkerEnv> {
       if (!verifyMemberToken(state, uid, token)) {
         return this.jsonResponse({ active: false, code: 'UNAUTHORIZED' }, 403);
       }
-      const match = state.status === 'PLAYING' ? state.match : null;
-      const phase = match?.phase ?? '';
-      const bidPauseActive = Boolean(state.bidPauseUntil && nowMs < state.bidPauseUntil);
-      const activeSeat = match ? match.players[match.turnIndex] : null;
-      const isMyTurn = Boolean(
-        match &&
-          (match.phase === 'BIDDING' || (match.phase === 'PLAYING' && !bidPauseActive)) &&
-          activeSeat?.id === uid
-      );
-      const active =
-        state.status === 'LOBBY' || (state.status === 'PLAYING' && Boolean(match) && phase !== 'GAME_OVER');
-      return this.jsonResponse(
-        {
-          active,
-          status: state.status,
-          phase,
-          isMyTurn,
-          bidPauseActive,
-          serverNowMs: nowMs,
-        },
-        200
-      );
+      return this.jsonResponse(evaluateRoomPollStatus(state, uid, nowMs), 200);
     }
 
     if (request.method === 'GET' && url.pathname === '/ws') {
@@ -605,10 +586,7 @@ export class BiscaRoomDO extends DurableObject<WorkerEnv> {
       const prevTypingAt = this.lastTypingAtByUid.get(att.uid) ?? 0;
       if (nowMs - prevTypingAt >= 2_000) {
         this.lastTypingAtByUid.set(att.uid, nowMs);
-        const senderName =
-          state.lobbyPlayers.find((p) => p.id === att.uid)?.name ??
-          state.match?.players.find((p) => p.id === att.uid)?.name ??
-          'Pirata';
+        const senderName = getRoomMemberDisplayName(state, att.uid, 'Pirata');
         this.broadcastMessageExceptUid(att.uid, {
           type: 'chat_typing',
           uid: att.uid,

@@ -1,0 +1,141 @@
+import type { BiscaMatchState, BiscaRules } from '../../../src/game/biscaEngine';
+import type { GameType } from '../../../src/games/gameTypes';
+import type {
+  ClientWsMessage,
+  LobbyPlayer,
+  RealtimeBotReaction,
+} from '../../../src/services/realtimeProtocol';
+
+/**
+ * Union of supported game rules on the server.
+ * Widens to `BiscaRules | TressetteRules | BriscolaRules` in Phases 3–4.
+ */
+export type RoomRules = BiscaRules;
+
+/**
+ * Union of supported live match states on the server.
+ * Widens to `BiscaMatchState | TressetteMatchState | BriscolaMatchState` in Phases 3–4.
+ */
+export type RoomMatchState = BiscaMatchState;
+
+export interface GameSeatSummary {
+  id: string;
+  name: string;
+  isBot: boolean;
+  eliminated?: boolean;
+}
+
+export type GameStartValidation =
+  | { ok: true }
+  | { ok: false; message: string };
+
+export interface GameNudgeTarget {
+  playerId: string;
+  playerName: string;
+}
+
+export interface GameTurnPushAlert {
+  eventType: 'turn_bid' | 'turn_play';
+  eventKey: string;
+  title: string;
+  body: string;
+}
+
+export type GameActionErrorCode = 'FORBIDDEN' | 'INVALID_ACTION' | 'COOLDOWN';
+
+export type GameActionResult<TMatch> =
+  | { handled: false }
+  | { handled: true; ok: false; code: GameActionErrorCode; message: string }
+  | {
+      handled: true;
+      ok: true;
+      match: TMatch;
+      broadcastState: boolean;
+      /** When set (e.g. advancing to a new round), roomLogic resets per-round human reaction quotas. */
+      resetReactionsForRound?: number;
+    };
+
+/**
+ * Mutable slice of ServerRoomState owned/updated by game-level schedulers and alarm ticks.
+ * ServerRoomState satisfies this interface directly so adapters operate in place with zero allocations.
+ */
+export interface MatchScheduleState {
+  bidPauseUntil: number | null;
+  turnStartedAt?: number | null;
+  turnDeadlineAt: number | null;
+  trickAdvanceAt: number | null;
+  nextBotActionAt: number | null;
+  impatientReactionAt: number | null;
+  impatientTurnKey: string | null;
+  activeTurnKey?: string | null;
+  nextBeersAt: number | null;
+  botReaction?: RealtimeBotReaction;
+  lastManualRoundByBot: Record<string, number>;
+  lastTrickAwardCount: number;
+  lastTrickReactionKey: string | null;
+  updatedAt: number;
+}
+
+export interface ServerGameAdapter<TRules = RoomRules, TMatch = RoomMatchState> {
+  readonly gameType: GameType;
+  readonly minPlayers: number;
+  readonly maxPlayers: number;
+
+  // Lobby rules & start validation
+  normalizeRules(raw: Partial<TRules> | undefined): TRules;
+  adjustRulesForLobbyCount(rules: TRules, lobbyPlayerCount: number): TRules;
+  validateStart(lobbyPlayers: readonly LobbyPlayer[], rules: TRules): GameStartValidation;
+  resolveRulesForMatchStart(rules: TRules, lobbyPlayerCount: number): TRules;
+
+  // Match lifecycle & game-agnostic inspection
+  createMatch(lobbyPlayers: readonly LobbyPlayer[], rules: TRules, rng: () => number): TMatch;
+  isGameOver(match: TMatch): boolean;
+  getPhase(match: TMatch): string;
+  getRoundIndex(match: TMatch): number;
+  getPlayers(match: TMatch): readonly GameSeatSummary[];
+  convertPlayerToBot(match: TMatch, targetPlayerId: string): TMatch;
+  sanitizeMatchForViewer(match: TMatch, viewerUid: string): TMatch;
+
+  // Turn awareness for push alerts, ship bell, and /poll
+  getActiveHumanTurnUid(
+    match: TMatch,
+    schedule: Readonly<MatchScheduleState>,
+    options?: { checkBidPauseExpiryAtMs?: number }
+  ): string | null;
+  getNudgeTarget(
+    match: TMatch,
+    schedule: Readonly<MatchScheduleState>,
+    nowMs: number
+  ): GameNudgeTarget | null;
+  buildTurnPushAlert(
+    match: TMatch,
+    roomCode: string,
+    activeHumanUid: string
+  ): GameTurnPushAlert | null;
+
+  // Game-specific WebSocket actions & server alarm ticks
+  handlesAction(type: ClientWsMessage['type']): boolean;
+  applyGameAction(params: {
+    match: TMatch;
+    schedule: MatchScheduleState;
+    hostUid: string;
+    uid: string;
+    msg: ClientWsMessage;
+    nowMs: number;
+    rng: () => number;
+  }): GameActionResult<TMatch>;
+
+  refreshMatchSchedules(
+    match: TMatch,
+    schedule: MatchScheduleState,
+    nowMs: number,
+    prevPhase?: string,
+    prevRoundIndex?: number
+  ): void;
+
+  processMatchAlarmTick(
+    match: TMatch,
+    schedule: MatchScheduleState,
+    nowMs: number
+  ): { match: TMatch; changed: boolean };
+}

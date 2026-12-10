@@ -10,9 +10,11 @@ import {
   createInitialRoomState,
   EMPTY_ROOM_CLEANUP_MS,
   evaluateRejoinStatus,
+  evaluateRoomPollStatus,
   evaluateRoomPushAlerts,
   findStaleConnectedUids,
   getNextScheduledAlarmMs,
+  getRoomMemberDisplayName,
   handleMemberConnected,
   handleMemberDisconnected,
   HEARTBEAT_PROBE_MS,
@@ -31,6 +33,8 @@ import {
   verifyMemberToken,
 } from './roomLogic';
 import { parseFcmServiceAccount } from './fcm';
+import { biscaServerAdapter } from './games/biscaAdapter';
+import { getServerGameAdapter, isServerGameRegistered } from './games/registry';
 import {
   extractBearerToken,
   extractWsSubprotocolToken,
@@ -1426,4 +1430,105 @@ describe('Anti-cheat projection & full server-authoritative match flow', () => {
     assert.equal(state.chatMeta?.lastReaction?.sentAt, bellAt + 1000);
   });
 });
+
+describe('Server game adapter & registry', () => {
+  it('resolves biscaServerAdapter for bisca, legacy undefined, and unimplemented game types', () => {
+    assert.equal(getServerGameAdapter('bisca'), biscaServerAdapter);
+    assert.equal(getServerGameAdapter(undefined), biscaServerAdapter);
+    assert.equal(getServerGameAdapter('tressette_perdere'), biscaServerAdapter);
+    assert.equal(getServerGameAdapter('briscola_chiamata'), biscaServerAdapter);
+    assert.equal(isServerGameRegistered('bisca'), true);
+    assert.equal(isServerGameRegistered('tressette_perdere'), false);
+    assert.equal(isServerGameRegistered('briscola_chiamata'), false);
+  });
+
+  it('ignores late game-specific actions in LOBBY and computes /poll status via adapter', () => {
+    const t0 = 1_700_000_000_000;
+    const { state } = createInitialRoomState({
+      roomCode: 'ADPT01',
+      hostUid: 'pirate_host_0001',
+      hostName: 'Capitano',
+      rules: { ...DEFAULT_BISCA_RULES, initialCards: 3, bonusLifeOnBlindWin: true },
+      nowMs: t0,
+    });
+    joinOrRejoinRoom({
+      state,
+      uid: 'pirate_guest_0002',
+      playerName: 'Mozzo',
+      nowMs: t0 + 100,
+    });
+    const connected = new Set(['pirate_host_0001', 'pirate_guest_0002']);
+
+    // Late game packets arriving while in LOBBY are silent no-ops
+    const lateBid = applyClientAction({
+      state,
+      uid: 'pirate_host_0001',
+      msg: { type: 'bid', value: 1, roundIndex: 0, turnIndex: 0 },
+      connectedUids: connected,
+      nowMs: t0 + 200,
+    });
+    assert.equal(lateBid.ok, true);
+    if (lateBid.ok) assert.equal(lateBid.broadcastState, false);
+
+    // Lobby /poll status
+    const lobbyPoll = evaluateRoomPollStatus(state, 'pirate_host_0001', t0 + 250);
+    assert.equal(lobbyPoll.active, true);
+    assert.equal(lobbyPoll.status, 'LOBBY');
+    assert.equal(lobbyPoll.isMyTurn, false);
+    assert.equal(getRoomMemberDisplayName(state, 'pirate_guest_0002'), 'Mozzo');
+
+    // Start 2-player match -> adapter disables bonusLifeOnBlindWin automatically
+    const startRes = applyClientAction({
+      state,
+      uid: 'pirate_host_0001',
+      msg: { type: 'start_match' },
+      connectedUids: connected,
+      nowMs: t0 + 300,
+    });
+    assert.equal(startRes.ok, true);
+    assert.equal(state.rules.bonusLifeOnBlindWin, false);
+    assert.ok(state.match);
+
+    const firstBidder = state.match.players[state.match.turnIndex].id;
+    const otherPlayer = firstBidder === 'pirate_host_0001' ? 'pirate_guest_0002' : 'pirate_host_0001';
+    assert.equal(evaluateRoomPollStatus(state, firstBidder, t0 + 350).isMyTurn, true);
+    assert.equal(evaluateRoomPollStatus(state, otherPlayer, t0 + 350).isMyTurn, false);
+
+    // Complete bidding -> 5s bid pause suppresses isMyTurn until pause expires
+    applyClientAction({
+      state,
+      uid: firstBidder,
+      msg: { type: 'bid', value: 1, roundIndex: state.match.roundIndex, turnIndex: state.match.turnIndex },
+      connectedUids: connected,
+      nowMs: t0 + 400,
+    });
+    applyClientAction({
+      state,
+      uid: otherPlayer,
+      msg: { type: 'bid', value: 1, roundIndex: state.match.roundIndex, turnIndex: state.match.turnIndex },
+      connectedUids: connected,
+      nowMs: t0 + 500,
+    });
+    assert.equal(state.match.phase, 'PLAYING');
+    const firstPlayer = state.match.players[state.match.turnIndex].id;
+    const duringPause = evaluateRoomPollStatus(state, firstPlayer, t0 + 1_000);
+    assert.equal(duringPause.bidPauseActive, true);
+    assert.equal(duringPause.isMyTurn, false);
+
+    const afterPause = evaluateRoomPollStatus(
+      state,
+      firstPlayer,
+      t0 + 500 + BID_PAUSE_DURATION_MS + 100
+    );
+    assert.equal(afterPause.bidPauseActive, false);
+    assert.equal(afterPause.isMyTurn, true);
+
+    // GAME_OVER marks /poll active=false
+    state.match.phase = 'GAME_OVER';
+    const overPoll = evaluateRoomPollStatus(state, firstPlayer, t0 + 10_000);
+    assert.equal(overPoll.active, false);
+    assert.equal(overPoll.phase, 'GAME_OVER');
+  });
+});
+
 

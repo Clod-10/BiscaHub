@@ -1,31 +1,5 @@
-import {
-  advanceAfterTrick,
-  boundMatchAwardEventsForFirestore,
-  chooseBotDeclaration,
-  chooseBotPlay,
-  clearMatchPremove,
-  convertPlayerToBot,
-  createMatch,
-  DEFAULT_BISCA_RULES,
-  getCardsForRound,
-  getForbiddenDeclaration,
-  isAceOfDenari,
-  playCard,
-  setMatchPremove,
-  startNextRound,
-  submitDeclaration,
-  type AceDenariChoice,
-  type BiscaMatchState,
-  type BiscaRules,
-  type CardInstance,
-} from '../../src/game/biscaEngine';
-import {
-  chooseAnytimeBeersBotReaction,
-  chooseImpatientBotReaction,
-  evaluateBotTrickReaction,
-} from '../../src/game/botReactions';
 import { getPendingRematchPlayerIds } from '../../src/game/rematch';
-import { DEFAULT_GAME_TYPE, normalizeGameType, type GameType } from '../../src/games/gameTypes';
+import { normalizeGameType, type GameType } from '../../src/games/gameTypes';
 import {
   extractMentionedUids,
   getChatBurstCooldownRemainingMs,
@@ -49,6 +23,15 @@ import type {
   RejoinStatusHttpResponse,
 } from '../../src/services/realtimeProtocol';
 import {
+  BID_PAUSE_DURATION_MS,
+  BOT_ACTION_DELAY_MS,
+  normalizeBiscaRules,
+  PREMOVE_ACTION_DELAY_MS,
+  sanitizeBiscaMatchForViewer,
+} from './games/biscaAdapter';
+import type { RoomMatchState, RoomRules } from './games/gameAdapter';
+import { getServerGameAdapter } from './games/registry';
+import {
   constantTimeEqual,
   createCryptoRng,
   generateSessionToken,
@@ -61,9 +44,14 @@ import {
   stripUnsafeUnicode,
 } from './security';
 
-export const BID_PAUSE_DURATION_MS = 5_000;
-export const BOT_ACTION_DELAY_MS = 650;
-export const PREMOVE_ACTION_DELAY_MS = 140;
+export {
+  BID_PAUSE_DURATION_MS,
+  BOT_ACTION_DELAY_MS,
+  PREMOVE_ACTION_DELAY_MS,
+  normalizeBiscaRules as normalizeRules,
+  sanitizeBiscaMatchForViewer as sanitizeMatchForViewer,
+};
+export type { RoomMatchState, RoomRules };
 export const HOST_DISCONNECT_FAILOVER_MS = 15_000;
 export const HOST_STALE_FAILOVER_MS = 10_000;
 export const HEARTBEAT_PROBE_MS = 12_000;
@@ -84,11 +72,6 @@ function pruneRecordToLimit<T>(record: Record<string, T>, maxEntries: number): R
   }
   return trimmed;
 }
-
-const VALID_LIVES = new Set([1, 2, 3, 5]);
-const VALID_CARDS = new Set([3, 4, 5, 6, 8]);
-const VALID_TIMERS = new Set([0, 15, 20, 30]);
-const VALID_DIFFICULTIES = new Set(['principiante', 'intermedio', 'difficile']);
 
 const BOT_CREW_NAMES = [
   'Jack Sparrow',
@@ -111,8 +94,8 @@ export interface ServerRoomState {
   gameType?: GameType;
   memberUids: string[];
   lobbyPlayers: LobbyPlayer[];
-  rules: BiscaRules;
-  match: BiscaMatchState | null;
+  rules: RoomRules;
+  match: RoomMatchState | null;
   memberTokens: Record<string, string>;
   memberSecrets?: Record<string, string>;
   pushTokens?: Record<string, string>;
@@ -203,39 +186,6 @@ export interface RoomActionFailure {
 
 export type RoomResult = RoomActionOutcome | RoomActionFailure;
 
-export function normalizeRules(raw: Partial<BiscaRules> | undefined): BiscaRules {
-  const initialLives =
-    raw && VALID_LIVES.has(Number(raw.initialLives))
-      ? (Number(raw.initialLives) as BiscaRules['initialLives'])
-      : DEFAULT_BISCA_RULES.initialLives;
-  const initialCards =
-    raw && VALID_CARDS.has(Number(raw.initialCards))
-      ? (Number(raw.initialCards) as BiscaRules['initialCards'])
-      : DEFAULT_BISCA_RULES.initialCards;
-  const turnTimerSeconds =
-    raw && VALID_TIMERS.has(Number(raw.turnTimerSeconds))
-      ? (Number(raw.turnTimerSeconds) as BiscaRules['turnTimerSeconds'])
-      : DEFAULT_BISCA_RULES.turnTimerSeconds;
-  const botDifficulty =
-    raw && typeof raw.botDifficulty === 'string' && VALID_DIFFICULTIES.has(raw.botDifficulty)
-      ? (raw.botDifficulty as BiscaRules['botDifficulty'])
-      : DEFAULT_BISCA_RULES.botDifficulty;
-  const bonusLifeOnBlindWin = initialLives > 1 ? Boolean(raw?.bonusLifeOnBlindWin) : false;
-  const ghostViewOnEliminated =
-    raw?.ghostViewOnEliminated === undefined
-      ? Boolean(DEFAULT_BISCA_RULES.ghostViewOnEliminated)
-      : Boolean(raw.ghostViewOnEliminated);
-
-  return {
-    initialLives,
-    initialCards,
-    turnTimerSeconds,
-    botDifficulty,
-    bonusLifeOnBlindWin,
-    ghostViewOnEliminated,
-  };
-}
-
 function hasDuplicateName(
   players: readonly LobbyPlayer[],
   candidateName: string,
@@ -270,29 +220,25 @@ function pickNextServerBotName(existing: readonly LobbyPlayer[], preferredName?:
   return `Corsaro ${counter}`;
 }
 
-function getTrickCompleteAdvanceMs(
-  hasLiveStamps: boolean,
-  isFinalTrickOfRound: boolean
-): number {
-  const extraPauseMs = hasLiveStamps ? 2_000 : 0;
-  const baseAdvanceMs = 1_150 + extraPauseMs;
-  return isFinalTrickOfRound ? Math.max(2_000, baseAdvanceMs) : baseAdvanceMs;
-}
-
-function countLiveTrapAwards(match: BiscaMatchState): number {
-  return (match.awardEvents ?? []).filter(
-    (ev) => ev.kind === 'attonnato' || ev.kind === 'piccionato' || ev.kind === 'serpente'
-  ).length;
-}
-
-function computeTurnKey(match: BiscaMatchState): string {
-  return `${match.roundIndex}-${match.phase}-${match.turnIndex}-${match.tableTrick.length}`;
+export function getRoomMemberDisplayName(
+  state: ServerRoomState,
+  uid: string,
+  fallback: string = 'Pirata'
+): string {
+  const fromLobby = state.lobbyPlayers.find((p) => p.id === uid)?.name;
+  if (fromLobby) return fromLobby;
+  if (state.match) {
+    const adapter = getServerGameAdapter(state.gameType);
+    const fromMatch = adapter.getPlayers(state.match).find((p) => p.id === uid)?.name;
+    if (fromMatch) return fromMatch;
+  }
+  return fallback;
 }
 
 export function refreshMatchSchedules(
   state: ServerRoomState,
   nowMs: number,
-  prevPhase?: BiscaMatchState['phase'],
+  prevPhase?: string,
   prevRoundIndex?: number
 ): void {
   const match = state.match;
@@ -308,173 +254,23 @@ export function refreshMatchSchedules(
     state.nextBeersAt = null;
     return;
   }
-
-  const cardsCount = getCardsForRound(match.roundIndex, match.roundSequence);
-  const isBlindRound = cardsCount === 1;
-
-  // Trigger 5s post-dealer pause when transitioning BIDDING -> PLAYING on 2+ card rounds
-  if (
-    prevPhase === 'BIDDING' &&
-    match.phase === 'PLAYING' &&
-    prevRoundIndex === match.roundIndex &&
-    !isBlindRound
-  ) {
-    state.bidPauseUntil = nowMs + BID_PAUSE_DURATION_MS;
-  } else if (
-    match.phase === 'BIDDING' ||
-    match.phase === 'ROUND_SUMMARY' ||
-    match.phase === 'GAME_OVER'
-  ) {
-    state.bidPauseUntil = null;
-  } else if (state.bidPauseUntil !== null && nowMs >= state.bidPauseUntil) {
-    state.bidPauseUntil = null;
-  }
-
-  const effectiveStartMs =
-    state.bidPauseUntil !== null && state.bidPauseUntil > nowMs ? state.bidPauseUntil : nowMs;
-
-  if (match.phase === 'TRICK_COMPLETE') {
-    state.turnStartedAt = null;
-    state.turnDeadlineAt = null;
-    state.nextBotActionAt = null;
-    state.impatientReactionAt = null;
-    state.activeTurnKey = null;
-    const allTraps = (match.awardEvents ?? []).filter(
-      (ev): ev is { kind: 'attonnato' | 'piccionato' | 'serpente'; playerId: string; roundNumber: number } =>
-        ev.kind === 'attonnato' || ev.kind === 'piccionato' || ev.kind === 'serpente'
-    );
-    const newlyAdded = allTraps.slice(state.lastTrickAwardCount);
-    const hasLiveStamps = newlyAdded.length > 0;
-    const isFinalTrickOfRound = !match.players.some((p) => !p.eliminated && p.hand.length > 0);
-    const advanceDelayMs = getTrickCompleteAdvanceMs(hasLiveStamps, isFinalTrickOfRound);
-    if (state.trickAdvanceAt === null) {
-      state.trickAdvanceAt = nowMs + advanceDelayMs;
-    }
-
-    // Contextual bot reaction for Attonnato/Piccionato/Serpiente
-    const completedTricks = match.players.reduce((acc, p) => acc + p.tricksWon, 0);
-    const trickKey = `${match.roundIndex}-${completedTricks}`;
-    if (state.lastTrickReactionKey !== trickKey) {
-      state.lastTrickReactionKey = trickKey;
-      const decision = evaluateBotTrickReaction({
-        trickAwards: newlyAdded,
-        players: match.players,
-        allowRandomBeers: false,
-      });
-      if (decision) {
-        state.lastManualRoundByBot[decision.botId] = match.roundIndex;
-        state.botReaction = {
-          botId: decision.botId,
-          emoji: decision.reaction.emoji,
-          text: decision.reaction.text,
-          sentAt: nowMs,
-        };
-      }
-    }
-    return;
-  }
-
-  // Leaving TRICK_COMPLETE resets trick timers and updates baseline trap award count
-  state.trickAdvanceAt = null;
-  state.lastTrickAwardCount = countLiveTrapAwards(match);
-
-  if (match.phase === 'ROUND_SUMMARY' || match.phase === 'GAME_OVER') {
-    state.turnStartedAt = null;
-    state.turnDeadlineAt = null;
-    state.nextBotActionAt = null;
-    state.impatientReactionAt = null;
-    state.activeTurnKey = null;
-    state.nextBeersAt = null;
-    return;
-  }
-
-  const activePlayer = match.players[match.turnIndex];
-  if (!activePlayer) {
-    state.turnStartedAt = null;
-    state.turnDeadlineAt = null;
-    state.nextBotActionAt = null;
-    state.impatientReactionAt = null;
-    state.activeTurnKey = null;
-    return;
-  }
-
-  // Schedule occasional casual Beers? bot phrase during BIDDING/PLAYING
-  const hasAliveBots = match.players.some((p) => p.isBot && !p.eliminated);
-  if (hasAliveBots && state.nextBeersAt === null) {
-    state.nextBeersAt = effectiveStartMs + 3_500 + Math.round(Math.random() * 8_000);
-  } else if (!hasAliveBots) {
-    state.nextBeersAt = null;
-  }
-
-  const isSingleCardPlay = match.phase === 'PLAYING' && activePlayer.hand.length === 1;
-  const isHumanSingleAce =
-    isSingleCardPlay && !activePlayer.isBot && isAceOfDenari(activePlayer.hand[0]);
-  const isAutoLastCard = isSingleCardPlay && !isHumanSingleAce;
-
-  const activePremove =
-    match.phase === 'PLAYING' && !isBlindRound && !isSingleCardPlay && !activePlayer.isBot
-      ? (match.premoves ?? []).find((pm) => pm.playerId === activePlayer.id) ?? null
-      : null;
-
-  if (activePremove && activePlayer.hand.some((c) => c.id === activePremove.cardId)) {
-    state.nextBotActionAt = effectiveStartMs + PREMOVE_ACTION_DELAY_MS;
-    state.turnStartedAt = null;
-    state.turnDeadlineAt = null;
-    state.impatientReactionAt = null;
-    state.activeTurnKey = null;
-    return;
-  }
-
-  if (activePlayer.isBot || isAutoLastCard) {
-    state.nextBotActionAt = effectiveStartMs + BOT_ACTION_DELAY_MS;
-    state.turnStartedAt = null;
-    state.turnDeadlineAt = null;
-    state.impatientReactionAt = null;
-    state.activeTurnKey = null;
-    return;
-  }
-
-  // Human turn
-  state.nextBotActionAt = null;
-  const tKey = computeTurnKey(match);
-  const isNewHumanTurn = state.activeTurnKey !== tKey;
-  if (isNewHumanTurn) {
-    state.activeTurnKey = tKey;
-    state.turnStartedAt = effectiveStartMs;
-  } else if (state.turnStartedAt == null) {
-    state.turnStartedAt = effectiveStartMs;
-  }
-  if (match.rules.turnTimerSeconds > 0) {
-    if (isNewHumanTurn || state.turnDeadlineAt === null) {
-      state.turnDeadlineAt = effectiveStartMs + match.rules.turnTimerSeconds * 1000;
-    }
-  } else {
-    state.turnDeadlineAt = null;
-  }
-
-  if (hasAliveBots && state.impatientTurnKey !== tKey) {
-    state.impatientTurnKey = tKey;
-    const impatientDelayMs =
-      match.rules.turnTimerSeconds > 0
-        ? Math.min(11_000, Math.max(7_000, Math.round(match.rules.turnTimerSeconds * 550)))
-        : 11_000;
-    state.impatientReactionAt = effectiveStartMs + impatientDelayMs;
-  } else if (!hasAliveBots) {
-    state.impatientReactionAt = null;
-  }
+  const adapter = getServerGameAdapter(state.gameType);
+  adapter.refreshMatchSchedules(match, state, nowMs, prevPhase, prevRoundIndex);
 }
 
 export function createInitialRoomState(params: {
   roomCode: string;
   hostUid: string;
   hostName: string;
-  rules?: Partial<BiscaRules>;
+  gameType?: GameType;
+  rules?: Partial<RoomRules>;
   reclaimSecret?: string | null;
   nowMs?: number;
 }): { state: ServerRoomState; sessionToken: string } {
   const nowMs = params.nowMs ?? Date.now();
   const cleanName = sanitizePlayerName(params.hostName, 'Capitano');
-  const normalizedRules = normalizeRules(params.rules);
+  const adapter = getServerGameAdapter(params.gameType);
+  const normalizedRules = adapter.normalizeRules(params.rules);
   const sessionToken = generateSessionToken();
   const memberSecrets: Record<string, string> = {};
   if (isValidReclaimSecret(params.reclaimSecret)) {
@@ -486,7 +282,7 @@ export function createInitialRoomState(params: {
     hostUid: params.hostUid,
     hostName: cleanName,
     status: 'LOBBY',
-    gameType: DEFAULT_GAME_TYPE,
+    gameType: adapter.gameType,
     memberUids: [params.hostUid],
     lobbyPlayers: [{ id: params.hostUid, name: cleanName, isBot: false }],
     rules: normalizedRules,
@@ -580,9 +376,10 @@ export function joinOrRejoinRoom(params: {
   }
 
   if (state.memberUids.includes(uid)) {
+    const adapter = getServerGameAdapter(state.gameType);
     // Existing member rejoining
     if (state.status === 'PLAYING') {
-      if (!state.match || state.match.phase === 'GAME_OVER') {
+      if (!state.match || adapter.isGameOver(state.match)) {
         return {
           ok: false,
           code: 'ALREADY_STARTED',
@@ -590,7 +387,7 @@ export function joinOrRejoinRoom(params: {
           httpStatus: 409,
         };
       }
-      const seat = state.match.players.find((p) => p.id === uid);
+      const seat = adapter.getPlayers(state.match).find((p) => p.id === uid);
       if (!seat || seat.isBot) {
         return {
           ok: false,
@@ -620,10 +417,7 @@ export function joinOrRejoinRoom(params: {
         constantTimeEqual(storedSecret, reclaimSecret)
     );
     const seatIsOffline = state.offlineUids.includes(uid);
-    const existingSeatName =
-      state.lobbyPlayers.find((p) => p.id === uid)?.name ??
-      state.match?.players.find((p) => p.id === uid)?.name ??
-      '';
+    const existingSeatName = getRoomMemberDisplayName(state, uid, '');
     const nameMatchesSeat =
       normalizePlayerNameKey(existingSeatName) === normalizePlayerNameKey(cleanName);
 
@@ -726,13 +520,15 @@ export function evaluateRejoinStatus(
     return { eligible: false, reason: 'kicked' };
   }
   if (state.status === 'PLAYING') {
+    const adapter = getServerGameAdapter(state.gameType);
     if (!state.memberUids.includes(uid)) {
       return { eligible: false, reason: 'not-member' };
     }
-    if (!state.match || state.match.phase === 'GAME_OVER') {
+    if (!state.match || adapter.isGameOver(state.match)) {
       return { eligible: false, reason: 'game-over' };
     }
-    const seat = state.match.players.find((p) => p.id === uid);
+    const players = adapter.getPlayers(state.match);
+    const seat = players.find((p) => p.id === uid);
     if (!seat) return { eligible: false, reason: 'not-member' };
     if (seat.isBot) return { eligible: false, reason: 'replaced-by-bot' };
     return {
@@ -740,8 +536,8 @@ export function evaluateRejoinStatus(
       roomCode: state.roomCode,
       status: 'PLAYING',
       playerName: seat.name,
-      playerCount: state.match.players.length,
-      roundNumber: state.match.roundIndex + 1,
+      playerCount: players.length,
+      roundNumber: adapter.getRoundIndex(state.match) + 1,
     };
   }
 
@@ -777,7 +573,8 @@ export function evaluateRejoinStatus(
 function isEligibleHumanHostCandidate(state: ServerRoomState, uid: string): boolean {
   if (!state.memberUids.includes(uid) || state.kickedUids.includes(uid)) return false;
   if (state.status === 'PLAYING' && state.match) {
-    const seat = state.match.players.find((p) => p.id === uid);
+    const adapter = getServerGameAdapter(state.gameType);
+    const seat = adapter.getPlayers(state.match).find((p) => p.id === uid);
     return Boolean(seat && !seat.isBot);
   }
   return state.lobbyPlayers.some((p) => p.id === uid && !p.isBot);
@@ -795,9 +592,11 @@ function pickNextOnlineHostUid(
     connectedUids.has(uid) && !state.offlineUids.includes(uid);
 
   if (state.status === 'PLAYING' && state.match) {
+    const adapter = getServerGameAdapter(state.gameType);
+    const matchPlayers = adapter.getPlayers(state.match);
     const activeOnline = candidates.find((uid) => {
       if (!isOnline(uid)) return false;
-      const seat = state.match?.players.find((p) => p.id === uid);
+      const seat = matchPlayers.find((p) => p.id === uid);
       return Boolean(seat && !seat.eliminated);
     });
     if (activeOnline) return activeOnline;
@@ -809,10 +608,7 @@ function pickNextOnlineHostUid(
 
 function promoteHost(state: ServerRoomState, nextHostUid: string, nowMs: number): void {
   state.hostUid = nextHostUid;
-  state.hostName =
-    state.lobbyPlayers.find((p) => p.id === nextHostUid)?.name ??
-    state.match?.players.find((p) => p.id === nextHostUid)?.name ??
-    'Capitano';
+  state.hostName = getRoomMemberDisplayName(state, nextHostUid, 'Capitano');
   state.hostFailoverAt = null;
   state.offlineUids = state.offlineUids.filter((id) => id !== nextHostUid);
   state.playerPings[nextHostUid] = nowMs;
@@ -916,6 +712,7 @@ export function applyClientAction(params: {
   }
 
   state.playerPings[uid] = nowMs;
+  const adapter = getServerGameAdapter(state.gameType);
 
   switch (msg.type) {
     case 'ping':
@@ -934,7 +731,7 @@ export function applyClientAction(params: {
           message: 'Solo l’host può modificare le regole in lobby.',
         };
       }
-      state.rules = normalizeRules(msg.rules);
+      state.rules = adapter.normalizeRules(msg.rules);
       state.updatedAt = nowMs;
       return { ok: true, state, broadcastState: true };
     }
@@ -983,9 +780,7 @@ export function applyClientAction(params: {
         return { ok: true, state, broadcastState: false };
       }
       state.lobbyPlayers = state.lobbyPlayers.filter((p) => p.id !== targetId);
-      if (state.lobbyPlayers.length <= 5 && state.rules.initialCards === 6) {
-        state.rules = { ...state.rules, initialCards: 8 };
-      }
+      state.rules = adapter.adjustRulesForLobbyCount(state.rules, state.lobbyPlayers.length);
       let kickedUid: string | undefined;
       let kickedReason: string | undefined;
       let kickedCanRejoin: boolean | undefined;
@@ -1056,18 +851,20 @@ export function applyClientAction(params: {
           message: 'Solo l’host può avviare la partita.',
         };
       }
-      if (state.lobbyPlayers.length < 2) {
+      const startValidation = adapter.validateStart(state.lobbyPlayers, state.rules);
+      if (!startValidation.ok) {
         return {
           ok: false,
           code: 'INVALID_ACTION',
-          message: 'Servono almeno 2 pirati per iniziare.',
+          message: startValidation.message,
         };
       }
       if (
         state.status === 'PLAYING' &&
-        state.match?.phase === 'GAME_OVER' &&
+        state.match &&
+        adapter.isGameOver(state.match) &&
         getPendingRematchPlayerIds(
-          state.match.players,
+          adapter.getPlayers(state.match),
           state.hostUid,
           state.offlineUids,
           state.rematchReadyUids
@@ -1079,10 +876,10 @@ export function applyClientAction(params: {
           message: 'Aspetta che tutta la ciurma sia pronta per la rivincita.',
         };
       }
-      const resolvedRules: BiscaRules =
-        state.lobbyPlayers.length <= 2
-          ? { ...state.rules, bonusLifeOnBlindWin: false }
-          : state.rules;
+      const resolvedRules = adapter.resolveRulesForMatchStart(
+        state.rules,
+        state.lobbyPlayers.length
+      );
       state.rules = resolvedRules;
       state.status = 'PLAYING';
       state.matchSeq = (state.matchSeq ?? 0) + 1;
@@ -1099,10 +896,7 @@ export function applyClientAction(params: {
       state.turnStartedAt = null;
       state.lastNudgeAt = null;
       state.nextBeersAt = null;
-      state.match = createMatch(state.lobbyPlayers, resolvedRules, createCryptoRng(), {
-        randomizeSeating: true,
-        randomizeDealer: true,
-      });
+      state.match = adapter.createMatch(state.lobbyPlayers, resolvedRules, createCryptoRng());
       refreshMatchSchedules(state, nowMs);
       state.updatedAt = nowMs;
       return { ok: true, state, broadcastState: true };
@@ -1163,9 +957,7 @@ export function applyClientAction(params: {
       if (state.pushTokens) {
         delete state.pushTokens[uid];
       }
-      if (state.lobbyPlayers.length <= 5 && state.rules.initialCards === 6) {
-        state.rules = { ...state.rules, initialCards: 8 };
-      }
+      state.rules = adapter.adjustRulesForLobbyCount(state.rules, state.lobbyPlayers.length);
       if (state.hostUid === uid) {
         const nextHost = pickNextOnlineHostUid(state, connectedUids, uid) ?? remainingMembers[0];
         promoteHost(state, nextHost, nowMs);
@@ -1205,169 +997,6 @@ export function applyClientAction(params: {
       return { ok: true, state, broadcastState: true };
     }
 
-    case 'bid': {
-      const match = state.match;
-      if (state.status !== 'PLAYING' || !match || match.phase !== 'BIDDING') {
-        return { ok: true, state, broadcastState: false };
-      }
-      if (match.roundIndex !== msg.roundIndex || match.turnIndex !== msg.turnIndex) {
-        return { ok: true, state, broadcastState: false };
-      }
-      const activeBidder = match.players[match.turnIndex];
-      if (!activeBidder || activeBidder.isBot || activeBidder.id !== uid) {
-        return { ok: false, code: 'FORBIDDEN', message: 'Non è il tuo turno di dichiarare.' };
-      }
-      const cardsCount = getCardsForRound(match.roundIndex, match.roundSequence);
-      if (!Number.isInteger(msg.value) || msg.value < 0 || msg.value > cardsCount) {
-        return { ok: false, code: 'INVALID_ACTION', message: 'Dichiarazione non valida.' };
-      }
-      const forbidden = getForbiddenDeclaration(match, match.turnIndex);
-      if (forbidden !== null && msg.value === forbidden) {
-        return {
-          ok: false,
-          code: 'INVALID_ACTION',
-          message: `Come mazziere non puoi dichiarare ${forbidden}.`,
-        };
-      }
-      const prevPhase = match.phase;
-      const prevRound = match.roundIndex;
-      state.match = submitDeclaration(match, uid, msg.value);
-      refreshMatchSchedules(state, nowMs, prevPhase, prevRound);
-      state.updatedAt = nowMs;
-      return { ok: true, state, broadcastState: true };
-    }
-
-    case 'play_card': {
-      const match = state.match;
-      if (state.status !== 'PLAYING' || !match || match.phase !== 'PLAYING') {
-        return { ok: true, state, broadcastState: false };
-      }
-      if (state.bidPauseUntil !== null && nowMs < state.bidPauseUntil) {
-        return { ok: true, state, broadcastState: false };
-      }
-      if (match.roundIndex !== msg.roundIndex || match.turnIndex !== msg.turnIndex) {
-        return { ok: true, state, broadcastState: false };
-      }
-      const active = match.players[match.turnIndex];
-      if (!active || active.isBot || active.id !== uid) {
-        return { ok: false, code: 'FORBIDDEN', message: 'Non è il tuo turno.' };
-      }
-      const card = active.hand.find((c) => c.id === msg.cardId);
-      if (!card) {
-        return { ok: false, code: 'INVALID_ACTION', message: 'Carta non presente in mano.' };
-      }
-      const aceChoice: AceDenariChoice | undefined = isAceOfDenari(card)
-        ? msg.aceChoice === 'min'
-          ? 'min'
-          : 'max'
-        : undefined;
-      const prevPhase = match.phase;
-      const prevRound = match.roundIndex;
-      state.match = playCard(match, uid, card.id, aceChoice);
-      state.match.awardEvents = boundMatchAwardEventsForFirestore(state.match.awardEvents ?? []);
-      refreshMatchSchedules(state, nowMs, prevPhase, prevRound);
-      state.updatedAt = nowMs;
-      return { ok: true, state, broadcastState: true };
-    }
-
-    case 'set_premove': {
-      const match = state.match;
-      if (
-        state.status !== 'PLAYING' ||
-        !match ||
-        (match.phase !== 'PLAYING' && match.phase !== 'TRICK_COMPLETE') ||
-        match.roundIndex !== msg.roundIndex
-      ) {
-        return { ok: true, state, broadcastState: false };
-      }
-      const cardsCount = getCardsForRound(match.roundIndex, match.roundSequence);
-      if (cardsCount === 1) {
-        return { ok: true, state, broadcastState: false };
-      }
-      const actor = match.players.find((p) => p.id === uid && !p.eliminated && !p.isBot);
-      if (!actor || !actor.hand.some((c) => c.id === msg.cardId)) {
-        return { ok: true, state, broadcastState: false };
-      }
-      const card = actor.hand.find((c) => c.id === msg.cardId)!;
-      const aceChoice: AceDenariChoice | undefined = isAceOfDenari(card)
-        ? msg.aceChoice === 'min'
-          ? 'min'
-          : 'max'
-        : undefined;
-
-      // If it already became this player's turn:
-      // - if bid pause is over, play immediately;
-      // - if bid pause is still active, no-op safely instead of throwing in setMatchPremove.
-      const bidPauseActive = state.bidPauseUntil !== null && nowMs < state.bidPauseUntil;
-      if (match.phase === 'PLAYING' && match.players[match.turnIndex]?.id === uid) {
-        if (bidPauseActive) {
-          return { ok: true, state, broadcastState: false };
-        }
-        const prevPhase = match.phase;
-        const prevRound = match.roundIndex;
-        state.match = playCard(match, uid, card.id, aceChoice);
-        state.match.awardEvents = boundMatchAwardEventsForFirestore(state.match.awardEvents ?? []);
-        refreshMatchSchedules(state, nowMs, prevPhase, prevRound);
-        state.updatedAt = nowMs;
-        return { ok: true, state, broadcastState: true };
-      }
-
-      if (actor.hand.length <= 1) {
-        return { ok: true, state, broadcastState: false };
-      }
-      state.match = setMatchPremove(match, uid, card.id, aceChoice);
-      refreshMatchSchedules(state, nowMs);
-      state.updatedAt = nowMs;
-      return { ok: true, state, broadcastState: true };
-    }
-
-    case 'clear_premove': {
-      const match = state.match;
-      if (
-        state.status !== 'PLAYING' ||
-        !match ||
-        (match.phase !== 'PLAYING' && match.phase !== 'TRICK_COMPLETE') ||
-        match.roundIndex !== msg.roundIndex
-      ) {
-        return { ok: true, state, broadcastState: false };
-      }
-      const next = clearMatchPremove(match, uid);
-      if (next === match) {
-        return { ok: true, state, broadcastState: false };
-      }
-      state.match = next;
-      refreshMatchSchedules(state, nowMs);
-      state.updatedAt = nowMs;
-      return { ok: true, state, broadcastState: true };
-    }
-
-    case 'next_round': {
-      const match = state.match;
-      if (
-        state.status !== 'PLAYING' ||
-        !match ||
-        match.phase !== 'ROUND_SUMMARY' ||
-        match.roundIndex !== msg.roundIndex
-      ) {
-        return { ok: true, state, broadcastState: false };
-      }
-      if (state.hostUid !== uid) {
-        return {
-          ok: false,
-          code: 'FORBIDDEN',
-          message: 'Solo l’host può avviare il prossimo round.',
-        };
-      }
-      const prevPhase = match.phase;
-      const prevRound = match.roundIndex;
-      state.match = startNextRound(match, createCryptoRng());
-      state.reactionUsageRoundIndex = state.match.roundIndex;
-      state.reactionCountsByUid = {};
-      refreshMatchSchedules(state, nowMs, prevPhase, prevRound);
-      state.updatedAt = nowMs;
-      return { ok: true, state, broadcastState: true };
-    }
-
     case 'convert_to_bot': {
       const match = state.match;
       if (state.status !== 'PLAYING' || !match || state.hostUid !== uid) {
@@ -1380,7 +1009,7 @@ export function applyClientAction(params: {
       if (msg.targetPlayerId === state.hostUid) {
         return { ok: false, code: 'INVALID_ACTION', message: 'Non puoi sostituire l’host.' };
       }
-      const next = convertPlayerToBot(match, msg.targetPlayerId);
+      const next = adapter.convertPlayerToBot(match, msg.targetPlayerId);
       if (next === match) {
         return { ok: true, state, broadcastState: false };
       }
@@ -1397,7 +1026,7 @@ export function applyClientAction(params: {
       if (
         state.status !== 'PLAYING' ||
         !state.match ||
-        state.match.phase !== 'GAME_OVER'
+        !adapter.isGameOver(state.match)
       ) {
         return { ok: true, state, broadcastState: false };
       }
@@ -1425,7 +1054,7 @@ export function applyClientAction(params: {
         return { ok: false, code: 'INVALID_ACTION', message: 'Reazione non valida.' };
       }
       if (state.status === 'PLAYING' && state.match) {
-        const roundIdx = state.match.roundIndex;
+        const roundIdx = adapter.getRoundIndex(state.match);
         if (state.reactionUsageRoundIndex !== roundIdx) {
           state.reactionUsageRoundIndex = roundIdx;
           state.reactionCountsByUid = {};
@@ -1454,19 +1083,11 @@ export function applyClientAction(params: {
 
     case 'nudge_turn': {
       const match = state.match;
-      if (
-        state.status !== 'PLAYING' ||
-        !match ||
-        (match.phase !== 'BIDDING' && match.phase !== 'PLAYING')
-      ) {
+      if (state.status !== 'PLAYING' || !match) {
         return { ok: true, state, broadcastState: false };
       }
-      const bidPauseActive = state.bidPauseUntil !== null && nowMs < state.bidPauseUntil;
-      if (match.phase === 'PLAYING' && bidPauseActive) {
-        return { ok: true, state, broadcastState: false };
-      }
-      const active = match.players[match.turnIndex];
-      if (!active || active.isBot || active.eliminated || active.id === uid) {
+      const target = adapter.getNudgeTarget(match, state, nowMs);
+      if (!target || target.playerId === uid) {
         return { ok: true, state, broadcastState: false };
       }
       const turnStartedAt = state.turnStartedAt ?? state.updatedAt;
@@ -1484,24 +1105,21 @@ export function applyClientAction(params: {
           message: 'La campana è appena stata suonata, attendi un attimo.',
         };
       }
-      const fromName =
-        state.lobbyPlayers.find((p) => p.id === uid)?.name ??
-        match.players.find((p) => p.id === uid)?.name ??
-        'Un pirata';
+      const fromName = getRoomMemberDisplayName(state, uid, 'Un pirata');
       state.lastNudgeAt = nowMs;
       state.updatedAt = nowMs;
       const nudgeEvent: TurnNudgeEvent = {
-        targetUid: active.id,
-        targetName: active.name,
+        targetUid: target.playerId,
+        targetName: target.playerName,
         fromUid: uid,
         fromName,
         sentAt: nowMs,
       };
-      const targetToken = state.pushTokens?.[active.id];
+      const targetToken = state.pushTokens?.[target.playerId];
       const extraPushAlerts: RoomPushAlertIntent[] | undefined = targetToken
         ? [
             {
-              uid: active.id,
+              uid: target.playerId,
               token: targetToken,
               eventType: 'turn_nudge',
               roomCode: state.roomCode,
@@ -1536,10 +1154,7 @@ export function applyClientAction(params: {
           message: 'Hai inviato troppi messaggi di fila. Attendi un attimo.',
         };
       }
-      const senderName =
-        state.lobbyPlayers.find((p) => p.id === uid)?.name ??
-        state.match?.players.find((p) => p.id === uid)?.name ??
-        'Pirata';
+      const senderName = getRoomMemberDisplayName(state, uid, 'Pirata');
       const chatId =
         typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
           ? crypto.randomUUID()
@@ -1588,7 +1203,7 @@ export function applyClientAction(params: {
         }
       }
       if (state.match) {
-        for (const p of state.match.players) {
+        for (const p of adapter.getPlayers(state.match)) {
           if (!p.isBot && p.id && p.name && !humanParticipants.has(p.id)) {
             humanParticipants.set(p.id, { id: p.id, name: p.name });
           }
@@ -1682,6 +1297,35 @@ export function applyClientAction(params: {
     }
 
     default: {
+      if (adapter.handlesAction(msg.type)) {
+        if (state.status !== 'PLAYING' || !state.match) {
+          return { ok: true, state, broadcastState: false };
+        }
+        const gameRes = adapter.applyGameAction({
+          match: state.match,
+          schedule: state,
+          hostUid: state.hostUid,
+          uid,
+          msg,
+          nowMs,
+          rng: createCryptoRng(),
+        });
+        if (!gameRes.handled) {
+          return { ok: false, code: 'INVALID_ACTION', message: 'Azione non riconosciuta.' };
+        }
+        if (!gameRes.ok) {
+          return { ok: false, code: gameRes.code, message: gameRes.message };
+        }
+        state.match = gameRes.match;
+        if (gameRes.resetReactionsForRound !== undefined) {
+          state.reactionUsageRoundIndex = gameRes.resetReactionsForRound;
+          state.reactionCountsByUid = {};
+        }
+        if (gameRes.broadcastState) {
+          state.updatedAt = nowMs;
+        }
+        return { ok: true, state, broadcastState: gameRes.broadcastState };
+      }
       return { ok: false, code: 'INVALID_ACTION', message: 'Azione non riconosciuta.' };
     }
   }
@@ -1724,168 +1368,10 @@ export function processServerAlarmTick(
     return { state, changed };
   }
 
-  // 3. Clear expired bid pause banner
-  if (state.bidPauseUntil !== null && nowMs >= state.bidPauseUntil) {
-    state.bidPauseUntil = null;
-    refreshMatchSchedules(state, nowMs);
-    changed = true;
-  }
-
-  // 4. Advance TRICK_COMPLETE
-  if (match.phase === 'TRICK_COMPLETE' && state.trickAdvanceAt !== null && nowMs >= state.trickAdvanceAt) {
-    const prevPhase = match.phase;
-    const prevRound = match.roundIndex;
-    state.trickAdvanceAt = null;
-    state.match = advanceAfterTrick(match);
-    refreshMatchSchedules(state, nowMs, prevPhase, prevRound);
-    state.updatedAt = nowMs;
-    return { state, changed: true };
-  }
-
-  // 5. Bot turns, 1-card auto-play & locked human premoves
-  if (
-    (match.phase === 'BIDDING' || match.phase === 'PLAYING') &&
-    (state.bidPauseUntil === null || nowMs >= state.bidPauseUntil) &&
-    state.nextBotActionAt !== null &&
-    nowMs >= state.nextBotActionAt
-  ) {
-    const active = match.players[match.turnIndex];
-    if (active) {
-      const prevPhase = match.phase;
-      const prevRound = match.roundIndex;
-      const cardsCount = getCardsForRound(match.roundIndex, match.roundSequence);
-      const isBlindRound = cardsCount === 1;
-
-      if (match.phase === 'BIDDING' && active.isBot) {
-        const bid = chooseBotDeclaration(match, active.id);
-        state.match = submitDeclaration(match, active.id, bid);
-        refreshMatchSchedules(state, nowMs, prevPhase, prevRound);
-        state.updatedAt = nowMs;
-        return { state, changed: true };
-      }
-
-      if (match.phase === 'PLAYING') {
-        const pm =
-          !active.isBot && !isBlindRound && active.hand.length > 1
-            ? (match.premoves ?? []).find((entry) => entry.playerId === active.id)
-            : undefined;
-        if (pm && active.hand.some((c) => c.id === pm.cardId)) {
-          state.match = playCard(match, active.id, pm.cardId, pm.aceChoice);
-          state.match.awardEvents = boundMatchAwardEventsForFirestore(state.match.awardEvents ?? []);
-          refreshMatchSchedules(state, nowMs, prevPhase, prevRound);
-          state.updatedAt = nowMs;
-          return { state, changed: true };
-        }
-        if (active.hand.length === 1) {
-          const lastCard = active.hand[0];
-          if (active.isBot || !isAceOfDenari(lastCard)) {
-            const aceChoice: AceDenariChoice | undefined = isAceOfDenari(lastCard)
-              ? (active.declaration ?? 0) > active.tricksWon
-                ? 'max'
-                : 'min'
-              : undefined;
-            state.match = playCard(match, active.id, lastCard.id, aceChoice);
-            state.match.awardEvents = boundMatchAwardEventsForFirestore(state.match.awardEvents ?? []);
-            refreshMatchSchedules(state, nowMs, prevPhase, prevRound);
-            state.updatedAt = nowMs;
-            return { state, changed: true };
-          }
-        }
-        if (active.isBot && active.hand.length > 0) {
-          const move = chooseBotPlay(match, active.id);
-          state.match = playCard(match, active.id, move.cardId, move.aceChoice);
-          state.match.awardEvents = boundMatchAwardEventsForFirestore(state.match.awardEvents ?? []);
-          refreshMatchSchedules(state, nowMs, prevPhase, prevRound);
-          state.updatedAt = nowMs;
-          return { state, changed: true };
-        }
-      }
-    }
-    state.nextBotActionAt = null;
-  }
-
-  // 6. Human decision timeout enforcement
-  if (
-    (match.phase === 'BIDDING' || match.phase === 'PLAYING') &&
-    (state.bidPauseUntil === null || nowMs >= state.bidPauseUntil) &&
-    state.turnDeadlineAt !== null &&
-    nowMs >= state.turnDeadlineAt
-  ) {
-    const active = match.players[match.turnIndex];
-    if (active && !active.isBot) {
-      const prevPhase = match.phase;
-      const prevRound = match.roundIndex;
-      if (match.phase === 'BIDDING') {
-        const autoBid = chooseBotDeclaration(match, active.id);
-        state.match = submitDeclaration(match, active.id, autoBid);
-      } else if (active.hand.length > 0) {
-        if (active.hand.length === 1 && isAceOfDenari(active.hand[0])) {
-          state.match = playCard(match, active.id, active.hand[0].id, 'max');
-        } else {
-          const move = chooseBotPlay(match, active.id);
-          state.match = playCard(match, active.id, move.cardId, move.aceChoice);
-        }
-        state.match.awardEvents = boundMatchAwardEventsForFirestore(state.match.awardEvents ?? []);
-      }
-      refreshMatchSchedules(state, nowMs, prevPhase, prevRound);
-      state.updatedAt = nowMs;
-      return { state, changed: true };
-    }
-  }
-
-  // 7. Impatient bot reaction on slow human turn
-  if (
-    (match.phase === 'BIDDING' || match.phase === 'PLAYING') &&
-    state.impatientReactionAt !== null &&
-    nowMs >= state.impatientReactionAt
-  ) {
-    state.impatientReactionAt = null;
-    const active = match.players[match.turnIndex];
-    if (active && !active.isBot) {
-      const picked = chooseImpatientBotReaction({
-        players: match.players,
-        activePlayerId: active.id,
-      });
-      if (picked) {
-        state.lastManualRoundByBot[picked.botId] = match.roundIndex;
-        state.botReaction = {
-          botId: picked.botId,
-          emoji: picked.reaction.emoji,
-          text: picked.reaction.text,
-          sentAt: nowMs,
-        };
-        state.updatedAt = nowMs;
-        changed = true;
-      }
-    }
-  }
-
-  // 8. Occasional casual "Beers?" bot phrase
-  if (
-    (match.phase === 'BIDDING' || match.phase === 'PLAYING') &&
-    state.nextBeersAt !== null &&
-    nowMs >= state.nextBeersAt
-  ) {
-    state.nextBeersAt = nowMs + 6_000 + Math.round(Math.random() * 8_000);
-    const decision = chooseAnytimeBeersBotReaction({
-      players: match.players,
-      roundIndex: match.roundIndex,
-      lastManualRoundByBot: state.lastManualRoundByBot,
-    });
-    if (decision) {
-      state.lastManualRoundByBot[decision.botId] = match.roundIndex;
-      state.botReaction = {
-        botId: decision.botId,
-        emoji: decision.reaction.emoji,
-        text: decision.reaction.text,
-        sentAt: nowMs,
-      };
-      state.updatedAt = nowMs;
-      changed = true;
-    }
-  }
-
-  return { state, changed };
+  const adapter = getServerGameAdapter(state.gameType);
+  const matchTick = adapter.processMatchAlarmTick(match, state, nowMs);
+  state.match = matchTick.match;
+  return { state, changed: changed || matchTick.changed };
 }
 
 export interface SocketLivenessEntry {
@@ -1955,17 +1441,10 @@ export function captureRoomAlertState(
   _nowMs?: number
 ): RoomAlertStateSnapshot | null {
   if (!state) return null;
+  const adapter = getServerGameAdapter(state.gameType);
   const match = state.status === 'PLAYING' ? state.match : null;
-  const phase = match?.phase ?? '';
-  const bidPauseActive = state.bidPauseUntil !== null;
-  const activeSeat = match ? match.players[match.turnIndex] : null;
-  const activeHumanTurnUid =
-    match &&
-    activeSeat &&
-    !activeSeat.isBot &&
-    (phase === 'BIDDING' || (phase === 'PLAYING' && !bidPauseActive))
-      ? activeSeat.id
-      : null;
+  const phase = match ? adapter.getPhase(match) : '';
+  const activeHumanTurnUid = match ? adapter.getActiveHumanTurnUid(match, state) : null;
   return {
     status: state.status,
     phase,
@@ -1987,10 +1466,12 @@ export function evaluateRoomPushAlerts(params: {
   const next = captureRoomAlertState(nextState, nowMs);
   if (!next) return [];
 
+  const adapter = getServerGameAdapter(nextState.gameType);
   const alerts: RoomPushAlertIntent[] = [];
+  const nextIsGameOver = nextState.match ? adapter.isGameOver(nextState.match) : false;
   const isMatchStartTransition =
     (prev.status === 'LOBBY' && next.status === 'PLAYING') ||
-    (prev.phase === 'GAME_OVER' && next.status === 'PLAYING' && next.phase !== 'GAME_OVER');
+    (prev.phase === 'GAME_OVER' && next.status === 'PLAYING' && !nextIsGameOver);
 
   // 1. Match started (or rematch started from GAME_OVER): notify all non-host human members with a registered FCM token
   if (isMatchStartTransition) {
@@ -2016,7 +1497,7 @@ export function evaluateRoomPushAlerts(params: {
     return alerts;
   }
 
-  // 2. Active human turn rising edge (BIDDING or PLAYING after any 5s bid pause)
+  // 2. Active human turn rising edge (e.g. BIDDING or PLAYING after any post-bid pause)
   if (
     next.status === 'PLAYING' &&
     nextState.match &&
@@ -2026,25 +1507,17 @@ export function evaluateRoomPushAlerts(params: {
   ) {
     const token = pushTokens[next.activeHumanTurnUid];
     if (token) {
-      if (next.phase === 'BIDDING') {
+      const turnAlert = adapter.buildTurnPushAlert(
+        nextState.match,
+        nextState.roomCode,
+        next.activeHumanTurnUid
+      );
+      if (turnAlert) {
         alerts.push({
           uid: next.activeHumanTurnUid,
           token,
-          eventType: 'turn_bid',
+          ...turnAlert,
           roomCode: nextState.roomCode,
-          eventKey: `turn_bid:${nextState.roomCode}:r${nextState.match.roundIndex}:t${nextState.match.turnIndex}`,
-          title: 'È il tuo turno di dichiarare!',
-          body: 'Quanti anni sull’Olandese betti?',
-        });
-      } else if (next.phase === 'PLAYING') {
-        alerts.push({
-          uid: next.activeHumanTurnUid,
-          token,
-          eventType: 'turn_play',
-          roomCode: nextState.roomCode,
-          eventKey: `turn_play:${nextState.roomCode}:r${nextState.match.roundIndex}:p${nextState.match.playedInRound?.length ?? 0}:t${nextState.match.turnIndex}`,
-          title: 'È il tuo turno!',
-          body: 'Butta una carta e attonna il serpiente!',
         });
       }
     }
@@ -2053,87 +1526,36 @@ export function evaluateRoomPushAlerts(params: {
   return alerts;
 }
 
-/**
- * Anti-cheat per-viewer state projection:
- * - Normal rounds: viewer only receives their own real hand; other players' hands are masked.
- * - 1-card blind rounds: viewer sees opponents' real cards; viewer's OWN card is masked
- *   UNLESS it's their turn to play and it's Asso di Denari (needed for MAX/MIN choice modal).
- * - Vista Fantasma: eliminated players receive all real hands when `ghostViewOnEliminated` is enabled.
- */
-export function sanitizeMatchForViewer(
-  match: BiscaMatchState,
-  viewerUid: string
-): BiscaMatchState {
-  // Never leak hidden dealt-hand badges (armadio / armadio_a_parete) before GAME_OVER
-  const sanitizedAwards =
-    match.phase === 'GAME_OVER'
-      ? match.awardEvents
-      : (match.awardEvents ?? []).filter(
-          (ev) => ev.kind !== 'armadio' && ev.kind !== 'armadio_a_parete'
-        );
-
-  if (match.phase === 'GAME_OVER') {
-    return match;
-  }
-  if (match.phase === 'ROUND_SUMMARY') {
-    return {
-      ...match,
-      awardEvents: sanitizedAwards,
-    };
-  }
-
-  const cardsCount = getCardsForRound(match.roundIndex, match.roundSequence);
-  const isBlindRound = cardsCount === 1;
-  const viewer = match.players.find((p) => p.id === viewerUid && !p.isBot);
-  const canGhostPeek = Boolean(match.rules.ghostViewOnEliminated && viewer?.eliminated);
-  const activePlayer = match.players[match.turnIndex];
-
-  const maskedPlayers = match.players.map((player, pIdx) => {
-    const isSelf = player.id === viewerUid && !player.isBot;
-    let shouldReveal = false;
-
-    if (canGhostPeek) {
-      shouldReveal = true;
-    } else if (isBlindRound) {
-      if (!isSelf) {
-        shouldReveal = true;
-      } else if (
-        match.phase === 'PLAYING' &&
-        activePlayer?.id === viewerUid &&
-        !activePlayer.isBot &&
-        player.hand.length === 1 &&
-        isAceOfDenari(player.hand[0])
-      ) {
-        shouldReveal = true;
-      }
-    } else {
-      shouldReveal = isSelf;
-    }
-
-    if (shouldReveal) {
-      return player;
-    }
-
-    const hiddenHand: CardInstance[] = player.hand.map((_, cIdx) => ({
-      id: `hidden-${pIdx}-${cIdx}`,
-      suit: 'bastoni',
-      rank: 1,
-    }));
-    return { ...player, hand: hiddenHand };
-  });
-
-  // Mask other players' premove card IDs (keep playerId so "Premove pronta" badge works without leaking card!)
-  const maskedPremoves = (match.premoves ?? []).map((pm) =>
-    pm.playerId === viewerUid
-      ? pm
-      : { playerId: pm.playerId, cardId: 'hidden-premove' }
-  );
-
+export function evaluateRoomPollStatus(
+  state: ServerRoomState,
+  uid: string,
+  nowMs: number
+): {
+  active: boolean;
+  status: 'LOBBY' | 'PLAYING';
+  phase: string;
+  isMyTurn: boolean;
+  bidPauseActive: boolean;
+  serverNowMs: number;
+} {
+  const adapter = getServerGameAdapter(state.gameType);
+  const match = state.status === 'PLAYING' ? state.match : null;
+  const phase = match ? adapter.getPhase(match) : '';
+  const bidPauseActive = Boolean(state.bidPauseUntil && nowMs < state.bidPauseUntil);
+  const activeHumanUid = match
+    ? adapter.getActiveHumanTurnUid(match, state, { checkBidPauseExpiryAtMs: nowMs })
+    : null;
+  const isMyTurn = activeHumanUid === uid;
+  const active =
+    state.status === 'LOBBY' ||
+    (state.status === 'PLAYING' && Boolean(match) && !adapter.isGameOver(match!));
   return {
-    ...match,
-    players: maskedPlayers,
-    premoves: maskedPremoves,
-    awardEvents: sanitizedAwards,
+    active,
+    status: state.status,
+    phase,
+    isMyTurn,
+    bidPauseActive,
+    serverNowMs: nowMs,
   };
 }
 
@@ -2143,6 +1565,7 @@ export function buildClientRoomSnapshot(
   connectedUids: ReadonlySet<string>,
   nowMs: number = Date.now()
 ): RealtimeRoomSnapshot {
+  const adapter = getServerGameAdapter(state.gameType);
   const effectivePings: Record<string, number> = { ...state.playerPings };
   const effectiveOffline = new Set<string>(state.offlineUids);
 
@@ -2153,7 +1576,7 @@ export function buildClientRoomSnapshot(
     }
   }
 
-  const currentRoundIdx = state.match?.roundIndex ?? -1;
+  const currentRoundIdx = state.match ? adapter.getRoundIndex(state.match) : -1;
   const reactionCountsThisRound =
     state.status === 'PLAYING' &&
     state.match &&
@@ -2171,7 +1594,7 @@ export function buildClientRoomSnapshot(
     memberUids: [...state.memberUids],
     lobbyPlayers: state.lobbyPlayers.map((p) => ({ ...p })),
     rules: { ...state.rules },
-    match: state.match ? sanitizeMatchForViewer(state.match, viewerUid) : null,
+    match: state.match ? adapter.sanitizeMatchForViewer(state.match, viewerUid) : null,
     hostPingAt: effectivePings[state.hostUid] ?? state.updatedAt,
     playerPings: effectivePings,
     offlineUids: Array.from(effectiveOffline),
