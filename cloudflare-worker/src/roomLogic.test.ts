@@ -1186,11 +1186,36 @@ describe('Anti-cheat projection & full server-authoritative match flow', () => {
 
     // Rematch emits fresh match_start eventKey (different matchSeq)
     state.match.phase = 'GAME_OVER';
+    state.rematchReadyUids = [];
+    const pendingCrew = state.match.players.filter(
+      (p) => !p.isBot && p.id !== state.hostUid && !state.offlineUids.includes(p.id)
+    );
+    assert.ok(pendingCrew.length > 0);
+    // Rematch is blocked until every online human (host excluded) is ready
+    const blockedRematch = applyClientAction({
+      state,
+      uid: 'pirate_host_0001',
+      msg: { type: 'restart_match' },
+      connectedUids: connected,
+      nowMs: nudgeAt + NUDGE_COOLDOWN_MS + 190,
+    });
+    assert.equal(blockedRematch.ok, false);
+    assert.equal(state.match.phase, 'GAME_OVER');
+    for (const p of pendingCrew) {
+      const readyRes = applyClientAction({
+        state,
+        uid: p.id,
+        msg: { type: 'toggle_rematch_ready', ready: true },
+        connectedUids: connected,
+        nowMs: nudgeAt + NUDGE_COOLDOWN_MS + 195,
+      });
+      assert.equal(readyRes.ok, true);
+    }
     const beforeRematch = captureRoomAlertState(state, nudgeAt + NUDGE_COOLDOWN_MS + 200);
     const rematchRes = applyClientAction({
       state,
       uid: 'pirate_host_0001',
-      msg: { type: 'start_match' },
+      msg: { type: 'restart_match' },
       connectedUids: connected,
       nowMs: nudgeAt + NUDGE_COOLDOWN_MS + 300,
     });

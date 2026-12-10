@@ -24,6 +24,7 @@ import {
   chooseImpatientBotReaction,
   evaluateBotTrickReaction,
 } from '../../src/game/botReactions';
+import { getPendingRematchPlayerIds } from '../../src/game/rematch';
 import {
   extractMentionedUids,
   getChatBurstCooldownRemainingMs,
@@ -1056,6 +1057,22 @@ export function applyClientAction(params: {
           ok: false,
           code: 'INVALID_ACTION',
           message: 'Servono almeno 2 pirati per iniziare.',
+        };
+      }
+      if (
+        state.status === 'PLAYING' &&
+        state.match?.phase === 'GAME_OVER' &&
+        getPendingRematchPlayerIds(
+          state.match.players,
+          state.hostUid,
+          state.offlineUids,
+          state.rematchReadyUids
+        ).length > 0
+      ) {
+        return {
+          ok: false,
+          code: 'INVALID_ACTION',
+          message: 'Aspetta che tutta la ciurma sia pronta per la rivincita.',
         };
       }
       const resolvedRules: BiscaRules =

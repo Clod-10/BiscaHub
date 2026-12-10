@@ -113,6 +113,7 @@ import {
   collectAutoBidReactions,
   evaluateBotTrickReaction,
 } from '../game/botReactions';
+import { getPendingRematchPlayerIds } from '../game/rematch';
 import { useNotificationControl } from '../hooks/useNotificationControl';
 import { createWakeLockController } from '../utils/wakeLock';
 
@@ -274,6 +275,10 @@ export const GameTable: React.FC<GameTableProps> = ({
   const [aceDraftChoice, setAceDraftChoice] = useState<AceDenariChoice | null>(null);
   const [ghostViewEnabled, setGhostViewEnabled] = useState(true);
   const [rematchBusy, setRematchBusy] = useState(false);
+  const rematchPendingCount =
+    isOnline && match.phase === 'GAME_OVER'
+      ? getPendingRematchPlayerIds(match.players, hostUid, offlineUids, rematchReadyUids).length
+      : 0;
   const [sortMode, setSortMode] = useState<HandSortMode>('deal');
   const [reactionsOpen, setReactionsOpen] = useState(false);
   const [visibleReactions, setVisibleReactions] = useState<Record<string, VisibleReactionBubble>>({});
@@ -4124,8 +4129,11 @@ export const GameTable: React.FC<GameTableProps> = ({
 
             {isOnline && (() => {
               const humanCrew = match.players.filter((p) => !p.isBot);
+              const offlineSet = new Set(offlineUids ?? []);
               const readySet = new Set(rematchReadyUids ?? []);
-              const readyCount = humanCrew.filter((p) => readySet.has(p.id)).length;
+              if (hostUid) readySet.add(hostUid);
+              const activeCrew = humanCrew.filter((p) => !offlineSet.has(p.id));
+              const readyCount = activeCrew.filter((p) => readySet.has(p.id)).length;
               const isHumanReady = readySet.has(humanPlayer.id);
               return (
                 <div
@@ -4134,9 +4142,9 @@ export const GameTable: React.FC<GameTableProps> = ({
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="text-[11px] font-semibold uppercase tracking-wider text-[#d4a74a]">
-                      Voto Rivincita · Pronti {readyCount}/{humanCrew.length}
+                      Voto Rivincita · Pronti {readyCount}/{activeCrew.length}
                     </span>
-                    {onToggleRematchReady && (
+                    {onToggleRematchReady && !isHost && (
                       <button
                         type="button"
                         disabled={rematchBusy}
@@ -4162,6 +4170,7 @@ export const GameTable: React.FC<GameTableProps> = ({
                   <div className="flex flex-wrap gap-1.5">
                     {humanCrew.map((p) => {
                       const ready = readySet.has(p.id);
+                      const isOffline = offlineSet.has(p.id);
                       return (
                         <span
                           key={p.id}
@@ -4169,7 +4178,7 @@ export const GameTable: React.FC<GameTableProps> = ({
                             ready
                               ? 'bg-[#10261a] border-[#34d399]/45 text-[#6ee7b7]'
                               : 'bg-[#19120d] border-white/10 text-[#9e8d73]'
-                          }`}
+                          }${isOffline && !ready ? ' opacity-50' : ''}`}
                         >
                           {ready && <Check className="w-3 h-3 shrink-0" />}
                           <span>{p.name}</span>
@@ -4187,11 +4196,13 @@ export const GameTable: React.FC<GameTableProps> = ({
                   <button
                     type="button"
                     data-start="true"
+                    data-testid="restart-match-btn"
                     onClick={onRestartMatch}
-                    className="flex-1 inline-flex items-center justify-center gap-2 py-3 rounded-lg bg-[#d4a74a] text-[#140e09] font-semibold text-sm hover:bg-[#e5b95f] cursor-pointer"
+                    disabled={rematchPendingCount > 0}
+                    className="flex-1 inline-flex items-center justify-center gap-2 py-3 rounded-lg bg-[#d4a74a] text-[#140e09] font-semibold text-sm hover:bg-[#e5b95f] cursor-pointer disabled:bg-[#3a2c1c] disabled:text-[#9e8d73] disabled:cursor-not-allowed"
                   >
                     <RotateCcw className="w-4 h-4" />
-                    Gioca Ancora
+                    {rematchPendingCount > 0 ? 'Attendi la ciurma' : 'Gioca Ancora'}
                   </button>
                   <button
                     type="button"
