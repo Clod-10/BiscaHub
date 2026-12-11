@@ -34,6 +34,16 @@ jobs:
           distribution: 'temurin'
           java-version: '21'
 
+      - name: Cache Gradle wrapper and dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-gradle-v1-${{ hashFiles('package.json', 'package-lock.json', '.github/workflows/build-apk-v1-4.yml') }}
+          restore-keys: |
+            ${{ runner.os }}-gradle-v1-
+
       - name: Accept preinstalled Android SDK licenses
         run: |
           SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
@@ -2109,16 +2119,81 @@ jobs:
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
+          mkdir -p ~/.gradle/init.d
+          cat > ~/.gradle/init.d/maven-central-mirror.gradle << 'EOF'
+          def googleMirrorUrl = 'https://maven-central.storage-download.googleapis.com/maven2/'
+
+          gradle.beforeSettings { settings ->
+              settings.pluginManagement.repositories {
+                  google()
+                  maven {
+                      name = 'GoogleMavenCentralMirror'
+                      url = 'https://maven-central.storage-download.googleapis.com/maven2/'
+                  }
+                  gradlePluginPortal()
+              }
+          }
+
+          gradle.projectsLoaded {
+              rootProject.allprojects { proj ->
+                  proj.buildscript.repositories {
+                      google()
+                      maven {
+                          name = 'GoogleMavenCentralMirror'
+                          url = proj.uri(googleMirrorUrl)
+                      }
+                  }
+                  proj.repositories {
+                      google()
+                      maven {
+                          name = 'GoogleMavenCentralMirror'
+                          url = proj.uri(googleMirrorUrl)
+                      }
+                  }
+              }
+          }
+          EOF
+
           npx cap sync android
           cd android
           chmod +x gradlew
+
           if [ "${SIGNING_KEYSTORE_READY}" = "1" ]; then
-            ./gradlew clean assembleRelease
-            cp app/build/outputs/apk/release/app-release.apk ../BiscaHub.apk
+            GRADLE_TASK="assembleRelease"
+            APK_OUTPUT="app/build/outputs/apk/release/app-release.apk"
           else
-            ./gradlew clean assembleDebug
-            cp app/build/outputs/apk/debug/app-debug.apk ../BiscaHub.apk
+            GRADLE_TASK="assembleDebug"
+            APK_OUTPUT="app/build/outputs/apk/debug/app-debug.apk"
           fi
+
+          run_gradle_with_retry() {
+            local max_attempts=3
+            local attempt=1
+            local delay=15
+            while [ "$attempt" -le "$max_attempts" ]; do
+              echo "Gradle build attempt ${attempt}/${max_attempts}: ${GRADLE_TASK}"
+              if [ "$attempt" -eq 1 ]; then
+                if ./gradlew --no-daemon -Dorg.gradle.internal.http.connectionTimeout=60000 -Dorg.gradle.internal.http.socketTimeout=60000 clean "$GRADLE_TASK"; then
+                  return 0
+                fi
+              else
+                if ./gradlew --no-daemon -Dorg.gradle.internal.http.connectionTimeout=60000 -Dorg.gradle.internal.http.socketTimeout=60000 "$GRADLE_TASK"; then
+                  return 0
+                fi
+              fi
+              if [ "$attempt" -lt "$max_attempts" ]; then
+                echo "Gradle build failed (likely transient network/rate-limit). Retrying in ${delay}s..."
+                sleep "$delay"
+                delay=$((delay * 2))
+              fi
+              attempt=$((attempt + 1))
+            done
+            return 1
+          }
+
+          run_gradle_with_retry
+          cp "$APK_OUTPUT" ../BiscaHub.apk
+          rm -f ~/.gradle/caches/modules-2/modules-2.lock ~/.gradle/caches/*/fileHashes/*.lock || true
 
       - name: Print APK SHA-1 and SHA-256 fingerprints
         run: |
