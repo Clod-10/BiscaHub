@@ -192,13 +192,14 @@ function createMockD1() {
       recordedMatches.add(String(args[0]));
       return { results: [] };
     }
-    if (q.startsWith('SELECT elo, current_win_streak, best_win_streak FROM user_game_stats')) {
+    if (q.startsWith('SELECT elo, games_played, current_win_streak, best_win_streak FROM user_game_stats')) {
       const row = stats.get(`${String(args[0])}:${String(args[1])}`);
       return {
         results: row
           ? [
               {
                 elo: row.elo,
+                games_played: row.games_played,
                 current_win_streak: row.current_win_streak,
                 best_win_streak: row.best_win_streak,
               },
@@ -406,7 +407,7 @@ describe('D1 account, stats, ranking parity, and HTTP rate-limit regressions', (
     assert.ok(aliceStats);
     assert.equal(aliceStats.games_played, 1);
     assert.equal(aliceStats.wins, 1);
-    assert.ok(aliceStats.elo > 1000, 'Alice must gain ELO cleanly without FK rollback');
+    assert.ok(aliceStats.elo > 1200, 'Alice must gain ELO cleanly without FK rollback');
     assert.equal(stats.get(`${bob.id}:bisca`), undefined);
   });
 

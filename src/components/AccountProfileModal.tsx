@@ -15,6 +15,7 @@ import {
   PIRATE_AWARD_DEFINITIONS,
   type BotDifficulty,
 } from '../games/bisca/biscaEngine';
+import { getEloTier } from '../games/elo';
 import {
   ALL_GAME_TYPES,
   GAME_CATALOG,
@@ -365,7 +366,10 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
                       </div>
                       <div>
                         <div className="text-[11px] uppercase tracking-wider text-[#b4a489] font-semibold">
-                          ELO {activeGameMeta.label}
+                          ELO {activeGameMeta.label}{' '}
+                          <span className="text-[#d4a74a]">
+                            · {getEloTier(gameSection.online.elo).label}
+                          </span>
                         </div>
                         <div className="flex items-baseline gap-2.5">
                           <span className="font-mono-num text-2xl sm:text-3xl font-bold text-[#f5d078]">

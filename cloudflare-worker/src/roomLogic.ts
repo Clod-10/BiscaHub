@@ -1881,8 +1881,8 @@ export function buildClientRoomSnapshot(
 /**
  * Builds the server-authoritative ranked scoring payload when a valid online match
  * reaches GAME_OVER (once per match). Applies host abandon verdicts ('loss' = last place,
- * 'ignore' = excluded from ELO & stats), ignores anonymous humans, and includes initial
- * Avanzato bots at fixed 1200 ELO.
+ * 'ignore' = excluded from ELO & stats), ignores anonymous humans, attaches luck-adjusted
+ * match context (lives & starting cards), and includes initial Avanzato bots at ADVANCED_BOT_ELO (1800).
  */
 export function buildOnlineMatchScoringPayload(
   state: ServerRoomState
@@ -1960,10 +1960,19 @@ export function buildOnlineMatchScoringPayload(
     return null;
   }
 
+  const normalizedGameType = normalizeGameType(state.gameType);
   return {
     matchKey: `${state.roomCode}:${state.matchSeq ?? 1}:${state.createdAt}`,
-    gameType: normalizeGameType(state.gameType),
+    gameType: normalizedGameType,
     humans,
     bots,
+    ...(normalizedGameType === 'bisca'
+      ? {
+          luckContext: {
+            initialLives: state.rules.initialLives,
+            initialCards: state.rules.initialCards,
+          },
+        }
+      : {}),
   };
 }

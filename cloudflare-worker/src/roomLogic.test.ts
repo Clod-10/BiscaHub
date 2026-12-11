@@ -1732,10 +1732,14 @@ describe('Server game adapter & registry', () => {
 
     const payload = buildOnlineMatchScoringPayload(state);
     assert.ok(payload);
-    // Humans: Claudio + Ivan (anonymous excluded!); Bots: only initial Avanzato bot (1200)
+    // Humans: Claudio + Ivan (anonymous excluded!); Bots: only initial Avanzato bot (1800)
     assert.equal(payload.humans.length, 2);
     assert.equal(payload.bots.length, 1);
-    assert.equal(payload.bots[0].elo, 1200);
+    assert.equal(payload.bots[0].elo, 1800);
+    assert.deepEqual(payload.luckContext, {
+      initialLives: state.rules.initialLives,
+      initialCards: state.rules.initialCards,
+    });
     const ivanScore = payload.humans.find((h) => h.accountUserId === 'usr_ivan')!;
     const claudioScore = payload.humans.find((h) => h.accountUserId === 'usr_claudio')!;
     assert.equal(ivanScore.isWinner, false);

@@ -4,6 +4,7 @@ import {
   computePairwiseEloUpdates,
   INITIAL_ELO,
   type EloParticipant,
+  type MatchLuckContext,
 } from '../../../src/games/elo';
 import { isGameType, type GameType } from '../../../src/games/gameTypes';
 import type { OfflineMatchStatsRequest } from '../../../src/services/accountProtocol';
@@ -48,6 +49,7 @@ export interface RankedMatchScoringPayload {
   gameType: GameType;
   humans: RankedHumanScoreInput[];
   bots: RankedBotOpponentInput[];
+  luckContext?: MatchLuckContext;
 }
 
 function clampNonNegInt(raw: unknown, max: number): number {
@@ -170,15 +172,16 @@ export async function recordRankedOnlineMatch(
     return { recorded: false };
   }
 
-  // Load current ELO & streak for every participating logged human
+  // Load current ELO, games_played, & streak for every participating logged human
   const existingByUser = new Map<
     string,
-    { elo: number; currentWinStreak: number; bestWinStreak: number }
+    { elo: number; gamesPlayed: number; currentWinStreak: number; bestWinStreak: number }
   >();
   for (const h of payload.humans) {
     if (!aliveUserIds.has(h.accountUserId)) {
       existingByUser.set(h.accountUserId, {
         elo: INITIAL_ELO,
+        gamesPlayed: 0,
         currentWinStreak: 0,
         bestWinStreak: 0,
       });
@@ -186,24 +189,34 @@ export async function recordRankedOnlineMatch(
     }
     const row = await db
       .prepare(
-        'SELECT elo, current_win_streak, best_win_streak FROM user_game_stats WHERE user_id = ? AND game_type = ?'
+        'SELECT elo, games_played, current_win_streak, best_win_streak FROM user_game_stats WHERE user_id = ? AND game_type = ?'
       )
       .bind(h.accountUserId, payload.gameType)
-      .first<{ elo: number; current_win_streak: number; best_win_streak: number }>();
+      .first<{
+        elo: number;
+        games_played: number;
+        current_win_streak: number;
+        best_win_streak: number;
+      }>();
     existingByUser.set(h.accountUserId, {
       elo: row?.elo ?? INITIAL_ELO,
+      gamesPlayed: row?.games_played ?? 0,
       currentWinStreak: row?.current_win_streak ?? 0,
       bestWinStreak: row?.best_win_streak ?? 0,
     });
   }
 
   const eloParticipants: EloParticipant[] = [
-    ...payload.humans.map((h) => ({
-      id: h.accountUserId,
-      elo: existingByUser.get(h.accountUserId)?.elo ?? INITIAL_ELO,
-      rank: h.rank,
-      isBot: false,
-    })),
+    ...payload.humans.map((h) => {
+      const prev = existingByUser.get(h.accountUserId);
+      return {
+        id: h.accountUserId,
+        elo: prev?.elo ?? INITIAL_ELO,
+        gamesPlayed: prev?.gamesPlayed ?? 0,
+        rank: h.rank,
+        isBot: false,
+      };
+    }),
     ...payload.bots.map((b) => ({
       id: b.id,
       elo: b.elo ?? ADVANCED_BOT_ELO,
@@ -212,7 +225,9 @@ export async function recordRankedOnlineMatch(
     })),
   ];
 
-  const eloUpdates = computePairwiseEloUpdates(eloParticipants);
+  const eloUpdates = computePairwiseEloUpdates(eloParticipants, {
+    luckContext: payload.luckContext,
+  });
   const statements: D1PreparedStatement[] = [
     db
       .prepare('INSERT INTO recorded_matches (match_key, game_type, recorded_at) VALUES (?, ?, ?)')
@@ -225,6 +240,7 @@ export async function recordRankedOnlineMatch(
     }
     const prev = existingByUser.get(h.accountUserId) ?? {
       elo: INITIAL_ELO,
+      gamesPlayed: 0,
       currentWinStreak: 0,
       bestWinStreak: 0,
     };

@@ -4,7 +4,10 @@ import {
 } from './bisca/biscaEngine';
 import {
   ADVANCED_BOT_ELO,
+  BOT_DIFFICULTY_ELO,
+  GOD_BOT_THEORETICAL_ELO,
   INITIAL_ELO,
+  LEADERBOARD_MIN_GAMES,
 } from '../services/accountProtocol';
 
 export interface EloParticipant {
@@ -12,6 +15,15 @@ export interface EloParticipant {
   elo: number;
   rank: number;
   isBot: boolean;
+  /** Prior ranked games played; used for placement K-factor calibration when < ELO_PLACEMENT_GAMES. */
+  gamesPlayed?: number;
+}
+
+export interface MatchLuckContext {
+  /** Bisca starting lives (1..10, default 3). More lives = less card-deal variance. */
+  initialLives?: number;
+  /** Bisca starting cards (1..8, default 5). More cards = deeper trick strategy. */
+  initialCards?: number;
 }
 
 export interface EloUpdateResult {
@@ -20,26 +32,134 @@ export interface EloUpdateResult {
   delta: number;
 }
 
+export interface EloTier {
+  id: string;
+  label: string;
+  minElo: number;
+}
+
+/**
+ * Chess-inspired ELO scale calibrated for stochastic multi-player card games:
+ * - Logistic scale 800 (instead of chess's 400) prevents card luck from collapsing
+ *   ratings into a narrow band and lets skill stretch naturally from ~800 up to the
+ *   3000 theoretical "perfect bot" ceiling.
+ * - Dynamic K-factor: 64 during placement (< 10 games), 32 standard, 24 at >=2200, 16 at >=2600.
+ * - Luck-adjusted match weight scales K in [0.60, 1.25] based on match depth (lives & cards).
+ */
+export const ELO_LOGISTIC_SCALE = 800;
+export const ELO_PLACEMENT_GAMES = LEADERBOARD_MIN_GAMES;
+export const ELO_PLACEMENT_K_FACTOR = 64;
 export const DEFAULT_ELO_K_FACTOR = 32;
+export const ELO_MASTER_K_FACTOR = 24;
+export const ELO_LEGEND_K_FACTOR = 16;
+export const ELO_MASTER_THRESHOLD = 2200;
+export const ELO_LEGEND_THRESHOLD = 2600;
 export const MIN_ELO_FLOOR = 100;
+export const MIN_LUCK_WEIGHT = 0.6;
+export const MAX_LUCK_WEIGHT = 1.25;
+
+export const ELO_TIERS: readonly EloTier[] = [
+  { id: 'divinita', label: 'Divinità dei Mari', minElo: 2900 },
+  { id: 'leggenda', label: 'Leggenda', minElo: 2600 },
+  { id: 'ammiraglio', label: 'Ammiraglio', minElo: 2200 },
+  { id: 'capitano', label: 'Capitano', minElo: 1800 },
+  { id: 'corsaro', label: 'Corsaro', minElo: 1400 },
+  { id: 'marinaio', label: 'Marinaio', minElo: 1000 },
+  { id: 'mozzo', label: 'Mozzo', minElo: 0 },
+];
+
+export function getEloTier(elo: number): EloTier {
+  const safe = Number.isFinite(elo) ? elo : INITIAL_ELO;
+  for (const tier of ELO_TIERS) {
+    if (safe >= tier.minElo) {
+      return tier;
+    }
+  }
+  return ELO_TIERS[ELO_TIERS.length - 1];
+}
 
 function round2(value: number): number {
   return Math.round(value * 100) / 100;
 }
 
 /**
+ * Computes a luck-adjusted skill weight in [0.60, 1.25] for a match.
+ * - Standard default Bisca (3 lives, 5 cards) evaluates to exactly 1.00.
+ * - Short/high-variance matches (e.g. 1 life, 3 cards) dampen ELO swings down to 0.60x.
+ * - Deep endurance matches (e.g. 5 lives, 8 cards) reward skill up to 1.25x.
+ */
+export function computeMatchLuckWeight(context?: MatchLuckContext | null): number {
+  if (!context) return 1;
+
+  let livesFactor = 1;
+  if (typeof context.initialLives === 'number' && Number.isFinite(context.initialLives)) {
+    const lives = Math.max(1, Math.min(10, Math.round(context.initialLives)));
+    livesFactor =
+      lives <= 3
+        ? 0.65 + ((lives - 1) / 2) * 0.35
+        : Math.min(1.18, 1 + (lives - 3) * 0.06);
+  }
+
+  let cardsFactor = 1;
+  if (typeof context.initialCards === 'number' && Number.isFinite(context.initialCards)) {
+    const cards = Math.max(1, Math.min(8, Math.round(context.initialCards)));
+    cardsFactor =
+      cards <= 5
+        ? 0.72 + ((cards - 1) / 4) * 0.28
+        : Math.min(1.12, 1 + (cards - 5) * 0.035);
+  }
+
+  const raw = livesFactor * cardsFactor;
+  return round2(Math.max(MIN_LUCK_WEIGHT, Math.min(MAX_LUCK_WEIGHT, raw)));
+}
+
+/**
+ * Resolves a player's base K-factor based on placement status and rating bracket.
+ * - Calibration (< 10 ranked games): K = 64 so skilled players reach their true tier quickly.
+ * - Standard (< 2200): K = 32.
+ * - Master (2200..2599): K = 24.
+ * - Legend (2600+): K = 16.
+ */
+export function resolvePlayerBaseKFactor(elo: number, gamesPlayed?: number): number {
+  if (
+    typeof gamesPlayed === 'number' &&
+    Number.isFinite(gamesPlayed) &&
+    gamesPlayed >= 0 &&
+    gamesPlayed < ELO_PLACEMENT_GAMES
+  ) {
+    return ELO_PLACEMENT_K_FACTOR;
+  }
+  if (elo >= ELO_LEGEND_THRESHOLD) {
+    return ELO_LEGEND_K_FACTOR;
+  }
+  if (elo >= ELO_MASTER_THRESHOLD) {
+    return ELO_MASTER_K_FACTOR;
+  }
+  return DEFAULT_ELO_K_FACTOR;
+}
+
+/**
  * Multi-player pairwise ELO update based on final match placement (`rank`, lower is better).
+ * - Uses logistic scale 800 calibrated for card-game variance up to a ~3000 theoretical ceiling.
  * - Ties (`rank_i === rank_j`) count as draws (`0.5`).
  * - Normalized by `(N - 1)` opponents so gain/loss scale stays consistent from 2 to 8 players
- *   and strictly zero-sum when all rated participants are humans.
- * - Bots (`isBot: true`, e.g. Avanzato at 1200) act as rated opponents without receiving updates.
+ *   and zero-sum among equal-K human tables.
+ * - Scales K by luck-adjusted match weight (`luckContext`) and per-player dynamic K-factor.
+ * - Bots (`isBot: true`, e.g. Avanzato at 1800) act as rated anchors without receiving updates.
  */
 export function computePairwiseEloUpdates(
   participants: readonly EloParticipant[],
-  options?: { kFactor?: number; minElo?: number }
+  options?: {
+    kFactor?: number;
+    minElo?: number;
+    logisticScale?: number;
+    luckContext?: MatchLuckContext | null;
+  }
 ): Record<string, EloUpdateResult> {
-  const kFactor = options?.kFactor ?? DEFAULT_ELO_K_FACTOR;
+  const explicitK = options?.kFactor;
   const minElo = options?.minElo ?? MIN_ELO_FLOOR;
+  const logisticScale = options?.logisticScale ?? ELO_LOGISTIC_SCALE;
+  const luckWeight = computeMatchLuckWeight(options?.luckContext);
   const n = participants.length;
   const results: Record<string, EloUpdateResult> = {};
 
@@ -57,11 +177,13 @@ export function computePairwiseEloUpdates(
       if (i === j) continue;
       const opp = participants[j];
       const actual = p.rank < opp.rank ? 1 : p.rank > opp.rank ? 0 : 0.5;
-      const expected = 1 / (1 + Math.pow(10, (opp.elo - p.elo) / 400));
+      const expected = 1 / (1 + Math.pow(10, (opp.elo - p.elo) / logisticScale));
       deltaSum += actual - expected;
     }
 
-    const rawDelta = (kFactor / (n - 1)) * deltaSum;
+    const baseK = explicitK ?? resolvePlayerBaseKFactor(p.elo, p.gamesPlayed);
+    const effectiveK = baseK * luckWeight;
+    const rawDelta = (effectiveK / (n - 1)) * deltaSum;
     const unclamped = p.elo + rawDelta;
     const newElo = round2(Math.max(minElo, unclamped));
     const delta = round2(newElo - p.elo);
@@ -137,4 +259,9 @@ export function buildBiscaMatchPlayerStats(match: BiscaMatchState): BiscaPlayerM
   });
 }
 
-export { ADVANCED_BOT_ELO, INITIAL_ELO };
+export {
+  ADVANCED_BOT_ELO,
+  BOT_DIFFICULTY_ELO,
+  GOD_BOT_THEORETICAL_ELO,
+  INITIAL_ELO,
+};

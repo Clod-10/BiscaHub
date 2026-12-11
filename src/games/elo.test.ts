@@ -2,9 +2,18 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   ADVANCED_BOT_ELO,
+  BOT_DIFFICULTY_ELO,
   buildBiscaMatchPlayerStats,
+  computeMatchLuckWeight,
   computePairwiseEloUpdates,
+  ELO_LEGEND_K_FACTOR,
+  ELO_LOGISTIC_SCALE,
+  ELO_MASTER_K_FACTOR,
+  ELO_PLACEMENT_K_FACTOR,
+  getEloTier,
+  GOD_BOT_THEORETICAL_ELO,
   INITIAL_ELO,
+  resolvePlayerBaseKFactor,
 } from './elo';
 import {
   createMatch,
@@ -12,58 +21,142 @@ import {
   type BiscaMatchState,
 } from './bisca/biscaEngine';
 
-test('computePairwiseEloUpdates: 2-player equal ELO win/loss is zero-sum (+16 / -16) and ties are 0', () => {
+test('ELO scale constants align with 3000 theoretical ceiling and calibrated bot anchors', () => {
+  assert.equal(INITIAL_ELO, 1200);
+  assert.equal(BOT_DIFFICULTY_ELO.principiante, 900);
+  assert.equal(BOT_DIFFICULTY_ELO.intermedio, 1350);
+  assert.equal(BOT_DIFFICULTY_ELO.difficile, 1800);
+  assert.equal(ADVANCED_BOT_ELO, 1800);
+  assert.equal(GOD_BOT_THEORETICAL_ELO, 3000);
+  assert.equal(ELO_LOGISTIC_SCALE, 800);
+});
+
+test('computePairwiseEloUpdates: 2-player established equal ELO win/loss is zero-sum (+16 / -16) and ties are 0', () => {
   const winLoss = computePairwiseEloUpdates([
-    { id: 'u1', elo: INITIAL_ELO, rank: 1, isBot: false },
-    { id: 'u2', elo: INITIAL_ELO, rank: 2, isBot: false },
+    { id: 'u1', elo: INITIAL_ELO, rank: 1, isBot: false, gamesPlayed: 20 },
+    { id: 'u2', elo: INITIAL_ELO, rank: 2, isBot: false, gamesPlayed: 20 },
   ]);
   assert.equal(winLoss.u1.delta, 16);
   assert.equal(winLoss.u2.delta, -16);
-  assert.equal(winLoss.u1.newElo, 1016);
-  assert.equal(winLoss.u2.newElo, 984);
+  assert.equal(winLoss.u1.newElo, 1216);
+  assert.equal(winLoss.u2.newElo, 1184);
 
   const tie = computePairwiseEloUpdates([
-    { id: 'u1', elo: INITIAL_ELO, rank: 1, isBot: false },
-    { id: 'u2', elo: INITIAL_ELO, rank: 1, isBot: false },
+    { id: 'u1', elo: INITIAL_ELO, rank: 1, isBot: false, gamesPlayed: 20 },
+    { id: 'u2', elo: INITIAL_ELO, rank: 1, isBot: false, gamesPlayed: 20 },
   ]);
   assert.equal(tie.u1.delta, 0);
   assert.equal(tie.u2.delta, 0);
 });
 
-test('computePairwiseEloUpdates: multi-player with Avanzato bots (1200) rewards beating stronger bots', () => {
+test('computePairwiseEloUpdates: dynamic K-factor accelerates placement (<10 games) and stabilizes Master/Legend tiers', () => {
+  assert.equal(resolvePlayerBaseKFactor(1200, 0), ELO_PLACEMENT_K_FACTOR);
+  assert.equal(resolvePlayerBaseKFactor(1200, 9), ELO_PLACEMENT_K_FACTOR);
+  assert.equal(resolvePlayerBaseKFactor(1200, 10), 32);
+  assert.equal(resolvePlayerBaseKFactor(2250, 30), ELO_MASTER_K_FACTOR);
+  assert.equal(resolvePlayerBaseKFactor(2650, 50), ELO_LEGEND_K_FACTOR);
+
+  // Placement players get K=64 (+32 / -32 on equal 1v1)
+  const placement = computePairwiseEloUpdates([
+    { id: 'u1', elo: 1200, rank: 1, isBot: false, gamesPlayed: 3 },
+    { id: 'u2', elo: 1200, rank: 2, isBot: false, gamesPlayed: 3 },
+  ]);
+  assert.equal(placement.u1.delta, 32);
+  assert.equal(placement.u2.delta, -32);
+
+  // Legend players (2600+) get K=16 (+8 / -8 on equal 1v1)
+  const legend = computePairwiseEloUpdates([
+    { id: 'u1', elo: 2700, rank: 1, isBot: false, gamesPlayed: 80 },
+    { id: 'u2', elo: 2700, rank: 2, isBot: false, gamesPlayed: 80 },
+  ]);
+  assert.equal(legend.u1.delta, 8);
+  assert.equal(legend.u2.delta, -8);
+});
+
+test('computeMatchLuckWeight and luck-adjusted ELO dampen short high-luck matches and reward deep skill matches', () => {
+  // Default Bisca (3 lives, 5 cards) is exact neutral 1.00
+  assert.equal(computeMatchLuckWeight({ initialLives: 3, initialCards: 5 }), 1);
+  assert.equal(computeMatchLuckWeight(undefined), 1);
+
+  // Short high-luck match (1 life, 3 cards) clamps to 0.60x
+  const shortWeight = computeMatchLuckWeight({ initialLives: 1, initialCards: 3 });
+  assert.equal(shortWeight, 0.6);
+
+  // Deep skill match (5 lives, 8 cards) scales up above 1.20x
+  const deepWeight = computeMatchLuckWeight({ initialLives: 5, initialCards: 8 });
+  assert.ok(deepWeight > 1.2 && deepWeight <= 1.25, `unexpected deepWeight: ${deepWeight}`);
+
+  const shortRes = computePairwiseEloUpdates(
+    [
+      { id: 'u1', elo: 1400, rank: 1, isBot: false, gamesPlayed: 20 },
+      { id: 'u2', elo: 1400, rank: 2, isBot: false, gamesPlayed: 20 },
+    ],
+    { luckContext: { initialLives: 1, initialCards: 3 } }
+  );
+  const stdRes = computePairwiseEloUpdates(
+    [
+      { id: 'u1', elo: 1400, rank: 1, isBot: false, gamesPlayed: 20 },
+      { id: 'u2', elo: 1400, rank: 2, isBot: false, gamesPlayed: 20 },
+    ],
+    { luckContext: { initialLives: 3, initialCards: 5 } }
+  );
+  const deepRes = computePairwiseEloUpdates(
+    [
+      { id: 'u1', elo: 1400, rank: 1, isBot: false, gamesPlayed: 20 },
+      { id: 'u2', elo: 1400, rank: 2, isBot: false, gamesPlayed: 20 },
+    ],
+    { luckContext: { initialLives: 5, initialCards: 8 } }
+  );
+
+  assert.equal(shortRes.u1.delta, 9.6);
+  assert.equal(stdRes.u1.delta, 16);
+  assert.ok(deepRes.u1.delta > stdRes.u1.delta && deepRes.u1.delta <= 20);
+});
+
+test('computePairwiseEloUpdates: multi-player with Avanzato bots (1800) rewards beating stronger bots', () => {
   const res = computePairwiseEloUpdates([
-    { id: 'u1', elo: 1000, rank: 1, isBot: false },
-    { id: 'u2', elo: 1000, rank: 3, isBot: false },
+    { id: 'u1', elo: 1200, rank: 1, isBot: false, gamesPlayed: 20 },
+    { id: 'u2', elo: 1200, rank: 3, isBot: false, gamesPlayed: 20 },
     { id: 'bot1', elo: ADVANCED_BOT_ELO, rank: 2, isBot: true },
     { id: 'bot2', elo: ADVANCED_BOT_ELO, rank: 4, isBot: true },
   ]);
   assert.equal('bot1' in res, false);
   assert.equal('bot2' in res, false);
-  // u1 beat u2 (1000) and 2 bots (1200) -> stronger than +16
-  assert.ok(res.u1.delta > 18 && res.u1.delta < 25, `unexpected u1 delta: ${res.u1.delta}`);
-  // u2 (1000) beat a stronger 1200 bot (expected 0.98 total vs 1.0 actual -> tiny positive gain)
-  assert.ok(res.u2.delta > 0 && res.u2.delta < 1, `unexpected u2 delta: ${res.u2.delta}`);
+  // u1 beat u2 (1200) and 2 Avanzato bots (1800) -> strong gain (> +22)
+  assert.ok(res.u1.delta > 22 && res.u1.delta < 26, `unexpected u1 delta: ${res.u1.delta}`);
+  // u2 (1200) beat one 1800 bot -> small positive gain even finishing 3rd
+  assert.ok(res.u2.delta > 1 && res.u2.delta < 4, `unexpected u2 delta: ${res.u2.delta}`);
 
-  // Finishing last behind 1000 human and two 1200 bots loses ELO
+  // Finishing last behind 1200 human and two 1800 bots loses moderate ELO (not catastrophic)
   const lastPlace = computePairwiseEloUpdates([
-    { id: 'u1', elo: 1000, rank: 1, isBot: false },
-    { id: 'u2', elo: 1000, rank: 4, isBot: false },
+    { id: 'u1', elo: 1200, rank: 1, isBot: false, gamesPlayed: 20 },
+    { id: 'u2', elo: 1200, rank: 4, isBot: false, gamesPlayed: 20 },
     { id: 'bot1', elo: ADVANCED_BOT_ELO, rank: 2, isBot: true },
     { id: 'bot2', elo: ADVANCED_BOT_ELO, rank: 3, isBot: true },
   ]);
-  assert.ok(lastPlace.u2.delta < -8 && lastPlace.u2.delta > -14);
+  assert.ok(lastPlace.u2.delta < -6 && lastPlace.u2.delta > -11, `unexpected lastPlace delta: ${lastPlace.u2.delta}`);
+});
+
+test('getEloTier maps all pirate ELO brackets cleanly up to 3000', () => {
+  assert.equal(getEloTier(750).label, 'Mozzo');
+  assert.equal(getEloTier(1200).label, 'Marinaio');
+  assert.equal(getEloTier(1550).label, 'Corsaro');
+  assert.equal(getEloTier(1850).label, 'Capitano');
+  assert.equal(getEloTier(2350).label, 'Ammiraglio');
+  assert.equal(getEloTier(2750).label, 'Leggenda');
+  assert.equal(getEloTier(3000).label, 'Divinità dei Mari');
 });
 
 test('computePairwiseEloUpdates: single remaining human with 0 opponents yields delta 0 and respects floor', () => {
   const solo = computePairwiseEloUpdates([
-    { id: 'u1', elo: 1050, rank: 1, isBot: false },
+    { id: 'u1', elo: 1250, rank: 1, isBot: false, gamesPlayed: 15 },
   ]);
   assert.equal(solo.u1.delta, 0);
-  assert.equal(solo.u1.newElo, 1050);
+  assert.equal(solo.u1.newElo, 1250);
 
   const floored = computePairwiseEloUpdates([
-    { id: 'u1', elo: 105, rank: 2, isBot: false },
-    { id: 'u2', elo: 105, rank: 1, isBot: false },
+    { id: 'u1', elo: 105, rank: 2, isBot: false, gamesPlayed: 15 },
+    { id: 'u2', elo: 105, rank: 1, isBot: false, gamesPlayed: 15 },
   ]);
   assert.equal(floored.u1.newElo, 100);
 });
