@@ -4,6 +4,7 @@ import {
   computePairwiseEloUpdates,
   INITIAL_ELO,
   type EloParticipant,
+  type EloUpdateResult,
   type MatchLuckContext,
 } from '../../../src/games/elo';
 import { isGameType, type GameType } from '../../../src/games/gameTypes';
@@ -137,15 +138,20 @@ export function validateOfflineStatsRequest(
   };
 }
 
+export interface RecordRankedOnlineMatchResult {
+  recorded: boolean;
+  eloUpdatesByAccount?: Record<string, EloUpdateResult>;
+}
+
 /**
  * Records a completed ranked online match into D1 (idempotent by `matchKey`).
- * Computes pairwise ELO against all participating logged humans + initial Avanzato bots (1200).
+ * Computes pairwise ELO against all participating logged humans + initial Avanzato bots (1800).
  */
 export async function recordRankedOnlineMatch(
   db: D1Database,
   payload: RankedMatchScoringPayload,
   nowMs: number = Date.now()
-): Promise<{ recorded: boolean }> {
+): Promise<RecordRankedOnlineMatchResult> {
   if (payload.humans.length === 0) {
     return { recorded: false };
   }
@@ -240,6 +246,8 @@ export async function recordRankedOnlineMatch(
       .bind(payload.matchKey, payload.gameType, nowMs),
   ];
 
+  const recordedEloUpdates: Record<string, EloUpdateResult> = {};
+
   for (const h of payload.humans) {
     if (!aliveUserIds.has(h.accountUserId)) {
       continue;
@@ -250,7 +258,13 @@ export async function recordRankedOnlineMatch(
       currentWinStreak: 0,
       bestWinStreak: 0,
     };
-    const nextElo = eloUpdates[h.accountUserId]?.newElo ?? prev.elo;
+    const update = eloUpdates[h.accountUserId];
+    const nextElo = update?.newElo ?? prev.elo;
+    recordedEloUpdates[h.accountUserId] = update ?? {
+      oldElo: Math.round(prev.elo),
+      newElo: Math.round(nextElo),
+      delta: Math.round(nextElo) - Math.round(prev.elo),
+    };
     const nextStreak = h.isWinner ? prev.currentWinStreak + 1 : 0;
     const nextBestStreak = Math.max(prev.bestWinStreak, nextStreak);
     const winDelta = h.isWinner ? 1 : 0;
@@ -342,7 +356,7 @@ export async function recordRankedOnlineMatch(
   }
 
   await db.batch(statements);
-  return { recorded: true };
+  return { recorded: true, eloUpdatesByAccount: recordedEloUpdates };
 }
 
 /**

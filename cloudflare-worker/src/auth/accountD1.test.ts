@@ -410,6 +410,25 @@ describe('D1 account, stats, ranking parity, and HTTP rate-limit regressions', (
     assert.equal(aliceStats.wins, 1);
     assert.ok(aliceStats.elo > 1200, 'Alice must gain ELO cleanly without FK rollback');
     assert.equal(stats.get(`${bob.id}:bisca`), undefined);
+    assert.ok(res.eloUpdatesByAccount?.[alice.id], 'Must return ELO delta for surviving Alice');
+    assert.equal(res.eloUpdatesByAccount[alice.id].oldElo, 1200);
+    assert.equal(res.eloUpdatesByAccount[alice.id].newElo, aliceStats.elo);
+    assert.equal(res.eloUpdatesByAccount[alice.id].delta, aliceStats.elo - 1200);
+    assert.equal(res.eloUpdatesByAccount[bob.id], undefined, 'Deleted account must not receive ELO delta');
+
+    // Duplicate idempotent matchKey returns recorded=false and no deltas
+    const dup = await recordRankedOnlineMatch(
+      db,
+      {
+        matchKey: 'ROOM99:1:1750000000000',
+        gameType: 'bisca',
+        humans: [{ accountUserId: alice.id, rank: 1, isWinner: true }],
+        bots: [],
+      },
+      now + 12_000
+    );
+    assert.equal(dup.recorded, false);
+    assert.equal(dup.eloUpdatesByAccount, undefined);
   });
 
   it('produces identical rank between Profile and Global Leaderboard on rounded ELO ties', async () => {

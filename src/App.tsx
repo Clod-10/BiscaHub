@@ -2029,6 +2029,7 @@ export default function App() {
             hostUid={onlineRoom?.hostUid}
             offlineUids={onlineRoom?.offlineUids}
             isRankedMatch={Boolean(onlineRoom?.isRankedMatch)}
+            matchEloUpdates={onlineRoom?.matchEloUpdates}
             verifiedAccountsByUid={activeVerifiedAccountsByUid}
             creatorUids={activeCreatorUids}
             onOpenPlayerProfile={(accountId) => setProfileModalUserId(accountId)}

@@ -2,11 +2,13 @@ import { DurableObject } from 'cloudflare:workers';
 import {
   REALTIME_WS_SUBPROTOCOL,
   type ClientWsMessage,
+  type RealtimePlayerEloDelta,
   type ServerWsMessage,
 } from '../../src/services/realtimeProtocol';
 import type { SpecialRuleId } from '../../src/services/accountProtocol';
 import {
   applyClientAction,
+  applyRecordedMatchEloUpdates,
   buildClientRoomSnapshot,
   buildOnlineMatchScoringPayload,
   buildUnrankedOnlineOfflineStatsPayload,
@@ -952,15 +954,31 @@ export class BiscaRoomDO extends DurableObject<WorkerEnv> {
     this.ctx.waitUntil(
       (async () => {
         try {
+          let eloUpdatesByAccount: Record<string, RealtimePlayerEloDelta> | undefined;
           if (rankedPayload) {
-            await recordRankedOnlineMatch(db, rankedPayload, nowMs);
+            const res = await recordRankedOnlineMatch(db, rankedPayload, nowMs);
+            if (res.recorded && res.eloUpdatesByAccount) {
+              eloUpdatesByAccount = res.eloUpdatesByAccount;
+            }
           } else if (offlinePayload) {
             await recordUnrankedOnlineBotMatchAsOffline(db, offlinePayload, nowMs);
           }
           const latest = await this.loadState();
-          if (latest && latest.matchSeq === expectedMatchSeq && !latest.matchResultRecorded) {
-            latest.matchResultRecorded = true;
-            await this.ctx.storage.put(ROOM_STORAGE_KEY, latest);
+          if (latest && latest.matchSeq === expectedMatchSeq) {
+            let shouldBroadcast = false;
+            if (eloUpdatesByAccount) {
+              const mapped = applyRecordedMatchEloUpdates(latest, eloUpdatesByAccount);
+              if (Object.keys(mapped).length > 0) {
+                shouldBroadcast = true;
+              }
+            }
+            if (!latest.matchResultRecorded || shouldBroadcast) {
+              latest.matchResultRecorded = true;
+              await this.ctx.storage.put(ROOM_STORAGE_KEY, latest);
+            }
+            if (shouldBroadcast) {
+              this.broadcastRoomState(latest, Date.now());
+            }
           }
         } catch {
           // Leave matchResultRecorded = false so a transient D1 failure can be retried;

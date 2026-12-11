@@ -47,6 +47,8 @@ import { TableFeltBackground } from '../../components/TableFeltBackground';
 import { RoomLiveChat } from '../../components/RoomLiveChat';
 import { CreatorEmblem, VerifiedAccountBadge } from '../../components/VerifiedAccountBadge';
 import type { AbandonVerdict } from '../../services/accountProtocol';
+import type { RealtimePlayerEloDelta } from '../../services/realtimeProtocol';
+import { formatMatchEloDelta } from '../../utils/eloDisplay';
 import {
   AbandonVerdictModal,
   ConfirmLeaveModal,
@@ -136,6 +138,7 @@ interface GameTableProps {
   hostUid?: string;
   offlineUids?: readonly string[];
   isRankedMatch?: boolean;
+  matchEloUpdates?: Record<string, RealtimePlayerEloDelta>;
   verifiedAccountsByUid?: Record<string, string>;
   creatorUids?: readonly string[];
   onOpenPlayerProfile?: (accountUserId: string) => void;
@@ -183,6 +186,7 @@ export const GameTable: React.FC<GameTableProps> = ({
   hostUid,
   offlineUids,
   isRankedMatch = false,
+  matchEloUpdates,
   verifiedAccountsByUid,
   creatorUids,
   onOpenPlayerProfile,
@@ -3636,9 +3640,16 @@ export const GameTable: React.FC<GameTableProps> = ({
 
             {/* Standings & Pirate Badges */}
             <div className="text-left space-y-2">
-              <div className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-[#d4a74a]">
-                <Award className="w-3.5 h-3.5" />
-                Classifica
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-[#d4a74a]">
+                  <Award className="w-3.5 h-3.5" />
+                  Classifica
+                </div>
+                {isOnline && isRankedMatch && (
+                  <span className="text-[10px] font-semibold uppercase tracking-wider text-[#e7c97f]/85">
+                    Classificata · ELO
+                  </span>
+                )}
               </div>
               <div className="space-y-1.5">
                 {standings.map((s) => {
@@ -3693,20 +3704,40 @@ export const GameTable: React.FC<GameTableProps> = ({
                           standings.length > 0 && standings[0].lives === 0;
                         const lastRoundNum =
                           match.history[match.history.length - 1]?.roundNumber ?? 0;
-                        if (s.lives > 0) {
-                          return (
-                            <div className="flex items-center gap-3 font-mono-num shrink-0">
-                              <span className="text-[#f5d078]">{s.lives} ♥</span>
-                            </div>
-                          );
-                        }
-                        if (
+                        const formattedElo =
+                          isOnline && isRankedMatch
+                            ? formatMatchEloDelta(matchEloUpdates?.[s.playerId])
+                            : null;
+                        const showNegativeLives =
+                          s.lives === 0 &&
                           isNegativeLivesFinish &&
                           s.survivedRounds === lastRoundNum &&
-                          typeof s.finalSignedLives === 'number'
-                        ) {
-                          return (
-                            <div className="flex items-center gap-3 font-mono-num shrink-0">
+                          typeof s.finalSignedLives === 'number';
+                        const hasLives = s.lives > 0 || showNegativeLives;
+                        if (!hasLives && !formattedElo) {
+                          return null;
+                        }
+                        const eloToneClass =
+                          formattedElo?.tone === 'positive'
+                            ? 'bg-emerald-500/15 border-emerald-400/35 text-emerald-300'
+                            : formattedElo?.tone === 'negative'
+                              ? 'bg-red-500/15 border-red-400/35 text-[#f87171]'
+                              : 'bg-white/5 border-white/15 text-[#cbbba0]';
+                        return (
+                          <div className="flex items-center gap-2 font-mono-num shrink-0">
+                            {formattedElo && (
+                              <span
+                                aria-label={formattedElo.ariaLabel}
+                                data-testid={`final-elo-delta-${s.playerId}`}
+                                className={`inline-flex items-center rounded border px-1.5 py-0.5 text-[11px] font-semibold leading-none ${eloToneClass}`}
+                              >
+                                {formattedElo.deltaText} ELO
+                              </span>
+                            )}
+                            {s.lives > 0 && (
+                              <span className="text-[#f5d078]">{s.lives} ♥</span>
+                            )}
+                            {showNegativeLives && (
                               <span
                                 className={
                                   s.isWinner ? 'text-[#f5d078]' : 'text-[#f87171]'
@@ -3714,10 +3745,9 @@ export const GameTable: React.FC<GameTableProps> = ({
                               >
                                 {s.finalSignedLives} ♥
                               </span>
-                            </div>
-                          );
-                        }
-                        return null;
+                            )}
+                          </div>
+                        );
                       })()}
                     </div>
                     {s.awards.length > 0 && (

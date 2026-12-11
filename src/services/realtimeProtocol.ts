@@ -45,6 +45,12 @@ export interface RealtimeChatMessage {
   reactions?: Record<string, string[]>;
 }
 
+export interface RealtimePlayerEloDelta {
+  oldElo: number;
+  newElo: number;
+  delta: number;
+}
+
 export interface RealtimeRoomSnapshot {
   roomCode: string;
   hostUid: string;
@@ -60,6 +66,8 @@ export interface RealtimeRoomSnapshot {
   creatorUids?: string[];
   /** True while PLAYING a valid ranked match (decided at match start). */
   isRankedMatch?: boolean;
+  /** Per-seat ELO delta computed once a ranked online match finishes (room uid -> delta). */
+  matchEloUpdates?: Record<string, RealtimePlayerEloDelta>;
   rules: BiscaRules;
   match: BiscaMatchState | null;
   hostPingAt: number;

@@ -30,6 +30,7 @@ import type {
   RealtimeBotReaction,
   RealtimeChatMessage,
   RealtimeChatReplyRef,
+  RealtimePlayerEloDelta,
   RealtimeRoomReaction,
   RealtimeRoomSnapshot,
   RejoinStatusHttpResponse,
@@ -124,6 +125,8 @@ export interface ServerRoomState {
   matchParticipants?: Record<string, { accountUserId?: string; isInitialBot: boolean }>;
   matchAbandonVerdicts?: Record<string, AbandonVerdict>;
   matchResultRecorded?: boolean;
+  /** Per-seat ELO delta captured after D1 commits a ranked match result (room uid -> delta). */
+  matchEloUpdates?: Record<string, RealtimePlayerEloDelta>;
   rules: RoomRules;
   match: RoomMatchState | null;
   memberTokens: Record<string, string>;
@@ -1083,6 +1086,7 @@ export function applyClientAction(params: {
       state.matchParticipants = participantsSnapshot;
       state.matchAbandonVerdicts = {};
       state.matchResultRecorded = false;
+      state.matchEloUpdates = undefined;
       state.rematchReadyUids = [];
       state.reactions = {};
       state.reactionUsageRoundIndex = 0;
@@ -1119,6 +1123,7 @@ export function applyClientAction(params: {
       state.matchParticipants = undefined;
       state.matchAbandonVerdicts = undefined;
       state.matchResultRecorded = false;
+      state.matchEloUpdates = undefined;
       state.rematchReadyUids = [];
       state.activeTurnKey = null;
       state.turnStartedAt = null;
@@ -1199,6 +1204,7 @@ export function applyClientAction(params: {
         state.matchParticipants = undefined;
         state.matchAbandonVerdicts = undefined;
         state.matchResultRecorded = false;
+        state.matchEloUpdates = undefined;
         state.rematchReadyUids = [];
         state.activeTurnKey = null;
         state.turnStartedAt = null;
@@ -1861,6 +1867,14 @@ export function buildClientRoomSnapshot(
       ? { creatorUids: [...state.creatorUids] }
       : {}),
     ...(state.status === 'PLAYING' && state.matchRanked ? { isRankedMatch: true } : {}),
+    ...(state.status === 'PLAYING' &&
+    state.matchRanked &&
+    state.match &&
+    adapter.isGameOver(state.match) &&
+    state.matchEloUpdates &&
+    Object.keys(state.matchEloUpdates).length > 0
+      ? { matchEloUpdates: { ...state.matchEloUpdates } }
+      : {}),
     rules: { ...state.rules },
     match: state.match ? adapter.sanitizeMatchForViewer(state.match, viewerUid) : null,
     hostPingAt: effectivePings[state.hostUid] ?? state.updatedAt,
@@ -1984,6 +1998,36 @@ export function buildOnlineMatchScoringPayload(
         }
       : {}),
   };
+}
+
+/**
+ * Maps recorded per-account ELO deltas back onto room seat UIDs (ignoring initial bots,
+ * anonymous players, and seats marked `ignore` by the host) and stores them on `state.matchEloUpdates`
+ * so connected clients on the GAME_OVER screen can display each player's ELO variation.
+ */
+export function applyRecordedMatchEloUpdates(
+  state: ServerRoomState,
+  eloUpdatesByAccount: Readonly<Record<string, RealtimePlayerEloDelta>>
+): Record<string, RealtimePlayerEloDelta> {
+  if (!state.matchRanked || !state.matchParticipants) {
+    state.matchEloUpdates = undefined;
+    return {};
+  }
+  const abandonVerdicts = state.matchAbandonVerdicts ?? {};
+  const mapped: Record<string, RealtimePlayerEloDelta> = {};
+  for (const [roomUid, info] of Object.entries(state.matchParticipants)) {
+    if (info.isInitialBot || !info.accountUserId) continue;
+    if (abandonVerdicts[roomUid] === 'ignore') continue;
+    const entry = eloUpdatesByAccount[info.accountUserId];
+    if (!entry) continue;
+    mapped[roomUid] = {
+      oldElo: Math.round(entry.oldElo),
+      newElo: Math.round(entry.newElo),
+      delta: Math.round(entry.delta),
+    };
+  }
+  state.matchEloUpdates = Object.keys(mapped).length > 0 ? mapped : undefined;
+  return mapped;
 }
 
 /**

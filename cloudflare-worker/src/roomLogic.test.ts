@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { DEFAULT_BISCA_RULES } from '../../src/games/bisca/biscaEngine';
 import {
   applyClientAction,
+  applyRecordedMatchEloUpdates,
   BID_PAUSE_DURATION_MS,
   BOT_ACTION_DELAY_MS,
   buildClientRoomSnapshot,
@@ -2152,5 +2153,102 @@ describe('Server game adapter & registry', () => {
     if (plainRes.ok) {
       assert.equal(plainRes.extraPushAlerts, undefined);
     }
+  });
+
+  it('maps recorded ranked ELO deltas onto room seats, exposes them only on GAME_OVER, and clears them on rematch/lobby', () => {
+    const t0 = 1_700_000_000_000;
+    const { state } = createInitialRoomState({
+      roomCode: 'ELOD01',
+      hostUid: 'pirate_host_0001',
+      hostName: 'Claudio',
+      accountUserId: 'usr_claudio',
+      rules: { ...DEFAULT_BISCA_RULES, botDifficulty: 'difficile' },
+      nowMs: t0,
+    });
+    joinOrRejoinRoom({
+      state,
+      uid: 'pirate_p2_0002',
+      playerName: 'Marco',
+      accountUserId: 'usr_marco',
+      nowMs: t0 + 10,
+    });
+    joinOrRejoinRoom({
+      state,
+      uid: 'pirate_p3_0003',
+      playerName: 'Luca',
+      accountUserId: 'usr_luca',
+      nowMs: t0 + 20,
+    });
+    joinOrRejoinRoom({
+      state,
+      uid: 'pirate_guest_0004',
+      playerName: 'Ospite',
+      nowMs: t0 + 30,
+    });
+    const connected = new Set([
+      'pirate_host_0001',
+      'pirate_p2_0002',
+      'pirate_p3_0003',
+      'pirate_guest_0004',
+    ]);
+    applyClientAction({
+      state,
+      uid: 'pirate_host_0001',
+      msg: { type: 'add_bot', botName: 'Davy Jones' },
+      connectedUids: connected,
+      nowMs: t0 + 40,
+    });
+    applyClientAction({
+      state,
+      uid: 'pirate_host_0001',
+      msg: { type: 'start_match' },
+      connectedUids: connected,
+      nowMs: t0 + 50,
+    });
+    assert.equal(state.matchRanked, true);
+    assert.ok(state.match);
+
+    // Mark Luca as abandoned with verdict 'ignore' -> must be excluded from matchEloUpdates
+    applyClientAction({
+      state,
+      uid: 'pirate_host_0001',
+      msg: { type: 'convert_to_bot', targetPlayerId: 'pirate_p3_0003', abandonVerdict: 'ignore' },
+      connectedUids: connected,
+      nowMs: t0 + 60,
+    });
+
+    const mapped = applyRecordedMatchEloUpdates(state, {
+      usr_claudio: { oldElo: 1200, newElo: 1221, delta: 21 },
+      usr_marco: { oldElo: 1250, newElo: 1236, delta: -14 },
+      usr_luca: { oldElo: 1300, newElo: 1280, delta: -20 },
+    });
+    assert.deepEqual(mapped, {
+      pirate_host_0001: { oldElo: 1200, newElo: 1221, delta: 21 },
+      pirate_p2_0002: { oldElo: 1250, newElo: 1236, delta: -14 },
+    });
+
+    // While match is still active (not GAME_OVER), snapshot must NOT expose matchEloUpdates
+    const midSnap = buildClientRoomSnapshot(state, 'pirate_host_0001', connected, t0 + 70);
+    assert.equal(midSnap.matchEloUpdates, undefined);
+
+    // Once GAME_OVER is reached, snapshot exposes per-seat matchEloUpdates
+    state.match.phase = 'GAME_OVER';
+    const overSnap = buildClientRoomSnapshot(state, 'pirate_host_0001', connected, t0 + 80);
+    assert.deepEqual(overSnap.matchEloUpdates, {
+      pirate_host_0001: { oldElo: 1200, newElo: 1221, delta: 21 },
+      pirate_p2_0002: { oldElo: 1250, newElo: 1236, delta: -14 },
+    });
+
+    // Returning to lobby clears matchEloUpdates cleanly
+    applyClientAction({
+      state,
+      uid: 'pirate_host_0001',
+      msg: { type: 'return_to_lobby' },
+      connectedUids: connected,
+      nowMs: t0 + 90,
+    });
+    assert.equal(state.matchEloUpdates, undefined);
+    const lobbySnap = buildClientRoomSnapshot(state, 'pirate_host_0001', connected, t0 + 100);
+    assert.equal(lobbySnap.matchEloUpdates, undefined);
   });
 });
