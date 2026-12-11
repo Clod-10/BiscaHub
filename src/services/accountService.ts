@@ -120,6 +120,7 @@ function sanitizeCachedUser(raw: unknown): AuthUserSummary | null {
       typeof obj.nextNicknameChangeAt === 'number' ? obj.nextNicknameChangeAt : null,
     needsNickname: Boolean(obj.needsNickname ?? !nickname),
     specialRules,
+    ...(obj.isCreator === true ? { isCreator: true } : {}),
     createdAt: typeof obj.createdAt === 'number' ? obj.createdAt : Date.now(),
   };
 }

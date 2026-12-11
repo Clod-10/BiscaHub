@@ -9,7 +9,7 @@ import {
 } from '../games/gameTypes';
 import type { LeaderboardEntry, LeaderboardResponse } from '../services/accountProtocol';
 import { AccountApiError, fetchLeaderboard } from '../services/accountService';
-import { GoogleGIcon, VerifiedAccountBadge } from './VerifiedAccountBadge';
+import { CreatorEmblem, GoogleGIcon, VerifiedAccountBadge } from './VerifiedAccountBadge';
 
 export interface LeaderboardModalProps {
   isOpen: boolean;
@@ -424,18 +424,26 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
                 <tbody className={`divide-y divide-white/8 ${loading ? 'opacity-60' : ''}`}>
                   {data.entries.map((entry) => {
                     const isMe = Boolean(currentUserId && entry.userId === currentUserId);
-                    const rowBg = isMe
-                      ? 'bg-[#261c10] hover:bg-[#312313]'
-                      : 'bg-[#19120d] hover:bg-[#221810]';
-                    const stickyBg = isMe ? 'bg-[#261c10]' : 'bg-[#19120d]';
+                    const isCreator = entry.isCreator === true;
+                    const rowBg = isCreator
+                      ? 'bg-[#251b0e] hover:bg-[#312312] shadow-[inset_0_1px_0_rgba(245,208,120,0.32),inset_0_-1px_0_rgba(245,208,120,0.32)]'
+                      : isMe
+                        ? 'bg-[#261c10] hover:bg-[#312313]'
+                        : 'bg-[#19120d] hover:bg-[#221810]';
+                    const stickyBg = isCreator
+                      ? 'bg-[#251b0e] border-r-[#d4a74a]/35'
+                      : isMe
+                        ? 'bg-[#261c10] border-r-white/10'
+                        : 'bg-[#19120d] border-r-white/10';
                     return (
                       <tr
                         key={entry.userId}
+                        data-creator={isCreator ? 'true' : undefined}
                         onClick={() => onSelectPlayer(entry.userId)}
                         className={`${rowBg} transition-colors cursor-pointer`}
                       >
                         <td
-                          className={`sticky left-0 z-10 ${stickyBg} px-3 py-2.5 whitespace-nowrap border-r border-white/10`}
+                          className={`sticky left-0 z-10 ${stickyBg} px-3 py-2.5 whitespace-nowrap border-r`}
                         >
                           <div className="flex items-center gap-2 max-w-[160px] sm:max-w-[200px]">
                             <span
@@ -453,12 +461,20 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
                             </span>
                             <span
                               className={`font-semibold truncate ${
-                                isMe ? 'text-[#f5d078]' : 'text-[#fdf8ec]'
+                                isCreator
+                                  ? 'text-[#f5d078]'
+                                  : isMe
+                                    ? 'text-[#f5d078]'
+                                    : 'text-[#fdf8ec]'
                               }`}
                             >
                               {entry.nickname}
                             </span>
-                            <VerifiedAccountBadge size="xs" />
+                            {isCreator ? (
+                              <CreatorEmblem size="xs" />
+                            ) : (
+                              <VerifiedAccountBadge size="xs" />
+                            )}
                           </div>
                         </td>
                         {columns.map((col) => (

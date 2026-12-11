@@ -69,9 +69,15 @@ export function validateNickname(raw: unknown): NicknameValidationResult {
   };
 }
 
+export interface CreatorPublicIdentity {
+  userId: string;
+  nickname: string;
+}
+
 export interface AuthConfigResponse {
   enabled: boolean;
   googleClientId: string | null;
+  creator?: CreatorPublicIdentity | null;
 }
 
 export interface AuthUserSummary {
@@ -81,6 +87,7 @@ export interface AuthUserSummary {
   nextNicknameChangeAt: number | null;
   needsNickname: boolean;
   specialRules: SpecialRuleId[];
+  isCreator?: boolean;
   createdAt: number;
 }
 
@@ -159,6 +166,7 @@ export interface PlayerProfileResponse {
     id: string;
     nickname: string;
     createdAt: number;
+    isCreator?: boolean;
   };
   isSelf: boolean;
   nicknameChangedAt?: number | null;
@@ -171,6 +179,7 @@ export interface LeaderboardEntry {
   rank: number;
   userId: string;
   nickname: string;
+  isCreator?: boolean;
   elo: number;
   gamesPlayed: number;
   wins: number;

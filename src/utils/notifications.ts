@@ -1,3 +1,5 @@
+import { truncateChatReplyPreview } from './liveChat';
+
 export const NOTIFICATIONS_STORAGE_KEY = 'biscahub_notifications_enabled_v1';
 export const NATIVE_NOTIF_PERM_CACHE_KEY = 'biscahub_native_notif_perm_v1';
 export const NOTIFICATIONS_FIRST_PROMPT_KEY = 'biscahub_notifications_first_prompt_v1';
@@ -471,6 +473,47 @@ export function buildTurnNotificationPayload(params: {
     };
   }
   return null;
+}
+
+export function shouldNotifyChatMention(params: {
+  isOnline: boolean;
+  senderUid: string | null | undefined;
+  currentUserId: string | null | undefined;
+  mentionedUids?: readonly string[] | null;
+  isPageHidden: boolean;
+  permission: BrowserNotificationPermission;
+  enabled: boolean;
+}): boolean {
+  if (
+    !params.isOnline ||
+    !params.currentUserId ||
+    !params.senderUid ||
+    params.senderUid === params.currentUserId ||
+    !params.isPageHidden ||
+    params.permission !== 'granted' ||
+    !params.enabled
+  ) {
+    return false;
+  }
+  return Array.isArray(params.mentionedUids) && params.mentionedUids.includes(params.currentUserId);
+}
+
+export function buildChatMentionNotificationPayload(params: {
+  roomCode?: string | null;
+  messageId?: string | null;
+  senderName: string;
+  text: string;
+}): LocalNotificationPayload {
+  const cleanCode = params.roomCode?.trim() || 'ONLINE';
+  const cleanSender = params.senderName.trim() || 'Un pirata';
+  const preview = truncateChatReplyPreview(params.text, 90) || 'Nuovo messaggio in chat';
+  const cleanMessageId = params.messageId?.trim() || '';
+  return {
+    title: `${cleanSender} ti ha menzionato in chat!`,
+    body: preview,
+    tag: `biscahub-mention-${cleanCode}`,
+    ...(cleanMessageId ? { eventKey: `chat_mention:${cleanCode}:${cleanMessageId}` } : {}),
+  };
 }
 
 export async function requestBrowserNotificationPermission(

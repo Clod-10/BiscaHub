@@ -14,10 +14,10 @@ import {
   type BiscaRules,
 } from './games/bisca/biscaEngine';
 import { buildBiscaMatchPlayerStats } from './games/elo';
-import type { AbandonVerdict } from './services/accountProtocol';
+import type { AbandonVerdict, CreatorPublicIdentity } from './services/accountProtocol';
 import { submitOfflineMatchStats } from './services/accountService';
 import { useAccountAuth } from './hooks/useAccountAuth';
-import { GoogleGIcon, VerifiedAccountBadge } from './components/VerifiedAccountBadge';
+import { CreatorEmblem, GoogleGIcon, VerifiedAccountBadge } from './components/VerifiedAccountBadge';
 import { GoogleSignInModal } from './components/GoogleSignInModal';
 import { NicknameOnboardingModal } from './components/NicknameOnboardingModal';
 import {
@@ -48,6 +48,7 @@ import {
 import { installMobileKeyboardAutoScroll } from './utils/mobileKeyboard';
 import { installAndroidBackButtonHandler } from './utils/androidBackButton';
 import {
+  buildChatMentionNotificationPayload,
   buildMatchStartNotificationPayload,
   buildTurnNotificationPayload,
   clearNativeBackgroundRoomAlert,
@@ -57,6 +58,7 @@ import {
   installFirstOpenNotificationPrompt,
   isPageCurrentlyHidden,
   NOTIFICATIONS_CHANGED_EVENT,
+  shouldNotifyChatMention,
   shouldNotifyMatchStarted,
   shouldNotifyMyTurn,
   showBrowserNotification,
@@ -651,6 +653,28 @@ export default function App() {
             setScreen('PLAYING');
           }
         },
+        onChatMessage: (message, meta) => {
+          if (
+            shouldNotifyChatMention({
+              isOnline: true,
+              senderUid: message.senderUid,
+              currentUserId: playerUid,
+              mentionedUids: meta.mentionedUids,
+              isPageHidden: isPageCurrentlyHidden(),
+              permission: getBrowserNotificationPermission(),
+              enabled: getSavedNotificationsEnabled(),
+            })
+          ) {
+            void showBrowserNotification(
+              buildChatMentionNotificationPayload({
+                roomCode: onlineRoomCode,
+                messageId: message.id,
+                senderName: message.senderName,
+                text: message.text,
+              })
+            );
+          }
+        },
         onChatMeta: (meta) => {
           const prevUnread = chatUnreadRef.current;
           const res = trackUnreadChatMeta({
@@ -870,6 +894,29 @@ export default function App() {
     return undefined;
   }, [isOnline, onlineRoom?.verifiedAccountsByUid, accountAuth.user, activeHumanId]);
 
+  const activeCreatorUids = useMemo<readonly string[] | undefined>(() => {
+    if (isOnline) {
+      return onlineRoom?.creatorUids;
+    }
+    if (accountAuth.user?.isCreator && !accountAuth.user.needsNickname) {
+      return [activeHumanId];
+    }
+    return undefined;
+  }, [isOnline, onlineRoom?.creatorUids, accountAuth.user, activeHumanId]);
+
+  const creatorIdentity = useMemo<CreatorPublicIdentity | null>(() => {
+    if (accountAuth.authConfig?.creator) {
+      return accountAuth.authConfig.creator;
+    }
+    if (accountAuth.user?.isCreator && accountAuth.user.nickname) {
+      return {
+        userId: accountAuth.user.id,
+        nickname: accountAuth.user.nickname,
+      };
+    }
+    return null;
+  }, [accountAuth.authConfig?.creator, accountAuth.user]);
+
   // Report completed offline Bisca matches to server stats when logged in (once per match; silent offline)
   useEffect(() => {
     if (isOnline || !match || match.phase !== 'GAME_OVER') return;
@@ -972,7 +1019,10 @@ export default function App() {
           name: cleanName,
           isBot: false,
           ...(accountAuth.user && !accountAuth.user.needsNickname
-            ? { accountUserId: accountAuth.user.id }
+            ? {
+                accountUserId: accountAuth.user.id,
+                ...(accountAuth.user.isCreator ? { isCreator: true } : {}),
+              }
             : {}),
         },
         ...randomCrew.slice(0, 3).map((b, i) => ({
@@ -1226,7 +1276,10 @@ export default function App() {
         name: trimmedName,
         isBot: false,
         ...(accountAuth.user && !accountAuth.user.needsNickname
-          ? { accountUserId: accountAuth.user.id }
+          ? {
+              accountUserId: accountAuth.user.id,
+              ...(accountAuth.user.isCreator ? { isCreator: true } : {}),
+            }
           : {}),
       },
       ...randomizedRoster.slice(0, 3).map((bot, idx) => ({
@@ -1622,22 +1675,49 @@ export default function App() {
                     <button
                       type="button"
                       data-testid="homepage-logged-in-card"
+                      data-creator={accountAuth.user.isCreator ? 'true' : undefined}
                       onClick={() => setProfileModalUserId(accountAuth.user!.id)}
-                      className="group w-full rounded-xl bg-gradient-to-r from-[#231910] via-[#1c140d] to-[#150f0a] border border-[#d4a74a]/35 hover:border-[#d4a74a]/70 px-3.5 py-2.5 flex items-center justify-between gap-3 text-left transition-colors cursor-pointer"
+                      className={`group w-full rounded-xl px-3.5 py-2.5 flex items-center justify-between gap-3 text-left transition-colors cursor-pointer border ${
+                        accountAuth.user.isCreator
+                          ? 'bg-gradient-to-r from-[#2b1e0f] via-[#1f150c] to-[#150f0a] border-[#f5d078]/70 hover:border-[#fde047]/90 shadow-[0_0_20px_rgba(212,167,74,0.18)]'
+                          : 'bg-gradient-to-r from-[#231910] via-[#1c140d] to-[#150f0a] border-[#d4a74a]/35 hover:border-[#d4a74a]/70'
+                      }`}
                     >
                       <div className="flex items-center gap-3 min-w-0">
-                        <div className="w-9 h-9 rounded-full bg-[#d4a74a]/15 border border-[#d4a74a]/50 flex items-center justify-center text-[#f5d078] shrink-0">
-                          <User className="w-4 h-4" />
+                        <div
+                          className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 border ${
+                            accountAuth.user.isCreator
+                              ? 'bg-[#2a1d0d] border-[#f5d078]/75 shadow-[0_0_12px_rgba(245,208,120,0.28)] text-[#f5d078]'
+                              : 'bg-[#d4a74a]/15 border-[#d4a74a]/50 text-[#f5d078]'
+                          }`}
+                        >
+                          {accountAuth.user.isCreator ? (
+                            <CreatorEmblem size="lg" />
+                          ) : (
+                            <User className="w-4 h-4" />
+                          )}
                         </div>
                         <div className="min-w-0">
-                          <div className="text-[10px] font-medium uppercase tracking-[0.14em] text-[#a6957a] leading-none">
-                            A bordo come
+                          <div className="text-[10px] font-medium uppercase tracking-[0.14em] text-[#a6957a] leading-none flex items-center gap-1">
+                            <span>A bordo come</span>
+                            {accountAuth.user.isCreator && (
+                              <>
+                                <span aria-hidden="true" className="text-[#d4a74a]/70">
+                                  ·
+                                </span>
+                                <span className="text-[#f5d078] font-semibold">Creator</span>
+                              </>
+                            )}
                           </div>
                           <div className="flex items-center gap-1.5 mt-1 min-w-0">
-                            <span className="font-display text-base font-bold text-[#fdf8ec] truncate leading-tight">
+                            <span
+                              className={`font-display text-base font-bold truncate leading-tight ${
+                                accountAuth.user.isCreator ? 'text-[#f5d078]' : 'text-[#fdf8ec]'
+                              }`}
+                            >
                               {accountAuth.user.nickname}
                             </span>
-                            <VerifiedAccountBadge size="xs" />
+                            {!accountAuth.user.isCreator && <VerifiedAccountBadge size="xs" />}
                           </div>
                         </div>
                       </div>
@@ -1851,6 +1931,25 @@ export default function App() {
             >
               Informativa Privacy
             </button>
+            {creatorIdentity && (
+              <>
+                <span aria-hidden="true" className="text-xs text-[#6f624e] select-none">
+                  ·
+                </span>
+                <button
+                  type="button"
+                  data-testid="homepage-creator-signature"
+                  onClick={() => setProfileModalUserId(creatorIdentity.userId)}
+                  className="inline-flex items-center gap-1.5 text-xs text-[#b4a489] hover:text-[#f5d078] transition-colors cursor-pointer"
+                >
+                  <span>Creato da</span>
+                  <CreatorEmblem size="xs" />
+                  <span className="font-semibold text-[#f5d078] underline underline-offset-4 decoration-[#d4a74a]/45 hover:decoration-[#f5d078]/85">
+                    {creatorIdentity.nickname}
+                  </span>
+                </button>
+              </>
+            )}
             <PWAInstallButton />
           </footer>
         </div>
@@ -1867,6 +1966,7 @@ export default function App() {
           hostUid={onlineRoom?.hostUid}
           offlineUids={onlineRoom?.offlineUids}
           verifiedAccountsByUid={activeVerifiedAccountsByUid}
+          creatorUids={activeCreatorUids}
           onOpenPlayerProfile={(accountId) => setProfileModalUserId(accountId)}
           serverClockOffsetMs={serverClockOffsetMs}
           players={activeLobbyPlayers}
@@ -1914,6 +2014,7 @@ export default function App() {
             offlineUids={onlineRoom?.offlineUids}
             isRankedMatch={Boolean(onlineRoom?.isRankedMatch)}
             verifiedAccountsByUid={activeVerifiedAccountsByUid}
+            creatorUids={activeCreatorUids}
             onOpenPlayerProfile={(accountId) => setProfileModalUserId(accountId)}
             serverClockOffsetMs={serverClockOffsetMs}
             turnStartedAt={onlineRoom?.turnStartedAt ?? null}
@@ -1960,7 +2061,15 @@ export default function App() {
       )}
 
       {privacyOpen && (
-        <PrivacyModal isOpen={privacyOpen} onClose={() => setPrivacyOpen(false)} />
+        <PrivacyModal
+          isOpen={privacyOpen}
+          onClose={() => setPrivacyOpen(false)}
+          creator={creatorIdentity}
+          onOpenCreatorProfile={(uid) => {
+            setPrivacyOpen(false);
+            setProfileModalUserId(uid);
+          }}
+        />
       )}
 
       <GoogleSignInModal

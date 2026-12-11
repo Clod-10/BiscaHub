@@ -19,7 +19,7 @@ import {
 } from '../games/gameTypes';
 import { LobbyGameSelector } from './LobbyGameSelector';
 import { RoomLiveChat } from './RoomLiveChat';
-import { VerifiedAccountBadge } from './VerifiedAccountBadge';
+import { CreatorEmblem, VerifiedAccountBadge } from './VerifiedAccountBadge';
 
 export type { LobbyPlayer } from '../services/realtimeProtocol';
 import type { LobbyPlayer } from '../services/realtimeProtocol';
@@ -34,6 +34,7 @@ interface BiscaLobbyProps {
   hostUid?: string;
   offlineUids?: readonly string[];
   verifiedAccountsByUid?: Record<string, string>;
+  creatorUids?: readonly string[];
   onOpenPlayerProfile?: (accountUserId: string) => void;
   serverClockOffsetMs?: number;
   players: LobbyPlayer[];
@@ -80,6 +81,7 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
   hostUid,
   offlineUids,
   verifiedAccountsByUid,
+  creatorUids,
   onOpenPlayerProfile,
   serverClockOffsetMs = 0,
   players,
@@ -104,16 +106,56 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
 }) => {
   const [inviteFeedback, setInviteFeedback] = useState<'code' | 'shared' | 'link' | null>(null);
   const feedbackTimerRef = useRef<number | null>(null);
+  const [glowingCreatorIds, setGlowingCreatorIds] = useState<string[]>([]);
+  const seenCreatorIdsRef = useRef<Set<string>>(new Set());
+  const glowTimersRef = useRef<Map<string, number>>(new Map());
   const canEdit = !isOnline || isHost;
   const hasBots = players.some((p) => p.isBot);
   const canEditBotDifficulty = canEdit && hasBots;
   const notif = useNotificationControl();
+
+  const creatorUidSet = React.useMemo(() => new Set(creatorUids ?? []), [creatorUids]);
+
+  useEffect(() => {
+    const activeCreatorIds = players
+      .filter((p) => !p.isBot && (p.isCreator || creatorUidSet.has(p.id)))
+      .map((p) => p.id);
+    const activeSet = new Set(activeCreatorIds);
+
+    // Allow re-triggering if the Creator leaves and rejoins later
+    for (const prevId of Array.from(seenCreatorIdsRef.current)) {
+      if (!activeSet.has(prevId)) {
+        seenCreatorIdsRef.current.delete(prevId);
+      }
+    }
+
+    const newlyEntered = activeCreatorIds.filter((id) => !seenCreatorIdsRef.current.has(id));
+    if (newlyEntered.length === 0) return;
+
+    for (const id of newlyEntered) {
+      seenCreatorIdsRef.current.add(id);
+      const existingTimer = glowTimersRef.current.get(id);
+      if (existingTimer !== undefined) {
+        window.clearTimeout(existingTimer);
+      }
+      const timer = window.setTimeout(() => {
+        glowTimersRef.current.delete(id);
+        setGlowingCreatorIds((prev) => prev.filter((item) => item !== id));
+      }, 1950);
+      glowTimersRef.current.set(id, timer);
+    }
+    setGlowingCreatorIds((prev) => Array.from(new Set([...prev, ...newlyEntered])));
+  }, [players, creatorUidSet]);
 
   useEffect(() => {
     return () => {
       if (feedbackTimerRef.current !== null) {
         window.clearTimeout(feedbackTimerRef.current);
       }
+      for (const timer of glowTimersRef.current.values()) {
+        window.clearTimeout(timer);
+      }
+      glowTimersRef.current.clear();
     };
   }, []);
 
@@ -356,33 +398,61 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
                 isLocalPlayerOffline:
                   isOnline && !p.isBot && Boolean(currentUserId) && p.id === currentUserId && !isLocalNetworkOnline,
               });
+              const isSeatCreator = !p.isBot && Boolean(p.isCreator || creatorUidSet.has(p.id));
+              const isCreatorEntering = isSeatCreator && glowingCreatorIds.includes(p.id);
               return (
                 <div
                   key={p.id}
-                  className="flex items-center justify-between gap-3 rounded-lg bg-[#110c09] border border-white/10 px-4 py-3"
+                  data-creator={isSeatCreator ? 'true' : undefined}
+                  className={`relative overflow-hidden flex items-center justify-between gap-3 rounded-lg px-4 py-3 border transition-colors ${
+                    isSeatCreator
+                      ? 'bg-gradient-to-r from-[#22170d] via-[#17100a] to-[#110c09] border-[#e7b952]/70 shadow-[0_0_18px_rgba(212,167,74,0.14)]'
+                      : 'bg-[#110c09] border-white/10'
+                  }`}
                 >
-                  <div className="min-w-0">
+                  {isCreatorEntering && (
+                    <>
+                      <span
+                        aria-hidden="true"
+                        data-testid={`creator-entry-glow-${p.id}`}
+                        className="pointer-events-none absolute inset-0 rounded-lg ring-1 ring-inset ring-[#fde047]/80 bg-[radial-gradient(ellipse_at_24%_50%,rgba(245,208,120,0.22),transparent_68%)] animate-creator-entry-halo"
+                      />
+                      <span
+                        aria-hidden="true"
+                        className="pointer-events-none absolute inset-y-0 -left-1/3 w-1/2 bg-gradient-to-r from-transparent via-[#fef08a]/25 to-transparent animate-creator-entry-sheen"
+                      />
+                    </>
+                  )}
+                  <div className="relative z-10 min-w-0">
                     <div className="flex items-center gap-1.5 min-w-0">
                       {(() => {
                         const accountId = !p.isBot
                           ? verifiedAccountsByUid?.[p.id] ?? p.accountUserId
                           : undefined;
+                        const nameColorClass = isSeatCreator
+                          ? 'text-[#f5d078] font-semibold'
+                          : 'text-[#fdf8ec] font-medium';
+                        const badgeEl = isSeatCreator ? (
+                          <CreatorEmblem size="sm" />
+                        ) : accountId ? (
+                          <VerifiedAccountBadge size="xs" />
+                        ) : null;
                         if (accountId && onOpenPlayerProfile) {
                           return (
                             <button
                               type="button"
                               onClick={() => onOpenPlayerProfile(accountId)}
-                              className="inline-flex items-center gap-1.5 min-w-0 font-medium text-sm text-[#fdf8ec] hover:text-[#f5d078] transition-colors cursor-pointer"
+                              className={`inline-flex items-center gap-1.5 min-w-0 text-sm hover:text-[#fef08a] transition-colors cursor-pointer ${nameColorClass}`}
                             >
                               <span className="truncate">{p.name}</span>
-                              <VerifiedAccountBadge size="xs" />
+                              {badgeEl}
                             </button>
                           );
                         }
                         return (
-                          <span className="inline-flex items-center gap-1.5 min-w-0 font-medium text-sm text-[#fdf8ec]">
+                          <span className={`inline-flex items-center gap-1.5 min-w-0 text-sm ${nameColorClass}`}>
                             <span className="truncate">{p.name}</span>
-                            {accountId && <VerifiedAccountBadge size="xs" />}
+                            {badgeEl}
                           </span>
                         );
                       })()}
@@ -399,7 +469,14 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
                       )}
                     </div>
                     <div className="text-[11px] text-[#9e8d73]">
-                      Pirata {idx + 1} ·{' '}
+                      Pirata {idx + 1}
+                      {isSeatCreator ? (
+                        <>
+                          {' · '}
+                          <span className="text-[#e7c97f] font-medium">Creator</span>
+                        </>
+                      ) : null}
+                      {' · '}
                       {p.isBot
                         ? `Bot (${crewMeta?.avatarTitle ?? 'Pirata'})`
                         : isOnline
@@ -414,7 +491,7 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
                       type="button"
                       onClick={() => onRemovePlayer(p.id)}
                       aria-label={`Rimuovi ${p.name}`}
-                      className="p-2 rounded-lg text-[#9e8d73] hover:text-[#f87171] hover:bg-white/5 transition-colors cursor-pointer"
+                      className="relative z-10 p-2 rounded-lg text-[#9e8d73] hover:text-[#f87171] hover:bg-white/5 transition-colors cursor-pointer"
                     >
                       <Trash2 className="w-4 h-4" />
                     </button>
@@ -662,7 +739,7 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
                       {isOneLifeMode
                         ? 'Non disponibile con una sola vita iniziale.'
                         : isTwoPlayerLobby
-                          ? 'Non disponibile con due giocatori.'
+                          ? 'Non disponibile con meno di tre giocatori.'
                           : 'Nel round alla cieca da una carta, chi dichiara 1 e vince recupera una vita (non oltre le vite iniziali, né in 1vs1).'}
                     </p>
                   </div>
@@ -783,6 +860,7 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
           }
           hostUid={hostUid}
           verifiedAccountsByUid={verifiedAccountsByUid}
+          creatorUids={creatorUids}
           onOpenPlayerProfile={onOpenPlayerProfile}
           participants={players
             .filter((p) => !p.isBot)

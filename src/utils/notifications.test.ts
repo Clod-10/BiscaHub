@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  buildChatMentionNotificationPayload,
   buildMatchStartNotificationPayload,
   buildTurnNotificationPayload,
   getBrowserNotificationPermission,
@@ -12,6 +13,7 @@ import {
   NOTIFICATIONS_FIRST_PROMPT_KEY,
   refreshBrowserNotificationPermission,
   requestBrowserNotificationPermission,
+  shouldNotifyChatMention,
   shouldNotifyMatchStarted,
   shouldNotifyMyTurn,
   showBrowserNotification,
@@ -400,3 +402,109 @@ test('showBrowserNotification deduplicates apostrophe variants and duplicate eve
   assert.equal(shownCalls[2].eventKey, 'turn_play:DEDUP1:r0:p2:t1');
 });
 
+test('shouldNotifyChatMention triggers only for other-user mentions while page is hidden with notifications enabled and granted', () => {
+  assert.equal(
+    shouldNotifyChatMention({
+      isOnline: true,
+      senderUid: 'u_alice',
+      currentUserId: 'u_bob',
+      mentionedUids: ['u_bob'],
+      isPageHidden: true,
+      permission: 'granted',
+      enabled: true,
+    }),
+    true
+  );
+
+  // Foreground -> suppressed
+  assert.equal(
+    shouldNotifyChatMention({
+      isOnline: true,
+      senderUid: 'u_alice',
+      currentUserId: 'u_bob',
+      mentionedUids: ['u_bob'],
+      isPageHidden: false,
+      permission: 'granted',
+      enabled: true,
+    }),
+    false
+  );
+
+  // Self-mention -> suppressed
+  assert.equal(
+    shouldNotifyChatMention({
+      isOnline: true,
+      senderUid: 'u_bob',
+      currentUserId: 'u_bob',
+      mentionedUids: ['u_bob'],
+      isPageHidden: true,
+      permission: 'granted',
+      enabled: true,
+    }),
+    false
+  );
+
+  // Notifications disabled or not granted -> suppressed
+  assert.equal(
+    shouldNotifyChatMention({
+      isOnline: true,
+      senderUid: 'u_alice',
+      currentUserId: 'u_bob',
+      mentionedUids: ['u_bob'],
+      isPageHidden: true,
+      permission: 'granted',
+      enabled: false,
+    }),
+    false
+  );
+  assert.equal(
+    shouldNotifyChatMention({
+      isOnline: true,
+      senderUid: 'u_alice',
+      currentUserId: 'u_bob',
+      mentionedUids: ['u_bob'],
+      isPageHidden: true,
+      permission: 'denied',
+      enabled: true,
+    }),
+    false
+  );
+
+  // User not mentioned -> suppressed
+  assert.equal(
+    shouldNotifyChatMention({
+      isOnline: true,
+      senderUid: 'u_alice',
+      currentUserId: 'u_bob',
+      mentionedUids: ['u_charlie'],
+      isPageHidden: true,
+      permission: 'granted',
+      enabled: true,
+    }),
+    false
+  );
+});
+
+test('buildChatMentionNotificationPayload matches server FCM eventKey format and truncates long previews', () => {
+  const shortPayload = buildChatMentionNotificationPayload({
+    roomCode: 'MNTN01',
+    messageId: 'msg-123',
+    senderName: 'Capitano',
+    text: 'Ehi @Barbarossa tocca quasi a te!',
+  });
+  assert.equal(shortPayload.title, 'Capitano ti ha menzionato in chat!');
+  assert.equal(shortPayload.body, 'Ehi @Barbarossa tocca quasi a te!');
+  assert.equal(shortPayload.tag, 'biscahub-mention-MNTN01');
+  assert.equal(shortPayload.eventKey, 'chat_mention:MNTN01:msg-123');
+  assert.equal(/biscahub/i.test(`${shortPayload.title} ${shortPayload.body}`), false);
+
+  const longText = 'A'.repeat(140);
+  const longPayload = buildChatMentionNotificationPayload({
+    roomCode: 'MNTN01',
+    messageId: 'msg-124',
+    senderName: 'Capitano',
+    text: longText,
+  });
+  assert.ok(longPayload.body.length <= 90);
+  assert.ok(longPayload.body.endsWith('…'));
+});

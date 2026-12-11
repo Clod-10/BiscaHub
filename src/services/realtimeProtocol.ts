@@ -9,6 +9,8 @@ export interface LobbyPlayer {
   isBot: boolean;
   /** Present only for players authenticated with a Google account (gold checkmark + public profile). */
   accountUserId?: string;
+  /** Purely cosmetic identity flag for the site creator (verified server-side). */
+  isCreator?: boolean;
 }
 
 export const REALTIME_WS_SUBPROTOCOL = 'biscahub-v1';
@@ -54,6 +56,8 @@ export interface RealtimeRoomSnapshot {
   lobbyPlayers: LobbyPlayer[];
   /** Room uid -> public account userId for verified Google-logged players (gold checkmark & profile lookup). */
   verifiedAccountsByUid?: Record<string, string>;
+  /** Room uids belonging to verified Creator account(s) (purely cosmetic styling). */
+  creatorUids?: string[];
   /** True while PLAYING a valid ranked match (decided at match start). */
   isRankedMatch?: boolean;
   rules: BiscaRules;

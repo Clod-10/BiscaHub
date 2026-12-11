@@ -105,6 +105,7 @@ export default {
       let resolvedHostName = body.hostName;
       let verifiedAccountUserId: string | undefined;
       let verifiedSpecialRules: string[] | undefined;
+      let verifiedIsCreator = false;
 
       if (env.DB) {
         try {
@@ -114,6 +115,7 @@ export default {
             resolvedHostName = authUser.nickname;
             verifiedAccountUserId = authUser.id;
             verifiedSpecialRules = authUser.specialRules;
+            verifiedIsCreator = authUser.isCreator === true;
           } else {
             const candidateName = sanitizePlayerName(
               typeof body.hostName === 'string' ? body.hostName : '',
@@ -142,6 +144,7 @@ export default {
         ...(verifiedSpecialRules && verifiedSpecialRules.length > 0
           ? { specialRules: verifiedSpecialRules }
           : {}),
+        ...(verifiedIsCreator ? { isCreator: true } : {}),
       };
 
       for (let attempt = 0; attempt < 6; attempt++) {
@@ -237,6 +240,7 @@ export default {
       let resolvedPlayerName = joinBody.playerName;
       let verifiedAccountUserId: string | undefined;
       let verifiedSpecialRules: string[] | undefined;
+      let verifiedIsCreator = false;
       let nicknameReservedByAccount = false;
 
       if (env.DB) {
@@ -247,6 +251,7 @@ export default {
             resolvedPlayerName = authUser.nickname;
             verifiedAccountUserId = authUser.id;
             verifiedSpecialRules = authUser.specialRules;
+            verifiedIsCreator = authUser.isCreator === true;
           } else {
             // Always verify against D1 regardless of Authorization header; the Durable Object
             // enforces this strictly for new joins while still permitting verified seat rejoins.
@@ -261,7 +266,7 @@ export default {
         }
       }
 
-      // Always strip any client-supplied accountUserId/specialRules/nicknameReservedByAccount and forward only verified fields
+      // Always strip any client-supplied accountUserId/specialRules/isCreator/nicknameReservedByAccount and forward only verified fields
       const forwardedJoinBody = JSON.stringify({
         uid: joinBody.uid,
         playerName: resolvedPlayerName,
@@ -272,6 +277,7 @@ export default {
         ...(verifiedSpecialRules && verifiedSpecialRules.length > 0
           ? { specialRules: verifiedSpecialRules }
           : {}),
+        ...(verifiedIsCreator ? { isCreator: true } : {}),
         ...(nicknameReservedByAccount ? { nicknameReservedByAccount: true } : {}),
       });
 

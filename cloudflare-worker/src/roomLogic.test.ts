@@ -1868,6 +1868,114 @@ describe('Server game adapter & registry', () => {
     });
     assert.equal(realRejoin.ok, true);
   });
+
+  it('propagates creatorUids only for server-verified accounts and cleans up on kick or leave', () => {
+    const t0 = 1_700_000_000_000;
+    // Anonymous host cannot spoof isCreator without accountUserId
+    const { state } = createInitialRoomState({
+      roomCode: 'CRTR01',
+      hostUid: 'pirate_anon_host',
+      hostName: 'AnonHost',
+      isCreator: true,
+      nowMs: t0,
+    });
+    assert.deepEqual(state.creatorUids, []);
+    assert.equal(state.lobbyPlayers[0].isCreator, undefined);
+
+    // Verified Creator joins -> appears in creatorUids and snapshot
+    const joinCreator = joinOrRejoinRoom({
+      state,
+      uid: 'pirate_creator_01',
+      playerName: 'AI',
+      accountUserId: 'usr_creator_1',
+      isCreator: true,
+      nowMs: t0 + 100,
+    });
+    assert.equal(joinCreator.ok, true);
+    const connected = new Set(['pirate_anon_host', 'pirate_creator_01']);
+    const snap = buildClientRoomSnapshot(state, 'pirate_anon_host', connected, t0 + 150);
+    assert.deepEqual(snap.creatorUids, ['pirate_creator_01']);
+    assert.equal(
+      snap.lobbyPlayers.find((p) => p.id === 'pirate_creator_01')?.isCreator,
+      true
+    );
+
+    // Leaving lobby removes Creator from creatorUids cleanly
+    const leaveRes = applyClientAction({
+      state,
+      uid: 'pirate_creator_01',
+      msg: { type: 'leave_room' },
+      connectedUids: connected,
+      nowMs: t0 + 200,
+    });
+    assert.equal(leaveRes.ok, true);
+    const snapAfterLeave = buildClientRoomSnapshot(
+      state,
+      'pirate_anon_host',
+      new Set(['pirate_anon_host']),
+      t0 + 250
+    );
+    assert.equal(snapAfterLeave.creatorUids, undefined);
+  });
+
+  it('emits chat_mention FCM push alerts only for other mentioned players with registered tokens', () => {
+    const t0 = 1_700_000_000_000;
+    const { state } = createInitialRoomState({
+      roomCode: 'MNTN01',
+      hostUid: 'pirate_host_0001',
+      hostName: 'Capitano',
+      nowMs: t0,
+    });
+    joinOrRejoinRoom({ state, uid: 'pirate_guest_0002', playerName: 'Barbarossa', nowMs: t0 + 50 });
+    joinOrRejoinRoom({ state, uid: 'pirate_guest_0003', playerName: 'Mozzo', nowMs: t0 + 60 });
+    joinOrRejoinRoom({ state, uid: 'pirate_guest_0004', playerName: 'Jack', nowMs: t0 + 70 });
+
+    // Only Capitano, Barbarossa, and Jack have FCM push tokens registered; Mozzo does not
+    state.pushTokens = {
+      pirate_host_0001: 'fcm_host_token_' + 'h'.repeat(40),
+      pirate_guest_0002: 'fcm_barb_token_' + 'b'.repeat(40),
+      pirate_guest_0004: 'fcm_jack_token_' + 'j'.repeat(40),
+    };
+    const connected = new Set([
+      'pirate_host_0001',
+      'pirate_guest_0002',
+      'pirate_guest_0003',
+      'pirate_guest_0004',
+    ]);
+
+    // Host mentions Barbarossa (has token), Mozzo (no token), and self Capitano (must be excluded)
+    const mentionRes = applyClientAction({
+      state,
+      uid: 'pirate_host_0001',
+      msg: { type: 'send_chat', text: 'Ehi @Barbarossa @Mozzo @Capitano pronti a partire?' },
+      connectedUids: connected,
+      nowMs: t0 + 200,
+    });
+    assert.equal(mentionRes.ok, true);
+    if (mentionRes.ok) {
+      assert.ok(mentionRes.newChatMessage);
+      assert.equal(mentionRes.extraPushAlerts?.length, 1);
+      const alert = mentionRes.extraPushAlerts![0];
+      assert.equal(alert.uid, 'pirate_guest_0002');
+      assert.equal(alert.token, state.pushTokens.pirate_guest_0002);
+      assert.equal(alert.eventType, 'chat_mention');
+      assert.equal(alert.roomCode, 'MNTN01');
+      assert.equal(alert.eventKey, `chat_mention:MNTN01:${mentionRes.newChatMessage.id}`);
+      assert.equal(alert.title, 'Capitano ti ha menzionato in chat!');
+      assert.equal(alert.body, 'Ehi @Barbarossa @Mozzo @Capitano pronti a partire?');
+    }
+
+    // Message without mentions produces no extraPushAlerts
+    const plainRes = applyClientAction({
+      state,
+      uid: 'pirate_host_0001',
+      msg: { type: 'send_chat', text: 'Buona partita a tutti!' },
+      connectedUids: connected,
+      nowMs: t0 + 300,
+    });
+    assert.equal(plainRes.ok, true);
+    if (plainRes.ok) {
+      assert.equal(plainRes.extraPushAlerts, undefined);
+    }
+  });
 });
-
-

@@ -1,12 +1,21 @@
 import React, { useEffect } from 'react';
 import { ShieldCheck, X } from 'lucide-react';
+import type { CreatorPublicIdentity } from '../services/accountProtocol';
+import { CreatorEmblem } from './VerifiedAccountBadge';
 
 interface PrivacyModalProps {
   isOpen: boolean;
   onClose: () => void;
+  creator?: CreatorPublicIdentity | null;
+  onOpenCreatorProfile?: (userId: string) => void;
 }
 
-export const PrivacyModal: React.FC<PrivacyModalProps> = ({ isOpen, onClose }) => {
+export const PrivacyModal: React.FC<PrivacyModalProps> = ({
+  isOpen,
+  onClose,
+  creator = null,
+  onOpenCreatorProfile,
+}) => {
   useEffect(() => {
     if (!isOpen) return;
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -32,14 +41,9 @@ export const PrivacyModal: React.FC<PrivacyModalProps> = ({ isOpen, onClose }) =
         <div className="flex items-start justify-between gap-4 pb-4 border-b border-white/10">
           <div className="flex items-center gap-2.5">
             <ShieldCheck className="w-5 h-5 text-[#d4a74a] shrink-0" />
-            <div>
-              <h2 id="privacy-modal-title" className="font-display text-xl sm:text-2xl font-bold text-[#fdf8ec]">
-                Informativa Privacy e Note Legali
-              </h2>
-              <p className="text-xs text-[#cbbba0] mt-0.5">
-                Trasparenza sul trattamento dei dati tecnici e sulla natura del progetto
-              </p>
-            </div>
+            <h2 id="privacy-modal-title" className="font-display text-xl sm:text-2xl font-bold text-[#fdf8ec]">
+              Informativa Privacy e Note Legali
+            </h2>
           </div>
           <button
             type="button"
@@ -112,11 +116,27 @@ export const PrivacyModal: React.FC<PrivacyModalProps> = ({ isOpen, onClose }) =
           </section>
         </div>
 
-        <div className="flex justify-end pt-3 border-t border-white/10">
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-white/10">
+          {creator && onOpenCreatorProfile ? (
+            <button
+              type="button"
+              data-testid="privacy-creator-signature"
+              onClick={() => onOpenCreatorProfile(creator.userId)}
+              className="inline-flex items-center gap-1.5 text-xs text-[#b4a489] hover:text-[#f5d078] transition-colors cursor-pointer"
+            >
+              <span>Creato da</span>
+              <CreatorEmblem size="xs" />
+              <span className="font-semibold text-[#f5d078] underline underline-offset-4 decoration-[#d4a74a]/45 hover:decoration-[#f5d078]/85">
+                {creator.nickname}
+              </span>
+            </button>
+          ) : (
+            <span />
+          )}
           <button
             type="button"
             onClick={onClose}
-            className="px-5 py-2.5 rounded-lg bg-[#d4a74a] text-[#140e09] font-semibold text-sm hover:bg-[#e4ba60] transition-colors cursor-pointer"
+            className="px-5 py-2.5 rounded-lg bg-[#d4a74a] text-[#140e09] font-semibold text-sm hover:bg-[#e4ba60] transition-colors cursor-pointer ml-auto"
           >
             Chiudi
           </button>

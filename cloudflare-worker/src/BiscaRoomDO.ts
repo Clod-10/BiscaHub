@@ -30,7 +30,7 @@ import {
   type SocketLivenessEntry,
 } from './roomLogic';
 import { sendFcmDataPush } from './fcm';
-import { getSpecialRulesForUserIds } from './auth/accountStore';
+import { getCreatorUserIds, getSpecialRulesForUserIds } from './auth/accountStore';
 import { recordRankedOnlineMatch } from './auth/statsStore';
 import {
   extractBearerToken,
@@ -338,6 +338,7 @@ export class BiscaRoomDO extends DurableObject<WorkerEnv> {
         reclaimSecret?: string;
         accountUserId?: string;
         specialRules?: SpecialRuleId[];
+        isCreator?: boolean;
       };
       const roomCode = typeof body.roomCode === 'string' ? body.roomCode : '';
       const hostUid = typeof body.hostUid === 'string' ? body.hostUid : '';
@@ -345,6 +346,7 @@ export class BiscaRoomDO extends DurableObject<WorkerEnv> {
       const reclaimSecret = typeof body.reclaimSecret === 'string' ? body.reclaimSecret : null;
       const accountUserId = typeof body.accountUserId === 'string' ? body.accountUserId : null;
       const specialRules = Array.isArray(body.specialRules) ? body.specialRules : null;
+      const isCreator = body.isCreator === true;
       if (!isValidRoomCode(roomCode) || !isValidUserId(hostUid)) {
         return this.jsonResponse({ code: 'INVALID_CODE', message: 'Parametri stanza non validi.' }, 400);
       }
@@ -356,6 +358,7 @@ export class BiscaRoomDO extends DurableObject<WorkerEnv> {
         reclaimSecret,
         accountUserId,
         specialRules,
+        isCreator,
         nowMs,
       });
       await this.saveState(state);
@@ -389,6 +392,7 @@ export class BiscaRoomDO extends DurableObject<WorkerEnv> {
         reclaimSecret?: string;
         accountUserId?: string;
         specialRules?: SpecialRuleId[];
+        isCreator?: boolean;
         nicknameReservedByAccount?: boolean;
       };
       const uid = typeof body.uid === 'string' ? body.uid : '';
@@ -396,6 +400,7 @@ export class BiscaRoomDO extends DurableObject<WorkerEnv> {
       const reclaimSecret = typeof body.reclaimSecret === 'string' ? body.reclaimSecret : null;
       const accountUserId = typeof body.accountUserId === 'string' ? body.accountUserId : null;
       const specialRules = Array.isArray(body.specialRules) ? body.specialRules : null;
+      const isCreator = body.isCreator === true;
       const nicknameReservedByAccount = body.nicknameReservedByAccount === true;
       const existingToken = extractBearerToken(request.headers.get('Authorization'));
       const result = joinOrRejoinRoom({
@@ -406,6 +411,7 @@ export class BiscaRoomDO extends DurableObject<WorkerEnv> {
         reclaimSecret,
         accountUserId,
         specialRules,
+        isCreator,
         nicknameReservedByAccount,
         nowMs,
       });
@@ -675,15 +681,23 @@ export class BiscaRoomDO extends DurableObject<WorkerEnv> {
     ) {
       try {
         const accountIds = Object.values(state.verifiedAccountsByUid);
-        const rulesByUserId = await getSpecialRulesForUserIds(this.env.DB, accountIds);
+        const [rulesByUserId, creatorAccountIds] = await Promise.all([
+          getSpecialRulesForUserIds(this.env.DB, accountIds),
+          getCreatorUserIds(this.env.DB, accountIds),
+        ]);
         const refreshed: Record<string, SpecialRuleId[]> = {};
+        const refreshedCreatorUids: string[] = [];
         for (const [memberUid, accountUserId] of Object.entries(state.verifiedAccountsByUid)) {
           const rules = rulesByUserId[accountUserId];
           if (rules && rules.length > 0) {
             refreshed[memberUid] = rules;
           }
+          if (creatorAccountIds.has(accountUserId)) {
+            refreshedCreatorUids.push(memberUid);
+          }
         }
         state.memberSpecialRulesByUid = refreshed;
+        state.creatorUids = refreshedCreatorUids;
       } catch {
         // Keep existing snapshotted rules if D1 is temporarily unreachable
       }

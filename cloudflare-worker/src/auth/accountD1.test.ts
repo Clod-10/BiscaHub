@@ -1,9 +1,12 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  CREATOR_RULE_ID,
   deleteUserAccount,
   getLeaderboard,
   getPlayerProfile,
+  getProfileFlagsForGoogleSub,
+  getPublicCreatorIdentity,
   setUserNickname,
   upsertUserByGoogleSub,
 } from './accountStore';
@@ -62,6 +65,7 @@ function createMockD1() {
   const stats = new Map<string, MockStatsRow>();
   const badges = new Map<string, MockBadgeRow>();
   const recordedMatches = new Set<string>();
+  const profileRules: Array<{ google_sub: string; rule_id: string; enabled: number }> = [];
 
   function runSingle(sql: string, args: unknown[]): { results: unknown[] } {
     const q = sql.replace(/\s+/g, ' ').trim();
@@ -136,8 +140,49 @@ function createMockD1() {
       }
       return { results: [] };
     }
-    if (q.startsWith('SELECT rule_id FROM profile_special_rules')) {
-      return { results: [] };
+    if (q.startsWith('SELECT rule_id FROM profile_special_rules WHERE google_sub = ?')) {
+      const sub = String(args[0]);
+      return {
+        results: profileRules
+          .filter((r) => r.google_sub === sub && r.enabled === 1)
+          .map((r) => ({ rule_id: r.rule_id })),
+      };
+    }
+    if (q.startsWith('SELECT u.id AS user_id, r.rule_id FROM users u JOIN profile_special_rules r')) {
+      const wanted = new Set(args.map(String));
+      const matched: Array<{ user_id: string; rule_id: string }> = [];
+      for (const u of users.values()) {
+        if (!wanted.has(u.id)) continue;
+        for (const r of profileRules) {
+          if (r.google_sub === u.google_sub && r.enabled === 1) {
+            matched.push({ user_id: u.id, rule_id: r.rule_id });
+          }
+        }
+      }
+      return { results: matched };
+    }
+    if (q.startsWith('SELECT DISTINCT u.id AS user_id FROM users u JOIN profile_special_rules r')) {
+      const ruleId = String(args[0]);
+      const wanted = new Set(args.slice(1).map(String));
+      const matched: Array<{ user_id: string }> = [];
+      for (const u of users.values()) {
+        if (!wanted.has(u.id)) continue;
+        if (profileRules.some((r) => r.google_sub === u.google_sub && r.rule_id === ruleId && r.enabled === 1)) {
+          matched.push({ user_id: u.id });
+        }
+      }
+      return { results: matched };
+    }
+    if (q.startsWith('SELECT u.id, u.nickname FROM users u JOIN profile_special_rules r')) {
+      const ruleId = String(args[0]);
+      const found = Array.from(users.values())
+        .filter(
+          (u) =>
+            u.nickname !== null &&
+            profileRules.some((r) => r.google_sub === u.google_sub && r.rule_id === ruleId && r.enabled === 1)
+        )
+        .sort((a, b) => a.created_at - b.created_at)[0];
+      return { results: found ? [{ id: found.id, nickname: found.nickname }] : [] };
     }
     if (q.startsWith('SELECT match_key FROM recorded_matches WHERE match_key = ?')) {
       const mk = String(args[0]);
@@ -316,7 +361,7 @@ function createMockD1() {
     },
   };
 
-  return { db: db as unknown as D1Database, users, stats, badges };
+  return { db: db as unknown as D1Database, users, stats, badges, profileRules };
 }
 
 describe('D1 account, stats, ranking parity, and HTTP rate-limit regressions', () => {
@@ -487,5 +532,66 @@ describe('D1 account, stats, ranking parity, and HTTP rate-limit regressions', (
     }
     assert.equal(lastStatus, 429);
     resetAccountHttpRateLimitsForTest();
+  });
+
+  it('exposes Creator cosmetic identity from profile_special_rules without leaking into gameplay specialRules', async () => {
+    const { db, stats, profileRules } = createMockD1();
+    const now = 1_750_000_000_000;
+    profileRules.push({ google_sub: 'sub_creator_01', rule_id: CREATOR_RULE_ID, enabled: 1 });
+    const creator = await upsertUserByGoogleSub(db, 'sub_creator_01', now);
+    const nickRes = await setUserNickname(db, creator.id, 'CaptainAI', now);
+    assert.equal(nickRes.ok, true);
+    if (nickRes.ok) {
+      assert.equal(nickRes.user.isCreator, true);
+      assert.deepEqual(nickRes.user.specialRules, []);
+    }
+
+    // Flags helper isolates cosmetic creator flag from gameplay specialRules
+    const flags = await getProfileFlagsForGoogleSub(db, 'sub_creator_01');
+    assert.equal(flags.isCreator, true);
+    assert.deepEqual(flags.specialRules, []);
+
+    // Profile & public creator identity
+    const profile = await getPlayerProfile(db, creator.id, null);
+    assert.equal(profile?.user.isCreator, true);
+    const publicIdentity = await getPublicCreatorIdentity(db);
+    assert.deepEqual(publicIdentity, { userId: creator.id, nickname: 'CaptainAI' });
+
+    // Leaderboard marks Creator entry cleanly
+    stats.set(`${creator.id}:bisca`, {
+      user_id: creator.id,
+      game_type: 'bisca',
+      elo: 1120,
+      games_played: 12,
+      wins: 9,
+      current_win_streak: 3,
+      best_win_streak: 4,
+      bisca_rounds_played: 30,
+      bisca_exact_bids: 22,
+      bisca_lives_lost: 15,
+      tressette_hands_played: 0,
+      tressette_points_total: 0,
+      tressette_cappotti_made: 0,
+      tressette_cappotti_suffered: 0,
+      tressette_times_last: 0,
+      briscola_auctions_won: 0,
+      briscola_auctions_succeeded: 0,
+      briscola_auction_bid_sum: 0,
+      briscola_times_partner: 0,
+      briscola_solo_wins: 0,
+      updated_at: now,
+    });
+    const board = await getLeaderboard(db, { gameType: 'bisca', viewerUserId: creator.id });
+    assert.equal(board.entries[0]?.isCreator, true);
+    assert.equal(board.selfEntry?.isCreator, true);
+
+    // GET /api/auth/config returns public creator identity for clickable footer signature
+    const env = { DB: db, GOOGLE_CLIENT_ID: 'test-client-id.apps.googleusercontent.com' } as unknown as WorkerEnv;
+    const req = new Request('https://biscahub-realtime.claudiomuzi1999.workers.dev/api/auth/config');
+    const res = await handleAccountHttpRequest(req, new URL(req.url), env, {});
+    assert.ok(res);
+    assert.equal(res.status, 200);
+    const body = (await res.json()) as { creator?: { userId: string; nickname: string } | null };
+    assert.deepEqual(body.creator, { userId: creator.id, nickname: 'CaptainAI' });
   });
 });

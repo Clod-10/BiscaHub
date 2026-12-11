@@ -71,10 +71,14 @@ test('account session storage caches token, nickname, and specialRules safely fo
     assert.equal(getStoredAccountToken(), 'tok_0123456789abcdef_secret');
     assert.deepEqual(getStoredAccountUser(), sampleUser);
 
-    // Updating cached user preserves specialRules filtering
-    saveCachedAccountUser({ ...sampleUser, nickname: 'CapitanIvan' });
+    // Updating cached user preserves specialRules filtering and optional isCreator flag
+    saveCachedAccountUser({ ...sampleUser, nickname: 'CapitanIvan', isCreator: true });
     assert.equal(getStoredAccountUser()?.nickname, 'CapitanIvan');
     assert.deepEqual(getStoredAccountUser()?.specialRules, ['legge_ivan_perpetua']);
+    assert.equal(getStoredAccountUser()?.isCreator, true);
+
+    saveCachedAccountUser({ ...sampleUser, nickname: 'CapitanIvan', isCreator: false });
+    assert.equal(getStoredAccountUser()?.isCreator, undefined);
 
     clearStoredAccountSession();
     assert.equal(getStoredAccountToken(), null);

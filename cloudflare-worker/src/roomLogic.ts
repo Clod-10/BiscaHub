@@ -108,6 +108,8 @@ export interface ServerRoomState {
   lobbyPlayers: LobbyPlayer[];
   /** Room uid -> public account userId for Google-authenticated players. */
   verifiedAccountsByUid?: Record<string, string>;
+  /** Room uids belonging to verified Creator account(s) (purely cosmetic). */
+  creatorUids?: string[];
   /** Server-private snapshot of active per-profile special rules by room uid. */
   memberSpecialRulesByUid?: Record<string, SpecialRuleId[]>;
   /** Ranked-match snapshot captured at match start (decides ELO/leaderboard eligibility). */
@@ -288,6 +290,7 @@ export function createInitialRoomState(params: {
   reclaimSecret?: string | null;
   accountUserId?: string | null;
   specialRules?: readonly SpecialRuleId[] | null;
+  isCreator?: boolean;
   nowMs?: number;
 }): { state: ServerRoomState; sessionToken: string } {
   const nowMs = params.nowMs ?? Date.now();
@@ -304,6 +307,7 @@ export function createInitialRoomState(params: {
       ? params.accountUserId.trim()
       : undefined;
   const cleanSpecialRules = (params.specialRules ?? []).filter(isSpecialRuleId);
+  const verifiedCreator = Boolean(verifiedAccountId && params.isCreator === true);
 
   const state: ServerRoomState = {
     roomCode: params.roomCode,
@@ -318,9 +322,11 @@ export function createInitialRoomState(params: {
         name: cleanName,
         isBot: false,
         ...(verifiedAccountId ? { accountUserId: verifiedAccountId } : {}),
+        ...(verifiedCreator ? { isCreator: true } : {}),
       },
     ],
     verifiedAccountsByUid: verifiedAccountId ? { [params.hostUid]: verifiedAccountId } : {},
+    creatorUids: verifiedCreator ? [params.hostUid] : [],
     memberSpecialRulesByUid:
       verifiedAccountId && cleanSpecialRules.length > 0
         ? { [params.hostUid]: cleanSpecialRules }
@@ -386,6 +392,7 @@ export function joinOrRejoinRoom(params: {
   reclaimSecret?: string | null;
   accountUserId?: string | null;
   specialRules?: readonly SpecialRuleId[] | null;
+  isCreator?: boolean;
   nicknameReservedByAccount?: boolean;
   nowMs?: number;
 }): { ok: true; state: ServerRoomState; sessionToken: string } | RoomActionFailure {
@@ -396,6 +403,7 @@ export function joinOrRejoinRoom(params: {
       ? params.accountUserId.trim()
       : undefined;
   const cleanSpecialRules = (params.specialRules ?? []).filter(isSpecialRuleId);
+  const verifiedCreator = Boolean(verifiedAccountId && params.isCreator === true);
   if (!state) {
     return {
       ok: false,
@@ -504,6 +512,18 @@ export function joinOrRejoinRoom(params: {
         ...(state.verifiedAccountsByUid ?? {}),
         [uid]: verifiedAccountId,
       };
+      const nextCreatorUids = (state.creatorUids ?? []).filter((id) => id !== uid);
+      if (verifiedCreator) {
+        nextCreatorUids.push(uid);
+      }
+      state.creatorUids = nextCreatorUids;
+      state.lobbyPlayers = state.lobbyPlayers.map((p) => {
+        if (p.id !== uid || p.isBot) return p;
+        const nextPlayer: LobbyPlayer = { ...p, accountUserId: verifiedAccountId };
+        if (verifiedCreator) nextPlayer.isCreator = true;
+        else delete nextPlayer.isCreator;
+        return nextPlayer;
+      });
       if (cleanSpecialRules.length > 0) {
         state.memberSpecialRulesByUid = {
           ...(state.memberSpecialRulesByUid ?? {}),
@@ -565,6 +585,7 @@ export function joinOrRejoinRoom(params: {
       name: cleanName,
       isBot: false,
       ...(verifiedAccountId ? { accountUserId: verifiedAccountId } : {}),
+      ...(verifiedCreator ? { isCreator: true } : {}),
     },
   ];
   if (verifiedAccountId) {
@@ -572,6 +593,12 @@ export function joinOrRejoinRoom(params: {
       ...(state.verifiedAccountsByUid ?? {}),
       [uid]: verifiedAccountId,
     };
+    if (verifiedCreator) {
+      const existingCreators = state.creatorUids ?? [];
+      if (!existingCreators.includes(uid)) {
+        state.creatorUids = [...existingCreators, uid];
+      }
+    }
     if (cleanSpecialRules.length > 0) {
       state.memberSpecialRulesByUid = {
         ...(state.memberSpecialRulesByUid ?? {}),
@@ -925,6 +952,9 @@ export function applyClientAction(params: {
         if (state.verifiedAccountsByUid) {
           delete state.verifiedAccountsByUid[targetId];
         }
+        if (state.creatorUids) {
+          state.creatorUids = state.creatorUids.filter((id) => id !== targetId);
+        }
         if (state.memberSpecialRulesByUid) {
           delete state.memberSpecialRulesByUid[targetId];
         }
@@ -1127,6 +1157,9 @@ export function applyClientAction(params: {
       }
       if (state.verifiedAccountsByUid) {
         delete state.verifiedAccountsByUid[uid];
+      }
+      if (state.creatorUids) {
+        state.creatorUids = state.creatorUids.filter((id) => id !== uid);
       }
       if (state.memberSpecialRulesByUid) {
         delete state.memberSpecialRulesByUid[uid];
@@ -1415,7 +1448,29 @@ export function applyClientAction(params: {
         ...(replyTo && replyTo.senderUid !== uid ? { replyToUid: replyTo.senderUid } : {}),
       };
       state.updatedAt = nowMs;
-      return { ok: true, state, broadcastState: false, newChatMessage: chatMsg };
+      const mentionPreview = truncateChatReplyPreview(cleanText, 90);
+      const mentionAlerts: RoomPushAlertIntent[] = [];
+      for (const targetUid of new Set(mentionedUids)) {
+        if (targetUid === uid) continue;
+        const targetToken = state.pushTokens?.[targetUid];
+        if (!targetToken) continue;
+        mentionAlerts.push({
+          uid: targetUid,
+          token: targetToken,
+          eventType: 'chat_mention',
+          roomCode: state.roomCode,
+          eventKey: `chat_mention:${state.roomCode}:${chatId}`,
+          title: `${senderName} ti ha menzionato in chat!`,
+          body: mentionPreview,
+        });
+      }
+      return {
+        ok: true,
+        state,
+        broadcastState: false,
+        newChatMessage: chatMsg,
+        ...(mentionAlerts.length > 0 ? { extraPushAlerts: mentionAlerts } : {}),
+      };
     }
 
     case 'react_chat': {
@@ -1628,7 +1683,7 @@ export interface RoomPushAlertIntent {
   token: string;
   title: string;
   body: string;
-  eventType: 'match_start' | 'turn_bid' | 'turn_play' | 'turn_nudge';
+  eventType: 'match_start' | 'turn_bid' | 'turn_play' | 'turn_nudge' | 'chat_mention';
   roomCode: string;
   eventKey: string;
 }
@@ -1792,6 +1847,9 @@ export function buildClientRoomSnapshot(
     lobbyPlayers: state.lobbyPlayers.map((p) => ({ ...p })),
     ...(state.verifiedAccountsByUid && Object.keys(state.verifiedAccountsByUid).length > 0
       ? { verifiedAccountsByUid: { ...state.verifiedAccountsByUid } }
+      : {}),
+    ...(state.creatorUids && state.creatorUids.length > 0
+      ? { creatorUids: [...state.creatorUids] }
       : {}),
     ...(state.status === 'PLAYING' && state.matchRanked ? { isRankedMatch: true } : {}),
     rules: { ...state.rules },

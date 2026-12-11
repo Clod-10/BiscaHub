@@ -36,6 +36,13 @@ export function sortHandCards(hand: CardInstance[], mode: HandSortMode): CardIns
   });
 }
 
+export function getOpponentVisibleHand(
+  hand: CardInstance[],
+  isGhostViewActive: boolean
+): CardInstance[] {
+  return isGhostViewActive ? sortHandCards(hand, 'strength') : hand;
+}
+
 export interface MobileFanStyle {
   overlapPx: number;
   rotateDeg: number;

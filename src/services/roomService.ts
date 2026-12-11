@@ -297,6 +297,7 @@ export interface RoomTurnNudgePayload {
 
 export interface RoomSubscriptionCallbacks {
   onState: (room: OnlineRoomDoc, serverNowMs: number) => void;
+  onChatMessage?: (message: RoomChatMessage, meta: RoomChatMetaSnapshot) => void;
   onChatMeta?: (meta: RoomChatMetaSnapshot) => void;
   onChatReaction?: (reaction: RoomChatReactionMeta) => void;
   onClockOffset?: (offsetMs: number) => void;
@@ -631,10 +632,14 @@ async function openRoomWebSocket(conn: ActiveRoomConnection): Promise<void> {
         notifyChatSubscribers(conn);
         break;
       case 'chat_message': {
-        if (!conn.chatMessages.some((m) => m.id === msg.message.id)) {
+        const isNewMessage = !conn.chatMessages.some((m) => m.id === msg.message.id);
+        if (isNewMessage) {
           conn.chatMessages = [...conn.chatMessages, msg.message].slice(-LIVE_CHAT_MAX_MESSAGES);
         }
         notifyChatSubscribers(conn);
+        if (isNewMessage) {
+          conn.callbacks.onChatMessage?.(msg.message, msg.chatMeta);
+        }
         conn.callbacks.onChatMeta?.(msg.chatMeta);
         break;
       }

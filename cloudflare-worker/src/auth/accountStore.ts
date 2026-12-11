@@ -12,6 +12,7 @@ import {
   type AuthUserSummary,
   type BiscaStatsDetails,
   type BriscolaStatsDetails,
+  type CreatorPublicIdentity,
   type GameOfflineDifficultyStats,
   type GameOnlineStatsSummary,
   type LeaderboardEntry,
@@ -22,6 +23,8 @@ import {
   type TressetteStatsDetails,
 } from '../../../src/services/accountProtocol';
 import { generateSecureAccountToken, sha256Hex } from './googleAuth';
+
+export const CREATOR_RULE_ID = 'creator';
 
 const SESSION_TTL_MS = 90 * 24 * 60 * 60 * 1000; // 90 days
 const SESSION_TOUCH_INTERVAL_MS = 60 * 60 * 1000; // Refresh last_used_at at most hourly
@@ -88,7 +91,11 @@ function computeNextNicknameChangeAt(row: Pick<UserRow, 'nickname' | 'nickname_c
   return row.nickname_changed_at + NICKNAME_CHANGE_COOLDOWN_MS;
 }
 
-function toAuthUserSummary(row: UserRow, specialRules: SpecialRuleId[]): AuthUserSummary {
+function toAuthUserSummary(
+  row: UserRow,
+  specialRules: SpecialRuleId[],
+  isCreator: boolean = false
+): AuthUserSummary {
   return {
     id: row.id,
     nickname: row.nickname,
@@ -96,6 +103,7 @@ function toAuthUserSummary(row: UserRow, specialRules: SpecialRuleId[]): AuthUse
     nextNicknameChangeAt: computeNextNicknameChangeAt(row),
     needsNickname: !row.nickname,
     specialRules,
+    ...(isCreator ? { isCreator: true } : {}),
     createdAt: row.created_at,
   };
 }
@@ -141,21 +149,71 @@ function buildBriscolaDetails(row?: Pick<GameStatsRow, 'briscola_auctions_won' |
   };
 }
 
-export async function getSpecialRulesForGoogleSub(
+export async function getProfileFlagsForGoogleSub(
   db: D1Database,
   googleSub: string
-): Promise<SpecialRuleId[]> {
+): Promise<{ specialRules: SpecialRuleId[]; isCreator: boolean }> {
   const result = await db
     .prepare('SELECT rule_id FROM profile_special_rules WHERE google_sub = ? AND enabled = 1')
     .bind(googleSub)
     .all<{ rule_id: string }>();
-  const out: SpecialRuleId[] = [];
+  const specialRules: SpecialRuleId[] = [];
+  let isCreator = false;
   for (const row of result.results ?? []) {
-    if (isSpecialRuleId(row.rule_id)) {
-      out.push(row.rule_id);
+    if (row.rule_id === CREATOR_RULE_ID) {
+      isCreator = true;
+    } else if (isSpecialRuleId(row.rule_id)) {
+      specialRules.push(row.rule_id);
     }
   }
-  return out;
+  return { specialRules, isCreator };
+}
+
+export async function getSpecialRulesForGoogleSub(
+  db: D1Database,
+  googleSub: string
+): Promise<SpecialRuleId[]> {
+  const { specialRules } = await getProfileFlagsForGoogleSub(db, googleSub);
+  return specialRules;
+}
+
+export async function getCreatorUserIds(
+  db: D1Database,
+  userIds: readonly string[]
+): Promise<Set<string>> {
+  const uniqueIds = Array.from(
+    new Set(userIds.filter((id) => typeof id === 'string' && id.trim().length > 0))
+  );
+  if (uniqueIds.length === 0) return new Set();
+  const placeholders = uniqueIds.map(() => '?').join(', ');
+  const result = await db
+    .prepare(
+      `SELECT DISTINCT u.id AS user_id
+       FROM users u
+       JOIN profile_special_rules r ON r.google_sub = u.google_sub
+       WHERE r.enabled = 1 AND r.rule_id = ? AND u.id IN (${placeholders})`
+    )
+    .bind(CREATOR_RULE_ID, ...uniqueIds)
+    .all<{ user_id: string }>();
+  return new Set((result.results ?? []).map((row) => row.user_id));
+}
+
+export async function getPublicCreatorIdentity(
+  db: D1Database
+): Promise<CreatorPublicIdentity | null> {
+  const row = await db
+    .prepare(
+      `SELECT u.id, u.nickname
+       FROM users u
+       JOIN profile_special_rules r ON r.google_sub = u.google_sub
+       WHERE r.rule_id = ? AND r.enabled = 1 AND u.nickname IS NOT NULL
+       ORDER BY u.created_at ASC
+       LIMIT 1`
+    )
+    .bind(CREATOR_RULE_ID)
+    .first<{ id: string; nickname: string }>();
+  if (!row || !row.nickname) return null;
+  return { userId: row.id, nickname: row.nickname };
 }
 
 export async function getSpecialRulesForUserIds(
@@ -220,8 +278,8 @@ export async function upsertUserByGoogleSub(
     };
   }
 
-  const specialRules = await getSpecialRulesForGoogleSub(db, googleSub);
-  return toAuthUserSummary(userRow, specialRules);
+  const { specialRules, isCreator } = await getProfileFlagsForGoogleSub(db, googleSub);
+  return toAuthUserSummary(userRow, specialRules, isCreator);
 }
 
 export async function createSession(
@@ -271,8 +329,8 @@ export async function resolveSessionUser(
       .run();
   }
 
-  const specialRules = await getSpecialRulesForGoogleSub(db, row.google_sub);
-  return toAuthUserSummary(row, specialRules);
+  const { specialRules, isCreator } = await getProfileFlagsForGoogleSub(db, row.google_sub);
+  return toAuthUserSummary(row, specialRules, isCreator);
 }
 
 export async function revokeSession(db: D1Database, rawToken: string): Promise<void> {
@@ -314,8 +372,8 @@ export async function consumeExchangeCode(
   await db.prepare('DELETE FROM auth_exchange_codes WHERE code_hash = ?').bind(codeHash).run();
   if (!row || row.code_expires_at <= nowMs) return null;
 
-  const specialRules = await getSpecialRulesForGoogleSub(db, row.google_sub);
-  return toAuthUserSummary(row, specialRules);
+  const { specialRules, isCreator } = await getProfileFlagsForGoogleSub(db, row.google_sub);
+  return toAuthUserSummary(row, specialRules, isCreator);
 }
 
 export type SetNicknameResult =
@@ -354,8 +412,8 @@ export async function setUserNickname(
 
   const isFirstChoice = !current.nickname;
   if (!isFirstChoice && current.nickname_key === validation.nicknameKey && current.nickname === validation.nickname) {
-    const specialRules = await getSpecialRulesForGoogleSub(db, current.google_sub);
-    return { ok: true, user: toAuthUserSummary(current, specialRules) };
+    const { specialRules, isCreator } = await getProfileFlagsForGoogleSub(db, current.google_sub);
+    return { ok: true, user: toAuthUserSummary(current, specialRules, isCreator) };
   }
 
   if (!isFirstChoice && current.nickname_changed_at) {
@@ -409,8 +467,8 @@ export async function setUserNickname(
     nickname_changed_at: nextChangedAt,
     updated_at: nowMs,
   };
-  const specialRules = await getSpecialRulesForGoogleSub(db, current.google_sub);
-  return { ok: true, user: toAuthUserSummary(updated, specialRules) };
+  const { specialRules, isCreator } = await getProfileFlagsForGoogleSub(db, current.google_sub);
+  return { ok: true, user: toAuthUserSummary(updated, specialRules, isCreator) };
 }
 
 export async function deleteUserAccount(db: D1Database, userId: string): Promise<boolean> {
@@ -569,15 +627,18 @@ export async function getPlayerProfile(
     };
   }
 
-  const specialRules = isSelf
-    ? await getSpecialRulesForGoogleSub(db, userRow.google_sub)
-    : undefined;
+  const { specialRules: fetchedRules, isCreator } = await getProfileFlagsForGoogleSub(
+    db,
+    userRow.google_sub
+  );
+  const specialRules = isSelf ? fetchedRules : undefined;
 
   return {
     user: {
       id: userRow.id,
       nickname: userRow.nickname,
       createdAt: userRow.created_at,
+      ...(isCreator ? { isCreator: true } : {}),
     },
     isSelf,
     ...(isSelf
@@ -687,10 +748,17 @@ export async function getLeaderboard(
     badgesByUser.set(row.user_id, map);
   }
 
+  const eligibleUserIds = (statsRes.results ?? []).map((row) => row.user_id);
+  const creatorUserIds = await getCreatorUserIds(
+    db,
+    viewerUserId ? [...eligibleUserIds, viewerUserId] : eligibleUserIds
+  );
+
   const rawEntries: LeaderboardEntry[] = (statsRes.results ?? []).map((row) => ({
     rank: 0,
     userId: row.user_id,
     nickname: row.user_nickname,
+    ...(creatorUserIds.has(row.user_id) ? { isCreator: true } : {}),
     elo: Math.round(row.elo),
     gamesPlayed: row.games_played,
     wins: row.wins,
@@ -752,6 +820,7 @@ export async function getLeaderboard(
           rank: 0,
           userId: selfUser.id,
           nickname: selfUser.nickname,
+          ...(creatorUserIds.has(selfUser.id) ? { isCreator: true } : {}),
           elo: Math.round(selfRow?.elo ?? INITIAL_ELO),
           gamesPlayed: gp,
           wins: w,

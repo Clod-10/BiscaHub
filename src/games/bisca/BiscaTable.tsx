@@ -43,7 +43,7 @@ import { ParrotFlightOverlay } from './ParrotFlightOverlay';
 import { HistoryDrawer } from './HistoryDrawer';
 import { TableFeltBackground } from '../../components/TableFeltBackground';
 import { RoomLiveChat } from '../../components/RoomLiveChat';
-import { VerifiedAccountBadge } from '../../components/VerifiedAccountBadge';
+import { CreatorEmblem, VerifiedAccountBadge } from '../../components/VerifiedAccountBadge';
 import type { AbandonVerdict } from '../../services/accountProtocol';
 import {
   AbandonVerdictModal,
@@ -74,6 +74,7 @@ import {
   getCounterClockwiseOpponentLayout,
   getDesktopHandContainerClass,
   getMobileFanMetrics,
+  getOpponentVisibleHand,
   getTrickCompleteTimings,
   PARROT_FLIGHT_DURATION_MS,
   resolveGameTableKeyAction,
@@ -128,6 +129,7 @@ interface GameTableProps {
   offlineUids?: readonly string[];
   isRankedMatch?: boolean;
   verifiedAccountsByUid?: Record<string, string>;
+  creatorUids?: readonly string[];
   onOpenPlayerProfile?: (accountUserId: string) => void;
   serverClockOffsetMs?: number;
   turnStartedAt?: number | null;
@@ -174,6 +176,7 @@ export const GameTable: React.FC<GameTableProps> = ({
   offlineUids,
   isRankedMatch = false,
   verifiedAccountsByUid,
+  creatorUids,
   onOpenPlayerProfile,
   serverClockOffsetMs = 0,
   turnStartedAt = null,
@@ -205,6 +208,7 @@ export const GameTable: React.FC<GameTableProps> = ({
   onOpenRules,
   onLeave,
 }) => {
+  const creatorUidSet = useMemo(() => new Set(creatorUids ?? []), [creatorUids]);
   const {
     muted,
     ambientEnabled,
@@ -2125,7 +2129,8 @@ export const GameTable: React.FC<GameTableProps> = ({
                   (match.phase === 'PLAYING' || match.phase === 'TRICK_COMPLETE') &&
                   opp.hand.length > 1 &&
                   (match.premoves ?? []).some((pm) => pm.playerId === opp.id);
-                const oppVisibleHand = opp.hand;
+                const isGhostPeekingOpp = canHumanGhostPeek && ghostViewEnabled && !isBlindRound;
+                const oppVisibleHand = getOpponentVisibleHand(opp.hand, isGhostPeekingOpp);
                 const canManageOppBot = Boolean(
                   isOnline && isHost && !opp.isBot && !opp.eliminated && onConvertPlayerToBot
                 );
@@ -2181,6 +2186,7 @@ export const GameTable: React.FC<GameTableProps> = ({
                           eliminated: opp.eliminated,
                           compactDesktop: oppLayout.compactDesktop,
                           clickable: canManageOppBot,
+                          isCreator: !opp.isBot && creatorUidSet.has(opp.id),
                         })}
                       >
                         <div className="flex items-center justify-between gap-1.5">
@@ -2191,13 +2197,17 @@ export const GameTable: React.FC<GameTableProps> = ({
                             {opp.isBot && isOnline && <SeatBotBadge />}
                             <span
                               className={`font-semibold truncate ${
-                                isTurn ? 'text-[#fef3c7]' : 'text-[#fdf8ec]'
+                                !opp.isBot && creatorUidSet.has(opp.id)
+                                  ? 'text-[#f5d078]'
+                                  : isTurn
+                                    ? 'text-[#fef3c7]'
+                                    : 'text-[#fdf8ec]'
                               }`}
                             >
                               {opp.name}
                             </span>
-                            {!opp.isBot && verifiedAccountsByUid?.[opp.id] && (
-                              onOpenPlayerProfile ? (
+                            {!opp.isBot && (creatorUidSet.has(opp.id) || verifiedAccountsByUid?.[opp.id]) && (
+                              verifiedAccountsByUid?.[opp.id] && onOpenPlayerProfile ? (
                                 <button
                                   type="button"
                                   onClick={(e) => {
@@ -2207,8 +2217,14 @@ export const GameTable: React.FC<GameTableProps> = ({
                                   aria-label={`Apri profilo di ${opp.name}`}
                                   className="inline-flex items-center shrink-0 hover:scale-110 transition-transform cursor-pointer"
                                 >
-                                  <VerifiedAccountBadge size="xs" />
+                                  {creatorUidSet.has(opp.id) ? (
+                                    <CreatorEmblem size="xs" />
+                                  ) : (
+                                    <VerifiedAccountBadge size="xs" />
+                                  )}
                                 </button>
+                              ) : creatorUidSet.has(opp.id) ? (
+                                <CreatorEmblem size="xs" />
                               ) : (
                                 <VerifiedAccountBadge size="xs" />
                               )
@@ -2287,6 +2303,7 @@ export const GameTable: React.FC<GameTableProps> = ({
                     {!opp.eliminated && oppVisibleHand.length > 0 && (
                       <>
                         <div
+                          data-ghost-sorted={isGhostPeekingOpp ? 'true' : undefined}
                           className={`${
                             oppLayout.compactDesktop ? 'flex lg:hidden' : 'flex sm:hidden'
                           } items-center justify-center max-w-full overflow-hidden ${
@@ -2307,7 +2324,7 @@ export const GameTable: React.FC<GameTableProps> = ({
                               size="xs"
                               faceDown={!isBlindRound && !(canHumanGhostPeek && ghostViewEnabled)}
                               className={
-                                canHumanGhostPeek && ghostViewEnabled && !isBlindRound
+                                isGhostPeekingOpp
                                   ? 'opacity-90'
                                   : ''
                               }
@@ -2315,6 +2332,7 @@ export const GameTable: React.FC<GameTableProps> = ({
                           ))}
                         </div>
                         <div
+                          data-ghost-sorted={isGhostPeekingOpp ? 'true' : undefined}
                           className={`${
                             oppLayout.compactDesktop ? 'hidden lg:flex' : 'hidden sm:flex'
                           } items-center justify-center max-w-full ${
@@ -2345,7 +2363,7 @@ export const GameTable: React.FC<GameTableProps> = ({
                               size="sm"
                               faceDown={!isBlindRound && !(canHumanGhostPeek && ghostViewEnabled)}
                               className={
-                                canHumanGhostPeek && ghostViewEnabled && !isBlindRound
+                                isGhostPeekingOpp
                                   ? 'opacity-90'
                                   : ''
                               }
@@ -2687,14 +2705,24 @@ export const GameTable: React.FC<GameTableProps> = ({
                 className={getHumanInfoBoxClass({
                   nudgeBellFlash,
                   isMyTurn: isHumanTurnToBid || canHumanPlayNow,
+                  isCreator: !humanPlayer.isBot && creatorUidSet.has(humanPlayer.id),
                 })}
               >
                 <div className="min-w-0">
                   <div className="font-semibold text-xs sm:text-sm text-[#fdf8ec] truncate flex items-center gap-1 sm:gap-1.5">
                     {isOnline && <OnlineStatusDot isOnline={isHumanOnline} />}
-                    <span className="truncate max-w-[140px] sm:max-w-[180px]">{humanPlayer.name}</span>
-                    {!humanPlayer.isBot && verifiedAccountsByUid?.[humanPlayer.id] && (
-                      onOpenPlayerProfile ? (
+                    <span
+                      className={`truncate max-w-[140px] sm:max-w-[180px] ${
+                        !humanPlayer.isBot && creatorUidSet.has(humanPlayer.id)
+                          ? 'text-[#f5d078]'
+                          : ''
+                      }`}
+                    >
+                      {humanPlayer.name}
+                    </span>
+                    {!humanPlayer.isBot &&
+                      (creatorUidSet.has(humanPlayer.id) || verifiedAccountsByUid?.[humanPlayer.id]) &&
+                      (verifiedAccountsByUid?.[humanPlayer.id] && onOpenPlayerProfile ? (
                         <button
                           type="button"
                           onClick={(e) => {
@@ -2704,12 +2732,17 @@ export const GameTable: React.FC<GameTableProps> = ({
                           aria-label="Apri il tuo profilo"
                           className="inline-flex items-center shrink-0 hover:scale-110 transition-transform cursor-pointer"
                         >
-                          <VerifiedAccountBadge size="xs" />
+                          {creatorUidSet.has(humanPlayer.id) ? (
+                            <CreatorEmblem size="xs" />
+                          ) : (
+                            <VerifiedAccountBadge size="xs" />
+                          )}
                         </button>
+                      ) : creatorUidSet.has(humanPlayer.id) ? (
+                        <CreatorEmblem size="xs" />
                       ) : (
                         <VerifiedAccountBadge size="xs" />
-                      )
-                    )}
+                      ))}
                     <span className="text-[#d4a74a] text-[11px] sm:text-xs font-normal shrink-0">(Tu)</span>
                     {isPerpetualLeggeIvanActiveForPlayer(match, humanPlayer.id) && (
                       <PerpetualIvanBadge playerId={humanPlayer.id} />
@@ -2969,15 +3002,16 @@ export const GameTable: React.FC<GameTableProps> = ({
       {/* Asso di Denari Choice Modal */}
       {pendingAceCardId && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/10 p-3 pb-24 sm:p-4 sm:pb-4"
           role="dialog"
           aria-modal="true"
+          data-testid="ace-choice-modal"
         >
-          <div className="w-full max-w-md rounded-xl bg-[#19120d] border border-[#d4a74a]/45 p-6 text-center space-y-4">
-            <h3 className="font-display text-xl font-bold text-[#fdf8ec]">
+          <div className="w-full max-w-sm sm:max-w-md rounded-xl bg-[#19120d]/58 backdrop-blur-[1.5px] border border-[#d4a74a]/65 shadow-[0_10px_30px_rgba(0,0,0,0.45)] p-4 sm:p-6 text-center space-y-2.5 sm:space-y-4">
+            <h3 className="font-display text-lg sm:text-xl font-bold text-[#fdf8ec] drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)]">
               Asso di Denari — Scelta Strategica
             </h3>
-            <p className="text-sm text-[#cbbba0]">
+            <p className="text-xs sm:text-sm text-[#f3ead8] drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)]">
               {isBlindRound
                 ? 'Carta scoperta: hai pescato l’Asso di Denari! '
                 : isActiveSingleCardHand
@@ -2985,11 +3019,11 @@ export const GameTable: React.FC<GameTableProps> = ({
                   : ''}
               Vuoi che l’Asso di Denari valga come carta più forte o più debole della presa?
             </p>
-            <div className="grid grid-cols-2 gap-3 pt-2">
+            <div className="grid grid-cols-2 gap-2.5 sm:gap-3 pt-1 sm:pt-2">
               <button
                 type="button"
                 onClick={() => confirmAceChoice('max')}
-                className={`py-3 px-4 rounded-lg bg-[#d4a74a] text-[#140e09] font-semibold text-sm hover:bg-[#e5b95f] cursor-pointer ${
+                className={`py-2.5 sm:py-3 px-3 sm:px-4 rounded-lg bg-[#d4a74a]/95 text-[#140e09] font-semibold text-xs sm:text-sm hover:bg-[#e5b95f] cursor-pointer shadow-md ${
                   aceDraftChoice === 'max' ? 'ring-2 ring-[#fdf8ec]' : ''
                 }`}
               >
@@ -2998,7 +3032,7 @@ export const GameTable: React.FC<GameTableProps> = ({
               <button
                 type="button"
                 onClick={() => confirmAceChoice('min')}
-                className={`py-3 px-4 rounded-lg bg-[#271c15] border border-white/15 text-[#fdf8ec] font-semibold text-sm hover:bg-[#33241b] cursor-pointer ${
+                className={`py-2.5 sm:py-3 px-3 sm:px-4 rounded-lg bg-[#271c15]/75 border border-[#d4a74a]/45 text-[#fdf8ec] font-semibold text-xs sm:text-sm hover:bg-[#33241b]/90 cursor-pointer shadow-md ${
                   aceDraftChoice === 'min' ? 'ring-2 ring-[#fdf8ec]' : ''
                 }`}
               >
@@ -3019,7 +3053,9 @@ export const GameTable: React.FC<GameTableProps> = ({
           canHumanPlayNow && match.phase === 'PLAYING' && activePlayer?.id === humanPlayer.id;
         return (
           <div
-            className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
+            className={`fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 ${
+              isPendingAce ? 'bg-black/10 pb-24 sm:pb-4' : 'bg-black/75'
+            }`}
             role="dialog"
             aria-modal="true"
             data-testid="premove-confirm-modal"
@@ -3031,16 +3067,20 @@ export const GameTable: React.FC<GameTableProps> = ({
             }}
           >
             <div
-              className="w-full max-w-sm rounded-xl bg-[#19120d] border border-[#d4a74a]/55 p-4 sm:p-5 text-center space-y-3.5 shadow-2xl"
+              className={`w-full max-w-sm rounded-xl border border-[#d4a74a]/65 text-center shadow-[0_10px_30px_rgba(0,0,0,0.45)] ${
+                isPendingAce
+                  ? 'bg-[#19120d]/58 backdrop-blur-[1.5px] p-3.5 sm:p-5 space-y-2.5 sm:space-y-3.5'
+                  : 'bg-[#19120d] p-4 sm:p-5 space-y-3.5 shadow-2xl'
+              }`}
               onClick={(e) => e.stopPropagation()}
             >
-              <div className="flex flex-col items-center gap-2">
-                <h3 className="font-display text-xl font-bold text-[#fdf8ec] h-7 leading-7 whitespace-nowrap">
+              <div className={`flex flex-col items-center ${isPendingAce ? 'gap-1.5 sm:gap-2' : 'gap-2'}`}>
+                <h3 className="font-display text-lg sm:text-xl font-bold text-[#fdf8ec] h-7 leading-7 whitespace-nowrap drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)]">
                   {isTurnAlreadyMine ? 'Tocca già a te!' : 'Conferma Premove'}
                 </h3>
-                <PirateCard suit={pendingCard.suit} rank={pendingCard.rank} size="sm" />
-                <div className="h-[4.75rem] flex items-center justify-center px-1">
-                  <p className="text-xs sm:text-sm text-[#cbbba0] leading-relaxed">
+                <PirateCard suit={pendingCard.suit} rank={pendingCard.rank} size={isPendingAce ? 'xs' : 'sm'} className={isPendingAce ? 'sm:scale-110' : ''} />
+                <div className={`${isPendingAce ? 'min-h-[2.5rem] sm:h-[4.25rem]' : 'h-[4.75rem]'} flex items-center justify-center px-1`}>
+                  <p className={`text-xs sm:text-sm leading-relaxed ${isPendingAce ? 'text-[#f3ead8] drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)]' : 'text-[#cbbba0]'}`}>
                     {isTurnAlreadyMine
                       ? isPendingAce
                         ? 'È arrivato il tuo turno: scegli se l’Asso di Denari deve prendere tutto o non prendere.'
@@ -3239,27 +3279,39 @@ export const GameTable: React.FC<GameTableProps> = ({
 
             <div className="space-y-2">
               {computeRoundSummaryRows(match.history[match.history.length - 1]?.results ?? []).map(
-                ({ rank, result: r }) => (
+                ({ rank, result: r }) => {
+                  const isRowCreator = creatorUidSet.has(r.playerId);
+                  return (
                   <div
                     key={r.playerId}
-                    className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1.5 sm:gap-3 rounded-lg bg-[#110c09] border border-white/10 px-3.5 py-2.5 sm:px-4 text-sm"
+                    className={`flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1.5 sm:gap-3 rounded-lg border px-3.5 py-2.5 sm:px-4 text-sm ${
+                      isRowCreator
+                        ? 'bg-gradient-to-r from-[#22170d] via-[#17100a] to-[#110c09] border-[#e7b952]/65'
+                        : 'bg-[#110c09] border-white/10'
+                    }`}
                   >
                     <div className="flex items-center flex-wrap gap-x-2 gap-y-0.5 min-w-0">
                       <span className="font-mono-num font-bold text-[#d4a74a] shrink-0">
                         #{rank}
                       </span>
-                      <span className="font-medium text-[#fdf8ec] truncate max-w-full">
+                      <span
+                        className={`truncate max-w-full ${
+                          isRowCreator ? 'font-semibold text-[#f5d078]' : 'font-medium text-[#fdf8ec]'
+                        }`}
+                      >
                         {r.name}
                       </span>
-                      {verifiedAccountsByUid?.[r.playerId] && (
+                      {isRowCreator ? (
+                        <CreatorEmblem size="xs" />
+                      ) : verifiedAccountsByUid?.[r.playerId] ? (
                         <VerifiedAccountBadge size="xs" />
-                      )}
+                      ) : null}
                       {isPerpetualLeggeIvanActiveForPlayer(match, r.playerId) && (
                         <PerpetualIvanBadge playerId={r.playerId} compact />
                       )}
                       {r.revivedByLeggeIvan && (
                         <span className="text-xs font-medium text-[#34d399] whitespace-nowrap">
-                          Legge Ivan · 1 ♥
+                          Legge Ivan
                         </span>
                       )}
                       {r.bonusLifeByBlindWin && (
@@ -3307,7 +3359,8 @@ export const GameTable: React.FC<GameTableProps> = ({
                       </span>
                     </div>
                   </div>
-                )
+                  );
+                }
               )}
             </div>
 
@@ -3371,20 +3424,18 @@ export const GameTable: React.FC<GameTableProps> = ({
               </p>
             </div>
 
-            <div className="grid grid-cols-2 gap-3 text-left">
-              <div className="rounded-lg bg-[#110c09] border border-white/10 p-3">
-                <div className="text-[11px] text-[#9e8d73]">Round giocati</div>
-                <div className="font-mono-num text-lg sm:text-xl font-bold text-[#fdf8ec]">
-                  {match.history.length}
-                </div>
-              </div>
-              <div className="rounded-lg bg-[#110c09] border border-white/10 p-3">
-                <div className="text-[11px] text-[#9e8d73]">Le tue vite rimaste</div>
-                <div className="font-mono-num text-lg sm:text-xl font-bold text-[#f5d078]">
-                  {humanPlayer.lives}
-                </div>
-              </div>
-            </div>
+            <OnlineRematchControls
+              isOnline={isOnline}
+              isHost={isHost}
+              humanId={humanPlayer.id}
+              hostUid={hostUid}
+              players={match.players}
+              offlineUids={offlineUids}
+              rematchReadyUids={rematchReadyUids}
+              onToggleRematchReady={onToggleRematchReady}
+              onRestartMatch={onRestartMatch}
+              onLeave={onLeave}
+            />
 
             {/* Standings & Pirate Badges */}
             <div className="text-left space-y-2">
@@ -3393,29 +3444,45 @@ export const GameTable: React.FC<GameTableProps> = ({
                 Classifica
               </div>
               <div className="space-y-1.5">
-                {standings.map((s) => (
+                {standings.map((s) => {
+                  const isStandingCreator = !s.isBot && creatorUidSet.has(s.playerId);
+                  return (
                   <div
                     key={s.playerId}
                     className={`rounded-lg border px-3 py-2 text-xs ${
-                      s.isWinner
-                        ? 'bg-[#1c1a0f] border-[#d4a74a]/50'
-                        : 'bg-[#110c09] border-white/10'
+                      isStandingCreator
+                        ? 'bg-gradient-to-r from-[#24190d] via-[#1b130a] to-[#110c09] border-[#e7b952]/70 shadow-[0_0_14px_rgba(212,167,74,0.12)]'
+                        : s.isWinner
+                          ? 'bg-[#1c1a0f] border-[#d4a74a]/50'
+                          : 'bg-[#110c09] border-white/10'
                     }`}
                   >
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex items-center gap-2 min-w-0">
                         <span className="font-mono-num font-bold text-[#d4a74a]">#{s.rank}</span>
-                        <span className="font-semibold text-[#fdf8ec] truncate">{s.name}</span>
-                        {!s.isBot && verifiedAccountsByUid?.[s.playerId] && (
-                          onOpenPlayerProfile ? (
+                        <span
+                          className={`font-semibold truncate ${
+                            isStandingCreator ? 'text-[#f5d078]' : 'text-[#fdf8ec]'
+                          }`}
+                        >
+                          {s.name}
+                        </span>
+                        {!s.isBot && (isStandingCreator || verifiedAccountsByUid?.[s.playerId]) && (
+                          verifiedAccountsByUid?.[s.playerId] && onOpenPlayerProfile ? (
                             <button
                               type="button"
                               onClick={() => onOpenPlayerProfile(verifiedAccountsByUid[s.playerId])}
                               aria-label={`Apri profilo di ${s.name}`}
                               className="inline-flex items-center shrink-0 hover:scale-110 transition-transform cursor-pointer"
                             >
-                              <VerifiedAccountBadge size="xs" />
+                              {isStandingCreator ? (
+                                <CreatorEmblem size="xs" />
+                              ) : (
+                                <VerifiedAccountBadge size="xs" />
+                              )}
                             </button>
+                          ) : isStandingCreator ? (
+                            <CreatorEmblem size="xs" />
                           ) : (
                             <VerifiedAccountBadge size="xs" />
                           )
@@ -3448,7 +3515,8 @@ export const GameTable: React.FC<GameTableProps> = ({
                       </div>
                     )}
                   </div>
-                ))}
+                  );
+                })}
               </div>
             </div>
 
@@ -3480,19 +3548,6 @@ export const GameTable: React.FC<GameTableProps> = ({
                 })}
               </dl>
             </div>
-
-            <OnlineRematchControls
-              isOnline={isOnline}
-              isHost={isHost}
-              humanId={humanPlayer.id}
-              hostUid={hostUid}
-              players={match.players}
-              offlineUids={offlineUids}
-              rematchReadyUids={rematchReadyUids}
-              onToggleRematchReady={onToggleRematchReady}
-              onRestartMatch={onRestartMatch}
-              onLeave={onLeave}
-            />
           </div>
         </div>
       )}
@@ -3551,6 +3606,7 @@ export const GameTable: React.FC<GameTableProps> = ({
           }
           hostUid={hostUid}
           verifiedAccountsByUid={verifiedAccountsByUid}
+          creatorUids={creatorUids}
           onOpenPlayerProfile={onOpenPlayerProfile}
           participants={match.players
             .filter((p) => !p.isBot)

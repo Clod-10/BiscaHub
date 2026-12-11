@@ -5,6 +5,7 @@ import {
   BID_BALANCE_BANNER_DURATION_MS,
   getCounterClockwiseOpponentLayout,
   getMobileFanMetrics,
+  getOpponentVisibleHand,
   getSwipeTowardCenterOffset,
   getTrickCompleteTimings,
   PIRATE_QUICK_REACTIONS,
@@ -36,6 +37,33 @@ test('sortHandCards preserves order in deal mode and puts Asso di Denari first t
   assert.deepEqual(
     sortHandCards(hand, 'strength').map((c) => c.id),
     ['denari-1', 'denari-10', 'denari-7', 'coppe-10', 'spade-1', 'bastoni-3']
+  );
+});
+
+test('getOpponentVisibleHand sorts opponent cards by strength when Ghost View is active and keeps original order otherwise', () => {
+  const hand: CardInstance[] = [
+    { id: 'bastoni-4', suit: 'bastoni', rank: 4 },
+    { id: 'spade-9', suit: 'spade', rank: 9 },
+    { id: 'denari-1', suit: 'denari', rank: 1 },
+    { id: 'coppe-2', suit: 'coppe', rank: 2 },
+    { id: 'denari-8', suit: 'denari', rank: 8 },
+  ];
+  const originalOrder = hand.map((c) => c.id);
+
+  assert.deepEqual(
+    getOpponentVisibleHand(hand, false).map((c) => c.id),
+    originalOrder
+  );
+
+  assert.deepEqual(
+    getOpponentVisibleHand(hand, true).map((c) => c.id),
+    ['denari-1', 'denari-8', 'coppe-2', 'spade-9', 'bastoni-4']
+  );
+
+  // Input hand must never be mutated
+  assert.deepEqual(
+    hand.map((c) => c.id),
+    originalOrder
   );
 });
 

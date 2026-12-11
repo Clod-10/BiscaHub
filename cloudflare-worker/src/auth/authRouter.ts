@@ -8,6 +8,7 @@ import {
   deleteUserAccount,
   getLeaderboard,
   getPlayerProfile,
+  getPublicCreatorIdentity,
   resolveSessionUser,
   revokeSession,
   setUserNickname,
@@ -138,12 +139,21 @@ export async function handleAccountHttpRequest(
   const method = request.method;
   const nowMs = Date.now();
 
-  // 1. Public Auth configuration (exposes ONLY the public Google OAuth Client ID, never secrets)
+  // 1. Public Auth configuration (exposes ONLY the public Google OAuth Client ID and public creator signature)
   if (method === 'GET' && path === '/api/auth/config') {
     const enabled = isAuthConfigured(env);
+    let creator: AuthConfigResponse['creator'] = null;
+    if (env.DB) {
+      try {
+        creator = await getPublicCreatorIdentity(env.DB);
+      } catch {
+        creator = null;
+      }
+    }
     const payload: AuthConfigResponse = {
       enabled,
       googleClientId: enabled ? env.GOOGLE_CLIENT_ID!.trim() : null,
+      creator,
     };
     return jsonResponse(payload, 200, corsHeaders);
   }

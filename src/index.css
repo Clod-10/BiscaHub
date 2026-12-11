@@ -459,6 +459,43 @@
   animation: chat-unread-beacon 2.4s ease-in-out infinite;
 }
 
+@keyframes creator-entry-halo {
+  0% {
+    opacity: 0;
+  }
+  28% {
+    opacity: 0.95;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes creator-entry-sheen {
+  0% {
+    opacity: 0;
+    transform: translateX(-115%) skewX(-18deg);
+  }
+  18% {
+    opacity: 0.72;
+  }
+  82% {
+    opacity: 0.45;
+  }
+  100% {
+    opacity: 0;
+    transform: translateX(230%) skewX(-18deg);
+  }
+}
+
+.animate-creator-entry-halo {
+  animation: creator-entry-halo 1.85s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.animate-creator-entry-sheen {
+  animation: creator-entry-sheen 1.45s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;
@@ -468,5 +505,9 @@
   .animate-emote-pop {
     animation: none !important;
     opacity: 1 !important;
+  }
+  .animate-creator-entry-halo,
+  .animate-creator-entry-sheen {
+    display: none !important;
   }
 }

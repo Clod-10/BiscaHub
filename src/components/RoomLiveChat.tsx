@@ -38,7 +38,7 @@ import {
   type ChatTypingParticipant,
 } from '../utils/liveChat';
 import { getSavedVibrationEnabled, triggerMobileVibration } from '../utils/handHelpers';
-import { VerifiedAccountBadge } from './VerifiedAccountBadge';
+import { CreatorEmblem, VerifiedAccountBadge } from './VerifiedAccountBadge';
 
 interface RoomLiveChatProps {
   isOpen: boolean;
@@ -48,6 +48,7 @@ interface RoomLiveChatProps {
   currentPlayerName: string;
   hostUid?: string;
   verifiedAccountsByUid?: Record<string, string>;
+  creatorUids?: readonly string[];
   onOpenPlayerProfile?: (accountUserId: string) => void;
   participants?: ChatMentionCandidate[];
   initialUnreadCount?: number;
@@ -68,12 +69,14 @@ export const RoomLiveChat: React.FC<RoomLiveChatProps> = ({
   currentPlayerName,
   hostUid,
   verifiedAccountsByUid,
+  creatorUids,
   onOpenPlayerProfile,
   participants,
   initialUnreadCount = 0,
   onConsumeInitialUnread,
   onClose,
 }) => {
+  const creatorUidSet = useMemo(() => new Set(creatorUids ?? []), [creatorUids]);
   const [messages, setMessages] = useState<RoomChatMessage[]>([]);
   const [draft, setDraft] = useState('');
   const [caretPos, setCaretPos] = useState(0);
@@ -872,7 +875,7 @@ export const RoomLiveChat: React.FC<RoomLiveChatProps> = ({
 
           {messages.map((msg) => {
             const isMine = msg.senderUid === currentUserId;
-            const isSenderHost = Boolean(hostUid && msg.senderUid === hostUid);
+            const isSenderCreator = creatorUidSet.has(msg.senderUid);
             const authorLabel = isMine ? 'Tu' : msg.senderName;
             const timeLabel = formatChatTimestamp(msg.createdAtMs);
             const isPickerOpen = reactionPickerMsgId === msg.id;
@@ -987,11 +990,13 @@ export const RoomLiveChat: React.FC<RoomLiveChatProps> = ({
                     className={`max-w-[82%] rounded-lg px-2.5 py-1.5 border transition-colors ${
                       isHighlighted
                         ? 'bg-[#362614] border-[#f5d078] ring-1 ring-[#f5d078]/60 text-[#fdf8ec]'
-                        : isMine
-                          ? 'bg-[#281d13] border-[#d4a74a]/35 text-[#fdf8ec]'
-                          : mentionsMe
-                            ? 'bg-[#231910] border-white/15 border-l-2 border-l-[#f5d078] text-[#fdf8ec]'
-                            : 'bg-[#1a130e] border-white/10 text-[#efe4ce]'
+                        : isSenderCreator
+                          ? 'bg-gradient-to-br from-[#2b1f10] via-[#21170c] to-[#1a120a] border-[#e7b952]/70 shadow-[0_0_12px_rgba(212,167,74,0.14)] text-[#fdf8ec]'
+                          : isMine
+                            ? 'bg-[#281d13] border-[#d4a74a]/35 text-[#fdf8ec]'
+                            : mentionsMe
+                              ? 'bg-[#231910] border-white/15 border-l-2 border-l-[#f5d078] text-[#fdf8ec]'
+                              : 'bg-[#1a130e] border-white/10 text-[#efe4ce]'
                     }`}
                   >
                     <div className="flex items-baseline justify-between gap-2 text-[10px] mb-0.5">
@@ -1000,10 +1005,16 @@ export const RoomLiveChat: React.FC<RoomLiveChatProps> = ({
                         const content = (
                           <>
                             <span className="truncate">{authorLabel}</span>
-                            {senderAccountId && <VerifiedAccountBadge size="xs" />}
-                            {isSenderHost ? <span className="shrink-0">· Host</span> : null}
+                            {isSenderCreator ? (
+                              <CreatorEmblem size="xs" />
+                            ) : senderAccountId ? (
+                              <VerifiedAccountBadge size="xs" />
+                            ) : null}
                           </>
                         );
+                        const authorTone = isSenderCreator
+                          ? 'text-[#fde047]'
+                          : 'text-[#e7c97f]';
                         if (senderAccountId && onOpenPlayerProfile) {
                           return (
                             <button
@@ -1012,14 +1023,14 @@ export const RoomLiveChat: React.FC<RoomLiveChatProps> = ({
                                 e.stopPropagation();
                                 onOpenPlayerProfile(senderAccountId);
                               }}
-                              className="inline-flex items-center gap-1 font-semibold text-[#e7c97f] hover:text-[#fef08a] min-w-0 cursor-pointer"
+                              className={`inline-flex items-center gap-1 font-semibold ${authorTone} hover:text-[#fef08a] min-w-0 cursor-pointer`}
                             >
                               {content}
                             </button>
                           );
                         }
                         return (
-                          <span className="inline-flex items-center gap-1 font-semibold text-[#e7c97f] min-w-0">
+                          <span className={`inline-flex items-center gap-1 font-semibold ${authorTone} min-w-0`}>
                             {content}
                           </span>
                         );

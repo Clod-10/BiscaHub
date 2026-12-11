@@ -6,6 +6,7 @@ export function getOpponentSeatBoxClass(params: {
   isTurn: boolean;
   isOfflineHuman: boolean;
   eliminated?: boolean;
+  isCreator?: boolean;
   compactDesktop: boolean;
   clickable: boolean;
 }): string {
@@ -16,7 +17,9 @@ export function getOpponentSeatBoxClass(params: {
     ? 'bg-gradient-to-br from-[#5c3d11]/95 via-[#432b0b]/95 to-[#2b1a07]/95 border-[#f8cf6a] ring-1 ring-[#f8cf6a]/55 shadow-[0_0_24px_rgba(245,196,81,0.52)] animate-turn-glow'
     : params.isOfflineHuman
       ? 'bg-[#1b0e0e]/90 border-[#f87171]/65'
-      : 'bg-[#120d0a]/85 border-white/10';
+      : params.isCreator
+        ? 'bg-gradient-to-br from-[#23180d]/95 via-[#18110a]/90 to-[#120d09]/90 border-[#e7b952]/70 shadow-[0_0_16px_rgba(212,167,74,0.18)]'
+        : 'bg-[#120d0a]/85 border-white/10';
   return `rounded-xl px-2 py-1.5 sm:px-3.5 sm:py-2 border text-[11px] sm:text-xs w-full min-w-0 lg:w-auto ${widthClass} transition-all duration-200 ${
     params.eliminated ? 'opacity-40' : ''
   } ${params.clickable ? 'cursor-pointer' : ''} ${stateClass}`;
@@ -37,12 +40,15 @@ export function getHumanDockClass(params: {
 export function getHumanInfoBoxClass(params: {
   nudgeBellFlash: boolean;
   isMyTurn: boolean;
+  isCreator?: boolean;
 }): string {
   const toneClass = params.nudgeBellFlash
     ? 'bg-gradient-to-r from-[#5c3a0f] via-[#754b14] to-[#52330c] border-[#fde047] ring-2 ring-[#facc15]/75 shadow-[0_0_28px_rgba(250,204,21,0.58)]'
     : params.isMyTurn
       ? 'bg-gradient-to-r from-[#0e5239] via-[#136949] to-[#0c4430] border-[#5eead4] ring-2 ring-[#34d399]/70 shadow-[0_0_26px_rgba(52,211,153,0.52)] animate-turn-glow'
-      : 'bg-[#110c09] border-white/10';
+      : params.isCreator
+        ? 'bg-gradient-to-r from-[#23180d] via-[#18110a] to-[#120d09] border-[#e7b952]/70 shadow-[0_0_16px_rgba(212,167,74,0.16)]'
+        : 'bg-[#110c09] border-white/10';
   return `flex-1 min-w-0 xl:flex-initial rounded-xl px-2.5 py-2 sm:px-3.5 sm:py-2.5 border flex items-center justify-between xl:justify-start gap-2 sm:gap-2.5 text-xs transition-all duration-200 ${toneClass}`;
 }
 

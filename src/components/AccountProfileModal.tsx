@@ -31,7 +31,7 @@ import {
   type PlayerProfileResponse,
 } from '../services/accountProtocol';
 import { AccountApiError, fetchPlayerProfile } from '../services/accountService';
-import { VerifiedAccountBadge } from './VerifiedAccountBadge';
+import { CreatorEmblem, VerifiedAccountBadge } from './VerifiedAccountBadge';
 
 export interface AccountProfileModalProps {
   userId: string | null;
@@ -198,18 +198,37 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
         if (e.target === e.currentTarget && !busy) onClose();
       }}
     >
-      <div className="w-full max-w-2xl max-h-[90dvh] flex flex-col rounded-xl bg-[#19120d] border border-[#d4a74a]/45 shadow-2xl text-[#f5ecd8] overflow-hidden">
+      <div
+        className={`w-full max-w-2xl max-h-[90dvh] flex flex-col rounded-xl bg-[#19120d] text-[#f5ecd8] overflow-hidden border ${
+          profile?.user.isCreator
+            ? 'border-[#f5d078]/70 shadow-[0_0_40px_rgba(212,167,74,0.2)]'
+            : 'border-[#d4a74a]/45 shadow-2xl'
+        }`}
+      >
         {/* Header */}
-        <div className="flex items-start justify-between gap-3 px-4 sm:px-6 py-4 border-b border-white/10 bg-[#140e0a] shrink-0">
+        <div
+          className={`flex items-start justify-between gap-3 px-4 sm:px-6 py-4 border-b shrink-0 ${
+            profile?.user.isCreator
+              ? 'border-[#d4a74a]/35 bg-gradient-to-r from-[#261a0e] via-[#1a120a] to-[#140e0a]'
+              : 'border-white/10 bg-[#140e0a]'
+          }`}
+        >
           <div className="min-w-0">
             <div className="flex items-center gap-2 min-w-0">
               <h2
                 id="account-profile-title"
-                className="font-display text-xl sm:text-2xl font-bold text-[#fdf8ec] truncate"
+                className={`font-display text-xl sm:text-2xl font-bold truncate ${
+                  profile?.user.isCreator ? 'text-[#f5d078]' : 'text-[#fdf8ec]'
+                }`}
               >
                 {profile ? profile.user.nickname : 'Profilo Giocatore'}
               </h2>
-              {profile && <VerifiedAccountBadge />}
+              {profile &&
+                (profile.user.isCreator ? (
+                  <CreatorEmblem size="md" />
+                ) : (
+                  <VerifiedAccountBadge />
+                ))}
               {profile && !profile.isSelf && (
                 <span className="hidden sm:inline-flex items-center px-2 py-0.5 rounded-full bg-white/5 border border-white/10 text-[10px] font-medium text-[#cbbba0] shrink-0">
                   Profilo pubblico
@@ -217,8 +236,21 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
               )}
             </div>
             {profile && (
-              <p className="text-[11px] text-[#9e8d73] mt-0.5">
-                A bordo dal {formatItalianDate(profile.user.createdAt)}
+              <p className="text-[11px] text-[#9e8d73] mt-0.5 flex flex-wrap items-center gap-x-1.5">
+                {profile.user.isCreator && (
+                  <>
+                    <span
+                      data-testid="profile-creator-title"
+                      className="font-semibold uppercase tracking-[0.14em] text-[#f5d078]"
+                    >
+                      Creator
+                    </span>
+                    <span aria-hidden="true" className="text-[#d4a74a]/60">
+                      ·
+                    </span>
+                  </>
+                )}
+                <span>A bordo dal {formatItalianDate(profile.user.createdAt)}</span>
               </p>
             )}
           </div>
