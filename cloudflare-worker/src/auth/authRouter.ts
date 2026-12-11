@@ -9,6 +9,7 @@ import {
   getLeaderboard,
   getPlayerProfile,
   getPublicCreatorIdentity,
+  getPublicPerpetualIvanIdentity,
   resolveSessionUser,
   revokeSession,
   setUserNickname,
@@ -139,21 +140,27 @@ export async function handleAccountHttpRequest(
   const method = request.method;
   const nowMs = Date.now();
 
-  // 1. Public Auth configuration (exposes ONLY the public Google OAuth Client ID and public creator signature)
+  // 1. Public Auth configuration (exposes ONLY the public Google OAuth Client ID and public identities)
   if (method === 'GET' && path === '/api/auth/config') {
     const enabled = isAuthConfigured(env);
     let creator: AuthConfigResponse['creator'] = null;
+    let perpetualIvan: AuthConfigResponse['perpetualIvan'] = null;
     if (env.DB) {
       try {
-        creator = await getPublicCreatorIdentity(env.DB);
+        [creator, perpetualIvan] = await Promise.all([
+          getPublicCreatorIdentity(env.DB),
+          getPublicPerpetualIvanIdentity(env.DB),
+        ]);
       } catch {
         creator = null;
+        perpetualIvan = null;
       }
     }
     const payload: AuthConfigResponse = {
       enabled,
       googleClientId: enabled ? env.GOOGLE_CLIENT_ID!.trim() : null,
       creator,
+      perpetualIvan,
     };
     return jsonResponse(payload, 200, corsHeaders);
   }

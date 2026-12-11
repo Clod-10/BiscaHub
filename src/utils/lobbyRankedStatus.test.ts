@@ -1,0 +1,135 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { evaluateLobbyRankedStatus } from './lobbyRankedStatus';
+
+test('offline lobbies are never ranked regardless of bots or difficulty', () => {
+  const status = evaluateLobbyRankedStatus({
+    isOnline: false,
+    botDifficulty: 'difficile',
+    currentUserId: 'human-1',
+    verifiedAccountsByUid: { 'human-1': 'acc-1' },
+    players: [
+      { id: 'human-1', isBot: false, accountUserId: 'acc-1' },
+      { id: 'bot-1', isBot: true },
+      { id: 'bot-2', isBot: true },
+      { id: 'bot-3', isBot: true },
+    ],
+  });
+  assert.equal(status.isRanked, false);
+  assert.equal(status.label, 'Partita non classificata');
+  assert.match(status.detail, /offline/i);
+});
+
+test('online solo logged-in player requires at least 3 Avanzato bots', () => {
+  const withTwoAdvancedBots = evaluateLobbyRankedStatus({
+    isOnline: true,
+    botDifficulty: 'difficile',
+    currentUserId: 'u1',
+    verifiedAccountsByUid: { u1: 'acc-1' },
+    players: [
+      { id: 'u1', isBot: false },
+      { id: 'bot-1', isBot: true },
+      { id: 'bot-2', isBot: true },
+    ],
+  });
+  assert.equal(withTwoAdvancedBots.isRanked, false);
+  assert.match(withTwoAdvancedBots.detail, /ne manca 1/i);
+
+  const withThreeAdvancedBots = evaluateLobbyRankedStatus({
+    isOnline: true,
+    botDifficulty: 'difficile',
+    currentUserId: 'u1',
+    verifiedAccountsByUid: { u1: 'acc-1' },
+    players: [
+      { id: 'u1', isBot: false },
+      { id: 'bot-1', isBot: true },
+      { id: 'bot-2', isBot: true },
+      { id: 'bot-3', isBot: true },
+    ],
+  });
+  assert.equal(withThreeAdvancedBots.isRanked, true);
+  assert.equal(withThreeAdvancedBots.label, 'Partita classificata');
+
+  const withThreeIntermediateBots = evaluateLobbyRankedStatus({
+    isOnline: true,
+    botDifficulty: 'intermedio',
+    currentUserId: 'u1',
+    verifiedAccountsByUid: { u1: 'acc-1' },
+    players: [
+      { id: 'u1', isBot: false },
+      { id: 'bot-1', isBot: true },
+      { id: 'bot-2', isBot: true },
+      { id: 'bot-3', isBot: true },
+    ],
+  });
+  assert.equal(withThreeIntermediateBots.isRanked, false);
+  assert.match(withThreeIntermediateBots.detail, /Avanzato/i);
+});
+
+test('online match with 2 logged-in humans is ranked without bots or with Avanzato bots, unranked with non-Avanzato bots', () => {
+  const twoHumansOnly = evaluateLobbyRankedStatus({
+    isOnline: true,
+    botDifficulty: 'principiante',
+    currentUserId: 'u1',
+    verifiedAccountsByUid: { u1: 'acc-1', u2: 'acc-2' },
+    players: [
+      { id: 'u1', isBot: false },
+      { id: 'u2', isBot: false },
+    ],
+  });
+  assert.equal(twoHumansOnly.isRanked, true);
+
+  const twoHumansPlusIntermediateBot = evaluateLobbyRankedStatus({
+    isOnline: true,
+    botDifficulty: 'intermedio',
+    currentUserId: 'u1',
+    verifiedAccountsByUid: { u1: 'acc-1', u2: 'acc-2' },
+    players: [
+      { id: 'u1', isBot: false },
+      { id: 'u2', isBot: false },
+      { id: 'bot-1', isBot: true },
+    ],
+  });
+  assert.equal(twoHumansPlusIntermediateBot.isRanked, false);
+
+  const twoHumansPlusAdvancedBot = evaluateLobbyRankedStatus({
+    isOnline: true,
+    botDifficulty: 'difficile',
+    currentUserId: 'u1',
+    verifiedAccountsByUid: { u1: 'acc-1', u2: 'acc-2' },
+    players: [
+      { id: 'u1', isBot: false },
+      { id: 'u2', isBot: false },
+      { id: 'bot-1', isBot: true },
+    ],
+  });
+  assert.equal(twoHumansPlusAdvancedBot.isRanked, true);
+});
+
+test('online match with 0 logged-in humans is never ranked and guest in ranked room gets sign-in reminder', () => {
+  const guestsOnly = evaluateLobbyRankedStatus({
+    isOnline: true,
+    botDifficulty: 'difficile',
+    currentUserId: 'g1',
+    players: [
+      { id: 'g1', isBot: false },
+      { id: 'g2', isBot: false },
+    ],
+  });
+  assert.equal(guestsOnly.isRanked, false);
+  assert.match(guestsOnly.detail, /loggato/i);
+
+  const guestWithTwoLoggedHumans = evaluateLobbyRankedStatus({
+    isOnline: true,
+    botDifficulty: 'difficile',
+    currentUserId: 'g1',
+    verifiedAccountsByUid: { u1: 'acc-1', u2: 'acc-2' },
+    players: [
+      { id: 'u1', isBot: false },
+      { id: 'u2', isBot: false },
+      { id: 'g1', isBot: false },
+    ],
+  });
+  assert.equal(guestWithTwoLoggedHumans.isRanked, true);
+  assert.match(guestWithTwoLoggedHumans.detail, /Accedi/i);
+});

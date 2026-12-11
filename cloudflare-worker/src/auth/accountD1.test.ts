@@ -7,6 +7,7 @@ import {
   getPlayerProfile,
   getProfileFlagsForGoogleSub,
   getPublicCreatorIdentity,
+  getPublicPerpetualIvanIdentity,
   setUserNickname,
   upsertUserByGoogleSub,
 } from './accountStore';
@@ -594,5 +595,42 @@ describe('D1 account, stats, ranking parity, and HTTP rate-limit regressions', (
     assert.equal(res.status, 200);
     const body = (await res.json()) as { creator?: { userId: string; nickname: string } | null };
     assert.deepEqual(body.creator, { userId: creator.id, nickname: 'CaptainAI' });
+  });
+
+  it('exposes Ivan live nickname for Legge Ivan ∞+ in /api/auth/config and reflects nickname updates', async () => {
+    const { db, profileRules } = createMockD1();
+    const now = 1_750_000_000_000;
+    profileRules.push({
+      google_sub: 'sub_ivan_01',
+      rule_id: 'legge_ivan_perpetua',
+      enabled: 1,
+    });
+    const ivan = await upsertUserByGoogleSub(db, 'sub_ivan_01', now);
+    // Before setting nickname, public identity is null
+    assert.equal(await getPublicPerpetualIvanIdentity(db), null);
+
+    const firstNick = await setUserNickname(db, ivan.id, 'IvanoOriginale', now);
+    assert.equal(firstNick.ok, true);
+    assert.deepEqual(await getPublicPerpetualIvanIdentity(db), {
+      userId: ivan.id,
+      nickname: 'IvanoOriginale',
+    });
+
+    // After nickname change, /api/auth/config returns the updated live username
+    const secondNick = await setUserNickname(db, ivan.id, 'CapitanIvano', now + 10_000);
+    assert.equal(secondNick.ok, true);
+
+    const env = {
+      DB: db,
+      GOOGLE_CLIENT_ID: 'test-client-id.apps.googleusercontent.com',
+    } as unknown as WorkerEnv;
+    const req = new Request('https://biscahub-realtime.claudiomuzi1999.workers.dev/api/auth/config');
+    const res = await handleAccountHttpRequest(req, new URL(req.url), env, {});
+    assert.ok(res);
+    assert.equal(res.status, 200);
+    const body = (await res.json()) as {
+      perpetualIvan?: { userId: string; nickname: string } | null;
+    };
+    assert.deepEqual(body.perpetualIvan, { userId: ivan.id, nickname: 'CapitanIvano' });
   });
 });

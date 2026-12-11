@@ -55,6 +55,8 @@ export interface RoundHistoryEntry {
   leggeIvanTriggered: boolean;
   leggeIvanPerpetualTriggered?: boolean;
   blindBonusTriggered?: boolean;
+  tiebreakReplayTriggered?: boolean;
+  tiebreakSignedLives?: number;
   results: {
     playerId: string;
     name: string;
@@ -62,8 +64,10 @@ export interface RoundHistoryEntry {
     won: number;
     livesDelta: number;
     livesAfter: number;
+    signedLivesAfter?: number;
     eliminatedNow: boolean;
     revivedByLeggeIvan: boolean;
+    survivedByTiebreak?: boolean;
     bonusLifeByBlindWin?: boolean;
   }[];
 }
@@ -949,6 +953,7 @@ export function advanceAfterTrick(state: BiscaMatchState): BiscaMatchState {
         declared: p.declaration ?? 0,
         won: p.tricksWon,
         livesDelta: 0,
+        signedLivesAfter: 0,
         rawLivesAfter: 0,
         wouldDie: false,
         bonusLifeByBlindWin: false,
@@ -957,13 +962,15 @@ export function advanceAfterTrick(state: BiscaMatchState): BiscaMatchState {
     const declared = p.declaration ?? 0;
     const diff = Math.abs(declared - p.tricksWon);
     let livesDelta = diff === 0 ? 0 : -diff;
-    let rawLivesAfter = Math.max(0, p.lives + livesDelta);
+    let signedLivesAfter = p.lives + livesDelta;
+    let rawLivesAfter = Math.max(0, signedLivesAfter);
     let bonusLifeByBlindWin = false;
 
     if (allowBlindBonusLife && diff === 0 && declared === 1 && p.tricksWon === 1) {
       const gained = p.lives < state.rules.initialLives ? 1 : 0;
       livesDelta = gained;
-      rawLivesAfter = Math.min(state.rules.initialLives, p.lives + gained);
+      signedLivesAfter = Math.min(state.rules.initialLives, p.lives + gained);
+      rawLivesAfter = signedLivesAfter;
       bonusLifeByBlindWin = gained > 0;
     }
 
@@ -972,13 +979,15 @@ export function advanceAfterTrick(state: BiscaMatchState): BiscaMatchState {
       declared,
       won: p.tricksWon,
       livesDelta,
+      signedLivesAfter,
       rawLivesAfter,
-      wouldDie: rawLivesAfter <= 0,
+      wouldDie: signedLivesAfter <= 0,
       bonusLifeByBlindWin,
     };
   });
 
-  const dyingItems = provisional.filter((item) => !item.player.eliminated && item.wouldDie);
+  const activeProvisional = provisional.filter((item) => !item.player.eliminated);
+  const dyingItems = activeProvisional.filter((item) => item.wouldDie);
   const anyWouldDie = dyingItems.length > 0;
   // Legge Ivan non vale se la partita inizia con una sola vita a testa
   const leggeIvanEligible = state.rules.initialLives > 1;
@@ -994,6 +1003,38 @@ export function advanceAfterTrick(state: BiscaMatchState): BiscaMatchState {
   const nextLeggeIvanUsed =
     state.leggeIvanUsed || (leggeIvanTriggered && !leggeIvanPerpetualTriggered);
 
+  // Spareggio sulle vite rimanenti (anche negative) quando TUTTI i giocatori ancora in gara
+  // scendono a <= 0 vite contemporaneamente senza che scatti la Legge Ivan:
+  // - se c'è un solo giocatore con le vite rimanenti più alte (es. 0 vs -1 vs -1, o 0 vs -1 vs -2),
+  //   vince subito la partita e gli altri si classificano in ordine di vite rimanenti (a parimerito se uguali);
+  // - se due o più giocatori pareggiano al massimo delle vite rimanenti (es. 0/-1/0, 0/0/0, -2/-2/-2),
+  //   chi ha meno vite viene eliminato e chi è in testa a parimerito rigioca il round successivo con 1 vita.
+  const allActiveWouldDie =
+    !leggeIvanTriggered &&
+    activeProvisional.length > 0 &&
+    activeProvisional.every((item) => item.wouldDie);
+
+  let simultaneousWinnerId: string | null = null;
+  let tiebreakReplayTriggered = false;
+  let tiebreakSignedLives: number | undefined;
+  const tiebreakSurvivorIds = new Set<string>();
+
+  if (allActiveWouldDie) {
+    const maxSignedLives = Math.max(...activeProvisional.map((item) => item.signedLivesAfter));
+    const topContenders = activeProvisional.filter(
+      (item) => item.signedLivesAfter === maxSignedLives
+    );
+    if (topContenders.length === 1) {
+      simultaneousWinnerId = topContenders[0].player.id;
+    } else {
+      tiebreakReplayTriggered = true;
+      tiebreakSignedLives = maxSignedLives;
+      for (const item of topContenders) {
+        tiebreakSurvivorIds.add(item.player.id);
+      }
+    }
+  }
+
   const roundResults: RoundHistoryEntry['results'] = [];
   const updatedPlayers: PlayerState[] = provisional.map((item) => {
     const p = item.player;
@@ -1002,8 +1043,15 @@ export function advanceAfterTrick(state: BiscaMatchState): BiscaMatchState {
     }
 
     const revivedByLeggeIvan = leggeIvanTriggered && item.wouldDie;
-    const nextLives = revivedByLeggeIvan ? 1 : item.rawLivesAfter;
-    const eliminatedNow = !revivedByLeggeIvan && item.wouldDie;
+    const survivedByTiebreak = tiebreakReplayTriggered && tiebreakSurvivorIds.has(p.id);
+    const isSimultaneousSoleWinner = simultaneousWinnerId === p.id;
+    const nextLives =
+      revivedByLeggeIvan || survivedByTiebreak ? 1 : item.rawLivesAfter;
+    const eliminatedNow =
+      !revivedByLeggeIvan &&
+      !survivedByTiebreak &&
+      !isSimultaneousSoleWinner &&
+      item.wouldDie;
 
     roundResults.push({
       playerId: p.id,
@@ -1012,8 +1060,10 @@ export function advanceAfterTrick(state: BiscaMatchState): BiscaMatchState {
       won: item.won,
       livesDelta: item.livesDelta,
       livesAfter: nextLives,
+      signedLivesAfter: item.signedLivesAfter,
       eliminatedNow,
       revivedByLeggeIvan,
+      ...(survivedByTiebreak ? { survivedByTiebreak: true } : {}),
       bonusLifeByBlindWin: item.bonusLifeByBlindWin,
     });
 
@@ -1032,6 +1082,9 @@ export function advanceAfterTrick(state: BiscaMatchState): BiscaMatchState {
     isBlind,
     leggeIvanTriggered,
     ...(leggeIvanPerpetualTriggered ? { leggeIvanPerpetualTriggered: true } : {}),
+    ...(tiebreakReplayTriggered
+      ? { tiebreakReplayTriggered: true, tiebreakSignedLives }
+      : {}),
     blindBonusTriggered,
     results: roundResults,
   };
@@ -1119,14 +1172,16 @@ export function advanceAfterTrick(state: BiscaMatchState): BiscaMatchState {
   const alivePlayers = updatedPlayers.filter((p) => !p.eliminated);
   if (alivePlayers.length <= 1) {
     let winnerIds: string[] = [];
-    if (alivePlayers.length === 1) {
+    if (simultaneousWinnerId) {
+      winnerIds = [simultaneousWinnerId];
+    } else if (alivePlayers.length === 1) {
       winnerIds = [alivePlayers[0].id];
-    } else {
-      const bestAccuracy = Math.min(
-        ...roundResults.map((r) => Math.abs(r.declared - r.won))
+    } else if (roundResults.length > 0) {
+      const maxSigned = Math.max(
+        ...roundResults.map((r) => r.signedLivesAfter ?? r.livesAfter)
       );
       winnerIds = roundResults
-        .filter((r) => Math.abs(r.declared - r.won) === bestAccuracy)
+        .filter((r) => (r.signedLivesAfter ?? r.livesAfter) === maxSigned)
         .map((r) => r.playerId);
     }
     return {
@@ -1331,19 +1386,25 @@ export interface RoundSummaryRow {
 export function computeRoundSummaryRows(
   results: RoundHistoryEntry['results']
 ): RoundSummaryRow[] {
+  const getSignedScore = (r: RoundHistoryEntry['results'][number]) =>
+    r.signedLivesAfter ?? r.livesAfter;
+
   const sorted = [...results].sort((a, b) => {
     if (b.livesAfter !== a.livesAfter) return b.livesAfter - a.livesAfter;
+    const signedDiff = getSignedScore(b) - getSignedScore(a);
+    if (signedDiff !== 0) return signedDiff;
     return b.livesDelta - a.livesDelta;
   });
 
   let prevRank = 1;
   return sorted.map((result, idx) => {
-    const rank =
-      idx === 0
-        ? 1
-        : sorted[idx - 1].livesAfter === result.livesAfter
-          ? prevRank
-          : idx + 1;
+    const prev = idx > 0 ? sorted[idx - 1] : null;
+    const isSameRank = Boolean(
+      prev &&
+        prev.livesAfter === result.livesAfter &&
+        getSignedScore(prev) === getSignedScore(result)
+    );
+    const rank = idx === 0 ? 1 : isSameRank ? prevRank : idx + 1;
     prevRank = rank;
     return { rank, result };
   });
@@ -1356,6 +1417,7 @@ export interface PlayerStanding {
   isBot: boolean;
   isWinner: boolean;
   lives: number;
+  finalSignedLives?: number;
   eliminated: boolean;
   exactRounds: number;
   totalDeclared: number;
@@ -1377,6 +1439,8 @@ export function computeMatchStandings(state: BiscaMatchState): PlayerStanding[] 
       survivedRounds: number;
       revivedByIvan: boolean;
       eliminatedRound: number | null;
+      eliminatedSignedLives: number | null;
+      lastSignedLives: number | null;
       attonnatoCount: number;
       piccionatoCount: number;
       serpenteCount: number;
@@ -1399,6 +1463,8 @@ export function computeMatchStandings(state: BiscaMatchState): PlayerStanding[] 
       survivedRounds: 0,
       revivedByIvan: false,
       eliminatedRound: null,
+      eliminatedSignedLives: null,
+      lastSignedLives: null,
       attonnatoCount: 0,
       piccionatoCount: 0,
       serpenteCount: 0,
@@ -1502,9 +1568,15 @@ export function computeMatchStandings(state: BiscaMatchState): PlayerStanding[] 
       if (entry.cardsCount >= 3 && r.declared === entry.cardsCount && r.won === entry.cardsCount) {
         s.allInCount += 1;
       }
+      if (typeof r.signedLivesAfter === 'number') {
+        s.lastSignedLives = r.signedLivesAfter;
+      }
       if (r.revivedByLeggeIvan) s.revivedByIvan = true;
       if (r.eliminatedNow && s.eliminatedRound === null) {
         s.eliminatedRound = entry.roundNumber;
+        if (typeof r.signedLivesAfter === 'number') {
+          s.eliminatedSignedLives = r.signedLivesAfter;
+        }
       }
     }
   }
@@ -1523,7 +1595,8 @@ export function computeMatchStandings(state: BiscaMatchState): PlayerStanding[] 
   const firstElimRound = elimRounds.length > 0 ? Math.min(...elimRounds) : null;
   const initialLives = state.rules?.initialLives ?? 0;
 
-  const rawList: Omit<PlayerStanding, 'rank'>[] = state.players.map((p) => {
+  const rawList: (Omit<PlayerStanding, 'rank'> & { _eliminatedSignedLives: number | null })[] =
+    state.players.map((p) => {
     const s = stats.get(p.id)!;
     const isWinner = state.winnerIds.includes(p.id);
     const awards: PirateAward[] = [];
@@ -1655,12 +1728,14 @@ export function computeMatchStandings(state: BiscaMatchState): PlayerStanding[] 
       isBot: p.isBot,
       isWinner,
       lives: p.lives,
+      ...(s.lastSignedLives !== null ? { finalSignedLives: s.lastSignedLives } : {}),
       eliminated: p.eliminated,
       exactRounds: s.exactRounds,
       totalDeclared: s.totalDeclared,
       totalErrors: s.totalErrors,
       survivedRounds: s.survivedRounds,
       awards,
+      _eliminatedSignedLives: s.eliminatedSignedLives,
     };
   });
 
@@ -1669,24 +1744,33 @@ export function computeMatchStandings(state: BiscaMatchState): PlayerStanding[] 
     if (a.eliminated !== b.eliminated) return a.eliminated ? 1 : -1;
     if (b.lives !== a.lives) return b.lives - a.lives;
     if (b.survivedRounds !== a.survivedRounds) return b.survivedRounds - a.survivedRounds;
+    if (a._eliminatedSignedLives !== null && b._eliminatedSignedLives !== null) {
+      return b._eliminatedSignedLives - a._eliminatedSignedLives;
+    }
     return a.totalErrors - b.totalErrors;
   });
 
   let prevRank = 1;
   return rawList.map((item, idx) => {
     const prev = idx > 0 ? rawList[idx - 1] : null;
+    const sameSignedOrErrors =
+      prev && prev._eliminatedSignedLives !== null && item._eliminatedSignedLives !== null
+        ? prev._eliminatedSignedLives === item._eliminatedSignedLives
+        : Boolean(prev && prev.totalErrors === item.totalErrors);
     const isTie = Boolean(
       prev &&
         prev.isWinner === item.isWinner &&
         prev.eliminated === item.eliminated &&
         prev.lives === item.lives &&
         prev.survivedRounds === item.survivedRounds &&
-        prev.totalErrors === item.totalErrors
+        sameSignedOrErrors
     );
     const rank = idx === 0 ? 1 : isTie ? prevRank : idx + 1;
     prevRank = rank;
+    const { _eliminatedSignedLives: _unused, ...publicItem } = item;
+    void _unused;
     return {
-      ...item,
+      ...publicItem,
       rank,
     };
   });

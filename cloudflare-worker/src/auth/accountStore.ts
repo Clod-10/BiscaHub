@@ -198,8 +198,9 @@ export async function getCreatorUserIds(
   return new Set((result.results ?? []).map((row) => row.user_id));
 }
 
-export async function getPublicCreatorIdentity(
-  db: D1Database
+async function getPublicIdentityByRuleId(
+  db: D1Database,
+  ruleId: string
 ): Promise<CreatorPublicIdentity | null> {
   const row = await db
     .prepare(
@@ -210,10 +211,22 @@ export async function getPublicCreatorIdentity(
        ORDER BY u.created_at ASC
        LIMIT 1`
     )
-    .bind(CREATOR_RULE_ID)
+    .bind(ruleId)
     .first<{ id: string; nickname: string }>();
   if (!row || !row.nickname) return null;
   return { userId: row.id, nickname: row.nickname };
+}
+
+export async function getPublicCreatorIdentity(
+  db: D1Database
+): Promise<CreatorPublicIdentity | null> {
+  return getPublicIdentityByRuleId(db, CREATOR_RULE_ID);
+}
+
+export async function getPublicPerpetualIvanIdentity(
+  db: D1Database
+): Promise<CreatorPublicIdentity | null> {
+  return getPublicIdentityByRuleId(db, 'legge_ivan_perpetua');
 }
 
 export async function getSpecialRulesForUserIds(

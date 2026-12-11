@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { AtSign, Bell, BellOff, BookOpen, Check, Copy, LogOut, MessageSquare, Play, Share2, Trash2, UserPlus } from 'lucide-react';
+import { AtSign, Bell, BellOff, BookOpen, Check, Copy, Info, LogOut, MessageSquare, Play, Share2, Trash2, Trophy, UserPlus } from 'lucide-react';
 import { BOT_CREW_ROSTER } from '../data/deck';
 import {
   getEffectiveInitialCards,
@@ -13,6 +13,7 @@ import { resolveOnlinePlayerStatus } from '../services/roomService';
 import { useNotificationControl } from '../hooks/useNotificationControl';
 import { buildRoomInviteShareData } from '../utils/pwaHelpers';
 import { shouldShowRoomLiveChat } from '../utils/liveChat';
+import { evaluateLobbyRankedStatus } from '../utils/lobbyRankedStatus';
 import {
   DEFAULT_GAME_TYPE,
   type GameType,
@@ -174,6 +175,17 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
   const maxForCrew = getMaxCardsForCrew(players.length);
   const cardOptions = getLobbyCardOptions(players.length);
   const effectiveStart = getEffectiveInitialCards(rules.initialCards, players.length);
+  const rankedStatus = React.useMemo(
+    () =>
+      evaluateLobbyRankedStatus({
+        isOnline,
+        players,
+        verifiedAccountsByUid,
+        botDifficulty: rules.botDifficulty,
+        currentUserId,
+      }),
+    [isOnline, players, verifiedAccountsByUid, rules.botDifficulty, currentUserId]
+  );
 
   const copyCode = () => {
     navigator.clipboard?.writeText(roomCode).catch(() => {});
@@ -499,6 +511,38 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
                 </div>
               );
             })}
+          </div>
+
+          <div
+            data-testid="lobby-ranked-status"
+            data-ranked={rankedStatus.isRanked ? 'true' : 'false'}
+            className={`rounded-lg px-3.5 py-2.5 border flex items-start gap-2.5 transition-colors ${
+              rankedStatus.isRanked
+                ? 'border-[#34d399]/35 bg-[#122019]/85'
+                : 'border-white/10 bg-[#110c09]'
+            }`}
+          >
+            {rankedStatus.isRanked ? (
+              <Trophy className="w-4 h-4 text-[#34d399] shrink-0 mt-0.5" aria-hidden="true" />
+            ) : (
+              <Info className="w-4 h-4 text-[#a6957a] shrink-0 mt-0.5" aria-hidden="true" />
+            )}
+            <div className="min-w-0">
+              <div
+                className={`text-xs font-semibold leading-tight ${
+                  rankedStatus.isRanked ? 'text-[#6ee7b7]' : 'text-[#d6cbb8]'
+                }`}
+              >
+                {rankedStatus.label}
+              </div>
+              <p
+                className={`text-[11px] leading-snug mt-0.5 ${
+                  rankedStatus.isRanked ? 'text-[#b8d8c5]' : 'text-[#9e8d73]'
+                }`}
+              >
+                {rankedStatus.detail}
+              </p>
+            </div>
           </div>
 
           {isOnline && (

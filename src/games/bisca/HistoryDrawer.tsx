@@ -1,5 +1,6 @@
 import React, { useEffect } from 'react';
 import { X } from 'lucide-react';
+import { InfinityPlusMark } from '../../components/InfinityPlusMark';
 import type { RoundHistoryEntry } from './biscaEngine';
 
 interface HistoryDrawerProps {
@@ -68,9 +69,30 @@ export const HistoryDrawer: React.FC<HistoryDrawerProps> = React.memo(({ isOpen,
                 </div>
                 {entry.leggeIvanTriggered && (
                   <div className="text-[11px] text-[#34d399]">
-                    {entry.leggeIvanPerpetualTriggered
-                      ? 'Ivan risorge, la Legge Ivan resta attiva!'
-                      : 'Legge Ivan: rientro con 1 ♥'}
+                    {entry.leggeIvanPerpetualTriggered ? (
+                      <span className="inline-flex items-center flex-wrap gap-1">
+                        <span className="inline-flex items-center gap-0.5 font-semibold">
+                          <span>Legge Ivan</span>
+                          <InfinityPlusMark className="h-[0.68em] w-auto" />
+                          <span>:</span>
+                        </span>
+                        <span>
+                          {entry.results.find((r) => r.revivedByLeggeIvan)?.name ?? 'Ivan'} risorge,
+                          la Legge Ivan resta attiva!
+                        </span>
+                      </span>
+                    ) : (
+                      'Legge Ivan: rientro con 1 ♥'
+                    )}
+                  </div>
+                )}
+                {entry.tiebreakReplayTriggered && (
+                  <div className="text-[11px] text-[#f5d078]">
+                    Spareggio finale
+                    {typeof entry.tiebreakSignedLives === 'number'
+                      ? ` (${entry.tiebreakSignedLives} ${Math.abs(entry.tiebreakSignedLives) === 1 ? 'vita' : 'vite'})`
+                      : ''}
+                    : rientro con 1 ♥
                   </div>
                 )}
                 {entry.blindBonusTriggered && (
@@ -89,7 +111,20 @@ export const HistoryDrawer: React.FC<HistoryDrawerProps> = React.memo(({ isOpen,
                           {r.name}
                         </span>
                         {r.revivedByLeggeIvan && (
-                          <span className="text-[11px] text-[#34d399]">(Legge Ivan)</span>
+                          <span className="text-[11px] text-[#34d399] inline-flex items-center gap-0.5">
+                            {entry.leggeIvanPerpetualTriggered ? (
+                              <>
+                                <span>(Legge Ivan</span>
+                                <InfinityPlusMark className="h-[0.66em] w-auto" />
+                                <span>)</span>
+                              </>
+                            ) : (
+                              '(Legge Ivan)'
+                            )}
+                          </span>
+                        )}
+                        {r.survivedByTiebreak && (
+                          <span className="text-[11px] text-[#f5d078]">(Spareggio)</span>
                         )}
                         {r.bonusLifeByBlindWin && (
                           <span className="text-[11px] text-[#f87171]">(Bonus Balù)</span>

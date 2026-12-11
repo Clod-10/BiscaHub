@@ -2743,3 +2743,445 @@ test('Legge Ivan perpetua: disabled in 1-life matches, ignored for bots, and str
   assert.equal(afterBotIvanDeath.leggeIvanUsed, true);
   assert.equal(afterBotIvanDeath.history[0].leggeIvanPerpetualTriggered, undefined);
 });
+
+test('simultaneous all-eliminated final round: 0, -1, -1 ends immediately with 0 winning and two -1 tied for 2nd', () => {
+  const base = createMatch(
+    [
+      { id: 'p0', name: 'Zero', isBot: false },
+      { id: 'p1', name: 'MenoUnoA', isBot: true },
+      { id: 'p2', name: 'MenoUnoB', isBot: true },
+    ],
+    { ...DEFAULT_BISCA_RULES, initialLives: 3, initialCards: 5 },
+    () => 0.4
+  );
+
+  // Give p1 and p2 different prior totalErrors to prove tie at -1 is NOT broken by old errors
+  const priorHistory = [
+    {
+      roundNumber: 1,
+      cardsCount: 5,
+      isBlind: false,
+      leggeIvanTriggered: true,
+      results: [
+        { playerId: 'p0', name: 'Zero', declared: 2, won: 0, livesDelta: -2, livesAfter: 1, signedLivesAfter: 1, eliminatedNow: false, revivedByLeggeIvan: false },
+        { playerId: 'p1', name: 'MenoUnoA', declared: 2, won: 0, livesDelta: -2, livesAfter: 1, signedLivesAfter: 1, eliminatedNow: false, revivedByLeggeIvan: false },
+        { playerId: 'p2', name: 'MenoUnoB', declared: 4, won: 0, livesDelta: -4, livesAfter: 1, signedLivesAfter: -1, eliminatedNow: false, revivedByLeggeIvan: true },
+      ],
+    },
+  ];
+
+  const after = advanceAfterTrick({
+    ...base,
+    roundIndex: 1,
+    leggeIvanUsed: true,
+    history: priorHistory,
+    phase: 'TRICK_COMPLETE',
+    players: [
+      { ...base.players[0], hand: [], lives: 1, declaration: 1, tricksWon: 0 }, // 1 - 1 = 0
+      { ...base.players[1], hand: [], lives: 1, declaration: 2, tricksWon: 0 }, // 1 - 2 = -1
+      { ...base.players[2], hand: [], lives: 1, declaration: 2, tricksWon: 0 }, // 1 - 2 = -1
+    ],
+  });
+
+  assert.equal(after.phase, 'GAME_OVER');
+  assert.deepEqual(after.winnerIds, ['p0']);
+  assert.equal(after.players[0].eliminated, false);
+  assert.equal(after.players[1].eliminated, true);
+  assert.equal(after.players[2].eliminated, true);
+
+  const lastEntry = after.history[after.history.length - 1];
+  assert.equal(lastEntry.tiebreakReplayTriggered, undefined);
+  assert.equal(lastEntry.results.find((r) => r.playerId === 'p0')?.signedLivesAfter, 0);
+  assert.equal(lastEntry.results.find((r) => r.playerId === 'p1')?.signedLivesAfter, -1);
+  assert.equal(lastEntry.results.find((r) => r.playerId === 'p2')?.signedLivesAfter, -1);
+
+  const standings = computeMatchStandings(after);
+  assert.equal(standings[0].playerId, 'p0');
+  assert.equal(standings[0].rank, 1);
+  assert.equal(standings[0].isWinner, true);
+  assert.equal(standings[0].finalSignedLives, 0);
+  assert.equal(standings[1].rank, 2);
+  assert.equal(standings[2].rank, 2);
+  assert.deepEqual(
+    standings.slice(1).map((s) => s.playerId).sort(),
+    ['p1', 'p2']
+  );
+});
+
+test('simultaneous all-eliminated round: 0, -1, 0 eliminates -1 (3rd) and replays next round between the two 0 players at 1 life', () => {
+  const base = createMatch(
+    [
+      { id: 'p0', name: 'ZeroA', isBot: false },
+      { id: 'p1', name: 'MenoUno', isBot: true },
+      { id: 'p2', name: 'ZeroB', isBot: true },
+    ],
+    { ...DEFAULT_BISCA_RULES, initialLives: 3, initialCards: 4 },
+    () => 0.4
+  );
+
+  const afterTiebreak = advanceAfterTrick({
+    ...base,
+    leggeIvanUsed: true,
+    phase: 'TRICK_COMPLETE',
+    players: [
+      { ...base.players[0], hand: [], lives: 1, declaration: 1, tricksWon: 0 }, // 0
+      { ...base.players[1], hand: [], lives: 1, declaration: 2, tricksWon: 0 }, // -1
+      { ...base.players[2], hand: [], lives: 1, declaration: 1, tricksWon: 0 }, // 0
+    ],
+  });
+
+  assert.equal(afterTiebreak.phase, 'ROUND_SUMMARY');
+  assert.deepEqual(afterTiebreak.winnerIds, []);
+  assert.equal(afterTiebreak.players[0].eliminated, false);
+  assert.equal(afterTiebreak.players[0].lives, 1);
+  assert.equal(afterTiebreak.players[1].eliminated, true);
+  assert.equal(afterTiebreak.players[1].lives, 0);
+  assert.equal(afterTiebreak.players[2].eliminated, false);
+  assert.equal(afterTiebreak.players[2].lives, 1);
+
+  const entry = afterTiebreak.history[0];
+  assert.equal(entry.tiebreakReplayTriggered, true);
+  assert.equal(entry.tiebreakSignedLives, 0);
+  assert.equal(entry.leggeIvanTriggered, false);
+  assert.equal(entry.results.find((r) => r.playerId === 'p0')?.survivedByTiebreak, true);
+  assert.equal(entry.results.find((r) => r.playerId === 'p0')?.revivedByLeggeIvan, false);
+  assert.equal(entry.results.find((r) => r.playerId === 'p1')?.eliminatedNow, true);
+  assert.equal(entry.results.find((r) => r.playerId === 'p2')?.survivedByTiebreak, true);
+
+  // Next round plays only between p0 and p2; p0 wins, p2 finishes 2nd, p1 finishes 3rd
+  const nextRound = startNextRound(afterTiebreak, () => 0.5);
+  assert.equal(nextRound.phase, 'BIDDING');
+  assert.equal(nextRound.players.find((p) => p.id === 'p1')?.eliminated, true);
+  assert.equal(nextRound.players.find((p) => p.id === 'p1')?.hand.length, 0);
+  assert.ok((nextRound.players.find((p) => p.id === 'p0')?.hand.length ?? 0) > 0);
+  assert.ok((nextRound.players.find((p) => p.id === 'p2')?.hand.length ?? 0) > 0);
+
+  const finished = advanceAfterTrick({
+    ...nextRound,
+    phase: 'TRICK_COMPLETE',
+    players: nextRound.players.map((p) => {
+      if (p.id === 'p0') return { ...p, hand: [], declaration: 1, tricksWon: 1 };
+      if (p.id === 'p2') return { ...p, hand: [], declaration: 1, tricksWon: 0 };
+      return p;
+    }),
+  });
+  assert.equal(finished.phase, 'GAME_OVER');
+  assert.deepEqual(finished.winnerIds, ['p0']);
+  const standings = computeMatchStandings(finished);
+  assert.deepEqual(
+    standings.map((s) => ({ id: s.playerId, rank: s.rank })),
+    [
+      { id: 'p0', rank: 1 },
+      { id: 'p2', rank: 2 },
+      { id: 'p1', rank: 3 },
+    ]
+  );
+  // Tiebreak replay must NOT falsely grant Miracolato or strip Re dei Pirati
+  assert.ok(standings[0].awards.some((a) => a.id === 're_dei_pirati'));
+  assert.ok(!standings[0].awards.some((a) => a.id === 'miracolato'));
+});
+
+test('simultaneous all-eliminated round: all at 0 or all at -2 triggers replay for everyone at 1 life', () => {
+  const base = createMatch(
+    [
+      { id: 'p0', name: 'A', isBot: false },
+      { id: 'p1', name: 'B', isBot: true },
+      { id: 'p2', name: 'C', isBot: true },
+    ],
+    { ...DEFAULT_BISCA_RULES, initialLives: 1, initialCards: 5 },
+    () => 0.4
+  );
+
+  // All three drop from 1 to 0
+  const allZero = advanceAfterTrick({
+    ...base,
+    phase: 'TRICK_COMPLETE',
+    players: base.players.map((p) => ({ ...p, hand: [], lives: 1, declaration: 1, tricksWon: 0 })),
+  });
+  assert.equal(allZero.phase, 'ROUND_SUMMARY');
+  assert.equal(allZero.history[0].tiebreakReplayTriggered, true);
+  assert.equal(allZero.history[0].tiebreakSignedLives, 0);
+  assert.ok(allZero.players.every((p) => !p.eliminated && p.lives === 1));
+
+  // All three drop from 1 to -2 (missed by 3)
+  const allMinusTwo = advanceAfterTrick({
+    ...base,
+    phase: 'TRICK_COMPLETE',
+    players: base.players.map((p) => ({ ...p, hand: [], lives: 1, declaration: 3, tricksWon: 0 })),
+  });
+  assert.equal(allMinusTwo.phase, 'ROUND_SUMMARY');
+  assert.equal(allMinusTwo.history[0].tiebreakReplayTriggered, true);
+  assert.equal(allMinusTwo.history[0].tiebreakSignedLives, -2);
+  assert.ok(allMinusTwo.players.every((p) => !p.eliminated && p.lives === 1));
+});
+
+test('simultaneous all-eliminated round: 0, -1, -2 ranks strictly 1st, 2nd, 3rd and handles asymmetric starting lives', () => {
+  const base = createMatch(
+    [
+      { id: 'p0', name: 'Zero', isBot: false },
+      { id: 'p1', name: 'MenoUno', isBot: true },
+      { id: 'p2', name: 'MenoDue', isBot: true },
+    ],
+    { ...DEFAULT_BISCA_RULES, initialLives: 3, initialCards: 5 },
+    () => 0.4
+  );
+
+  // 0, -1, -2 -> strict 1st, 2nd, 3rd
+  const after012 = advanceAfterTrick({
+    ...base,
+    leggeIvanUsed: true,
+    phase: 'TRICK_COMPLETE',
+    players: [
+      { ...base.players[0], hand: [], lives: 1, declaration: 1, tricksWon: 0 }, // 0
+      { ...base.players[1], hand: [], lives: 1, declaration: 2, tricksWon: 0 }, // -1
+      { ...base.players[2], hand: [], lives: 1, declaration: 3, tricksWon: 0 }, // -2
+    ],
+  });
+  assert.equal(after012.phase, 'GAME_OVER');
+  assert.deepEqual(after012.winnerIds, ['p0']);
+  const standings012 = computeMatchStandings(after012);
+  assert.deepEqual(
+    standings012.map((s) => ({ id: s.playerId, rank: s.rank, signed: s.finalSignedLives })),
+    [
+      { id: 'p0', rank: 1, signed: 0 },
+      { id: 'p1', rank: 2, signed: -1 },
+      { id: 'p2', rank: 3, signed: -2 },
+    ]
+  );
+
+  // Asymmetric starting lives: p0 has 2 lives and misses by 2 (-> 0), p1 has 1 life and misses by 2 (-> -1), p2 already eliminated
+  const asym = advanceAfterTrick({
+    ...base,
+    leggeIvanUsed: true,
+    phase: 'TRICK_COMPLETE',
+    players: [
+      { ...base.players[0], hand: [], lives: 2, declaration: 2, tricksWon: 0 }, // 0
+      { ...base.players[1], hand: [], lives: 1, declaration: 2, tricksWon: 0 }, // -1
+      { ...base.players[2], hand: [], lives: 0, eliminated: true, declaration: null, tricksWon: 0 },
+    ],
+  });
+  assert.equal(asym.phase, 'GAME_OVER');
+  assert.deepEqual(asym.winnerIds, ['p0']);
+  const standingsAsym = computeMatchStandings(asym);
+  assert.equal(standingsAsym[0].playerId, 'p0');
+  assert.equal(standingsAsym[0].rank, 1);
+  assert.equal(standingsAsym[1].playerId, 'p1');
+  assert.equal(standingsAsym[1].rank, 2);
+});
+
+test('end-of-game edge cases: all strictly negative (-1, -2, -3), 4-player tiebreak (-1, -1, -2, -3) + subsequent negative finish, and 0/-1/-1/-2 ranks', () => {
+  // 1) All strictly negative: -1, -2, -3 -> sole leader at -1 wins immediately
+  const threeBase = createMatch(
+    [
+      { id: 'p0', name: 'A', isBot: false },
+      { id: 'p1', name: 'B', isBot: true },
+      { id: 'p2', name: 'C', isBot: true },
+    ],
+    { ...DEFAULT_BISCA_RULES, initialLives: 3, initialCards: 5 },
+    () => 0.4
+  );
+  const allNeg = advanceAfterTrick({
+    ...threeBase,
+    leggeIvanUsed: true,
+    phase: 'TRICK_COMPLETE',
+    players: [
+      { ...threeBase.players[0], hand: [], lives: 1, declaration: 2, tricksWon: 0 }, // -1
+      { ...threeBase.players[1], hand: [], lives: 1, declaration: 3, tricksWon: 0 }, // -2
+      { ...threeBase.players[2], hand: [], lives: 1, declaration: 4, tricksWon: 0 }, // -3
+    ],
+  });
+  assert.equal(allNeg.phase, 'GAME_OVER');
+  assert.deepEqual(allNeg.winnerIds, ['p0']);
+  assert.deepEqual(
+    computeMatchStandings(allNeg).map((s) => ({
+      id: s.playerId,
+      rank: s.rank,
+      signed: s.finalSignedLives,
+      winner: s.isWinner,
+    })),
+    [
+      { id: 'p0', rank: 1, signed: -1, winner: true },
+      { id: 'p1', rank: 2, signed: -2, winner: false },
+      { id: 'p2', rank: 3, signed: -3, winner: false },
+    ]
+  );
+
+  // 2) 4 players: 0, -1, -1, -2 -> #1, #2, #2, #4
+  const fourBase = createMatch(
+    [
+      { id: 'p0', name: 'A', isBot: false },
+      { id: 'p1', name: 'B', isBot: true },
+      { id: 'p2', name: 'C', isBot: true },
+      { id: 'p3', name: 'D', isBot: true },
+    ],
+    { ...DEFAULT_BISCA_RULES, initialLives: 3, initialCards: 5 },
+    () => 0.4
+  );
+  const four0112 = advanceAfterTrick({
+    ...fourBase,
+    leggeIvanUsed: true,
+    phase: 'TRICK_COMPLETE',
+    players: [
+      { ...fourBase.players[0], hand: [], lives: 1, declaration: 1, tricksWon: 0 }, // 0
+      { ...fourBase.players[1], hand: [], lives: 1, declaration: 2, tricksWon: 0 }, // -1
+      { ...fourBase.players[2], hand: [], lives: 1, declaration: 2, tricksWon: 0 }, // -1
+      { ...fourBase.players[3], hand: [], lives: 1, declaration: 3, tricksWon: 0 }, // -2
+    ],
+  });
+  assert.equal(four0112.phase, 'GAME_OVER');
+  assert.deepEqual(four0112.winnerIds, ['p0']);
+  assert.deepEqual(
+    computeMatchStandings(four0112).map((s) => ({ id: s.playerId, rank: s.rank })),
+    [
+      { id: 'p0', rank: 1 },
+      { id: 'p1', rank: 2 },
+      { id: 'p2', rank: 2 },
+      { id: 'p3', rank: 4 },
+    ]
+  );
+
+  // 3) 4 players: -1, -1, -2, -3 -> p0 & p1 replay with 1 life; p2 (-2) & p3 (-3) eliminated immediately
+  //    and on final standings after p0 beats p1 (-1 vs -2), ranks are strictly 1, 2, 3, 4
+  const fourTiebreak = advanceAfterTrick({
+    ...fourBase,
+    leggeIvanUsed: true,
+    phase: 'TRICK_COMPLETE',
+    players: [
+      { ...fourBase.players[0], hand: [], lives: 1, declaration: 2, tricksWon: 0 }, // -1
+      { ...fourBase.players[1], hand: [], lives: 1, declaration: 2, tricksWon: 0 }, // -1
+      { ...fourBase.players[2], hand: [], lives: 1, declaration: 3, tricksWon: 0 }, // -2
+      { ...fourBase.players[3], hand: [], lives: 1, declaration: 4, tricksWon: 0 }, // -3
+    ],
+  });
+  assert.equal(fourTiebreak.phase, 'ROUND_SUMMARY');
+  assert.equal(fourTiebreak.history[0].tiebreakReplayTriggered, true);
+  assert.equal(fourTiebreak.history[0].tiebreakSignedLives, -1);
+  assert.deepEqual(
+    fourTiebreak.players.map((p) => ({ id: p.id, lives: p.lives, elim: p.eliminated })),
+    [
+      { id: 'p0', lives: 1, elim: false },
+      { id: 'p1', lives: 1, elim: false },
+      { id: 'p2', lives: 0, elim: true },
+      { id: 'p3', lives: 0, elim: true },
+    ]
+  );
+  const nextR = startNextRound(fourTiebreak, () => 0.4);
+  const finalNeg = advanceAfterTrick({
+    ...nextR,
+    phase: 'TRICK_COMPLETE',
+    players: nextR.players.map((p) => {
+      if (p.id === 'p0') return { ...p, hand: [], declaration: 2, tricksWon: 0 }; // -1
+      if (p.id === 'p1') return { ...p, hand: [], declaration: 3, tricksWon: 0 }; // -2
+      return p;
+    }),
+  });
+  assert.equal(finalNeg.phase, 'GAME_OVER');
+  assert.deepEqual(finalNeg.winnerIds, ['p0']);
+  assert.deepEqual(
+    computeMatchStandings(finalNeg).map((s) => ({
+      id: s.playerId,
+      rank: s.rank,
+      signed: s.finalSignedLives,
+    })),
+    [
+      { id: 'p0', rank: 1, signed: -1 },
+      { id: 'p1', rank: 2, signed: -2 },
+      { id: 'p2', rank: 3, signed: -2 },
+      { id: 'p3', rank: 4, signed: -3 },
+    ]
+  );
+});
+
+test('end-of-game edge cases: unused normal Legge Ivan saves all dying players even on simultaneous 0/-1/-2, and 2-player Legge Ivan ∞+ vs normal Legge Ivan behaves cleanly', () => {
+  // 1) Unused Legge Ivan with 3 players dropping simultaneously to 0, -1, -2 -> ALL 3 revive with 1 life and Legge Ivan is consumed
+  const threeBase = createMatch(
+    [
+      { id: 'ivan', name: 'Ivan', isBot: false },
+      { id: 'p1', name: 'Mario', isBot: true },
+      { id: 'p2', name: 'Luigi', isBot: true },
+    ],
+    { ...DEFAULT_BISCA_RULES, initialLives: 3, initialCards: 5 },
+    () => 0.4,
+    { specialRulesByPlayer: { ivan: ['legge_ivan_perpetua'] } }
+  );
+  const allRevived = advanceAfterTrick({
+    ...threeBase,
+    phase: 'TRICK_COMPLETE',
+    players: [
+      { ...threeBase.players[0], hand: [], lives: 1, declaration: 1, tricksWon: 0 }, // 0
+      { ...threeBase.players[1], hand: [], lives: 1, declaration: 2, tricksWon: 0 }, // -1
+      { ...threeBase.players[2], hand: [], lives: 1, declaration: 3, tricksWon: 0 }, // -2
+    ],
+  });
+  assert.equal(allRevived.phase, 'ROUND_SUMMARY');
+  assert.equal(allRevived.leggeIvanUsed, true);
+  assert.equal(allRevived.history[0].leggeIvanTriggered, true);
+  assert.equal(allRevived.history[0].leggeIvanPerpetualTriggered, undefined);
+  assert.equal(allRevived.history[0].tiebreakReplayTriggered, undefined);
+  assert.ok(allRevived.players.every((p) => !p.eliminated && p.lives === 1));
+  assert.equal(isPerpetualLeggeIvanActiveForPlayer(allRevived, 'ivan'), false);
+
+  // 2) 2 players left (Ivan with ∞+ vs Mario): Ivan dies alone -> Legge Ivan ∞+ triggers (not consumed);
+  //    then Mario dies alone -> normal Legge Ivan triggers (consumed);
+  //    then both die simultaneously (0 vs -1) -> Ivan wins via negative tiebreak and earns Miracolato
+  const duel = createMatch(
+    [
+      { id: 'ivan', name: 'Ivan', isBot: false },
+      { id: 'mario', name: 'Mario', isBot: true },
+    ],
+    { ...DEFAULT_BISCA_RULES, initialLives: 2, initialCards: 5 },
+    () => 0.4,
+    { specialRulesByPlayer: { ivan: ['legge_ivan_perpetua'] } }
+  );
+  const r1 = advanceAfterTrick({
+    ...duel,
+    phase: 'TRICK_COMPLETE',
+    players: [
+      { ...duel.players[0], hand: [], lives: 1, declaration: 1, tricksWon: 0 }, // Ivan 0
+      { ...duel.players[1], hand: [], lives: 2, declaration: 0, tricksWon: 0 }, // Mario 2
+    ],
+  });
+  assert.equal(r1.phase, 'ROUND_SUMMARY');
+  assert.equal(r1.leggeIvanUsed, false);
+  assert.equal(r1.history[0].leggeIvanPerpetualTriggered, true);
+  assert.equal(isPerpetualLeggeIvanActiveForPlayer(r1, 'ivan'), true);
+
+  const r2Start = startNextRound(r1, () => 0.4);
+  const r2 = advanceAfterTrick({
+    ...r2Start,
+    phase: 'TRICK_COMPLETE',
+    players: [
+      { ...r2Start.players[0], hand: [], lives: 1, declaration: 0, tricksWon: 0 }, // Ivan 1
+      { ...r2Start.players[1], hand: [], lives: 1, declaration: 1, tricksWon: 0 }, // Mario 0
+    ],
+  });
+  assert.equal(r2.phase, 'ROUND_SUMMARY');
+  assert.equal(r2.leggeIvanUsed, true);
+  assert.equal(r2.history[1].leggeIvanTriggered, true);
+  assert.equal(r2.history[1].leggeIvanPerpetualTriggered, undefined);
+  assert.equal(isPerpetualLeggeIvanActiveForPlayer(r2, 'ivan'), false);
+
+  const r3Start = startNextRound(r2, () => 0.4);
+  const r3 = advanceAfterTrick({
+    ...r3Start,
+    phase: 'TRICK_COMPLETE',
+    players: [
+      { ...r3Start.players[0], hand: [], lives: 1, declaration: 1, tricksWon: 0 }, // Ivan 0
+      { ...r3Start.players[1], hand: [], lives: 1, declaration: 2, tricksWon: 0 }, // Mario -1
+    ],
+  });
+  assert.equal(r3.phase, 'GAME_OVER');
+  assert.deepEqual(r3.winnerIds, ['ivan']);
+  const duelStandings = computeMatchStandings(r3);
+  assert.deepEqual(
+    duelStandings.map((s) => ({ id: s.playerId, rank: s.rank, signed: s.finalSignedLives })),
+    [
+      { id: 'ivan', rank: 1, signed: 0 },
+      { id: 'mario', rank: 2, signed: -1 },
+    ]
+  );
+  assert.ok(duelStandings[0].awards.some((a) => a.id === 'miracolato'));
+  assert.ok(!duelStandings[0].awards.some((a) => a.id === 're_dei_pirati'));
+});
+
+

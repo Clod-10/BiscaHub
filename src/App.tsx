@@ -917,6 +917,27 @@ export default function App() {
     return null;
   }, [accountAuth.authConfig?.creator, accountAuth.user]);
 
+  const perpetualIvanNickname = useMemo<string | null>(() => {
+    if (
+      accountAuth.user?.nickname &&
+      accountAuth.user.specialRules.includes('legge_ivan_perpetua')
+    ) {
+      return accountAuth.user.nickname;
+    }
+    if (accountAuth.authConfig?.perpetualIvan?.nickname) {
+      return accountAuth.authConfig.perpetualIvan.nickname;
+    }
+    if (match?.specialRulesByPlayer) {
+      for (const [playerId, rulesList] of Object.entries(match.specialRulesByPlayer)) {
+        if (rulesList.includes('legge_ivan_perpetua')) {
+          const player = match.players.find((p) => p.id === playerId && !p.isBot);
+          if (player?.name) return player.name;
+        }
+      }
+    }
+    return null;
+  }, [accountAuth.authConfig?.perpetualIvan?.nickname, accountAuth.user, match]);
+
   // Report completed offline Bisca matches to server stats when logged in (once per match; silent offline)
   useEffect(() => {
     if (isOnline || !match || match.phase !== 'GAME_OVER') return;
@@ -1702,7 +1723,7 @@ export default function App() {
                             <span className="font-display text-base font-bold truncate max-w-full leading-tight text-[#f5d078]">
                               {accountAuth.user.nickname}
                             </span>
-                            <span className="mt-0.5 text-[9px] uppercase tracking-[0.18em] leading-none whitespace-nowrap text-[#e7c97f]/90 font-semibold">
+                            <span className="mt-0.5 text-[10px] leading-none whitespace-nowrap text-[#e7c97f] font-semibold">
                               Creator
                             </span>
                           </div>
@@ -1938,10 +1959,10 @@ export default function App() {
                 type="button"
                 data-testid="homepage-creator-signature"
                 onClick={() => setProfileModalUserId(creatorIdentity.userId)}
-                className="text-xs text-[#b4a489] hover:text-[#f5d078] transition-colors cursor-pointer"
+                className="text-[10px] text-[#d4a74a] hover:text-[#f5d078] transition-colors cursor-pointer"
               >
                 by{' '}
-                <span className="font-semibold text-[#f5d078] underline underline-offset-4 decoration-[#d4a74a]/45 hover:decoration-[#f5d078]/85">
+                <span className="underline underline-offset-4 decoration-[#d4a74a]/45 hover:decoration-[#f5d078]/80">
                   {creatorIdentity.nickname}
                 </span>
               </button>
@@ -2052,6 +2073,7 @@ export default function App() {
           onClose={() => setRulesOpen(false)}
           rules={activeRules}
           playerCount={activeLobbyPlayers.length}
+          perpetualIvanNickname={perpetualIvanNickname}
         />
       )}
 

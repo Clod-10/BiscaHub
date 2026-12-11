@@ -1,5 +1,6 @@
 import React from 'react';
 import { Bot } from 'lucide-react';
+import { InfinityPlusMark } from '../InfinityPlusMark';
 import { PirateCompassIcon } from '../PirateCompassIcon';
 
 export function getOpponentSeatBoxClass(params: {
@@ -92,14 +93,14 @@ export const PerpetualIvanBadge: React.FC<{ playerId: string; compact?: boolean 
 }) => (
   <span
     data-testid={`perpetual-ivan-badge-${playerId}`}
-    title="Legge Ivan perpetua attiva"
-    aria-label="Legge Ivan perpetua attiva"
-    className={`inline-flex items-center justify-center rounded-full bg-[#0f291c] border border-[#34d399]/70 text-[#6ee7b7] font-mono-num font-bold shrink-0 shadow-[0_0_8px_rgba(52,211,153,0.35)] ${
-      compact ? 'px-1 py-0 text-[10px] leading-[14px]' : 'px-1.5 py-0.5 text-[11px] leading-none gap-0.5'
+    title="Legge Ivan ∞+ attiva"
+    aria-label="Legge Ivan ∞+ attiva"
+    className={`inline-flex items-center justify-center rounded-full bg-[#0f291c] border border-[#34d399]/70 text-[#6ee7b7] font-bold shrink-0 shadow-[0_0_8px_rgba(52,211,153,0.35)] ${
+      compact ? 'px-1.5 py-0.5 text-[10px] leading-none' : 'px-1.5 py-0.5 text-[10px] leading-none gap-1'
     }`}
   >
-    <span aria-hidden="true">∞</span>
-    {!compact && <span className="hidden sm:inline text-[9px] uppercase tracking-wider">Ivan</span>}
+    {!compact && <span className="hidden sm:inline text-[9px] uppercase tracking-wider">Legge Ivan</span>}
+    <InfinityPlusMark className={compact ? 'h-[8px] w-auto' : 'h-[8.5px] w-auto'} />
   </span>
 );
 

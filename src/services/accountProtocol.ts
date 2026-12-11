@@ -85,6 +85,7 @@ export interface AuthConfigResponse {
   enabled: boolean;
   googleClientId: string | null;
   creator?: CreatorPublicIdentity | null;
+  perpetualIvan?: CreatorPublicIdentity | null;
 }
 
 export interface AuthUserSummary {

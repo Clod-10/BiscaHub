@@ -16,6 +16,7 @@ import {
   getChatCooldownRemainingMs,
   getChatMessageCharCount,
   isChatScrolledNearBottom,
+  isSingleEmojiChatMessage,
   isValidChatReactionEmoji,
   LIVE_CHAT_BURST_MAX_MESSAGES,
   LIVE_CHAT_BURST_WINDOW_MS,
@@ -57,6 +58,32 @@ test('sanitizeChatMessageText trims newlines/extra spaces and clamps at 200 Unic
   assert.equal(LIVE_CHAT_MAX_LENGTH, 200);
   assert.equal(LIVE_CHAT_MAX_MESSAGES, 200);
   assert.ok(LIVE_CHAT_QUICK_EMOJIS.includes('🏴‍☠️'));
+  assert.ok(!(LIVE_CHAT_QUICK_EMOJIS as readonly string[]).includes('💀'));
+});
+
+test('isSingleEmojiChatMessage returns true only for a single emoji grapheme and zero other characters', () => {
+  // Single emojis of every kind
+  assert.equal(isSingleEmojiChatMessage('😂'), true);
+  assert.equal(isSingleEmojiChatMessage('🏴‍☠️'), true);
+  assert.equal(isSingleEmojiChatMessage('❤️'), true);
+  assert.equal(isSingleEmojiChatMessage('👍🏽'), true);
+  assert.equal(isSingleEmojiChatMessage('👨‍👩‍👧‍👦'), true);
+  assert.equal(isSingleEmojiChatMessage('🇮🇹'), true);
+  assert.equal(isSingleEmojiChatMessage('1️⃣'), true);
+  assert.equal(isSingleEmojiChatMessage('  🔥  '), true);
+
+  // Must be false for empty, plain text, numbers, symbols, multiple emojis, or mixed text
+  assert.equal(isSingleEmojiChatMessage(''), false);
+  assert.equal(isSingleEmojiChatMessage('   '), false);
+  assert.equal(isSingleEmojiChatMessage('a'), false);
+  assert.equal(isSingleEmojiChatMessage('1'), false);
+  assert.equal(isSingleEmojiChatMessage('!'), false);
+  assert.equal(isSingleEmojiChatMessage('©'), false);
+  assert.equal(isSingleEmojiChatMessage('😂😂'), false);
+  assert.equal(isSingleEmojiChatMessage('😂 🔥'), false);
+  assert.equal(isSingleEmojiChatMessage('🏴‍☠️🏴‍☠️'), false);
+  assert.equal(isSingleEmojiChatMessage('😂 ahah'), false);
+  assert.equal(isSingleEmojiChatMessage('🔥!'), false);
 });
 
 test('anti-spam cooldown enforces 2.5s delay for legacy single-timestamp callers and allows 3-message burst in 6s window', () => {
@@ -96,7 +123,9 @@ test('anti-spam cooldown enforces 2.5s delay for legacy single-timestamp callers
 });
 
 test('chat reactions enforce the 5 allowed emojis and toggle/swap cleanly per user', () => {
-  assert.deepEqual([...LIVE_CHAT_REACTION_EMOJIS], ['❤️', '💀', '😂', '😡', '🤡']);
+  assert.deepEqual([...LIVE_CHAT_REACTION_EMOJIS], ['❤️', '🏴‍☠️', '😂', '😡', '🤡']);
+  assert.equal(isValidChatReactionEmoji('🏴‍☠️'), true);
+  assert.equal(isValidChatReactionEmoji('💀'), false);
   assert.equal(isValidChatReactionEmoji('🤡'), true);
   assert.equal(isValidChatReactionEmoji('🔥'), false);
 

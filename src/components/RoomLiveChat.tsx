@@ -21,6 +21,7 @@ import {
   getChatBurstCooldownRemainingMs,
   getChatMessageCharCount,
   isChatScrolledNearBottom,
+  isSingleEmojiChatMessage,
   LIVE_CHAT_MAX_LENGTH,
   LIVE_CHAT_QUICK_EMOJIS,
   LIVE_CHAT_REACTION_EMOJIS,
@@ -1062,24 +1063,33 @@ export const RoomLiveChat: React.FC<RoomLiveChatProps> = ({
                       </button>
                     )}
 
-                    <p className="text-xs leading-snug break-words whitespace-pre-wrap">
-                      {textSegments.map((segment, segIdx) =>
-                        segment.isMention ? (
-                          <span
-                            key={segIdx}
-                            className={
-                              segment.isSelfMention
-                                ? 'rounded px-1 py-0.5 bg-[#d4a74a]/25 text-[#fde68a] font-semibold ring-1 ring-[#d4a74a]/45'
-                                : 'font-semibold text-[#f5d078]'
-                            }
-                          >
-                            {segment.text}
-                          </span>
-                        ) : (
-                          <React.Fragment key={segIdx}>{segment.text}</React.Fragment>
-                        )
-                      )}
-                    </p>
+                    {isSingleEmojiChatMessage(msg.text) ? (
+                      <p
+                        data-single-emoji="true"
+                        className="text-3xl leading-tight py-0.5 text-center select-text"
+                      >
+                        {msg.text.trim()}
+                      </p>
+                    ) : (
+                      <p className="text-xs leading-snug break-words whitespace-pre-wrap">
+                        {textSegments.map((segment, segIdx) =>
+                          segment.isMention ? (
+                            <span
+                              key={segIdx}
+                              className={
+                                segment.isSelfMention
+                                  ? 'rounded px-1 py-0.5 bg-[#d4a74a]/25 text-[#fde68a] font-semibold ring-1 ring-[#d4a74a]/45'
+                                  : 'font-semibold text-[#f5d078]'
+                              }
+                            >
+                              {segment.text}
+                            </span>
+                          ) : (
+                            <React.Fragment key={segIdx}>{segment.text}</React.Fragment>
+                          )
+                        )}
+                      </p>
+                    )}
                   </div>
 
                   {/* Subtle React + Reply icon buttons beside bubble */}

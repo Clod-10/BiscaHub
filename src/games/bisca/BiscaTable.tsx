@@ -6,6 +6,7 @@ import {
   EyeOff,
   Heart,
   Lock,
+  Megaphone,
 } from 'lucide-react';
 import {
   advanceAfterTrick,
@@ -41,6 +42,7 @@ import {
 import { PirateCard } from '../../components/PirateCard';
 import { ParrotFlightOverlay } from './ParrotFlightOverlay';
 import { HistoryDrawer } from './HistoryDrawer';
+import { InfinityPlusMark } from '../../components/InfinityPlusMark';
 import { TableFeltBackground } from '../../components/TableFeltBackground';
 import { RoomLiveChat } from '../../components/RoomLiveChat';
 import { CreatorEmblem, VerifiedAccountBadge } from '../../components/VerifiedAccountBadge';
@@ -103,6 +105,12 @@ import { useTablePreferences } from '../../hooks/useTablePreferences';
 import { useTurnAlert } from '../../hooks/useTurnAlert';
 import { useShipBellNudge } from '../../hooks/useShipBellNudge';
 import { useTableReactions } from '../../hooks/useTableReactions';
+import {
+  buildCheerReactionText,
+  CHEER_REACTION_EMOJI,
+  getAliveCheerTargets,
+  resolveCheerTargetId,
+} from '../../utils/cheerHelpers';
 
 export interface OnlineGameActions {
   bid: (value: number, roundIndex: number, turnIndex: number) => boolean;
@@ -373,12 +381,33 @@ export const GameTable: React.FC<GameTableProps> = ({
     [match.history]
   );
 
+  const perpetualIvanRevivedIds = useMemo(() => {
+    const map = new Map<string, boolean>();
+    for (const entry of match.history) {
+      for (const r of entry.results) {
+        if (r.revivedByLeggeIvan) {
+          map.set(r.playerId, Boolean(entry.leggeIvanPerpetualTriggered));
+        }
+      }
+    }
+    return map;
+  }, [match.history]);
+
   const forbiddenBid =
     !isMissingOnlineSeat && match.phase === 'BIDDING' && activePlayer?.id === humanPlayer.id
       ? getForbiddenDeclaration(match, match.turnIndex)
       : null;
 
   const activePlayersForRound = match.players.filter((p) => !p.eliminated);
+  const aliveCheerTargets = useMemo(
+    () => getAliveCheerTargets(match.players, humanPlayer.id),
+    [match.players, humanPlayer.id]
+  );
+  const [preferredCheerTargetId, setPreferredCheerTargetId] = useState<string | null>(null);
+  const selectedCheerTargetId = resolveCheerTargetId(aliveCheerTargets, preferredCheerTargetId);
+  const selectedCheerTarget =
+    aliveCheerTargets.find((p) => p.id === selectedCheerTargetId) ?? null;
+
   const totalDeclared = activePlayersForRound.reduce(
     (acc, p) => acc + (p.declaration ?? 0),
     0
@@ -2246,7 +2275,13 @@ export const GameTable: React.FC<GameTableProps> = ({
                                 className={`inline-flex items-center gap-0.5 sm:gap-1 ${
                                   isIvanOne ? 'text-[#6ee7b7]' : 'text-[#fca5a5]'
                                 }`}
-                                title={isIvanOne ? 'Rientrato con Legge Ivan' : undefined}
+                                title={
+                                  isIvanOne
+                                    ? perpetualIvanRevivedIds.get(opp.id)
+                                      ? 'Rientrato con Legge Ivan ∞+'
+                                      : 'Rientrato con Legge Ivan'
+                                    : undefined
+                                }
                               >
                                 <Heart
                                   className={`w-2.5 h-2.5 sm:w-3 sm:h-3 ${
@@ -2390,7 +2425,11 @@ export const GameTable: React.FC<GameTableProps> = ({
             </div>
 
             {/* Center Trick Zone */}
-            <div className="my-auto py-1 sm:py-4 flex flex-col items-center justify-center gap-1.5 sm:gap-3 relative z-20">
+            <div
+              className={`my-auto py-1 sm:py-4 flex flex-col items-center justify-center gap-1.5 sm:gap-3 relative z-20 ${
+                pendingAceCardId ? 'min-h-[126px] sm:min-h-[164px]' : ''
+              }`}
+            >
               {isBlindRound && (match.phase === 'BIDDING' || match.phase === 'PLAYING') && (
                 <div className="rounded-lg bg-[#19120d]/85 border border-[#f59e0b]/45 px-3 py-1 text-[11px] sm:text-xs text-[#fcd34d] text-center max-w-md">
                   Giro alla cieca: non vedi la tua carta, ma vedi quelle degli altri pirati
@@ -2422,7 +2461,7 @@ export const GameTable: React.FC<GameTableProps> = ({
                     </div>
                   </div>
                 )}
-                {match.phase === 'PLAYING' && (
+                {match.phase === 'PLAYING' && !pendingAceCardId && (
                   <div className="flex flex-col items-center gap-1.5">
                     <div className="text-xs sm:text-base font-semibold text-[#fdf8ec] drop-shadow-[0_1px_3px_rgba(0,0,0,0.8)]">
                       {isBidPauseActive
@@ -2630,6 +2669,50 @@ export const GameTable: React.FC<GameTableProps> = ({
                   </div>
                 )}
 
+              {/* Asso di Denari Choice Panel — anchored inside the colored felt center zone so all declarations stay visible */}
+              {pendingAceCardId && (
+                <div
+                  className="absolute inset-x-0 top-1/2 -translate-y-1/2 z-30 flex items-center justify-center pointer-events-auto"
+                  role="dialog"
+                  aria-modal="true"
+                  data-testid="ace-choice-modal"
+                >
+                  <div className="w-full max-w-[316px] sm:max-w-[384px] rounded-xl bg-[#19120d] border border-[#d4a74a]/75 shadow-[0_12px_32px_rgba(0,0,0,0.82)] px-3 py-2.5 sm:px-5 sm:py-4 text-center space-y-2 sm:space-y-3">
+                    <h3 className="font-display text-sm sm:text-base font-bold text-[#fdf8ec] leading-tight">
+                      Asso di Denari — Scelta Strategica
+                    </h3>
+                    <p className="text-[11px] sm:text-xs text-[#dfd3be] leading-snug">
+                      {isBlindRound
+                        ? 'Carta scoperta: hai pescato l’Asso di Denari! '
+                        : isActiveSingleCardHand
+                          ? 'Ultima carta in mano: '
+                          : ''}
+                      Vuoi che valga come carta più forte o più debole della presa?
+                    </p>
+                    <div className="grid grid-cols-2 gap-2 sm:gap-2.5 pt-0.5">
+                      <button
+                        type="button"
+                        onClick={() => confirmAceChoice('max')}
+                        className={`py-2 sm:py-2.5 px-2.5 sm:px-3.5 rounded-lg bg-[#d4a74a] text-[#140e09] font-semibold text-xs sm:text-sm hover:bg-[#e5b95f] cursor-pointer shadow-md whitespace-nowrap ${
+                          aceDraftChoice === 'max' ? 'ring-2 ring-[#fdf8ec]' : ''
+                        }`}
+                      >
+                        Massimo (Prende)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => confirmAceChoice('min')}
+                        className={`py-2 sm:py-2.5 px-2.5 sm:px-3.5 rounded-lg bg-[#271c15] border border-[#d4a74a]/45 text-[#fdf8ec] font-semibold text-xs sm:text-sm hover:bg-[#33241b] cursor-pointer shadow-md whitespace-nowrap ${
+                          aceDraftChoice === 'min' ? 'ring-2 ring-[#fdf8ec]' : ''
+                        }`}
+                      >
+                        Minimo (Lascia)
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
+
             </div>
           </div>
         </div>
@@ -2796,7 +2879,13 @@ export const GameTable: React.FC<GameTableProps> = ({
                         className={`inline-flex items-center gap-1 ${
                           isHumanIvanOne ? 'text-[#6ee7b7]' : 'text-[#fca5a5]'
                         }`}
-                        title={isHumanIvanOne ? 'Rientrato con Legge Ivan' : undefined}
+                        title={
+                          isHumanIvanOne
+                            ? perpetualIvanRevivedIds.get(humanPlayer.id)
+                              ? 'Rientrato con Legge Ivan ∞+'
+                              : 'Rientrato con Legge Ivan'
+                            : undefined
+                        }
                       >
                         <Heart
                           className={`w-3.5 h-3.5 ${
@@ -2994,54 +3083,73 @@ export const GameTable: React.FC<GameTableProps> = ({
               {displayedHand.length === 0 && !humanLockedPremove && !humanPlayer.eliminated && (
                 <div className="text-xs text-[#9e8d73] py-3 sm:py-6">Mano completata</div>
               )}
+
+              {humanPlayer.eliminated &&
+                match.phase !== 'GAME_OVER' &&
+                selectedCheerTarget && (
+                  <div
+                    data-testid="eliminated-cheer-bar"
+                    className="flex flex-col items-center xl:items-end gap-2 w-full sm:w-auto py-1"
+                  >
+                    <button
+                      type="button"
+                      data-testid="cheer-player-btn"
+                      disabled={reactionLockedThisRound}
+                      onClick={() =>
+                        handlePickReaction(
+                          CHEER_REACTION_EMOJI,
+                          buildCheerReactionText(selectedCheerTarget.name)
+                        )
+                      }
+                      title={
+                        reactionLockedThisRound
+                          ? `Hai usato tutte le ${maxReactionsPerRound} frasi di questo round`
+                          : `Fai il tifo per ${selectedCheerTarget.name} (${remainingReactionsThisRound}/${maxReactionsPerRound} rimaste)`
+                      }
+                      className={`inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl border text-xs sm:text-sm font-semibold transition-colors max-w-full ${
+                        reactionLockedThisRound
+                          ? 'bg-[#1a130e] border-white/10 text-[#6d5f4b] cursor-not-allowed'
+                          : 'bg-[#d4a74a] border-[#f5d078]/70 text-[#140e09] hover:bg-[#e5b95f] shadow-md cursor-pointer'
+                      }`}
+                    >
+                      <Megaphone className="w-4 h-4 shrink-0" />
+                      <span className="truncate">
+                        {buildCheerReactionText(selectedCheerTarget.name)}
+                      </span>
+                    </button>
+
+                    {aliveCheerTargets.length > 1 && (
+                      <div
+                        role="group"
+                        aria-label="Scegli per chi tifare"
+                        className="flex flex-wrap items-center justify-center xl:justify-end gap-1.5"
+                      >
+                        {aliveCheerTargets.map((target) => {
+                          const isSelected = target.id === selectedCheerTarget.id;
+                          return (
+                            <button
+                              key={target.id}
+                              type="button"
+                              aria-pressed={isSelected}
+                              onClick={() => setPreferredCheerTargetId(target.id)}
+                              className={`px-2.5 py-1 rounded-lg border text-[11px] font-medium transition-colors cursor-pointer max-w-[140px] truncate ${
+                                isSelected
+                                  ? 'bg-[#2b1e12] border-[#d4a74a] text-[#f5d078]'
+                                  : 'bg-[#120d0a] border-white/12 text-[#cbbba0] hover:border-[#d4a74a]/45 hover:text-[#fdf8ec]'
+                              }`}
+                            >
+                              {target.name}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                )}
             </div>
           </div>
         </section>
       </main>
-
-      {/* Asso di Denari Choice Modal */}
-      {pendingAceCardId && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/10 p-3 pb-24 sm:p-4 sm:pb-4"
-          role="dialog"
-          aria-modal="true"
-          data-testid="ace-choice-modal"
-        >
-          <div className="w-full max-w-sm sm:max-w-md rounded-xl bg-[#19120d]/58 backdrop-blur-[1.5px] border border-[#d4a74a]/65 shadow-[0_10px_30px_rgba(0,0,0,0.45)] p-4 sm:p-6 text-center space-y-2.5 sm:space-y-4">
-            <h3 className="font-display text-lg sm:text-xl font-bold text-[#fdf8ec] drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)]">
-              Asso di Denari — Scelta Strategica
-            </h3>
-            <p className="text-xs sm:text-sm text-[#f3ead8] drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)]">
-              {isBlindRound
-                ? 'Carta scoperta: hai pescato l’Asso di Denari! '
-                : isActiveSingleCardHand
-                  ? 'Ultima carta in mano: '
-                  : ''}
-              Vuoi che l’Asso di Denari valga come carta più forte o più debole della presa?
-            </p>
-            <div className="grid grid-cols-2 gap-2.5 sm:gap-3 pt-1 sm:pt-2">
-              <button
-                type="button"
-                onClick={() => confirmAceChoice('max')}
-                className={`py-2.5 sm:py-3 px-3 sm:px-4 rounded-lg bg-[#d4a74a]/95 text-[#140e09] font-semibold text-xs sm:text-sm hover:bg-[#e5b95f] cursor-pointer shadow-md ${
-                  aceDraftChoice === 'max' ? 'ring-2 ring-[#fdf8ec]' : ''
-                }`}
-              >
-                Massimo (Prende)
-              </button>
-              <button
-                type="button"
-                onClick={() => confirmAceChoice('min')}
-                className={`py-2.5 sm:py-3 px-3 sm:px-4 rounded-lg bg-[#271c15]/75 border border-[#d4a74a]/45 text-[#fdf8ec] font-semibold text-xs sm:text-sm hover:bg-[#33241b]/90 cursor-pointer shadow-md ${
-                  aceDraftChoice === 'min' ? 'ring-2 ring-[#fdf8ec]' : ''
-                }`}
-              >
-                Minimo (Lascia)
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
 
       {/* Premove Confirmation Modal */}
       {pendingPremoveCardId && (() => {
@@ -3054,7 +3162,7 @@ export const GameTable: React.FC<GameTableProps> = ({
         return (
           <div
             className={`fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 ${
-              isPendingAce ? 'bg-black/10 pb-24 sm:pb-4' : 'bg-black/75'
+              isPendingAce ? 'bg-black/40 pb-20 sm:pb-4' : 'bg-black/75'
             }`}
             role="dialog"
             aria-modal="true"
@@ -3067,20 +3175,20 @@ export const GameTable: React.FC<GameTableProps> = ({
             }}
           >
             <div
-              className={`w-full max-w-sm rounded-xl border border-[#d4a74a]/65 text-center shadow-[0_10px_30px_rgba(0,0,0,0.45)] ${
+              className={`w-full rounded-xl border border-[#d4a74a]/65 bg-[#19120d] text-center shadow-2xl ${
                 isPendingAce
-                  ? 'bg-[#19120d]/58 backdrop-blur-[1.5px] p-3.5 sm:p-5 space-y-2.5 sm:space-y-3.5'
-                  : 'bg-[#19120d] p-4 sm:p-5 space-y-3.5 shadow-2xl'
+                  ? 'max-w-[316px] sm:max-w-sm p-3.5 sm:p-4 space-y-2.5 sm:space-y-3'
+                  : 'max-w-sm p-4 sm:p-5 space-y-3.5'
               }`}
               onClick={(e) => e.stopPropagation()}
             >
               <div className={`flex flex-col items-center ${isPendingAce ? 'gap-1.5 sm:gap-2' : 'gap-2'}`}>
-                <h3 className="font-display text-lg sm:text-xl font-bold text-[#fdf8ec] h-7 leading-7 whitespace-nowrap drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)]">
+                <h3 className="font-display text-lg sm:text-xl font-bold text-[#fdf8ec] h-7 leading-7 whitespace-nowrap">
                   {isTurnAlreadyMine ? 'Tocca già a te!' : 'Conferma Premove'}
                 </h3>
                 <PirateCard suit={pendingCard.suit} rank={pendingCard.rank} size={isPendingAce ? 'xs' : 'sm'} className={isPendingAce ? 'sm:scale-110' : ''} />
-                <div className={`${isPendingAce ? 'min-h-[2.5rem] sm:h-[4.25rem]' : 'h-[4.75rem]'} flex items-center justify-center px-1`}>
-                  <p className={`text-xs sm:text-sm leading-relaxed ${isPendingAce ? 'text-[#f3ead8] drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)]' : 'text-[#cbbba0]'}`}>
+                <div className={`${isPendingAce ? 'min-h-[2.25rem] sm:h-[3.5rem]' : 'h-[4.75rem]'} flex items-center justify-center px-1`}>
+                  <p className="text-xs sm:text-sm leading-relaxed text-[#cbbba0]">
                     {isTurnAlreadyMine
                       ? isPendingAce
                         ? 'È arrivato il tuo turno: scegli se l’Asso di Denari deve prendere tutto o non prendere.'
@@ -3216,7 +3324,7 @@ export const GameTable: React.FC<GameTableProps> = ({
           aria-modal="true"
         >
           <div
-            className={`w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-xl bg-[#19120d] border p-4 sm:p-6 space-y-4 ${
+            className={`w-full max-w-xl max-h-[90vh] overflow-y-auto rounded-xl bg-[#19120d] border p-4 sm:p-6 space-y-4 ${
               isRoundSummaryBlindBonus
                 ? 'border-[#f87171]/80 animate-blind-bonus-flash'
                 : isRoundSummaryIvan
@@ -3244,7 +3352,12 @@ export const GameTable: React.FC<GameTableProps> = ({
                     data-testid="legge-ivan-perpetual-banner"
                     className="rounded-lg bg-[#0f2419] border border-[#34d399]/55 px-3.5 py-2.5 text-xs font-semibold text-[#6ee7b7]"
                   >
-                    Ivan risorge, la Legge Ivan resta attiva!
+                    <span className="inline-flex items-center gap-1 align-baseline">
+                      <span>Legge Ivan</span>
+                      <InfinityPlusMark className="h-[0.68em] w-auto" />
+                      <span>:</span>
+                    </span>{' '}
+                    {revived[0]?.name ?? 'Ivan'} risorge, la Legge Ivan resta attiva!
                   </div>
                 );
               }
@@ -3255,6 +3368,26 @@ export const GameTable: React.FC<GameTableProps> = ({
                   {revived.length > 1
                     ? 'tornano in vita con una vita!'
                     : 'torna in vita con una vita!'}
+                </div>
+              );
+            })()}
+
+            {match.history[match.history.length - 1]?.tiebreakReplayTriggered && (() => {
+              const latestRound = match.history[match.history.length - 1];
+              const survivors = latestRound.results.filter((r) => r.survivedByTiebreak);
+              const signedLives = latestRound.tiebreakSignedLives;
+              const signedLabel =
+                typeof signedLives === 'number'
+                  ? ` (${signedLives} ${Math.abs(signedLives) === 1 ? 'vita' : 'vite'})`
+                  : '';
+              return (
+                <div
+                  data-testid="tiebreak-replay-banner"
+                  className="rounded-lg bg-[#271b0d] border border-[#d4a74a]/55 px-3.5 py-2.5 text-xs text-[#f5d078]"
+                >
+                  <strong>Spareggio vite:</strong>{' '}
+                  {survivors.map((r) => r.name).join(', ')} pareggiano in testa{signedLabel} e
+                  rigiocano con 1 vita!
                 </div>
               );
             })()}
@@ -3277,92 +3410,156 @@ export const GameTable: React.FC<GameTableProps> = ({
               );
             })()}
 
-            <div className="space-y-2">
-              {computeRoundSummaryRows(match.history[match.history.length - 1]?.results ?? []).map(
-                ({ rank, result: r }) => {
-                  const isRowCreator = creatorUidSet.has(r.playerId);
-                  return (
-                  <div
-                    key={r.playerId}
-                    className={`flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1.5 sm:gap-3 rounded-lg border px-3.5 py-2.5 sm:px-4 text-sm ${
-                      isRowCreator
-                        ? 'bg-gradient-to-r from-[#22170d] via-[#17100a] to-[#110c09] border-[#e7b952]/65'
-                        : 'bg-[#110c09] border-white/10'
-                    }`}
-                  >
-                    <div className="flex items-center flex-wrap gap-x-2 gap-y-0.5 min-w-0">
-                      <span className="font-mono-num font-bold text-[#d4a74a] shrink-0">
-                        #{rank}
-                      </span>
-                      <span
-                        className={`truncate max-w-full ${
-                          isRowCreator ? 'font-semibold text-[#f5d078]' : 'font-medium text-[#fdf8ec]'
+            {(() => {
+              const summaryRows = computeRoundSummaryRows(
+                match.history[match.history.length - 1]?.results ?? []
+              );
+              const hasAnyStatusColumn = summaryRows.some(
+                ({ result: row }) =>
+                  row.revivedByLeggeIvan ||
+                  row.survivedByTiebreak ||
+                  row.bonusLifeByBlindWin ||
+                  row.eliminatedNow
+              );
+              return (
+                <div className="space-y-2">
+                  {summaryRows.map(({ rank, result: r }) => {
+                    const isRowCreator = creatorUidSet.has(r.playerId);
+                    const hasRowStatus = Boolean(
+                      r.revivedByLeggeIvan ||
+                        r.survivedByTiebreak ||
+                        r.bonusLifeByBlindWin ||
+                        r.eliminatedNow
+                    );
+                    return (
+                      <div
+                        key={r.playerId}
+                        className={`rounded-lg border px-3.5 py-2.5 sm:px-4 text-sm ${
+                          hasAnyStatusColumn
+                            ? 'flex flex-col gap-1.5 sm:grid sm:grid-cols-[minmax(0,1fr)_7.5rem_11.5rem] sm:items-center sm:gap-3'
+                            : 'flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1.5 sm:gap-3'
+                        } ${
+                          isRowCreator
+                            ? 'bg-gradient-to-r from-[#22170d] via-[#17100a] to-[#110c09] border-[#e7b952]/65'
+                            : 'bg-[#110c09] border-white/10'
                         }`}
                       >
-                        {r.name}
-                      </span>
-                      {isRowCreator ? (
-                        <CreatorEmblem size="xs" />
-                      ) : verifiedAccountsByUid?.[r.playerId] ? (
-                        <VerifiedAccountBadge size="xs" />
-                      ) : null}
-                      {isPerpetualLeggeIvanActiveForPlayer(match, r.playerId) && (
-                        <PerpetualIvanBadge playerId={r.playerId} compact />
-                      )}
-                      {r.revivedByLeggeIvan && (
-                        <span className="text-xs font-medium text-[#34d399] whitespace-nowrap">
-                          Legge Ivan
-                        </span>
-                      )}
-                      {r.bonusLifeByBlindWin && (
-                        <span className="text-xs font-medium text-[#f87171] whitespace-nowrap">
-                          Bonus Balù · +1 ♥
-                        </span>
-                      )}
-                      {r.eliminatedNow && (
-                        <span className="text-xs font-medium text-[#f87171] whitespace-nowrap">
-                          Affondato
-                        </span>
-                      )}
-                    </div>
-                    <div className="flex items-center justify-between sm:justify-end gap-3 sm:gap-4 pl-7 sm:pl-0 font-mono-num text-xs shrink-0">
-                      <span className="text-[#cbbba0]">
-                        Prese {r.won}/{r.declared}
-                      </span>
-                      <span
-                        className={
-                          r.livesDelta > 0 || r.bonusLifeByBlindWin
-                            ? 'text-[#f87171] font-semibold'
-                            : r.livesDelta < 0
-                              ? 'text-[#f87171]'
-                              : 'text-[#a6957a]'
-                        }
-                      >
-                        {r.livesDelta > 0
-                          ? `+${r.livesDelta} ${r.livesDelta === 1 ? 'vita' : 'vite'}`
-                          : r.livesDelta === 0
-                            ? 'Salvo'
-                            : r.livesDelta === -1
-                              ? '-1 vita'
-                              : `${r.livesDelta} vite`}
-                      </span>
-                      <span
-                        className={
-                          r.bonusLifeByBlindWin
-                            ? 'text-[#f87171] font-semibold'
-                            : r.livesAfter === 1 && ivanPlayerIds.has(r.playerId)
-                              ? 'text-[#6ee7b7]'
-                              : 'text-[#f5d078]'
-                        }
-                      >
-                        {r.livesAfter} ♥
-                      </span>
-                    </div>
-                  </div>
-                  );
-                }
-              )}
-            </div>
+                        <div
+                          className={
+                            hasAnyStatusColumn
+                              ? 'grid grid-cols-[minmax(0,1fr)_7rem] items-center gap-2 sm:contents'
+                              : 'contents'
+                          }
+                        >
+                          <div className="flex items-center flex-wrap gap-x-2 gap-y-0.5 min-w-0">
+                            <span className="font-mono-num font-bold text-[#d4a74a] shrink-0">
+                              #{rank}
+                            </span>
+                            <span
+                              className={`truncate max-w-full ${
+                                isRowCreator
+                                  ? 'font-semibold text-[#f5d078]'
+                                  : 'font-medium text-[#fdf8ec]'
+                              }`}
+                            >
+                              {r.name}
+                            </span>
+                            {isRowCreator ? (
+                              <CreatorEmblem size="xs" />
+                            ) : verifiedAccountsByUid?.[r.playerId] ? (
+                              <VerifiedAccountBadge size="xs" />
+                            ) : null}
+                            {isPerpetualLeggeIvanActiveForPlayer(match, r.playerId) && (
+                              <PerpetualIvanBadge playerId={r.playerId} compact />
+                            )}
+                          </div>
+                          {hasAnyStatusColumn && (
+                            <div
+                              data-testid={`round-summary-status-${r.playerId}`}
+                              className="flex flex-col items-center justify-center text-center min-w-0"
+                            >
+                              {r.revivedByLeggeIvan && (
+                                <span
+                                  data-testid={`legge-ivan-label-${r.playerId}`}
+                                  className="text-xs font-medium text-[#34d399] whitespace-nowrap inline-flex items-center gap-1"
+                                >
+                                  {match.history[match.history.length - 1]?.leggeIvanPerpetualTriggered ? (
+                                    <>
+                                      <span>Legge Ivan</span>
+                                      <InfinityPlusMark className="h-[0.66em] w-auto" />
+                                    </>
+                                  ) : (
+                                    'Legge Ivan'
+                                  )}
+                                </span>
+                              )}
+                              {r.survivedByTiebreak && (
+                                <span className="text-xs font-medium text-[#f5d078] whitespace-nowrap">
+                                  Spareggio
+                                </span>
+                              )}
+                              {r.bonusLifeByBlindWin && (
+                                <span className="text-xs font-medium text-[#f87171] whitespace-nowrap">
+                                  Bonus Balù · +1 ♥
+                                </span>
+                              )}
+                              {r.eliminatedNow && (
+                                <span className="text-xs font-medium text-[#f87171] whitespace-nowrap">
+                                  Affondato
+                                </span>
+                              )}
+                              {!hasRowStatus && <span aria-hidden="true" />}
+                            </div>
+                          )}
+                        </div>
+                        <div className="flex items-center justify-between sm:justify-end gap-3 sm:gap-4 pl-7 sm:pl-0 font-mono-num text-xs shrink-0">
+                          <span className="text-[#cbbba0]">
+                            Prese {r.won}/{r.declared}
+                          </span>
+                          <span
+                            className={
+                              r.livesDelta > 0 || r.bonusLifeByBlindWin
+                                ? 'text-[#f87171] font-semibold'
+                                : r.livesDelta < 0
+                                  ? 'text-[#f87171]'
+                                  : 'text-[#a6957a]'
+                            }
+                          >
+                            {r.livesDelta > 0
+                              ? `+${r.livesDelta} ${r.livesDelta === 1 ? 'vita' : 'vite'}`
+                              : r.livesDelta === 0
+                                ? 'Salvo'
+                                : r.livesDelta === -1
+                                  ? '-1 vita'
+                                  : `${r.livesDelta} vite`}
+                          </span>
+                          <span
+                            className={
+                              r.bonusLifeByBlindWin
+                                ? 'text-[#f87171] font-semibold'
+                                : r.eliminatedNow &&
+                                    typeof r.signedLivesAfter === 'number' &&
+                                    r.signedLivesAfter < 0
+                                  ? 'text-[#f87171]'
+                                  : r.livesAfter === 1 && ivanPlayerIds.has(r.playerId)
+                                    ? 'text-[#6ee7b7]'
+                                    : 'text-[#f5d078]'
+                            }
+                          >
+                            {r.eliminatedNow &&
+                            typeof r.signedLivesAfter === 'number' &&
+                            r.signedLivesAfter < 0
+                              ? r.signedLivesAfter
+                              : r.livesAfter}{' '}
+                            ♥
+                          </span>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              );
+            })()}
 
             {!isOnline || isHost ? (
               <button
@@ -3491,11 +3688,37 @@ export const GameTable: React.FC<GameTableProps> = ({
                           <span className="text-[10px] text-[#9e8d73]">Bot</span>
                         )}
                       </div>
-                      {s.lives > 0 && (
-                        <div className="flex items-center gap-3 font-mono-num shrink-0">
-                          <span className="text-[#f5d078]">{s.lives} ♥</span>
-                        </div>
-                      )}
+                      {(() => {
+                        const isNegativeLivesFinish =
+                          standings.length > 0 && standings[0].lives === 0;
+                        const lastRoundNum =
+                          match.history[match.history.length - 1]?.roundNumber ?? 0;
+                        if (s.lives > 0) {
+                          return (
+                            <div className="flex items-center gap-3 font-mono-num shrink-0">
+                              <span className="text-[#f5d078]">{s.lives} ♥</span>
+                            </div>
+                          );
+                        }
+                        if (
+                          isNegativeLivesFinish &&
+                          s.survivedRounds === lastRoundNum &&
+                          typeof s.finalSignedLives === 'number'
+                        ) {
+                          return (
+                            <div className="flex items-center gap-3 font-mono-num shrink-0">
+                              <span
+                                className={
+                                  s.isWinner ? 'text-[#f5d078]' : 'text-[#f87171]'
+                                }
+                              >
+                                {s.finalSignedLives} ♥
+                              </span>
+                            </div>
+                          );
+                        }
+                        return null;
+                      })()}
                     </div>
                     {s.awards.length > 0 && (
                       <div className="flex flex-wrap gap-1.5 mt-1.5">

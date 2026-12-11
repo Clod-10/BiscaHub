@@ -7,8 +7,8 @@ export const LIVE_CHAT_REPLY_PREVIEW_MAX_LENGTH = 90;
 export const LIVE_CHAT_TYPING_THROTTLE_MS = 3_000;
 export const LIVE_CHAT_TYPING_TTL_MS = 4_200;
 
-export const LIVE_CHAT_QUICK_EMOJIS = ['🏴‍☠️', '😂', '🍻', '🦜', '🔥', '💀', '👏', '😱'] as const;
-export const LIVE_CHAT_REACTION_EMOJIS = ['❤️', '💀', '😂', '😡', '🤡'] as const;
+export const LIVE_CHAT_QUICK_EMOJIS = ['🏴‍☠️', '😂', '🍻', '🦜', '🔥', '👏', '😱'] as const;
+export const LIVE_CHAT_REACTION_EMOJIS = ['❤️', '🏴‍☠️', '😂', '😡', '🤡'] as const;
 export type LiveChatReactionEmoji = (typeof LIVE_CHAT_REACTION_EMOJIS)[number];
 
 const VALID_REACTION_SET = new Set<string>(LIVE_CHAT_REACTION_EMOJIS);
@@ -94,6 +94,36 @@ export function sanitizeChatMessageText(raw: string): string {
     .trim();
   if (!cleaned) return '';
   return Array.from(cleaned).slice(0, LIVE_CHAT_MAX_LENGTH).join('');
+}
+
+const SINGLE_EMOJI_GRAPHEME_RE =
+  /^(?:(?:\p{Emoji_Presentation}|\p{Extended_Pictographic}\uFE0F)(?:\uFE0F|\p{Emoji_Modifier})?(?:\u200D(?:\p{Emoji_Presentation}|\p{Extended_Pictographic}\uFE0F?)(?:\uFE0F|\p{Emoji_Modifier})?)*|\p{Regional_Indicator}{2}|[0-9#*]\uFE0F?\u20E3)$/u;
+
+let cachedGraphemeSegmenter: Intl.Segmenter | null | undefined;
+
+function splitGraphemes(text: string): string[] {
+  if (cachedGraphemeSegmenter === undefined) {
+    cachedGraphemeSegmenter =
+      typeof Intl !== 'undefined' && typeof Intl.Segmenter === 'function'
+        ? new Intl.Segmenter(undefined, { granularity: 'grapheme' })
+        : null;
+  }
+  if (cachedGraphemeSegmenter) {
+    return Array.from(cachedGraphemeSegmenter.segment(text), (part) => part.segment);
+  }
+  return Array.from(text);
+}
+
+/**
+ * Returns true if and only if the chat message consists of a single Unicode emoji
+ * grapheme and zero other characters (no letters, digits, punctuation, or extra emojis).
+ */
+export function isSingleEmojiChatMessage(text: string): boolean {
+  const trimmed = text.trim();
+  if (!trimmed) return false;
+  const graphemes = splitGraphemes(trimmed);
+  if (graphemes.length !== 1) return false;
+  return SINGLE_EMOJI_GRAPHEME_RE.test(graphemes[0]);
 }
 
 export function truncateChatReplyPreview(
