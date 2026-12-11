@@ -905,14 +905,14 @@ export default function App() {
   }, [isOnline, onlineRoom?.creatorUids, accountAuth.user, activeHumanId]);
 
   const creatorIdentity = useMemo<CreatorPublicIdentity | null>(() => {
-    if (accountAuth.authConfig?.creator) {
-      return accountAuth.authConfig.creator;
-    }
     if (accountAuth.user?.isCreator && accountAuth.user.nickname) {
       return {
         userId: accountAuth.user.id,
         nickname: accountAuth.user.nickname,
       };
+    }
+    if (accountAuth.authConfig?.creator) {
+      return accountAuth.authConfig.creator;
     }
     return null;
   }, [accountAuth.authConfig?.creator, accountAuth.user]);
@@ -1697,25 +1697,28 @@ export default function App() {
                         )}
                       </div>
                       <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-1.5 min-w-0">
-                          <span
-                            className={`font-display text-base font-bold truncate leading-tight ${
-                              accountAuth.user.isCreator ? 'text-[#f5d078]' : 'text-[#fdf8ec]'
-                            }`}
-                          >
-                            {accountAuth.user.nickname}
-                          </span>
-                          {!accountAuth.user.isCreator && <VerifiedAccountBadge size="xs" />}
-                        </div>
-                        <div
-                          className={`mt-0.5 text-[10px] uppercase tracking-[0.16em] leading-none whitespace-nowrap ${
-                            accountAuth.user.isCreator
-                              ? 'text-[#e7c97f] font-semibold'
-                              : 'text-[#a6957a] font-medium'
-                          }`}
-                        >
-                          {accountAuth.user.isCreator ? 'Creator' : 'A bordo'}
-                        </div>
+                        {accountAuth.user.isCreator ? (
+                          <div className="inline-flex flex-col items-center max-w-full">
+                            <span className="font-display text-base font-bold truncate max-w-full leading-tight text-[#f5d078]">
+                              {accountAuth.user.nickname}
+                            </span>
+                            <span className="mt-0.5 text-[9px] uppercase tracking-[0.18em] leading-none whitespace-nowrap text-[#e7c97f]/90 font-semibold">
+                              Creator
+                            </span>
+                          </div>
+                        ) : (
+                          <>
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <span className="font-display text-base font-bold truncate leading-tight text-[#fdf8ec]">
+                                {accountAuth.user.nickname}
+                              </span>
+                              <VerifiedAccountBadge size="xs" />
+                            </div>
+                            <div className="mt-0.5 text-[10px] uppercase tracking-[0.16em] leading-none whitespace-nowrap text-[#a6957a] font-medium">
+                              A bordo
+                            </div>
+                          </>
+                        )}
                       </div>
                       <span className="inline-flex items-center gap-0.5 text-xs font-semibold text-[#e7c97f] group-hover:text-[#fdf8ec] transition-colors shrink-0 whitespace-nowrap">
                         Profilo
@@ -1919,34 +1922,30 @@ export default function App() {
             </div>
           </main>
 
-          <footer className="relative z-10 px-4 sm:px-6 py-2.5 flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1 text-center">
-            <button
-              type="button"
-              onClick={() => setPrivacyOpen(true)}
-              className="text-xs text-[#d4a74a] hover:text-[#f5d078] underline underline-offset-4 decoration-[#d4a74a]/45 hover:decoration-[#f5d078]/80 transition-colors cursor-pointer"
-            >
-              Informativa Privacy
-            </button>
+          <footer className="relative z-10 px-4 sm:px-6 py-2.5 flex flex-col items-center justify-center gap-1.5 text-center">
+            <div className="flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1">
+              <button
+                type="button"
+                onClick={() => setPrivacyOpen(true)}
+                className="text-xs text-[#d4a74a] hover:text-[#f5d078] underline underline-offset-4 decoration-[#d4a74a]/45 hover:decoration-[#f5d078]/80 transition-colors cursor-pointer"
+              >
+                Informativa Privacy
+              </button>
+              <PWAInstallButton />
+            </div>
             {creatorIdentity && (
-              <>
-                <span aria-hidden="true" className="text-xs text-[#6f624e] select-none">
-                  ·
+              <button
+                type="button"
+                data-testid="homepage-creator-signature"
+                onClick={() => setProfileModalUserId(creatorIdentity.userId)}
+                className="text-xs text-[#b4a489] hover:text-[#f5d078] transition-colors cursor-pointer"
+              >
+                by{' '}
+                <span className="font-semibold text-[#f5d078] underline underline-offset-4 decoration-[#d4a74a]/45 hover:decoration-[#f5d078]/85">
+                  {creatorIdentity.nickname}
                 </span>
-                <button
-                  type="button"
-                  data-testid="homepage-creator-signature"
-                  onClick={() => setProfileModalUserId(creatorIdentity.userId)}
-                  className="inline-flex items-center gap-1.5 text-xs text-[#b4a489] hover:text-[#f5d078] transition-colors cursor-pointer"
-                >
-                  <span>Creato da</span>
-                  <CreatorEmblem size="xs" />
-                  <span className="font-semibold text-[#f5d078] underline underline-offset-4 decoration-[#d4a74a]/45 hover:decoration-[#f5d078]/85">
-                    {creatorIdentity.nickname}
-                  </span>
-                </button>
-              </>
+              </button>
             )}
-            <PWAInstallButton />
           </footer>
         </div>
       )}

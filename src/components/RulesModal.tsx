@@ -231,11 +231,26 @@ export const RulesModal: React.FC<RulesModalProps> = ({
 
           <hr className="border-white/10" />
 
+          <section className="space-y-2">
+            <h3 className="font-display text-base font-semibold text-[#e7c97f] flex items-center gap-2">
+              <Trophy className="w-4 h-4 text-[#d4a74a] shrink-0" />
+              9. Classifica Online &amp; ELO
+            </h3>
+            <p className="text-[#cbbba0]">
+              Una partita online è valida per l’ELO e le statistiche classificate quando al tavolo ci sono almeno 2 giocatori loggati, oppure 1 giocatore loggato contro almeno {RANKED_SOLO_MIN_BOTS} bot. Se nella stanza sono presenti bot, devono essere tutti di livello Avanzato (valutati {ADVANCED_BOT_ELO} ELO); le partite online con bot non Avanzati o con meno di {RANKED_SOLO_MIN_BOTS} bot Avanzati in solitaria non incidono sull’ELO e vengono registrate nelle statistiche offline.
+            </p>
+            <p className="text-[#cbbba0]">
+              Ogni nuovo account parte da {INITIAL_ELO} ELO: si guadagnano o si perdono punti in base al piazzamento finale e alla forza degli avversari, con peso maggiore nelle partite con più vite e carte. Nelle prime {LEADERBOARD_MIN_GAMES} partite classificate le fluttuazioni di rating sono più ampie per calibrare rapidamente il tuo livello, poi si assestano progressivamente (e diventano ancora più stabili nei gradi più alti). Un tetto massimo alle perdite e uno scudo legato alle dichiarazioni esatte proteggono dalle partite sfortunate. Dopo {LEADERBOARD_MIN_GAMES} partite online valide si entra nella Classifica Globale.
+            </p>
+          </section>
+
+          <hr className="border-white/10" />
+
           <section className="space-y-3">
             <div>
               <h3 className="font-display text-base font-semibold text-[#e7c97f] mb-1.5 flex items-center gap-2">
                 <Award className="w-4 h-4 text-[#d4a74a] shrink-0" />
-                9. Badge Pirata
+                10. Badge Pirata
               </h3>
               <p className="text-[#cbbba0]">
                 Al termine della partita, nella classifica finale vengono assegnati dei badge speciali che celebrano imprese, rimonte e beffe avvenute al tavolo.
@@ -260,26 +275,6 @@ export const RulesModal: React.FC<RulesModalProps> = ({
                 ))}
               </dl>
             </div>
-          </section>
-
-          <hr className="border-white/10" />
-
-          <section className="space-y-2">
-            <h3 className="font-display text-base font-semibold text-[#e7c97f] flex items-center gap-2">
-              <Trophy className="w-4 h-4 text-[#d4a74a] shrink-0" />
-              10. Classifica Online &amp; ELO
-            </h3>
-            <p className="text-[#cbbba0]">
-              Una partita online è valida per l’ELO e le statistiche classificate quando al tavolo ci sono almeno{' '}
-              <strong className="text-[#fdf8ec]">2 giocatori loggati</strong>, oppure{' '}
-              <strong className="text-[#fdf8ec]">1 giocatore loggato contro almeno {RANKED_SOLO_MIN_BOTS} bot</strong>.
-              Se nella stanza sono presenti bot, devono essere tutti di livello{' '}
-              <strong className="text-[#fdf8ec]">Avanzato</strong> (valutati <strong className="text-[#f5d078]">{ADVANCED_BOT_ELO} ELO</strong>).
-            </p>
-            <p className="text-[#cbbba0]">
-              Ogni nuovo account parte da <strong className="text-[#f5d078]">{INITIAL_ELO} ELO</strong>: si guadagnano o si perdono punti in base al piazzamento finale rispetto agli avversari (con peso maggiore nelle partite più lunghe con più vite e carte). Dopo{' '}
-              <strong className="text-[#fdf8ec]">{LEADERBOARD_MIN_GAMES} partite online valide</strong> si entra nella Classifica Globale.
-            </p>
           </section>
         </div>
 

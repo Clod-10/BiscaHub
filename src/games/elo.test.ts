@@ -9,7 +9,9 @@ import {
   ELO_LEGEND_K_FACTOR,
   ELO_LOGISTIC_SCALE,
   ELO_MASTER_K_FACTOR,
+  ELO_MAX_SINGLE_MATCH_LOSS,
   ELO_PLACEMENT_K_FACTOR,
+  ELO_PLACEMENT_MAX_LOSS,
   getEloTier,
   GOD_BOT_THEORETICAL_ELO,
   INITIAL_ELO,
@@ -56,13 +58,13 @@ test('computePairwiseEloUpdates: dynamic K-factor accelerates placement (<10 gam
   assert.equal(resolvePlayerBaseKFactor(2250, 30), ELO_MASTER_K_FACTOR);
   assert.equal(resolvePlayerBaseKFactor(2650, 50), ELO_LEGEND_K_FACTOR);
 
-  // Placement players get K=64 (+32 / -32 on equal 1v1)
+  // Placement players get K=64 (+32 on equal 1v1 win, capped at -28 on loss)
   const placement = computePairwiseEloUpdates([
     { id: 'u1', elo: 1200, rank: 1, isBot: false, gamesPlayed: 3 },
     { id: 'u2', elo: 1200, rank: 2, isBot: false, gamesPlayed: 3 },
   ]);
   assert.equal(placement.u1.delta, 32);
-  assert.equal(placement.u2.delta, -32);
+  assert.equal(placement.u2.delta, -ELO_PLACEMENT_MAX_LOSS);
 
   // Legend players (2600+) get K=16 (+8 / -8 on equal 1v1)
   const legend = computePairwiseEloUpdates([
@@ -164,6 +166,48 @@ test('computePairwiseEloUpdates: single remaining human with 0 opponents yields 
     { id: 'u2', elo: 105, rank: 1, isBot: false, gamesPlayed: 15 },
   ]);
   assert.equal(floored.u1.newElo, 100);
+});
+
+test('anti-bad-luck ELO: favorite softening, exact-bid skill shield, loss cap, and rank monotonicity', () => {
+  // 2100 favorite finishing last vs three 1200 friends is capped at -18 (not crushed by -30)
+  const favLastBadBids = computePairwiseEloUpdates([
+    { id: 'fav', elo: 2100, rank: 4, isBot: false, gamesPlayed: 30, performanceScore: 0.3 },
+    { id: 'f1', elo: 1200, rank: 1, isBot: false, gamesPlayed: 30 },
+    { id: 'f2', elo: 1200, rank: 2, isBot: false, gamesPlayed: 30 },
+    { id: 'f3', elo: 1200, rank: 3, isBot: false, gamesPlayed: 30 },
+  ]);
+  assert.equal(favLastBadBids.fav.delta, -ELO_MAX_SINGLE_MATCH_LOSS);
+
+  // Same unlucky 4th place, but with 85% exact bids -> exact-bid skill shield reduces loss significantly
+  const favLastGoodBids = computePairwiseEloUpdates([
+    { id: 'fav', elo: 2100, rank: 4, isBot: false, gamesPlayed: 30, performanceScore: 0.85 },
+    { id: 'f1', elo: 1200, rank: 1, isBot: false, gamesPlayed: 30 },
+    { id: 'f2', elo: 1200, rank: 2, isBot: false, gamesPlayed: 30 },
+    { id: 'f3', elo: 1200, rank: 3, isBot: false, gamesPlayed: 30 },
+  ]);
+  assert.ok(
+    favLastGoodBids.fav.delta > favLastBadBids.fav.delta && favLastGoodBids.fav.delta < 0,
+    `expected skill shield to soften loss, got ${favLastGoodBids.fav.delta} vs ${favLastBadBids.fav.delta}`
+  );
+
+  // Strict rank monotonicity for a 2100 favorite across ranks 1..5 vs four 1200 opponents
+  const deltasByRank: number[] = [];
+  for (let rank = 1; rank <= 5; rank++) {
+    const others = [1, 2, 3, 4, 5].filter((r) => r !== rank);
+    const res = computePairwiseEloUpdates([
+      { id: 'fav', elo: 2100, rank, isBot: false, gamesPlayed: 30 },
+      ...others.map((r, idx) => ({ id: `o${idx}`, elo: 1200, rank: r, isBot: false, gamesPlayed: 30 })),
+    ]);
+    deltasByRank.push(res.fav.delta);
+  }
+  assert.ok(deltasByRank[0] >= 1, 'sole 1st place earns at least +1 below 3000');
+  assert.equal(deltasByRank[1], 0, '2nd place out of 5 as favorite is protected from negative delta');
+  for (let i = 1; i < deltasByRank.length; i++) {
+    assert.ok(
+      deltasByRank[i] <= deltasByRank[i - 1],
+      `monotonicity violated at rank ${i + 1}: ${deltasByRank.join(', ')}`
+    );
+  }
 });
 
 test('buildBiscaMatchPlayerStats extracts exact bids, lives lost, ranks, and badge counts', () => {

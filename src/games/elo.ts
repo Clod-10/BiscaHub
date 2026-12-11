@@ -17,6 +17,8 @@ export interface EloParticipant {
   isBot: boolean;
   /** Prior ranked games played; used for placement K-factor calibration when < ELO_PLACEMENT_GAMES. */
   gamesPlayed?: number;
+  /** Optional in-match skill accuracy in [0, 1] (e.g. Bisca exact-bid rate over >= 3 rounds). */
+  performanceScore?: number;
 }
 
 export interface MatchLuckContext {
@@ -57,6 +59,13 @@ export const ELO_LEGEND_THRESHOLD = 2600;
 export const MIN_ELO_FLOOR = 100;
 export const MIN_LUCK_WEIGHT = 0.6;
 export const MAX_LUCK_WEIGHT = 1.25;
+/** Softens expected-score downside when a higher-rated favorite loses to lower-rated opponents. */
+export const ELO_FAVORITE_LOSS_BLEND = 0.55;
+/** Maximum loss reduction (35%) earned by accurate declarations despite an unlucky placement. */
+export const ELO_MAX_SKILL_SHIELD = 0.35;
+/** Hard cap on single-match ELO loss so one unlucky game never wipes out many wins. */
+export const ELO_MAX_SINGLE_MATCH_LOSS = 18;
+export const ELO_PLACEMENT_MAX_LOSS = 28;
 
 export const ELO_TIERS: readonly EloTier[] = [
   { id: 'divinita', label: 'Divinità dei Mari', minElo: 2900 },
@@ -173,18 +182,56 @@ export function computePairwiseEloUpdates(
       continue;
     }
 
-    let deltaSum = 0;
+    let actualSum = 0;
+    let expectedSum = 0;
     for (let j = 0; j < n; j++) {
       if (i === j) continue;
       const opp = participants[j];
-      const actual = p.rank < opp.rank ? 1 : p.rank > opp.rank ? 0 : 0.5;
-      const expected = 1 / (1 + Math.pow(10, (opp.elo - oldElo) / logisticScale));
-      deltaSum += actual - expected;
+      actualSum += p.rank < opp.rank ? 1 : p.rank > opp.rank ? 0 : 0.5;
+      expectedSum += 1 / (1 + Math.pow(10, (opp.elo - oldElo) / logisticScale));
     }
+
+    const avgActual = actualSum / (n - 1);
+    const avgExpected = expectedSum / (n - 1);
+    const isLossOutcome = avgActual < avgExpected;
+
+    // 1. Soften favorite downside: blend expected score toward neutral placement (0.5)
+    //    only when a higher-rated favorite finishes below expectation, so bad luck vs
+    //    lower-rated tables never causes brutal -30 drops while keeping upward progression honest.
+    const effectiveExpected =
+      isLossOutcome && avgExpected > 0.5
+        ? 0.5 + ELO_FAVORITE_LOSS_BLEND * (avgExpected - 0.5)
+        : avgExpected;
 
     const baseK = explicitK ?? resolvePlayerBaseKFactor(oldElo, p.gamesPlayed);
     const effectiveK = baseK * luckWeight;
-    const rawDelta = (effectiveK / (n - 1)) * deltaSum;
+    let rawDelta = effectiveK * (avgActual - effectiveExpected);
+    if (isLossOutcome) {
+      rawDelta = Math.min(0, rawDelta);
+    }
+
+    if (rawDelta < 0) {
+      // 2. Bisca exact-bid skill shield: accurate reading of bad hands (40%..85% exact bids)
+      //    reduces ELO loss by up to 35%.
+      if (typeof p.performanceScore === 'number' && Number.isFinite(p.performanceScore)) {
+        const clampedPerf = Math.max(0, Math.min(1, p.performanceScore));
+        const shieldRatio = Math.max(0, Math.min(1, (clampedPerf - 0.4) / 0.45));
+        rawDelta *= 1 - shieldRatio * ELO_MAX_SKILL_SHIELD;
+      }
+
+      // 3. Anti-bad-luck single-match loss cap.
+      const isPlacement =
+        typeof p.gamesPlayed === 'number' &&
+        Number.isFinite(p.gamesPlayed) &&
+        p.gamesPlayed >= 0 &&
+        p.gamesPlayed < ELO_PLACEMENT_GAMES;
+      const maxLoss = isPlacement ? ELO_PLACEMENT_MAX_LOSS : ELO_MAX_SINGLE_MATCH_LOSS;
+      rawDelta = Math.max(-maxLoss, rawDelta);
+    } else if (avgActual === 1 && oldElo < GOD_BOT_THEORETICAL_ELO && rawDelta < 1) {
+      // Sole 1st place always earns at least +1 below the 3000 theoretical ceiling.
+      rawDelta = 1;
+    }
+
     const newElo = Math.max(minElo, Math.round(oldElo + rawDelta));
     const delta = newElo - oldElo;
     results[p.id] = {

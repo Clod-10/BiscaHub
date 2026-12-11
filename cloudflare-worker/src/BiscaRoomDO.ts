@@ -9,6 +9,7 @@ import {
   applyClientAction,
   buildClientRoomSnapshot,
   buildOnlineMatchScoringPayload,
+  buildUnrankedOnlineOfflineStatsPayload,
   captureRoomAlertState,
   createInitialRoomState,
   evaluateRejoinStatus,
@@ -31,7 +32,10 @@ import {
 } from './roomLogic';
 import { sendFcmDataPush } from './fcm';
 import { getCreatorUserIds, getSpecialRulesForUserIds } from './auth/accountStore';
-import { recordRankedOnlineMatch } from './auth/statsStore';
+import {
+  recordRankedOnlineMatch,
+  recordUnrankedOnlineBotMatchAsOffline,
+} from './auth/statsStore';
 import {
   extractBearerToken,
   extractWsSubprotocolToken,
@@ -937,16 +941,22 @@ export class BiscaRoomDO extends DurableObject<WorkerEnv> {
 
   private maybeRecordCompletedMatch(state: ServerRoomState, nowMs: number): void {
     if (!this.env.DB) return;
-    const payload = buildOnlineMatchScoringPayload(state);
-    if (!payload) return;
-    if (this.recordingMatchKeys.has(payload.matchKey)) return;
-    this.recordingMatchKeys.add(payload.matchKey);
+    const rankedPayload = buildOnlineMatchScoringPayload(state);
+    const offlinePayload = rankedPayload ? null : buildUnrankedOnlineOfflineStatsPayload(state);
+    const matchKey = rankedPayload?.matchKey ?? offlinePayload?.matchKey;
+    if (!matchKey) return;
+    if (this.recordingMatchKeys.has(matchKey)) return;
+    this.recordingMatchKeys.add(matchKey);
     const db = this.env.DB;
     const expectedMatchSeq = state.matchSeq;
     this.ctx.waitUntil(
       (async () => {
         try {
-          await recordRankedOnlineMatch(db, payload, nowMs);
+          if (rankedPayload) {
+            await recordRankedOnlineMatch(db, rankedPayload, nowMs);
+          } else if (offlinePayload) {
+            await recordUnrankedOnlineBotMatchAsOffline(db, offlinePayload, nowMs);
+          }
           const latest = await this.loadState();
           if (latest && latest.matchSeq === expectedMatchSeq && !latest.matchResultRecorded) {
             latest.matchResultRecorded = true;
@@ -956,7 +966,7 @@ export class BiscaRoomDO extends DurableObject<WorkerEnv> {
           // Leave matchResultRecorded = false so a transient D1 failure can be retried;
           // `recorded_matches` guarantees idempotency if D1 already committed.
         } finally {
-          this.recordingMatchKeys.delete(payload.matchKey);
+          this.recordingMatchKeys.delete(matchKey);
         }
       })()
     );

@@ -42,7 +42,13 @@ import {
   sanitizeBiscaMatchForViewer,
 } from './games/biscaAdapter';
 import type { RoomMatchState, RoomRules } from './games/gameAdapter';
-import type { RankedBotOpponentInput, RankedHumanScoreInput, RankedMatchScoringPayload } from './auth/statsStore';
+import type {
+  RankedBotOpponentInput,
+  RankedHumanScoreInput,
+  RankedMatchScoringPayload,
+  UnrankedOnlineOfflineEntry,
+  UnrankedOnlineOfflinePayload,
+} from './auth/statsStore';
 import { getServerGameAdapter, isServerGameRegistered } from './games/registry';
 import {
   constantTimeEqual,
@@ -1977,5 +1983,73 @@ export function buildOnlineMatchScoringPayload(
           },
         }
       : {}),
+  };
+}
+
+/**
+ * Builds an offline-stats payload for an unranked online match that included bots
+ * (e.g. non-Avanzato bots or a solo logged-in player vs fewer than RANKED_SOLO_MIN_BOTS Avanzato bots).
+ * Never runs for ranked matches or human-only rooms without bots.
+ */
+export function buildUnrankedOnlineOfflineStatsPayload(
+  state: ServerRoomState
+): UnrankedOnlineOfflinePayload | null {
+  if (
+    state.status !== 'PLAYING' ||
+    !state.match ||
+    state.matchRanked ||
+    state.matchResultRecorded
+  ) {
+    return null;
+  }
+  const adapter = getServerGameAdapter(state.gameType);
+  if (!adapter.isGameOver(state.match)) {
+    return null;
+  }
+
+  const participants = state.matchParticipants ?? {};
+  const hasInitialBots = Object.values(participants).some((p) => p.isInitialBot);
+  if (!hasInitialBots) {
+    return null;
+  }
+
+  const summaries = adapter.extractMatchScoreSummary(state.match);
+  const seatById = new Map(state.match.players.map((p) => [p.id, p]));
+  const normalizedGameType = normalizeGameType(state.gameType);
+  const botDifficulty = state.rules.botDifficulty;
+  const entries: UnrankedOnlineOfflineEntry[] = [];
+
+  for (const s of summaries) {
+    const info = participants[s.playerId];
+    if (!info || info.isInitialBot || !info.accountUserId) {
+      continue;
+    }
+    // Skip players who abandoned / were replaced by a bot mid-match
+    const finalSeat = seatById.get(s.playerId);
+    if (finalSeat?.isBot) {
+      continue;
+    }
+    entries.push({
+      accountUserId: info.accountUserId,
+      request: {
+        gameType: normalizedGameType,
+        botDifficulty,
+        won: s.isWinner,
+        ...(s.bisca ? { bisca: s.bisca } : {}),
+        ...(s.tressette ? { tressette: s.tressette } : {}),
+        ...(s.briscola ? { briscola: s.briscola } : {}),
+        ...(s.badges ? { badges: s.badges } : {}),
+      },
+    });
+  }
+
+  if (entries.length === 0) {
+    return null;
+  }
+
+  return {
+    matchKey: `offline:${state.roomCode}:${state.matchSeq ?? 1}:${state.createdAt}`,
+    gameType: normalizedGameType,
+    entries,
   };
 }

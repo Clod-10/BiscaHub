@@ -7,6 +7,7 @@ import {
   BOT_ACTION_DELAY_MS,
   buildClientRoomSnapshot,
   buildOnlineMatchScoringPayload,
+  buildUnrankedOnlineOfflineStatsPayload,
   captureRoomAlertState,
   createInitialRoomState,
   EMPTY_ROOM_CLEANUP_MS,
@@ -1756,10 +1757,10 @@ describe('Server game adapter & registry', () => {
     assert.equal(ignorePayload.bots.length, 1);
   });
 
-  it('allows ranked online matches for a solo logged-in player against at least 4 Avanzato bots', () => {
+  it('ranks solo human vs >= 3 Avanzato bots (online only) and routes < 3 or non-Avanzato bot rooms to offline stats', () => {
     const t0 = 1_700_000_000_000;
     const { state } = createInitialRoomState({
-      roomCode: 'SOLOB4',
+      roomCode: 'SOLOB3',
       hostUid: 'pirate_host_0001',
       hostName: 'Clod.AI',
       accountUserId: 'usr_clod',
@@ -1767,7 +1768,7 @@ describe('Server game adapter & registry', () => {
     });
     const connected = new Set(['pirate_host_0001']);
 
-    // Add 3 Avanzato bots -> NOT ranked (< 4 bots)
+    // Add 2 Avanzato bots -> NOT ranked (< 3 bots), routes to offline stats ('difficile')!
     applyClientAction({
       state,
       uid: 'pirate_host_0001',
@@ -1775,7 +1776,7 @@ describe('Server game adapter & registry', () => {
       connectedUids: connected,
       nowMs: t0 + 10,
     });
-    for (let i = 1; i <= 3; i++) {
+    for (let i = 1; i <= 2; i++) {
       applyClientAction({
         state,
         uid: 'pirate_host_0001',
@@ -1792,8 +1793,22 @@ describe('Server game adapter & registry', () => {
       nowMs: t0 + 100,
     });
     assert.equal(state.matchRanked, false);
+    assert.ok(state.match);
+    state.match.phase = 'GAME_OVER';
+    state.match.winnerIds = ['pirate_host_0001'];
+    for (const p of state.match.players) {
+      p.eliminated = p.id !== 'pirate_host_0001';
+      p.lives = p.id === 'pirate_host_0001' ? 2 : 0;
+    }
+    assert.equal(buildOnlineMatchScoringPayload(state), null);
+    const twoBotOffline = buildUnrankedOnlineOfflineStatsPayload(state);
+    assert.ok(twoBotOffline);
+    assert.equal(twoBotOffline.entries.length, 1);
+    assert.equal(twoBotOffline.entries[0].accountUserId, 'usr_clod');
+    assert.equal(twoBotOffline.entries[0].request.botDifficulty, 'difficile');
+    assert.equal(twoBotOffline.entries[0].request.won, true);
 
-    // Return to lobby, add 4th bot, test Intermedio -> NOT ranked
+    // Return to lobby, add 3rd bot, test Intermedio -> NOT ranked, routes to offline stats ('intermedio')!
     applyClientAction({
       state,
       uid: 'pirate_host_0001',
@@ -1804,7 +1819,7 @@ describe('Server game adapter & registry', () => {
     applyClientAction({
       state,
       uid: 'pirate_host_0001',
-      msg: { type: 'add_bot', botName: 'Bot4' },
+      msg: { type: 'add_bot', botName: 'Bot3' },
       connectedUids: connected,
       nowMs: t0 + 160,
     });
@@ -1823,8 +1838,19 @@ describe('Server game adapter & registry', () => {
       nowMs: t0 + 180,
     });
     assert.equal(state.matchRanked, false);
+    assert.ok(state.match);
+    state.match.phase = 'GAME_OVER';
+    state.match.winnerIds = ['pirate_host_0001'];
+    for (const p of state.match.players) {
+      p.eliminated = p.id !== 'pirate_host_0001';
+      p.lives = p.id === 'pirate_host_0001' ? 2 : 0;
+    }
+    assert.equal(buildOnlineMatchScoringPayload(state), null);
+    const intermedioOffline = buildUnrankedOnlineOfflineStatsPayload(state);
+    assert.ok(intermedioOffline);
+    assert.equal(intermedioOffline.entries[0].request.botDifficulty, 'intermedio');
 
-    // Switch back to Avanzato with 4 bots -> RANKED!
+    // Switch back to Avanzato with 3 bots -> RANKED! Online stats ONLY (no offline payload)!
     applyClientAction({
       state,
       uid: 'pirate_host_0001',
@@ -1860,12 +1886,13 @@ describe('Server game adapter & registry', () => {
     assert.ok(payload);
     assert.equal(payload.humans.length, 1);
     assert.equal(payload.humans[0].accountUserId, 'usr_clod');
-    assert.equal(payload.bots.length, 4);
+    assert.equal(payload.bots.length, 3);
     assert.ok(payload.bots.every((b) => b.elo === 1800));
+    assert.equal(buildUnrankedOnlineOfflineStatsPayload(state), null);
 
-    // Anonymous host + 4 Avanzato bots must NOT be ranked
+    // Anonymous host + 3 Avanzato bots must NOT be ranked and must NOT emit offline payload
     const { state: anonState } = createInitialRoomState({
-      roomCode: 'ANONB4',
+      roomCode: 'ANONB3',
       hostUid: 'pirate_anon_0001',
       hostName: 'Ospite',
       nowMs: t0,
@@ -1878,7 +1905,7 @@ describe('Server game adapter & registry', () => {
       connectedUids: anonConnected,
       nowMs: t0 + 10,
     });
-    for (let i = 1; i <= 4; i++) {
+    for (let i = 1; i <= 3; i++) {
       applyClientAction({
         state: anonState,
         uid: 'pirate_anon_0001',
@@ -1895,6 +1922,9 @@ describe('Server game adapter & registry', () => {
       nowMs: t0 + 100,
     });
     assert.equal(anonState.matchRanked, false);
+    assert.ok(anonState.match);
+    anonState.match.phase = 'GAME_OVER';
+    assert.equal(buildUnrankedOnlineOfflineStatsPayload(anonState), null);
   });
 
   it('snapshots server specialRules into Bisca match, preserves account info across leave/rejoin, and clears rule on bot takeover', () => {

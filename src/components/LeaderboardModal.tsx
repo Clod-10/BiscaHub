@@ -160,13 +160,20 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
   const [data, setData] = useState<LeaderboardResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const requestSeqRef = React.useRef(0);
 
   useEffect(() => {
-    if (isOpen) {
+    if (!isOpen) {
+      requestSeqRef.current += 1;
       setGameType(initialGameType);
       setSortBy('elo');
       setSortDir('desc');
+      setData(null);
+      setError(null);
+      setLoading(false);
+      return;
     }
+    setGameType(initialGameType);
   }, [isOpen, initialGameType]);
 
   const activeGameMeta = GAME_CATALOG[gameType];
@@ -175,6 +182,7 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
   const columns = useMemo(() => getColumnsForGame(gameType), [gameType]);
 
   const loadBoard = useCallback(async () => {
+    const seq = ++requestSeqRef.current;
     if (!isActiveGamePlayable) {
       setData(null);
       setError(null);
@@ -185,15 +193,19 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
     setError(null);
     try {
       const res = await fetchLeaderboard({ gameType, sortBy, sortDir, limit: 100 });
+      if (requestSeqRef.current !== seq) return;
       setData(res);
     } catch (err) {
+      if (requestSeqRef.current !== seq) return;
       setError(
         err instanceof AccountApiError
           ? err.message
           : 'Impossibile caricare la classifica. Controlla la connessione.'
       );
     } finally {
-      setLoading(false);
+      if (requestSeqRef.current === seq) {
+        setLoading(false);
+      }
     }
   }, [isActiveGamePlayable, gameType, sortBy, sortDir]);
 
