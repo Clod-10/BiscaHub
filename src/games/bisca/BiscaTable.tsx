@@ -3418,13 +3418,6 @@ export const GameTable: React.FC<GameTableProps> = ({
               const summaryRows = computeRoundSummaryRows(
                 match.history[match.history.length - 1]?.results ?? []
               );
-              const hasAnyStatusColumn = summaryRows.some(
-                ({ result: row }) =>
-                  row.revivedByLeggeIvan ||
-                  row.survivedByTiebreak ||
-                  row.bonusLifeByBlindWin ||
-                  row.eliminatedNow
-              );
               return (
                 <div className="space-y-2">
                   {summaryRows.map(({ rank, result: r }) => {
@@ -3438,107 +3431,96 @@ export const GameTable: React.FC<GameTableProps> = ({
                     return (
                       <div
                         key={r.playerId}
-                        className={`rounded-lg border px-3.5 py-2.5 sm:px-4 text-sm ${
-                          hasAnyStatusColumn
-                            ? 'flex flex-col gap-1.5 sm:grid sm:grid-cols-[minmax(0,1fr)_7.5rem_11.5rem] sm:items-center sm:gap-3'
-                            : 'flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1.5 sm:gap-3'
-                        } ${
+                        className={`rounded-lg border px-3.5 py-2.5 sm:px-4 text-sm flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1.5 sm:gap-3 ${
                           isRowCreator
                             ? 'bg-gradient-to-r from-[#22170d] via-[#17100a] to-[#110c09] border-[#e7b952]/65'
                             : 'bg-[#110c09] border-white/10'
                         }`}
                       >
-                        <div
-                          className={
-                            hasAnyStatusColumn
-                              ? 'grid grid-cols-[minmax(0,1fr)_7rem] items-center gap-2 sm:contents'
-                              : 'contents'
-                          }
-                        >
-                          <div className="flex items-center flex-wrap gap-x-2 gap-y-0.5 min-w-0">
-                            <span className="font-mono-num font-bold text-[#d4a74a] shrink-0">
-                              #{rank}
-                            </span>
-                            <span
-                              className={`truncate max-w-full ${
-                                isRowCreator
-                                  ? 'font-semibold text-[#f5d078]'
-                                  : 'font-medium text-[#fdf8ec]'
-                              }`}
-                            >
-                              {r.name}
-                            </span>
-                            {isRowCreator ? (
-                              <CreatorEmblem size="xs" />
-                            ) : verifiedAccountsByUid?.[r.playerId] ? (
-                              <VerifiedAccountBadge size="xs" />
-                            ) : null}
-                            {isPerpetualLeggeIvanActiveForPlayer(match, r.playerId) && (
-                              <PerpetualIvanBadge playerId={r.playerId} compact />
-                            )}
-                          </div>
-                          {hasAnyStatusColumn && (
-                            <div
-                              data-testid={`round-summary-status-${r.playerId}`}
-                              className="flex flex-col items-center justify-center text-center min-w-0"
-                            >
-                              {r.revivedByLeggeIvan && (
-                                <span
-                                  data-testid={`legge-ivan-label-${r.playerId}`}
-                                  className="text-xs font-medium text-[#34d399] whitespace-nowrap inline-flex items-center gap-1"
-                                >
-                                  {match.history[match.history.length - 1]?.leggeIvanPerpetualTriggered ? (
-                                    <>
-                                      <span>Legge Ivan</span>
-                                      <InfinityPlusMark className="h-[0.66em] w-auto" />
-                                    </>
-                                  ) : (
-                                    'Legge Ivan'
-                                  )}
-                                </span>
-                              )}
-                              {r.survivedByTiebreak && (
-                                <span className="text-xs font-medium text-[#f5d078] whitespace-nowrap">
-                                  Spareggio
-                                </span>
-                              )}
-                              {r.bonusLifeByBlindWin && (
-                                <span className="text-xs font-medium text-[#f87171] whitespace-nowrap">
-                                  Bonus Balù · +1 ♥
-                                </span>
-                              )}
-                              {r.eliminatedNow && (
-                                <span className="text-xs font-medium text-[#f87171] whitespace-nowrap">
-                                  Affondato
-                                </span>
-                              )}
-                              {!hasRowStatus && <span aria-hidden="true" />}
-                            </div>
+                        <div className="flex items-center flex-wrap gap-x-2 gap-y-0.5 min-w-0">
+                          <span className="font-mono-num font-bold text-[#d4a74a] shrink-0">
+                            #{rank}
+                          </span>
+                          <span
+                            className={`truncate max-w-full ${
+                              isRowCreator
+                                ? 'font-semibold text-[#f5d078]'
+                                : 'font-medium text-[#fdf8ec]'
+                            }`}
+                          >
+                            {r.name}
+                          </span>
+                          {isRowCreator ? (
+                            <CreatorEmblem size="xs" />
+                          ) : verifiedAccountsByUid?.[r.playerId] ? (
+                            <VerifiedAccountBadge size="xs" />
+                          ) : null}
+                          {isPerpetualLeggeIvanActiveForPlayer(match, r.playerId) && (
+                            <PerpetualIvanBadge playerId={r.playerId} compact />
                           )}
                         </div>
-                        <div className="flex items-center justify-between sm:justify-end gap-3 sm:gap-4 pl-7 sm:pl-0 font-mono-num text-xs shrink-0">
-                          <span className="text-[#cbbba0]">
+                        <div className="grid grid-cols-[5.25rem_minmax(5.5rem,1fr)_3rem] sm:grid-cols-[5.5rem_7.5rem_3.25rem] items-end sm:items-center gap-2 sm:gap-3 pl-7 sm:pl-0 font-mono-num text-xs shrink-0">
+                          <span className="text-[#cbbba0] whitespace-nowrap">
                             Prese {r.won}/{r.declared}
                           </span>
+                          <div className="flex flex-col items-center justify-center text-center min-w-0">
+                            {hasRowStatus && (
+                              <div
+                                data-testid={`round-summary-status-${r.playerId}`}
+                                className="flex flex-col items-center justify-center font-sans leading-tight mb-0.5"
+                              >
+                                {r.revivedByLeggeIvan && (
+                                  <span
+                                    data-testid={`legge-ivan-label-${r.playerId}`}
+                                    className="text-[11px] font-medium text-[#34d399] whitespace-nowrap inline-flex items-center gap-1"
+                                  >
+                                    {match.history[match.history.length - 1]?.leggeIvanPerpetualTriggered ? (
+                                      <>
+                                        <span>Legge Ivan</span>
+                                        <InfinityPlusMark className="h-[0.66em] w-auto" />
+                                      </>
+                                    ) : (
+                                      'Legge Ivan'
+                                    )}
+                                  </span>
+                                )}
+                                {r.survivedByTiebreak && (
+                                  <span className="text-[11px] font-medium text-[#f5d078] whitespace-nowrap">
+                                    Spareggio
+                                  </span>
+                                )}
+                                {r.bonusLifeByBlindWin && (
+                                  <span className="text-[11px] font-medium text-[#f87171] whitespace-nowrap">
+                                    Bonus Balù · +1 ♥
+                                  </span>
+                                )}
+                                {r.eliminatedNow && (
+                                  <span className="text-[11px] font-medium text-[#f87171] whitespace-nowrap">
+                                    Affondato
+                                  </span>
+                                )}
+                              </div>
+                            )}
+                            <span
+                              className={
+                                r.livesDelta > 0 || r.bonusLifeByBlindWin
+                                  ? 'text-[#f87171] font-semibold whitespace-nowrap'
+                                  : r.livesDelta < 0
+                                    ? 'text-[#f87171] whitespace-nowrap'
+                                    : 'text-[#a6957a] whitespace-nowrap'
+                              }
+                            >
+                              {r.livesDelta > 0
+                                ? `+${r.livesDelta} ${r.livesDelta === 1 ? 'vita' : 'vite'}`
+                                : r.livesDelta === 0
+                                  ? 'Salvo'
+                                  : r.livesDelta === -1
+                                    ? '-1 vita'
+                                    : `${r.livesDelta} vite`}
+                            </span>
+                          </div>
                           <span
-                            className={
-                              r.livesDelta > 0 || r.bonusLifeByBlindWin
-                                ? 'text-[#f87171] font-semibold'
-                                : r.livesDelta < 0
-                                  ? 'text-[#f87171]'
-                                  : 'text-[#a6957a]'
-                            }
-                          >
-                            {r.livesDelta > 0
-                              ? `+${r.livesDelta} ${r.livesDelta === 1 ? 'vita' : 'vite'}`
-                              : r.livesDelta === 0
-                                ? 'Salvo'
-                                : r.livesDelta === -1
-                                  ? '-1 vita'
-                                  : `${r.livesDelta} vite`}
-                          </span>
-                          <span
-                            className={
+                            className={`text-right whitespace-nowrap ${
                               r.bonusLifeByBlindWin
                                 ? 'text-[#f87171] font-semibold'
                                 : r.eliminatedNow &&
@@ -3548,7 +3530,7 @@ export const GameTable: React.FC<GameTableProps> = ({
                                   : r.livesAfter === 1 && ivanPlayerIds.has(r.playerId)
                                     ? 'text-[#6ee7b7]'
                                     : 'text-[#f5d078]'
-                            }
+                            }`}
                           >
                             {r.eliminatedNow &&
                             typeof r.signedLivesAfter === 'number' &&
@@ -3700,52 +3682,28 @@ export const GameTable: React.FC<GameTableProps> = ({
                         )}
                       </div>
                       {(() => {
-                        const isNegativeLivesFinish =
-                          standings.length > 0 && standings[0].lives === 0;
-                        const lastRoundNum =
-                          match.history[match.history.length - 1]?.roundNumber ?? 0;
                         const formattedElo =
                           isOnline && isRankedMatch
                             ? formatMatchEloDelta(matchEloUpdates?.[s.playerId])
                             : null;
-                        const showNegativeLives =
-                          s.lives === 0 &&
-                          isNegativeLivesFinish &&
-                          s.survivedRounds === lastRoundNum &&
-                          typeof s.finalSignedLives === 'number';
-                        const hasLives = s.lives > 0 || showNegativeLives;
-                        if (!hasLives && !formattedElo) {
+                        if (!formattedElo) {
                           return null;
                         }
                         const eloToneClass =
-                          formattedElo?.tone === 'positive'
+                          formattedElo.tone === 'positive'
                             ? 'bg-emerald-500/15 border-emerald-400/35 text-emerald-300'
-                            : formattedElo?.tone === 'negative'
+                            : formattedElo.tone === 'negative'
                               ? 'bg-red-500/15 border-red-400/35 text-[#f87171]'
                               : 'bg-white/5 border-white/15 text-[#cbbba0]';
                         return (
-                          <div className="flex items-center gap-2 font-mono-num shrink-0">
-                            {formattedElo && (
-                              <span
-                                aria-label={formattedElo.ariaLabel}
-                                data-testid={`final-elo-delta-${s.playerId}`}
-                                className={`inline-flex items-center rounded border px-1.5 py-0.5 text-[11px] font-semibold leading-none ${eloToneClass}`}
-                              >
-                                {formattedElo.deltaText} ELO
-                              </span>
-                            )}
-                            {s.lives > 0 && (
-                              <span className="text-[#f5d078]">{s.lives} ♥</span>
-                            )}
-                            {showNegativeLives && (
-                              <span
-                                className={
-                                  s.isWinner ? 'text-[#f5d078]' : 'text-[#f87171]'
-                                }
-                              >
-                                {s.finalSignedLives} ♥
-                              </span>
-                            )}
+                          <div className="flex items-center font-mono-num shrink-0">
+                            <span
+                              aria-label={formattedElo.ariaLabel}
+                              data-testid={`final-elo-delta-${s.playerId}`}
+                              className={`inline-flex items-center rounded border px-1.5 py-0.5 text-[11px] font-semibold leading-none ${eloToneClass}`}
+                            >
+                              {formattedElo.deltaText} ELO
+                            </span>
                           </div>
                         );
                       })()}
