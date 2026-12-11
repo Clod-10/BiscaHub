@@ -7,6 +7,7 @@ import {
 } from '../../src/games/gameTypes';
 import {
   ADVANCED_BOT_ELO,
+  RANKED_SOLO_MIN_BOTS,
   isSpecialRuleId,
   type AbandonVerdict,
   type SpecialRuleId,
@@ -1043,10 +1044,10 @@ export function applyClientAction(params: {
       const participantsSnapshot: Record<string, { accountUserId?: string; isInitialBot: boolean }> = {};
       const specialRulesSnapshot: Record<string, SpecialRuleId[]> = {};
       let verifiedHumansCount = 0;
-      let hasInitialBots = false;
+      let initialBotsCount = 0;
       for (const p of state.lobbyPlayers) {
         if (p.isBot) {
-          hasInitialBots = true;
+          initialBotsCount += 1;
           participantsSnapshot[p.id] = { isInitialBot: true };
         } else {
           const accountUserId = state.verifiedAccountsByUid?.[p.id] ?? p.accountUserId;
@@ -1063,9 +1064,11 @@ export function applyClientAction(params: {
           };
         }
       }
+      const hasInitialBots = initialBotsCount > 0;
       const isRankedMatch =
-        verifiedHumansCount >= 2 &&
-        (!hasInitialBots || adapter.isBotDifficultyRanked(resolvedRules));
+        (!hasInitialBots || adapter.isBotDifficultyRanked(resolvedRules)) &&
+        (verifiedHumansCount >= 2 ||
+          (verifiedHumansCount === 1 && initialBotsCount >= RANKED_SOLO_MIN_BOTS));
 
       state.rules = resolvedRules;
       state.status = 'PLAYING';

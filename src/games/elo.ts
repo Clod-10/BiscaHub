@@ -167,8 +167,9 @@ export function computePairwiseEloUpdates(
     const p = participants[i];
     if (p.isBot) continue;
 
+    const oldElo = Math.round(p.elo);
     if (n <= 1) {
-      results[p.id] = { oldElo: p.elo, newElo: p.elo, delta: 0 };
+      results[p.id] = { oldElo, newElo: oldElo, delta: 0 };
       continue;
     }
 
@@ -177,18 +178,17 @@ export function computePairwiseEloUpdates(
       if (i === j) continue;
       const opp = participants[j];
       const actual = p.rank < opp.rank ? 1 : p.rank > opp.rank ? 0 : 0.5;
-      const expected = 1 / (1 + Math.pow(10, (opp.elo - p.elo) / logisticScale));
+      const expected = 1 / (1 + Math.pow(10, (opp.elo - oldElo) / logisticScale));
       deltaSum += actual - expected;
     }
 
-    const baseK = explicitK ?? resolvePlayerBaseKFactor(p.elo, p.gamesPlayed);
+    const baseK = explicitK ?? resolvePlayerBaseKFactor(oldElo, p.gamesPlayed);
     const effectiveK = baseK * luckWeight;
     const rawDelta = (effectiveK / (n - 1)) * deltaSum;
-    const unclamped = p.elo + rawDelta;
-    const newElo = round2(Math.max(minElo, unclamped));
-    const delta = round2(newElo - p.elo);
+    const newElo = Math.max(minElo, Math.round(oldElo + rawDelta));
+    const delta = newElo - oldElo;
     results[p.id] = {
-      oldElo: p.elo,
+      oldElo,
       newElo,
       delta,
     };

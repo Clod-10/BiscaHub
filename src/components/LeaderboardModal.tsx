@@ -7,7 +7,11 @@ import {
   isPlayableGameType,
   type GameType,
 } from '../games/gameTypes';
-import type { LeaderboardEntry, LeaderboardResponse } from '../services/accountProtocol';
+import {
+  RANKED_SOLO_MIN_BOTS,
+  type LeaderboardEntry,
+  type LeaderboardResponse,
+} from '../services/accountProtocol';
 import { AccountApiError, fetchLeaderboard } from '../services/accountService';
 import { CreatorEmblem, GoogleGIcon, VerifiedAccountBadge } from './VerifiedAccountBadge';
 
@@ -382,7 +386,7 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
                 Classifica ancora vuota
               </div>
               <p className="text-xs text-[#a6957a] leading-relaxed">
-                Per entrare in classifica servono almeno <strong>{data.minGamesRequired} partite online valide</strong> (con almeno 2 giocatori loggati e, se presenti bot, solo di livello Avanzato).
+                Per entrare in classifica servono almeno <strong>{data.minGamesRequired} partite online valide</strong> (con almeno 2 giocatori loggati, oppure da solo contro almeno {RANKED_SOLO_MIN_BOTS} bot; i bot presenti devono essere sempre di livello Avanzato).
               </p>
             </div>
           ) : data ? (

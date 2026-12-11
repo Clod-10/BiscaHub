@@ -1677,51 +1677,47 @@ export default function App() {
                       data-testid="homepage-logged-in-card"
                       data-creator={accountAuth.user.isCreator ? 'true' : undefined}
                       onClick={() => setProfileModalUserId(accountAuth.user!.id)}
-                      className={`group w-full rounded-xl px-3.5 py-2.5 flex items-center justify-between gap-3 text-left transition-colors cursor-pointer border ${
+                      className={`group w-full rounded-xl px-3.5 py-2.5 flex items-center gap-3 text-left transition-colors cursor-pointer border ${
                         accountAuth.user.isCreator
                           ? 'bg-gradient-to-r from-[#2b1e0f] via-[#1f150c] to-[#150f0a] border-[#f5d078]/70 hover:border-[#fde047]/90 shadow-[0_0_20px_rgba(212,167,74,0.18)]'
                           : 'bg-gradient-to-r from-[#231910] via-[#1c140d] to-[#150f0a] border-[#d4a74a]/35 hover:border-[#d4a74a]/70'
                       }`}
                     >
-                      <div className="flex items-center gap-3 min-w-0">
+                      <div
+                        className={`w-10 h-10 rounded-full flex items-center justify-center shrink-0 border ${
+                          accountAuth.user.isCreator
+                            ? 'bg-[#2a1d0d] border-[#f5d078]/75 shadow-[0_0_12px_rgba(245,208,120,0.28)] text-[#f5d078]'
+                            : 'bg-[#d4a74a]/15 border-[#d4a74a]/50 text-[#f5d078]'
+                        }`}
+                      >
+                        {accountAuth.user.isCreator ? (
+                          <CreatorEmblem size="lg" />
+                        ) : (
+                          <User className="w-4 h-4" />
+                        )}
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <span
+                            className={`font-display text-base font-bold truncate leading-tight ${
+                              accountAuth.user.isCreator ? 'text-[#f5d078]' : 'text-[#fdf8ec]'
+                            }`}
+                          >
+                            {accountAuth.user.nickname}
+                          </span>
+                          {!accountAuth.user.isCreator && <VerifiedAccountBadge size="xs" />}
+                        </div>
                         <div
-                          className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 border ${
+                          className={`mt-0.5 text-[10px] uppercase tracking-[0.16em] leading-none whitespace-nowrap ${
                             accountAuth.user.isCreator
-                              ? 'bg-[#2a1d0d] border-[#f5d078]/75 shadow-[0_0_12px_rgba(245,208,120,0.28)] text-[#f5d078]'
-                              : 'bg-[#d4a74a]/15 border-[#d4a74a]/50 text-[#f5d078]'
+                              ? 'text-[#e7c97f] font-semibold'
+                              : 'text-[#a6957a] font-medium'
                           }`}
                         >
-                          {accountAuth.user.isCreator ? (
-                            <CreatorEmblem size="lg" />
-                          ) : (
-                            <User className="w-4 h-4" />
-                          )}
-                        </div>
-                        <div className="min-w-0">
-                          <div className="text-[10px] font-medium uppercase tracking-[0.14em] text-[#a6957a] leading-none flex items-center gap-1">
-                            <span>A bordo come</span>
-                            {accountAuth.user.isCreator && (
-                              <>
-                                <span aria-hidden="true" className="text-[#d4a74a]/70">
-                                  ·
-                                </span>
-                                <span className="text-[#f5d078] font-semibold">Creator</span>
-                              </>
-                            )}
-                          </div>
-                          <div className="flex items-center gap-1.5 mt-1 min-w-0">
-                            <span
-                              className={`font-display text-base font-bold truncate leading-tight ${
-                                accountAuth.user.isCreator ? 'text-[#f5d078]' : 'text-[#fdf8ec]'
-                              }`}
-                            >
-                              {accountAuth.user.nickname}
-                            </span>
-                            {!accountAuth.user.isCreator && <VerifiedAccountBadge size="xs" />}
-                          </div>
+                          {accountAuth.user.isCreator ? 'Creator' : 'A bordo'}
                         </div>
                       </div>
-                      <span className="inline-flex items-center gap-0.5 text-[11px] font-semibold text-[#e7c97f] group-hover:text-[#fdf8ec] transition-colors shrink-0">
+                      <span className="inline-flex items-center gap-0.5 text-xs font-semibold text-[#e7c97f] group-hover:text-[#fdf8ec] transition-colors shrink-0 whitespace-nowrap">
                         Profilo
                         <ChevronRight className="w-3.5 h-3.5" />
                       </span>

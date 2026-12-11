@@ -1756,6 +1756,147 @@ describe('Server game adapter & registry', () => {
     assert.equal(ignorePayload.bots.length, 1);
   });
 
+  it('allows ranked online matches for a solo logged-in player against at least 4 Avanzato bots', () => {
+    const t0 = 1_700_000_000_000;
+    const { state } = createInitialRoomState({
+      roomCode: 'SOLOB4',
+      hostUid: 'pirate_host_0001',
+      hostName: 'Clod.AI',
+      accountUserId: 'usr_clod',
+      nowMs: t0,
+    });
+    const connected = new Set(['pirate_host_0001']);
+
+    // Add 3 Avanzato bots -> NOT ranked (< 4 bots)
+    applyClientAction({
+      state,
+      uid: 'pirate_host_0001',
+      msg: { type: 'update_rules', rules: { ...state.rules, botDifficulty: 'difficile' } },
+      connectedUids: connected,
+      nowMs: t0 + 10,
+    });
+    for (let i = 1; i <= 3; i++) {
+      applyClientAction({
+        state,
+        uid: 'pirate_host_0001',
+        msg: { type: 'add_bot', botName: `Bot${i}` },
+        connectedUids: connected,
+        nowMs: t0 + 10 + i * 10,
+      });
+    }
+    applyClientAction({
+      state,
+      uid: 'pirate_host_0001',
+      msg: { type: 'start_match' },
+      connectedUids: connected,
+      nowMs: t0 + 100,
+    });
+    assert.equal(state.matchRanked, false);
+
+    // Return to lobby, add 4th bot, test Intermedio -> NOT ranked
+    applyClientAction({
+      state,
+      uid: 'pirate_host_0001',
+      msg: { type: 'return_to_lobby' },
+      connectedUids: connected,
+      nowMs: t0 + 150,
+    });
+    applyClientAction({
+      state,
+      uid: 'pirate_host_0001',
+      msg: { type: 'add_bot', botName: 'Bot4' },
+      connectedUids: connected,
+      nowMs: t0 + 160,
+    });
+    applyClientAction({
+      state,
+      uid: 'pirate_host_0001',
+      msg: { type: 'update_rules', rules: { ...state.rules, botDifficulty: 'intermedio' } },
+      connectedUids: connected,
+      nowMs: t0 + 170,
+    });
+    applyClientAction({
+      state,
+      uid: 'pirate_host_0001',
+      msg: { type: 'start_match' },
+      connectedUids: connected,
+      nowMs: t0 + 180,
+    });
+    assert.equal(state.matchRanked, false);
+
+    // Switch back to Avanzato with 4 bots -> RANKED!
+    applyClientAction({
+      state,
+      uid: 'pirate_host_0001',
+      msg: { type: 'return_to_lobby' },
+      connectedUids: connected,
+      nowMs: t0 + 200,
+    });
+    applyClientAction({
+      state,
+      uid: 'pirate_host_0001',
+      msg: { type: 'update_rules', rules: { ...state.rules, botDifficulty: 'difficile' } },
+      connectedUids: connected,
+      nowMs: t0 + 210,
+    });
+    applyClientAction({
+      state,
+      uid: 'pirate_host_0001',
+      msg: { type: 'start_match' },
+      connectedUids: connected,
+      nowMs: t0 + 220,
+    });
+    assert.equal(state.matchRanked, true);
+    assert.equal(buildClientRoomSnapshot(state, 'pirate_host_0001', connected, t0 + 230).isRankedMatch, true);
+
+    assert.ok(state.match);
+    state.match.phase = 'GAME_OVER';
+    state.match.winnerIds = ['pirate_host_0001'];
+    for (const p of state.match.players) {
+      p.eliminated = p.id !== 'pirate_host_0001';
+      p.lives = p.id === 'pirate_host_0001' ? 2 : 0;
+    }
+    const payload = buildOnlineMatchScoringPayload(state);
+    assert.ok(payload);
+    assert.equal(payload.humans.length, 1);
+    assert.equal(payload.humans[0].accountUserId, 'usr_clod');
+    assert.equal(payload.bots.length, 4);
+    assert.ok(payload.bots.every((b) => b.elo === 1800));
+
+    // Anonymous host + 4 Avanzato bots must NOT be ranked
+    const { state: anonState } = createInitialRoomState({
+      roomCode: 'ANONB4',
+      hostUid: 'pirate_anon_0001',
+      hostName: 'Ospite',
+      nowMs: t0,
+    });
+    const anonConnected = new Set(['pirate_anon_0001']);
+    applyClientAction({
+      state: anonState,
+      uid: 'pirate_anon_0001',
+      msg: { type: 'update_rules', rules: { ...anonState.rules, botDifficulty: 'difficile' } },
+      connectedUids: anonConnected,
+      nowMs: t0 + 10,
+    });
+    for (let i = 1; i <= 4; i++) {
+      applyClientAction({
+        state: anonState,
+        uid: 'pirate_anon_0001',
+        msg: { type: 'add_bot', botName: `Bot${i}` },
+        connectedUids: anonConnected,
+        nowMs: t0 + 10 + i * 10,
+      });
+    }
+    applyClientAction({
+      state: anonState,
+      uid: 'pirate_anon_0001',
+      msg: { type: 'start_match' },
+      connectedUids: anonConnected,
+      nowMs: t0 + 100,
+    });
+    assert.equal(anonState.matchRanked, false);
+  });
+
   it('snapshots server specialRules into Bisca match, preserves account info across leave/rejoin, and clears rule on bot takeover', () => {
     const t0 = 1_700_000_000_000;
     const { state } = createInitialRoomState({

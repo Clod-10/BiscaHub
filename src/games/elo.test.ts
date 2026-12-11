@@ -108,9 +108,11 @@ test('computeMatchLuckWeight and luck-adjusted ELO dampen short high-luck matche
     { luckContext: { initialLives: 5, initialCards: 8 } }
   );
 
-  assert.equal(shortRes.u1.delta, 9.6);
+  assert.equal(shortRes.u1.delta, 10);
   assert.equal(stdRes.u1.delta, 16);
   assert.ok(deepRes.u1.delta > stdRes.u1.delta && deepRes.u1.delta <= 20);
+  assert.ok(Number.isInteger(shortRes.u1.newElo) && Number.isInteger(shortRes.u1.delta));
+  assert.ok(Number.isInteger(deepRes.u1.newElo) && Number.isInteger(deepRes.u1.delta));
 });
 
 test('computePairwiseEloUpdates: multi-player with Avanzato bots (1800) rewards beating stronger bots', () => {
@@ -122,10 +124,12 @@ test('computePairwiseEloUpdates: multi-player with Avanzato bots (1800) rewards 
   ]);
   assert.equal('bot1' in res, false);
   assert.equal('bot2' in res, false);
+  assert.ok(Number.isInteger(res.u1.newElo) && Number.isInteger(res.u1.delta));
+  assert.ok(Number.isInteger(res.u2.newElo) && Number.isInteger(res.u2.delta));
   // u1 beat u2 (1200) and 2 Avanzato bots (1800) -> strong gain (> +22)
   assert.ok(res.u1.delta > 22 && res.u1.delta < 26, `unexpected u1 delta: ${res.u1.delta}`);
   // u2 (1200) beat one 1800 bot -> small positive gain even finishing 3rd
-  assert.ok(res.u2.delta > 1 && res.u2.delta < 4, `unexpected u2 delta: ${res.u2.delta}`);
+  assert.ok(res.u2.delta >= 2 && res.u2.delta <= 4, `unexpected u2 delta: ${res.u2.delta}`);
 
   // Finishing last behind 1200 human and two 1800 bots loses moderate ELO (not catastrophic)
   const lastPlace = computePairwiseEloUpdates([
@@ -134,6 +138,7 @@ test('computePairwiseEloUpdates: multi-player with Avanzato bots (1800) rewards 
     { id: 'bot1', elo: ADVANCED_BOT_ELO, rank: 2, isBot: true },
     { id: 'bot2', elo: ADVANCED_BOT_ELO, rank: 3, isBot: true },
   ]);
+  assert.ok(Number.isInteger(lastPlace.u2.newElo) && Number.isInteger(lastPlace.u2.delta));
   assert.ok(lastPlace.u2.delta < -6 && lastPlace.u2.delta > -11, `unexpected lastPlace delta: ${lastPlace.u2.delta}`);
 });
 

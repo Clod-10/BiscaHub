@@ -1,6 +1,12 @@
 import React, { useEffect } from 'react';
-import { Award, X } from 'lucide-react';
+import { Award, Trophy, X } from 'lucide-react';
 import { buildRoundSequence, PIRATE_AWARD_DEFINITIONS, type BiscaRules } from '../games/bisca/biscaEngine';
+import {
+  ADVANCED_BOT_ELO,
+  INITIAL_ELO,
+  LEADERBOARD_MIN_GAMES,
+  RANKED_SOLO_MIN_BOTS,
+} from '../services/accountProtocol';
 import { ALL_RANKS } from '../data/deck';
 import { PirateCard } from './PirateCard';
 import { SuitEmblem } from './SuitArtwork';
@@ -254,6 +260,26 @@ export const RulesModal: React.FC<RulesModalProps> = ({
                 ))}
               </dl>
             </div>
+          </section>
+
+          <hr className="border-white/10" />
+
+          <section className="space-y-2">
+            <h3 className="font-display text-base font-semibold text-[#e7c97f] flex items-center gap-2">
+              <Trophy className="w-4 h-4 text-[#d4a74a] shrink-0" />
+              10. Classifica Online &amp; ELO
+            </h3>
+            <p className="text-[#cbbba0]">
+              Una partita online è valida per l’ELO e le statistiche classificate quando al tavolo ci sono almeno{' '}
+              <strong className="text-[#fdf8ec]">2 giocatori loggati</strong>, oppure{' '}
+              <strong className="text-[#fdf8ec]">1 giocatore loggato contro almeno {RANKED_SOLO_MIN_BOTS} bot</strong>.
+              Se nella stanza sono presenti bot, devono essere tutti di livello{' '}
+              <strong className="text-[#fdf8ec]">Avanzato</strong> (valutati <strong className="text-[#f5d078]">{ADVANCED_BOT_ELO} ELO</strong>).
+            </p>
+            <p className="text-[#cbbba0]">
+              Ogni nuovo account parte da <strong className="text-[#f5d078]">{INITIAL_ELO} ELO</strong>: si guadagnano o si perdono punti in base al piazzamento finale rispetto agli avversari (con peso maggiore nelle partite più lunghe con più vite e carte). Dopo{' '}
+              <strong className="text-[#fdf8ec]">{LEADERBOARD_MIN_GAMES} partite online valide</strong> si entra nella Classifica Globale.
+            </p>
           </section>
         </div>
 
