@@ -1626,7 +1626,7 @@ export default function App() {
                     BiscaHub: la maledizione del piccione fantasma
                   </h1>
                   <p className="text-sm sm:text-base text-[#cbbba0] max-w-md leading-relaxed">
-                    Raduna la ciurma, versa il rum e sfida gli altri corsari tra bluff e vigliaccate.
+                    Raduna la ciurma, versa il rum e sfida altri corsari tra bluff e piccioni.
                     Segui sempre il codice dei pirati: attonnare il serpiente, ad ogni costo.
                   </p>
                 </div>
