@@ -425,7 +425,9 @@ export function shouldToggleMusicOnKeydown(params: {
   ctrlKey?: boolean;
   altKey?: boolean;
   targetTagName?: string | null;
+  targetRole?: string | null;
   isContentEditable?: boolean;
+  isMobile?: boolean;
 }): boolean {
   const {
     screen,
@@ -436,9 +438,12 @@ export function shouldToggleMusicOnKeydown(params: {
     ctrlKey = false,
     altKey = false,
     targetTagName,
+    targetRole,
     isContentEditable = false,
+    isMobile = false,
   } = params;
 
+  if (isMobile) return false;
   if (screen !== 'TITLE' && screen !== 'LOBBY') return false;
   if (repeat || metaKey || ctrlKey || altKey) return false;
   const isSpace = code === 'Space' || key === ' ';
@@ -447,6 +452,10 @@ export function shouldToggleMusicOnKeydown(params: {
 
   const upperTag = (targetTagName ?? '').toUpperCase();
   if (upperTag === 'INPUT' || upperTag === 'TEXTAREA' || upperTag === 'SELECT') {
+    return false;
+  }
+  const lowerRole = (targetRole ?? '').toLowerCase();
+  if (lowerRole === 'textbox' || lowerRole === 'searchbox' || lowerRole === 'combobox') {
     return false;
   }
 

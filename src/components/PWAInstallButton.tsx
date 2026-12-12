@@ -6,13 +6,41 @@ import { getDownloadModalContent } from '../utils/pwaHelpers';
 const APK_DOWNLOAD_URL =
   'https://github.com/Clod-10/BiscaHub/releases/latest/download/BiscaHub.apk';
 
-export const PWAInstallButton: React.FC = () => {
+export interface PWAInstallButtonProps {
+  onModalOpenChange?: (open: boolean) => void;
+  closeSignal?: number;
+}
+
+export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
+  onModalOpenChange,
+  closeSignal = 0,
+}) => {
   const { isInstalled, isIOS } = usePWAInstall();
   const [showDownloadModal, setShowDownloadModal] = useState(false);
   const [downloadStarted, setDownloadStarted] = useState(false);
   const [iosShareTriggered, setIosShareTriggered] = useState(false);
   const [downloadNonce, setDownloadNonce] = useState(() => Date.now());
   const modalCloseTimerRef = useRef<number | null>(null);
+  const prevCloseSignalRef = useRef(closeSignal);
+
+  useEffect(() => {
+    onModalOpenChange?.(showDownloadModal);
+  }, [showDownloadModal, onModalOpenChange]);
+
+  useEffect(() => {
+    if (closeSignal !== prevCloseSignalRef.current) {
+      prevCloseSignalRef.current = closeSignal;
+      if (showDownloadModal) {
+        if (modalCloseTimerRef.current !== null) {
+          window.clearTimeout(modalCloseTimerRef.current);
+          modalCloseTimerRef.current = null;
+        }
+        setShowDownloadModal(false);
+        setDownloadStarted(false);
+        setIosShareTriggered(false);
+      }
+    }
+  }, [closeSignal, showDownloadModal]);
 
   useEffect(() => {
     return () => {

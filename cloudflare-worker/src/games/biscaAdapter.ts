@@ -690,7 +690,7 @@ export const biscaServerAdapter: ServerGameAdapter<BiscaRules, BiscaMatchState> 
             handled: true,
             ok: false,
             code: 'FORBIDDEN',
-            message: 'Solo l’host può avviare il prossimo round.',
+            message: 'Solo il capitano può avviare il prossimo round.',
           };
         }
         const prevPhase = match.phase;

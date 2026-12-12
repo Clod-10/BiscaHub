@@ -52,6 +52,7 @@ import { RoomLiveChat } from '../../components/RoomLiveChat';
 import { CreatorEmblem, VerifiedAccountBadge } from '../../components/VerifiedAccountBadge';
 import type { AbandonVerdict } from '../../services/accountProtocol';
 import type { RealtimePlayerEloDelta } from '../../services/realtimeProtocol';
+import type { TableBackResult } from '../../utils/androidBackButton';
 import { formatMatchEloDelta } from '../../utils/eloDisplay';
 import {
   AbandonVerdictModal,
@@ -177,6 +178,7 @@ interface GameTableProps {
   onRestartMatch: () => void;
   onOpenRules: () => void;
   onLeave: () => void;
+  onRegisterBackHandler?: (handler: (() => TableBackResult) | null) => void;
 }
 
 export const GameTable: React.FC<GameTableProps> = ({
@@ -223,6 +225,7 @@ export const GameTable: React.FC<GameTableProps> = ({
   onRestartMatch,
   onOpenRules,
   onLeave,
+  onRegisterBackHandler,
 }) => {
   const creatorUidSet = useMemo(() => new Set(creatorUids ?? []), [creatorUids]);
   const {
@@ -804,6 +807,65 @@ export const GameTable: React.FC<GameTableProps> = ({
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [isActiveHumanSingleAceChoice, pendingAbandonTarget]);
+
+  const tableBackActionRef = useRef<() => TableBackResult>(() => 'opened_confirm');
+  tableBackActionRef.current = () => {
+    if (confirmLeaveOpen) {
+      setConfirmLeaveOpen(false);
+      return 'closed_overlay';
+    }
+    if (pendingAbandonTarget) {
+      setPendingAbandonTarget(null);
+      return 'closed_overlay';
+    }
+    if (pendingAceCardId && !isActiveHumanSingleAceChoice) {
+      setPendingAceCardId(null);
+      return 'closed_overlay';
+    }
+    if (pendingPremoveCardId) {
+      setPendingPremoveCardId(null);
+      return 'closed_overlay';
+    }
+    if (confirmBotId || botMenuOppId) {
+      setConfirmBotId(null);
+      setBotMenuOppId(null);
+      return 'closed_overlay';
+    }
+    if (historyOpen) {
+      setHistoryOpen(false);
+      return 'closed_overlay';
+    }
+    if (showLastTrick) {
+      setShowLastTrick(false);
+      return 'closed_overlay';
+    }
+    if (themeMenuOpen) {
+      setThemeMenuOpen(false);
+      return 'closed_overlay';
+    }
+    if (audioMenuOpen) {
+      setAudioMenuOpen(false);
+      return 'closed_overlay';
+    }
+    if (reactionsOpen) {
+      setReactionsOpen(false);
+      return 'closed_overlay';
+    }
+    if (match.phase === 'GAME_OVER') {
+      onLeave();
+      return isOnline && !isHost ? 'left_to_title' : 'left_to_lobby';
+    }
+    setConfirmLeaveOpen(true);
+    return 'opened_confirm';
+  };
+
+  useEffect(() => {
+    if (!onRegisterBackHandler) return;
+    onRegisterBackHandler(() => tableBackActionRef.current());
+    return () => {
+      onRegisterBackHandler(null);
+    };
+  }, [onRegisterBackHandler]);
 
   // Clear pending abandon verdict modal if the match ends or target was already replaced/eliminated
   useEffect(() => {
@@ -3581,7 +3643,7 @@ export const GameTable: React.FC<GameTableProps> = ({
               </button>
             ) : (
               <div className="w-full rounded-lg border border-[#d4a74a]/30 bg-[#110c09] py-3 px-4 text-center text-xs text-[#e7c97f]">
-                In attesa che l’host avvii il prossimo round...
+                In attesa che il capitano avvii il prossimo round...
               </div>
             )}
           </div>

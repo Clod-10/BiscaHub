@@ -565,7 +565,7 @@ export class BiscaRoomDO extends DurableObject<WorkerEnv> {
 
     const state = await this.loadState();
     if (!state) {
-      this.sendJson(ws, { type: 'room_closed', reason: 'La stanza è stata chiusa dall’host.' });
+      this.sendJson(ws, { type: 'room_closed', reason: 'La stanza è stata chiusa dal capitano.' });
       ws.close(1000, 'room_closed');
       return;
     }
@@ -732,7 +732,7 @@ export class BiscaRoomDO extends DurableObject<WorkerEnv> {
       await this.saveState(null);
       this.closeAllSockets({
         type: 'room_closed',
-        reason: result.closedReason ?? 'La stanza è stata chiusa dall’host.',
+        reason: result.closedReason ?? 'La stanza è stata chiusa dal capitano.',
       });
       return;
     }
@@ -778,7 +778,7 @@ export class BiscaRoomDO extends DurableObject<WorkerEnv> {
     if (result.kickedUid) {
       this.closeUserSockets(result.kickedUid, {
         type: 'kicked',
-        reason: result.kickedReason ?? 'Sei stato rimosso dalla stanza dall’host.',
+        reason: result.kickedReason ?? 'Sei stato rimosso dalla stanza dal capitano.',
         canRejoin: result.kickedCanRejoin ?? false,
         kickCount: result.kickedCount,
       });
@@ -787,7 +787,7 @@ export class BiscaRoomDO extends DurableObject<WorkerEnv> {
     if (result.convertedUid) {
       this.closeUserSockets(result.convertedUid, {
         type: 'kicked',
-        reason: 'Il tuo posto è stato affidato a un bot dall’host.',
+        reason: 'Il tuo posto è stato affidato a un bot dal capitano.',
         canRejoin: false,
       });
     }

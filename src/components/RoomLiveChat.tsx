@@ -1236,7 +1236,7 @@ export const RoomLiveChat: React.FC<RoomLiveChatProps> = ({
                   {candidate.name}
                 </span>
                 {isCandidateHost && (
-                  <span className="text-[10px] text-[#cbbba0] shrink-0">Host</span>
+                  <span className="text-[10px] text-[#cbbba0] shrink-0">Capitano</span>
                 )}
               </button>
             );

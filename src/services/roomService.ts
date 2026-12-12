@@ -710,7 +710,7 @@ async function openRoomWebSocket(conn: ActiveRoomConnection): Promise<void> {
         clearSessionToken(conn.roomCode);
         cleanupSocketOnly(conn);
         conn.callbacks.onKicked?.(
-          msg.reason || 'Sei stato rimosso dalla stanza dall’host.',
+          msg.reason || 'Sei stato rimosso dalla stanza dal capitano.',
           msg.canRejoin
         );
         break;
@@ -718,7 +718,7 @@ async function openRoomWebSocket(conn: ActiveRoomConnection): Promise<void> {
         conn.disposed = true;
         clearSessionToken(conn.roomCode);
         cleanupSocketOnly(conn);
-        conn.callbacks.onClosed?.(msg.reason || 'La stanza è stata chiusa dall’host.');
+        conn.callbacks.onClosed?.(msg.reason || 'La stanza è stata chiusa dal capitano.');
         break;
       case 'action_error':
         conn.callbacks.onActionError?.(msg.code, msg.message);

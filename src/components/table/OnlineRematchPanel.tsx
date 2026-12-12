@@ -137,7 +137,7 @@ export const OnlineRematchControls: React.FC<OnlineRematchControlsProps> = ({
         ) : (
           <>
             <div className="flex-1 rounded-lg border border-[#d4a74a]/30 bg-[#110c09] py-3 px-3 text-xs text-[#e7c97f] flex items-center justify-center">
-              In attesa dell’host per rigiocare o tornare in lobby...
+              In attesa del capitano per rigiocare o tornare in lobby...
             </div>
             <button
               type="button"

@@ -469,7 +469,7 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
                         );
                       })()}
                       {isSeatHost && (
-                        <span className="text-[11px] font-mono-num text-[#d4a74a] shrink-0">Host</span>
+                        <span className="text-[11px] font-mono-num text-[#d4a74a] shrink-0">Capitano</span>
                       )}
                       {isOnline && !p.isBot && (
                         <span
@@ -884,7 +884,7 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
               </button>
             ) : (
               <div className="w-full rounded-lg border border-[#d4a74a]/30 bg-[#110c09] py-3 px-4 text-center text-xs text-[#e7c97f]">
-                In attesa che l’host avvii la partita...
+                In attesa che il capitano avvii la partita...
               </div>
             )}
           </div>

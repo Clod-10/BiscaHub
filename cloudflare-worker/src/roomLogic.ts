@@ -418,7 +418,7 @@ export function joinOrRejoinRoom(params: {
     return {
       ok: false,
       code: 'NOT_FOUND',
-      message: 'Nessuna stanza trovata con questo codice. Controlla il codice o chiedi all’host di crearla.',
+      message: 'Nessuna stanza trovata con questo codice. Controlla il codice o chiedi al capitano di crearla.',
       httpStatus: 404,
     };
   }
@@ -436,7 +436,7 @@ export function joinOrRejoinRoom(params: {
     return {
       ok: false,
       code: 'KICKED',
-      message: `Sei stato rimosso ${MAX_LOBBY_KICKS_BEFORE_BAN} volte dalla stanza ${state.roomCode} dall’host e non puoi più rientrare.`,
+      message: `Sei stato rimosso ${MAX_LOBBY_KICKS_BEFORE_BAN} volte dalla stanza ${state.roomCode} dal capitano e non puoi più rientrare.`,
       httpStatus: 403,
     };
   }
@@ -856,7 +856,7 @@ export function applyClientAction(params: {
         return {
           ok: false,
           code: 'FORBIDDEN',
-          message: 'Solo l’host può cambiare il gioco in lobby.',
+          message: 'Solo il capitano può cambiare il gioco in lobby.',
         };
       }
       if (!isGameType(msg.gameType) || !isServerGameRegistered(msg.gameType)) {
@@ -889,7 +889,7 @@ export function applyClientAction(params: {
         return {
           ok: false,
           code: 'FORBIDDEN',
-          message: 'Solo l’host può modificare le regole in lobby.',
+          message: 'Solo il capitano può modificare le regole in lobby.',
         };
       }
       state.rules = adapter.normalizeRules(msg.rules);
@@ -902,7 +902,7 @@ export function applyClientAction(params: {
         return {
           ok: false,
           code: 'FORBIDDEN',
-          message: 'Solo l’host può aggiungere bot in lobby.',
+          message: 'Solo il capitano può aggiungere bot in lobby.',
         };
       }
       if (state.lobbyPlayers.length >= 8) {
@@ -929,7 +929,7 @@ export function applyClientAction(params: {
         return {
           ok: false,
           code: 'FORBIDDEN',
-          message: 'Solo l’host può rimuovere giocatori in lobby.',
+          message: 'Solo il capitano può rimuovere giocatori in lobby.',
         };
       }
       const targetId = msg.targetId;
@@ -991,13 +991,13 @@ export function applyClientAction(params: {
             state.kickedUids = [...state.kickedUids.slice(-31), targetId];
           }
           kickedCanRejoin = false;
-          kickedReason = `Sei stato rimosso ${MAX_LOBBY_KICKS_BEFORE_BAN} volte dalla stanza dall’host e non puoi più rientrare.`;
+          kickedReason = `Sei stato rimosso ${MAX_LOBBY_KICKS_BEFORE_BAN} volte dalla stanza dal capitano e non puoi più rientrare.`;
         } else {
           kickedCanRejoin = true;
           kickedReason =
             nextStrikes === 1
-              ? 'Sei stato rimosso dalla stanza dall’host (1° avviso: puoi ancora rientrare).'
-              : 'Sei stato rimosso dalla stanza dall’host (2° avviso: alla prossima rimozione non potrai più rientrare).';
+              ? 'Sei stato rimosso dalla stanza dal capitano (1° avviso: puoi ancora rientrare).'
+              : 'Sei stato rimosso dalla stanza dal capitano (2° avviso: alla prossima rimozione non potrai più rientrare).';
         }
       }
       state.updatedAt = nowMs;
@@ -1018,7 +1018,7 @@ export function applyClientAction(params: {
         return {
           ok: false,
           code: 'FORBIDDEN',
-          message: 'Solo l’host può avviare la partita.',
+          message: 'Solo il capitano può avviare la partita.',
         };
       }
       const startValidation = adapter.validateStart(state.lobbyPlayers, state.rules);
@@ -1114,7 +1114,7 @@ export function applyClientAction(params: {
         return {
           ok: false,
           code: 'FORBIDDEN',
-          message: 'Solo l’host può riportare la ciurma in lobby.',
+          message: 'Solo il capitano può riportare la ciurma in lobby.',
         };
       }
       state.status = 'LOBBY';
@@ -1151,7 +1151,7 @@ export function applyClientAction(params: {
         return {
           ok: true,
           state: null,
-          closedReason: 'La stanza è stata chiusa dall’host.',
+          closedReason: 'La stanza è stata chiusa dal capitano.',
         };
       }
       const leavingSeat = state.lobbyPlayers.find((p) => p.id === uid && !p.isBot);
@@ -1231,11 +1231,11 @@ export function applyClientAction(params: {
         return {
           ok: false,
           code: 'FORBIDDEN',
-          message: 'Solo l’host può affidare un posto al bot.',
+          message: 'Solo il capitano può affidare un posto al bot.',
         };
       }
       if (msg.targetPlayerId === state.hostUid) {
-        return { ok: false, code: 'INVALID_ACTION', message: 'Non puoi sostituire l’host.' };
+        return { ok: false, code: 'INVALID_ACTION', message: 'Non puoi sostituire il capitano.' };
       }
       const targetParticipant = state.matchParticipants?.[msg.targetPlayerId];
       const requiresAbandonVerdict = Boolean(

@@ -5,6 +5,7 @@ import {
   buildRandomizedBotRoster,
   pickHomepageShowcaseCards,
   type BotCrewMember,
+  type HomepageShowcaseItem,
 } from './data/deck';
 import {
   createMatch,
@@ -27,9 +28,10 @@ import {
   saveLastGameType,
   type GameType,
 } from './games/gameTypes';
-import { PirateCard, PirateCardBack } from './components/PirateCard';
+import { HomepageCardFan } from './components/HomepageCardFan';
 import { PirateCompassIcon } from './components/PirateCompassIcon';
 import { BiscaLobby, type LobbyPlayer } from './components/BiscaLobby';
+import { ConfirmLeaveModal } from './components/table/ConfirmLeaveModal';
 import type { OnlineGameActions } from './games/bisca/BiscaTable';
 import { RulesModal } from './components/RulesModal';
 import { PrivacyModal } from './components/PrivacyModal';
@@ -38,7 +40,10 @@ import { AppUpdateBanner } from './components/AppUpdateBanner';
 import { LaunchSplash } from './components/LaunchSplash';
 import { getOrCreatePlayerUid } from './services/playerIdentity';
 import { soundFx } from './utils/sound';
-import { shouldPlayHomepageThemeMusic } from './utils/handHelpers';
+import {
+  shouldPlayHomepageThemeMusic,
+  shouldToggleMusicOnKeydown,
+} from './utils/handHelpers';
 import {
   buildAndroidAppIntentUrl,
   detectIsAndroidBrowser,
@@ -46,7 +51,13 @@ import {
   resolveShareableOrigin,
 } from './utils/pwaHelpers';
 import { installMobileKeyboardAutoScroll } from './utils/mobileKeyboard';
-import { installAndroidBackButtonHandler } from './utils/androidBackButton';
+import {
+  hasInAppBackTarget,
+  installMobileBackNavigationController,
+  isMobileBackEnvironment,
+  type MobileBackNavigationController,
+  type TableBackResult,
+} from './utils/androidBackButton';
 import {
   buildChatMentionNotificationPayload,
   buildMatchStartNotificationPayload,
@@ -237,6 +248,9 @@ export default function App() {
   const [leaderboardOpen, setLeaderboardOpen] = useState(false);
   const [leaderboardInitialGame, setLeaderboardInitialGame] = useState<GameType>('bisca');
   const [profileModalUserId, setProfileModalUserId] = useState<string | null>(null);
+  const [confirmLeaveLobbyOpen, setConfirmLeaveLobbyOpen] = useState(false);
+  const [downloadModalOpen, setDownloadModalOpen] = useState(false);
+  const [downloadModalCloseSignal, setDownloadModalCloseSignal] = useState(0);
   const accountAuth = useAccountAuth();
   const prevVerifiedNicknameRef = useRef<string | null>(null);
   const offlineMatchIdRef = useRef<number>(0);
@@ -287,7 +301,17 @@ export default function App() {
   const [verifiedRejoin, setVerifiedRejoin] = useState<
     Extract<QuickRejoinEligibility, { eligible: true }> | null
   >(null);
-  const [showcaseCards] = useState(() => pickHomepageShowcaseCards());
+  const [showcaseCards, setShowcaseCards] = useState<HomepageShowcaseItem[]>(() =>
+    pickHomepageShowcaseCards()
+  );
+  const handleReplaceShowcaseCard = useCallback(
+    (slotIndex: number, nextItem: HomepageShowcaseItem) => {
+      setShowcaseCards((prev) =>
+        prev.map((item, idx) => (idx === slotIndex ? nextItem : item))
+      );
+    },
+    []
+  );
   const playerNameRef = useRef(playerName);
   playerNameRef.current = playerName;
   const onlineRoomRef = useRef<OnlineRoomDoc | null>(onlineRoom);
@@ -298,13 +322,20 @@ export default function App() {
   rulesOpenRef.current = rulesOpen;
   const privacyOpenRef = useRef(privacyOpen);
   privacyOpenRef.current = privacyOpen;
-  const accountOverlayOpenRef = useRef(false);
-  accountOverlayOpenRef.current = Boolean(
-    accountAuth.webSignInModalOpen ||
-      accountAuth.user?.needsNickname ||
-      profileModalUserId ||
-      leaderboardOpen
-  );
+  const profileModalUserIdRef = useRef(profileModalUserId);
+  profileModalUserIdRef.current = profileModalUserId;
+  const leaderboardOpenRef = useRef(leaderboardOpen);
+  leaderboardOpenRef.current = leaderboardOpen;
+  const signInOpenRef = useRef(accountAuth.webSignInModalOpen);
+  signInOpenRef.current = accountAuth.webSignInModalOpen;
+  const nicknameOnboardingOpenRef = useRef(Boolean(accountAuth.user?.needsNickname));
+  nicknameOnboardingOpenRef.current = Boolean(accountAuth.user?.needsNickname);
+  const confirmLeaveLobbyOpenRef = useRef(confirmLeaveLobbyOpen);
+  confirmLeaveLobbyOpenRef.current = confirmLeaveLobbyOpen;
+  const downloadModalOpenRef = useRef(downloadModalOpen);
+  downloadModalOpenRef.current = downloadModalOpen;
+  const tableBackHandlerRef = useRef<(() => TableBackResult) | null>(null);
+  const mobileBackControllerRef = useRef<MobileBackNavigationController | null>(null);
   const onlineRoomCodeRef = useRef(onlineRoomCode);
   onlineRoomCodeRef.current = onlineRoomCode;
   const chatOpenRef = useRef(chatOpen);
@@ -498,23 +529,111 @@ export default function App() {
     setChatOpenUnreadCount(0);
   }, []);
 
-  // Native Android Back button / gesture: ONLY closes open LiveChat (when keyboard is closed) or exits app on clean Homepage
-  useEffect(
-    () =>
-      installAndroidBackButtonHandler({
-        getState: () => ({
-          screen: screenRef.current,
-          chatOpen: Boolean(onlineRoomCodeRef.current) && chatOpenRef.current,
-          hasBlockingOverlayOpen:
-            rulesOpenRef.current ||
-            privacyOpenRef.current ||
-            accountOverlayOpenRef.current ||
-            (typeof document !== 'undefined' && document.documentElement.dataset.apkDownloading === '1'),
-        }),
-        onCloseChat: handleCloseChat,
-      }),
-    [handleCloseChat]
+  // Reset Lobby leave confirmation modal whenever leaving the LOBBY screen
+  useEffect(() => {
+    if (screen !== 'LOBBY' && confirmLeaveLobbyOpen) {
+      setConfirmLeaveLobbyOpen(false);
+    }
+  }, [screen, confirmLeaveLobbyOpen]);
+
+  const handleRegisterTableBackHandler = useCallback(
+    (handler: (() => TableBackResult) | null) => {
+      tableBackHandlerRef.current = handler;
+    },
+    []
   );
+
+  // Unified native Back button / swipe navigation on mobile (both web/PWA and native Android/iOS apps)
+  useEffect(() => {
+    const controller = installMobileBackNavigationController({
+      getState: () => ({
+        screen: screenRef.current,
+        chatOpen: Boolean(onlineRoomCodeRef.current) && chatOpenRef.current,
+        confirmLeaveLobbyOpen:
+          screenRef.current === 'LOBBY' && confirmLeaveLobbyOpenRef.current,
+        downloadModalOpen: downloadModalOpenRef.current,
+        rulesOpen: rulesOpenRef.current,
+        privacyOpen: privacyOpenRef.current,
+        profileOpen: Boolean(profileModalUserIdRef.current),
+        leaderboardOpen: leaderboardOpenRef.current,
+        signInOpen: signInOpenRef.current,
+        nicknameOnboardingOpen: nicknameOnboardingOpenRef.current,
+        isApkDownloading:
+          typeof document !== 'undefined' &&
+          document.documentElement.dataset.apkDownloading === '1',
+      }),
+      onCloseConfirmLeaveLobby: () => setConfirmLeaveLobbyOpen(false),
+      onOpenConfirmLeaveLobby: () => setConfirmLeaveLobbyOpen(true),
+      onCloseDownloadModal: () => setDownloadModalCloseSignal((n) => n + 1),
+      onCloseRules: () => setRulesOpen(false),
+      onClosePrivacy: () => setPrivacyOpen(false),
+      onCloseProfile: () => setProfileModalUserId(null),
+      onCloseLeaderboard: () => setLeaderboardOpen(false),
+      onCloseSignIn: accountAuth.closeWebSignInModal,
+      onCloseChat: handleCloseChat,
+      onHandleTableBack: () => tableBackHandlerRef.current?.() ?? 'opened_confirm',
+    });
+    mobileBackControllerRef.current = controller;
+    return () => {
+      mobileBackControllerRef.current = null;
+      controller.dispose();
+    };
+  }, [handleCloseChat, accountAuth.closeWebSignInModal]);
+
+  const hasActiveMobileBackTarget = hasInAppBackTarget({
+    screen,
+    chatOpen: Boolean(onlineRoomCode) && chatOpen,
+    confirmLeaveLobbyOpen: screen === 'LOBBY' && confirmLeaveLobbyOpen,
+    downloadModalOpen,
+    rulesOpen,
+    privacyOpen,
+    profileOpen: Boolean(profileModalUserId),
+    leaderboardOpen,
+    signInOpen: accountAuth.webSignInModalOpen,
+    nicknameOnboardingOpen: Boolean(accountAuth.user?.needsNickname),
+  });
+
+  useEffect(() => {
+    mobileBackControllerRef.current?.syncHistoryGuard(hasActiveMobileBackTarget);
+  }, [hasActiveMobileBackTarget]);
+
+  // Silent PC keyboard shortcut: Spacebar toggles homepage/lobby music except while typing
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const targetRole =
+        target && typeof target.getAttribute === 'function'
+          ? target.getAttribute('role')
+          : null;
+      const isEditable = Boolean(
+        target?.isContentEditable ||
+          (target &&
+            typeof target.closest === 'function' &&
+            target.closest('[contenteditable="true"], [role="textbox"], [role="searchbox"]'))
+      );
+      if (
+        !shouldToggleMusicOnKeydown({
+          screen: screenRef.current,
+          key: e.key,
+          code: e.code,
+          repeat: e.repeat,
+          metaKey: e.metaKey,
+          ctrlKey: e.ctrlKey,
+          altKey: e.altKey,
+          targetTagName: target?.tagName,
+          targetRole,
+          isContentEditable: isEditable,
+          isMobile: typeof window !== 'undefined' ? isMobileBackEnvironment(window) : false,
+        })
+      ) {
+        return;
+      }
+      e.preventDefault();
+      soundFx.toggleHomepageMusic();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
 
   // Subscribe to active Cloudflare Durable Object room via single WebSocket (game + presence + chat)
   useEffect(() => {
@@ -532,7 +651,7 @@ export default function App() {
       {
         onState: (room, serverNowMs) => {
           if (!isUserStillRoomMember(room, playerUid)) {
-            ejectFromOnlineRoom('Sei stato rimosso dalla stanza dall’host.');
+            ejectFromOnlineRoom('Sei stato rimosso dalla stanza dal capitano.');
             return;
           }
 
@@ -778,8 +897,8 @@ export default function App() {
       const permanentlyBanned = onlineRoom.kickedUids.includes(playerUid);
       ejectFromOnlineRoom(
         permanentlyBanned
-          ? 'Sei stato rimosso 3 volte dalla stanza dall’host e non puoi più rientrare.'
-          : 'Sei stato rimosso dalla stanza dall’host.',
+          ? 'Sei stato rimosso 3 volte dalla stanza dal capitano e non puoi più rientrare.'
+          : 'Sei stato rimosso dalla stanza dal capitano.',
         !permanentlyBanned
       );
     }
@@ -1896,50 +2015,11 @@ export default function App() {
                 </div>
               </div>
 
-              {/* Right column: Interactive Centerpiece Showcase of the New Deck */}
-              <div className="lg:col-span-6 flex flex-col items-center justify-center">
-                {/* Mobile compact fan so all 4 cards remain completely visible inside narrow viewports */}
-                <div className="relative flex sm:hidden items-center justify-center py-1">
-                  {showcaseCards.map((item, idx) => {
-                    const fanClasses = [
-                      '-rotate-12 -mr-6 transition-transform duration-200 hover:-translate-y-2',
-                      '-rotate-3 -mr-6 z-10 transition-transform duration-200 hover:-translate-y-3',
-                      'rotate-6 -mr-6 z-20 transition-transform duration-200 hover:-translate-y-3',
-                      'rotate-12 z-30 transition-transform duration-200 hover:-translate-y-3',
-                    ];
-                    return (
-                      <div key={item.key} className={fanClasses[idx]}>
-                        {item.kind === 'back' ? (
-                          <PirateCardBack size="md" />
-                        ) : (
-                          <PirateCard suit={item.suit} rank={item.rank} size="md" />
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-
-                {/* Desktop / Tablet original XL fan */}
-                <div className="relative hidden sm:flex items-center justify-center py-8">
-                  {showcaseCards.map((item, idx) => {
-                    const fanClasses = [
-                      '-rotate-12 -mr-4 transition-transform duration-200 hover:-translate-y-2',
-                      '-rotate-3 -mr-5 z-10 transition-transform duration-200 hover:-translate-y-3',
-                      'rotate-6 -mr-5 z-20 transition-transform duration-200 hover:-translate-y-3',
-                      'rotate-12 z-30 transition-transform duration-200 hover:-translate-y-3',
-                    ];
-                    return (
-                      <div key={item.key} className={fanClasses[idx]}>
-                        {item.kind === 'back' ? (
-                          <PirateCardBack size="xl" />
-                        ) : (
-                          <PirateCard suit={item.suit} rank={item.rank} size="xl" />
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
+              {/* Right column: Interactive Centerpiece Showcase of the Deck */}
+              <HomepageCardFan
+                cards={showcaseCards}
+                onReplaceCard={handleReplaceShowcaseCard}
+              />
             </div>
           </main>
 
@@ -1952,7 +2032,10 @@ export default function App() {
               >
                 Informativa Privacy
               </button>
-              <PWAInstallButton />
+              <PWAInstallButton
+                onModalOpenChange={setDownloadModalOpen}
+                closeSignal={downloadModalCloseSignal}
+              />
             </div>
             {creatorIdentity && (
               <button
@@ -2003,9 +2086,21 @@ export default function App() {
           onRemovePlayer={handleRemovePlayer}
           onStartMatch={handleStartFromLobby}
           onOpenRules={() => setRulesOpen(true)}
-          onLeave={handleLeaveLobby}
+          onLeave={() => setConfirmLeaveLobbyOpen(true)}
         />
       )}
+
+      <ConfirmLeaveModal
+        mode="lobby"
+        isOpen={screen === 'LOBBY' && confirmLeaveLobbyOpen}
+        isOnline={isOnline}
+        isHost={isHost}
+        onCancel={() => setConfirmLeaveLobbyOpen(false)}
+        onConfirm={() => {
+          setConfirmLeaveLobbyOpen(false);
+          handleLeaveLobby();
+        }}
+      />
 
       {screen === 'PLAYING' && activeMatch && canStayInOnlineRoom && (
         <Suspense
@@ -2066,6 +2161,7 @@ export default function App() {
             onRestartMatch={handleRestartMatch}
             onOpenRules={() => setRulesOpen(true)}
             onLeave={handleLeaveGame}
+            onRegisterBackHandler={handleRegisterTableBackHandler}
           />
         </Suspense>
       )}

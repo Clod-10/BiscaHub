@@ -44,7 +44,7 @@ export const LobbyGameSelector: React.FC<LobbyGameSelectorProps> = ({
       <div className="flex items-center justify-between gap-2 text-xs">
         <span className="font-semibold text-[#fdf8ec]">Gioco</span>
         <span className="text-[11px] text-[#9e8d73]">
-          {canEdit ? 'Scegli il gioco del tavolo' : 'Scelto dall’host'}
+          {canEdit ? 'Scegli il gioco del tavolo' : 'Scelto dal capitano'}
         </span>
       </div>
 

@@ -550,7 +550,10 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
 
               {/* Private Account Controls (self profile only) */}
               {profile.isSelf && (
-                <section className="pt-3 border-t border-white/10 space-y-3">
+                <section
+                  data-testid="profile-account-controls"
+                  className="pt-4 border-t border-white/10 space-y-3"
+                >
                   <div className="text-xs font-semibold uppercase tracking-wider text-[#cbbba0]">
                     Gestione Account
                   </div>
@@ -567,6 +570,7 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
                     </div>
                   )}
 
+                  {/* Row 1: Nickname trigger (or inline edit form) */}
                   {editingNick ? (
                     <form
                       onSubmit={(e) => void handleSubmitNickname(e)}
@@ -589,7 +593,7 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
                             setNickDraft(e.target.value);
                             if (nickError) setNickError(null);
                           }}
-                          className="w-full rounded-lg bg-[#19120d] border border-white/15 px-3 py-2 text-sm text-[#fdf8ec] focus:outline-none focus:border-[#d4a74a]"
+                          className="w-full rounded-lg bg-[#19120d] border border-white/15 px-3 py-2 text-base sm:text-sm text-[#fdf8ec] focus:outline-none focus:border-[#d4a74a]"
                         />
                         <p className="text-[11px] text-[#9e8d73] mt-1">
                           Dopo il cambio dovrai attendere {NICKNAME_CHANGE_COOLDOWN_DAYS} giorni prima di cambiarlo di nuovo.
@@ -600,14 +604,7 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
                           {nickError}
                         </div>
                       )}
-                      <div className="flex items-center gap-2">
-                        <button
-                          type="submit"
-                          disabled={busy}
-                          className="px-3.5 py-2 rounded-lg bg-[#d4a74a] text-[#140e09] text-xs font-semibold hover:bg-[#e5b95f] disabled:opacity-50 cursor-pointer"
-                        >
-                          {busy ? 'Salvataggio...' : 'Salva Nickname'}
-                        </button>
+                      <div className="grid grid-cols-2 gap-2">
                         <button
                           type="button"
                           disabled={busy}
@@ -615,14 +612,53 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
                             setEditingNick(false);
                             setNickError(null);
                           }}
-                          className="px-3 py-2 rounded-lg border border-white/15 text-xs text-[#cbbba0] hover:text-white cursor-pointer"
+                          className="min-h-[40px] px-3 py-2 rounded-lg border border-white/15 text-xs font-medium text-[#cbbba0] hover:text-white hover:bg-white/5 transition-colors cursor-pointer"
                         >
                           Annulla
                         </button>
+                        <button
+                          type="submit"
+                          disabled={busy}
+                          className="min-h-[40px] px-3 py-2 rounded-lg bg-[#d4a74a] text-[#140e09] text-xs font-semibold hover:bg-[#e5b95f] disabled:opacity-50 transition-colors cursor-pointer"
+                        >
+                          {busy ? 'Salvataggio...' : 'Salva'}
+                        </button>
                       </div>
                     </form>
-                  ) : null}
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={busy || nickCooldownActive || isInOnlineRoom}
+                      data-testid="profile-change-nickname-btn"
+                      onClick={() => {
+                        setNickDraft(profile.user.nickname);
+                        setNickError(null);
+                        setNickSuccess(null);
+                        setConfirmDeleteOpen(false);
+                        setEditingNick(true);
+                      }}
+                      title={
+                        isInOnlineRoom
+                          ? 'Esci dalla stanza online per cambiare nickname'
+                          : nickCooldownActive && nextNickChangeAt
+                            ? `Prossimo cambio disponibile dal ${formatItalianDate(nextNickChangeAt)}`
+                            : 'Modifica il tuo nickname'
+                      }
+                      className="w-full min-h-[44px] flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl border border-[#d4a74a]/35 bg-[#110c09] text-left hover:bg-[#20160f] hover:border-[#d4a74a]/55 disabled:opacity-45 disabled:cursor-not-allowed transition-colors cursor-pointer"
+                    >
+                      <span className="inline-flex items-center gap-2 text-xs font-semibold text-[#f5d078]">
+                        <Edit3 className="w-3.5 h-3.5 shrink-0" />
+                        Cambia nickname
+                      </span>
+                      <span className="text-[11px] font-mono-num text-[#9e8d73] truncate">
+                        {nickCooldownActive && nextNickChangeAt
+                          ? `Dal ${formatItalianDate(nextNickChangeAt)}`
+                          : profile.user.nickname}
+                      </span>
+                    </button>
+                  )}
 
+                  {/* Row 2: Symmetric 2-column action bar (Logout + Delete Account) */}
                   {confirmDeleteOpen ? (
                     <div className="rounded-xl bg-[#241010] border border-[#f87171]/55 p-4 space-y-3">
                       <div className="flex items-start gap-2.5">
@@ -634,16 +670,7 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
                       {deleteError && (
                         <p className="text-xs text-[#fca5a5] font-medium">{deleteError}</p>
                       )}
-                      <div className="flex flex-wrap items-center gap-2">
-                        <button
-                          type="button"
-                          disabled={busy}
-                          data-testid="confirm-delete-account-btn"
-                          onClick={() => void handleConfirmDelete()}
-                          className="px-3.5 py-2 rounded-lg bg-[#dc2626] text-white text-xs font-semibold hover:bg-[#ef4444] disabled:opacity-50 cursor-pointer"
-                        >
-                          {busy ? 'Eliminazione...' : 'Conferma eliminazione definitiva'}
-                        </button>
+                      <div className="grid grid-cols-2 gap-2">
                         <button
                           type="button"
                           disabled={busy}
@@ -651,67 +678,52 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
                             setConfirmDeleteOpen(false);
                             setDeleteError(null);
                           }}
-                          className="px-3 py-2 rounded-lg border border-white/15 text-xs text-[#e6dac3] hover:bg-white/10 cursor-pointer"
+                          className="min-h-[40px] px-3 py-2 rounded-lg border border-white/15 text-xs font-medium text-[#e6dac3] hover:bg-white/10 transition-colors cursor-pointer"
                         >
                           Annulla
                         </button>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          data-testid="confirm-delete-account-btn"
+                          onClick={() => void handleConfirmDelete()}
+                          className="min-h-[40px] px-3 py-2 rounded-lg bg-[#dc2626] text-white text-xs font-semibold hover:bg-[#ef4444] disabled:opacity-50 transition-colors cursor-pointer"
+                        >
+                          {busy ? 'Eliminazione...' : 'Elimina davvero'}
+                        </button>
                       </div>
                     </div>
-                  ) : null}
+                  ) : (
+                    <div className="grid grid-cols-2 gap-2.5">
+                      <button
+                        type="button"
+                        disabled={busy || isInOnlineRoom}
+                        data-testid="profile-logout-btn"
+                        onClick={() => {
+                          void onLogout().then(() => onClose());
+                        }}
+                        className="min-h-[44px] inline-flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl border border-white/15 bg-[#110c09] text-xs font-medium text-[#e6dac3] hover:bg-white/10 disabled:opacity-45 disabled:cursor-not-allowed transition-colors cursor-pointer whitespace-nowrap"
+                      >
+                        <LogOut className="w-3.5 h-3.5 shrink-0" />
+                        Esci
+                      </button>
 
-                  <div className="flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
-                      disabled={busy || nickCooldownActive || isInOnlineRoom}
-                      onClick={() => {
-                        setNickDraft(profile.user.nickname);
-                        setNickError(null);
-                        setNickSuccess(null);
-                        setEditingNick((v) => !v);
-                      }}
-                      title={
-                        isInOnlineRoom
-                          ? 'Esci dalla stanza online per cambiare nickname'
-                          : nickCooldownActive && nextNickChangeAt
-                            ? `Prossimo cambio disponibile dal ${formatItalianDate(nextNickChangeAt)}`
-                            : 'Modifica il tuo nickname'
-                      }
-                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-[#d4a74a]/40 bg-[#110c09] text-xs font-semibold text-[#f5d078] hover:bg-[#231910] disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer"
-                    >
-                      <Edit3 className="w-3.5 h-3.5" />
-                      {nickCooldownActive && nextNickChangeAt
-                        ? `Cambia nick (dal ${formatItalianDate(nextNickChangeAt)})`
-                        : 'Cambia nickname'}
-                    </button>
-
-                    <button
-                      type="button"
-                      disabled={busy || isInOnlineRoom}
-                      data-testid="profile-logout-btn"
-                      onClick={() => {
-                        void onLogout().then(() => onClose());
-                      }}
-                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-white/15 bg-[#110c09] text-xs font-medium text-[#e6dac3] hover:bg-white/10 disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer"
-                    >
-                      <LogOut className="w-3.5 h-3.5" />
-                      Esci
-                    </button>
-
-                    <button
-                      type="button"
-                      disabled={busy || isInOnlineRoom}
-                      data-testid="profile-delete-btn"
-                      onClick={() => {
-                        setEditingNick(false);
-                        setDeleteError(null);
-                        setConfirmDeleteOpen(true);
-                      }}
-                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-[#f87171]/35 bg-[#1a0d0d] text-xs font-medium text-[#fca5a5] hover:bg-[#2a1212] disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer sm:ml-auto"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                      Elimina account
-                    </button>
-                  </div>
+                      <button
+                        type="button"
+                        disabled={busy || isInOnlineRoom}
+                        data-testid="profile-delete-btn"
+                        onClick={() => {
+                          setEditingNick(false);
+                          setDeleteError(null);
+                          setConfirmDeleteOpen(true);
+                        }}
+                        className="min-h-[44px] inline-flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl border border-[#f87171]/35 bg-[#1a0d0d] text-xs font-medium text-[#fca5a5] hover:bg-[#2a1212] disabled:opacity-45 disabled:cursor-not-allowed transition-colors cursor-pointer whitespace-nowrap"
+                      >
+                        <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                        Elimina account
+                      </button>
+                    </div>
+                  )}
                 </section>
               )}
             </>

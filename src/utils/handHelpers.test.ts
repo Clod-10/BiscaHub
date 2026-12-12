@@ -238,6 +238,26 @@ test('BID_BALANCE_BANNER_DURATION_MS is 5 seconds, suppressed in 1-card blind ha
     shouldToggleMusicOnKeydown({ screen: 'TITLE', key: 'Enter', code: 'Enter', targetTagName: 'BODY' }),
     false
   );
+  assert.equal(
+    shouldToggleMusicOnKeydown({
+      screen: 'TITLE',
+      key: ' ',
+      code: 'Space',
+      targetTagName: 'DIV',
+      targetRole: 'textbox',
+    }),
+    false
+  );
+  assert.equal(
+    shouldToggleMusicOnKeydown({
+      screen: 'LOBBY',
+      key: ' ',
+      code: 'Space',
+      targetTagName: 'BODY',
+      isMobile: true,
+    }),
+    false
+  );
 });
 
 test('PIRATE_QUICK_REACTIONS excludes automatic bid phrases and AUTO_BID_REACTIONS covers 0..3 within Firestore limits', () => {

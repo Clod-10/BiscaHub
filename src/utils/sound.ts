@@ -70,9 +70,9 @@ class SoundEngine {
   // Waves default disabled; persisted once toggled by the user.
   public ambientEnabled = readBoolPref(AUDIO_AMBIENT_KEY, false);
 
-  // Real "He's a Pirate" homepage theme state (always enabled; users control volume via device)
+  // Real "He's a Pirate" homepage theme state (toggled silently via Spacebar on PC)
   public homepageActive = false;
-  public readonly homepageMusicEnabled = true;
+  public homepageMusicEnabled = true;
   private themeAudio: HTMLAudioElement | null = null;
   private themeSource: AudioBufferSourceNode | null = null;
   private themeGain: GainNode | null = null;
@@ -81,6 +81,7 @@ class SoundEngine {
   private themeOffsetSec = 0;
   private themeStartedAtCtxTime: number | null = null;
   private themeRequestToken = 0;
+  private themeActivePlayback = false;
 
   // Real official Pokémon cry state
   private activeCryAudio: HTMLAudioElement | null = null;
@@ -94,7 +95,11 @@ class SoundEngine {
 
   constructor() {
     if (typeof window !== 'undefined') {
-      const unlock = () => {
+      const unlock = (event?: Event) => {
+        const isSpaceKey =
+          typeof KeyboardEvent !== 'undefined' &&
+          event instanceof KeyboardEvent &&
+          (event.code === 'Space' || event.key === ' ');
         this.unlocked = true;
         if (!this.isAppHidden()) {
           if (!this.ctx && !this.muted) {
@@ -104,7 +109,7 @@ class SoundEngine {
           if (this.ambientEnabled && !this.muted) {
             this.startAmbient();
           }
-          if (this.homepageActive && this.homepageMusicEnabled && !this.muted) {
+          if (!isSpaceKey && this.homepageActive && this.homepageMusicEnabled && !this.muted) {
             this.startHomepageTheme();
           }
         }
@@ -240,8 +245,20 @@ class SoundEngine {
   }
 
   toggleHomepageMusic(): boolean {
+    this.unlocked = true;
+    const isCurrentlyPlaying =
+      this.themeActivePlayback ||
+      Boolean(this.themeSource) ||
+      Boolean(this.themeAudio && !this.themeAudio.paused);
+
+    if (this.homepageMusicEnabled && isCurrentlyPlaying) {
+      this.homepageMusicEnabled = false;
+      this.pauseHomepageTheme();
+      return false;
+    }
+
+    this.homepageMusicEnabled = true;
     if (this.homepageActive && !this.muted && !this.isAppHidden()) {
-      this.unlocked = true;
       this.startHomepageTheme();
     }
     return true;
@@ -315,6 +332,7 @@ class SoundEngine {
 
     if (this.themeSource) return;
 
+    this.themeActivePlayback = true;
     const ctx = this.ensureCtx();
     if (ctx) {
       if (this.themeBuffer) {
@@ -357,6 +375,7 @@ class SoundEngine {
   }
 
   private pauseHomepageTheme() {
+    this.themeActivePlayback = false;
     this.themeRequestToken += 1;
     if (this.themeSource) {
       if (this.ctx && this.themeStartedAtCtxTime !== null && this.themeBuffer && this.themeBuffer.duration > 0) {

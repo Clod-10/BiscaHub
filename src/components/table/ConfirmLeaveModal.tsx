@@ -1,9 +1,10 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 
 export interface ConfirmLeaveModalProps {
   isOpen: boolean;
   isOnline: boolean;
   isHost: boolean;
+  mode?: 'match' | 'lobby';
   onCancel: () => void;
   onConfirm: () => void;
 }
@@ -12,10 +13,38 @@ export const ConfirmLeaveModal: React.FC<ConfirmLeaveModalProps> = ({
   isOpen,
   isOnline,
   isHost,
+  mode = 'match',
   onCancel,
   onConfirm,
 }) => {
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onCancel();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isOpen, onCancel]);
+
   if (!isOpen) return null;
+
+  const isLobby = mode === 'lobby';
+  const title = isLobby ? 'Uscire dalla lobby?' : 'Abbandonare la partita?';
+  const description = isLobby
+    ? isOnline
+      ? isHost
+        ? 'Sei il capitano della lobby: uscendo lascerai la stanza e, se ci sono altri pirati, il comando passerà a un altro giocatore.'
+        : 'Se esci ora lascerai la lobby online. Potrai rientrare finché la stanza resta aperta.'
+      : 'Stai preparando una partita locale contro i bot: uscendo tornerai alla schermata iniziale.'
+    : isOnline
+      ? isHost
+        ? 'Sei il capitano della stanza: uscendo riporterai tutta la ciurma in lobby e la partita in corso verrà chiusa.'
+        : 'La partita online è ancora in corso: se esci ora lascerai il tavolo.'
+      : 'La partita contro i bot è ancora in corso: uscendo perderai i progressi di questa mano.';
+  const stayLabel = isLobby ? 'Resta in lobby' : 'Resta al tavolo';
 
   return (
     <div
@@ -23,6 +52,7 @@ export const ConfirmLeaveModal: React.FC<ConfirmLeaveModalProps> = ({
       role="dialog"
       aria-modal="true"
       aria-labelledby="leave-confirm-title"
+      data-testid={isLobby ? 'confirm-leave-lobby-modal' : 'confirm-leave-match-modal'}
       onClick={onCancel}
     >
       <div
@@ -30,22 +60,16 @@ export const ConfirmLeaveModal: React.FC<ConfirmLeaveModalProps> = ({
         onClick={(e) => e.stopPropagation()}
       >
         <h3 id="leave-confirm-title" className="font-display text-xl font-bold text-[#fdf8ec]">
-          Abbandonare la partita?
+          {title}
         </h3>
-        <p className="text-xs sm:text-sm text-[#cbbba0] leading-relaxed">
-          {isOnline
-            ? isHost
-              ? 'Sei l’host della stanza: uscendo riporterai tutta la ciurma in lobby e la partita in corso verrà chiusa.'
-              : 'La partita online è ancora in corso: se esci ora lascerai il tavolo.'
-            : 'La partita contro i bot è ancora in corso: uscendo perderai i progressi di questa mano.'}
-        </p>
+        <p className="text-xs sm:text-sm text-[#cbbba0] leading-relaxed">{description}</p>
         <div className="grid grid-cols-2 gap-2.5 pt-1">
           <button
             type="button"
             onClick={onCancel}
             className="py-2.5 px-3 rounded-lg border border-white/15 text-xs sm:text-sm font-medium text-[#e6dac3] hover:bg-white/10 cursor-pointer"
           >
-            Resta al tavolo
+            {stayLabel}
           </button>
           <button
             type="button"
