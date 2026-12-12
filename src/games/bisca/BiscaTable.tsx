@@ -3431,18 +3431,22 @@ export const GameTable: React.FC<GameTableProps> = ({
                     return (
                       <div
                         key={r.playerId}
-                        className={`rounded-lg border px-3.5 py-2.5 sm:px-4 text-sm flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1.5 sm:gap-3 ${
+                        className={`rounded-lg border px-3 sm:px-4 py-2.5 text-sm grid grid-cols-[minmax(0,1fr)_6.75rem_2.5rem] sm:grid-cols-[minmax(0,1fr)_8rem_3.25rem] gap-x-1.5 sm:gap-x-3 gap-y-1.5 items-center ${
                           isRowCreator
                             ? 'bg-gradient-to-r from-[#22170d] via-[#17100a] to-[#110c09] border-[#e7b952]/65'
                             : 'bg-[#110c09] border-white/10'
                         }`}
                       >
-                        <div className="flex items-center flex-wrap gap-x-2 gap-y-0.5 min-w-0">
+                        <div
+                          className={`${
+                            hasRowStatus ? 'col-start-1' : 'col-span-3'
+                          } flex items-center gap-1.5 min-w-0`}
+                        >
                           <span className="font-mono-num font-bold text-[#d4a74a] shrink-0">
                             #{rank}
                           </span>
                           <span
-                            className={`truncate max-w-full ${
+                            className={`truncate ${
                               isRowCreator
                                 ? 'font-semibold text-[#f5d078]'
                                 : 'font-medium text-[#fdf8ec]'
@@ -3451,95 +3455,95 @@ export const GameTable: React.FC<GameTableProps> = ({
                             {r.name}
                           </span>
                           {isRowCreator ? (
-                            <CreatorEmblem size="xs" />
+                            <span className="shrink-0 inline-flex items-center">
+                              <CreatorEmblem size="xs" />
+                            </span>
                           ) : verifiedAccountsByUid?.[r.playerId] ? (
-                            <VerifiedAccountBadge size="xs" />
+                            <span className="shrink-0 inline-flex items-center">
+                              <VerifiedAccountBadge size="xs" />
+                            </span>
                           ) : null}
                           {isPerpetualLeggeIvanActiveForPlayer(match, r.playerId) && (
                             <PerpetualIvanBadge playerId={r.playerId} compact />
                           )}
                         </div>
-                        <div className="grid grid-cols-[5.25rem_minmax(5.5rem,1fr)_3rem] sm:grid-cols-[5.5rem_7.5rem_3.25rem] items-end sm:items-center gap-2 sm:gap-3 pl-7 sm:pl-0 font-mono-num text-xs shrink-0">
-                          <span className="text-[#cbbba0] whitespace-nowrap">
-                            Prese {r.won}/{r.declared}
-                          </span>
-                          <div className="flex flex-col items-center justify-center text-center min-w-0">
-                            {hasRowStatus && (
-                              <div
-                                data-testid={`round-summary-status-${r.playerId}`}
-                                className="flex flex-col items-center justify-center font-sans leading-tight mb-0.5"
-                              >
-                                {r.revivedByLeggeIvan && (
-                                  <span
-                                    data-testid={`legge-ivan-label-${r.playerId}`}
-                                    className="text-[11px] font-medium text-[#34d399] whitespace-nowrap inline-flex items-center gap-1"
-                                  >
-                                    {match.history[match.history.length - 1]?.leggeIvanPerpetualTriggered ? (
-                                      <>
-                                        <span>Legge Ivan</span>
-                                        <InfinityPlusMark className="h-[0.66em] w-auto" />
-                                      </>
-                                    ) : (
-                                      'Legge Ivan'
-                                    )}
-                                  </span>
-                                )}
-                                {r.survivedByTiebreak && (
-                                  <span className="text-[11px] font-medium text-[#f5d078] whitespace-nowrap">
-                                    Spareggio
-                                  </span>
-                                )}
-                                {r.bonusLifeByBlindWin && (
-                                  <span className="text-[11px] font-medium text-[#f87171] whitespace-nowrap">
-                                    Bonus Balù · +1 ♥
-                                  </span>
-                                )}
-                                {r.eliminatedNow && (
-                                  <span className="text-[11px] font-medium text-[#f87171] whitespace-nowrap">
-                                    Affondato
-                                  </span>
-                                )}
-                              </div>
-                            )}
-                            <span
-                              className={
-                                r.livesDelta > 0 || r.bonusLifeByBlindWin
-                                  ? 'text-[#f87171] font-semibold whitespace-nowrap'
-                                  : r.livesDelta < 0
-                                    ? 'text-[#f87171] whitespace-nowrap'
-                                    : 'text-[#a6957a] whitespace-nowrap'
-                              }
-                            >
-                              {r.livesDelta > 0
-                                ? `+${r.livesDelta} ${r.livesDelta === 1 ? 'vita' : 'vite'}`
-                                : r.livesDelta === 0
-                                  ? 'Salvo'
-                                  : r.livesDelta === -1
-                                    ? '-1 vita'
-                                    : `${r.livesDelta} vite`}
-                            </span>
-                          </div>
-                          <span
-                            className={`text-right whitespace-nowrap ${
-                              r.bonusLifeByBlindWin
-                                ? 'text-[#f87171] font-semibold'
-                                : r.eliminatedNow &&
-                                    typeof r.signedLivesAfter === 'number' &&
-                                    r.signedLivesAfter < 0
-                                  ? 'text-[#f87171]'
-                                  : r.livesAfter === 1 && ivanPlayerIds.has(r.playerId)
-                                    ? 'text-[#6ee7b7]'
-                                    : 'text-[#f5d078]'
-                            }`}
+                        {hasRowStatus && (
+                          <div
+                            data-testid={`round-summary-status-${r.playerId}`}
+                            className="col-start-2 flex items-center justify-center text-center min-w-0 leading-none"
                           >
-                            {r.eliminatedNow &&
-                            typeof r.signedLivesAfter === 'number' &&
-                            r.signedLivesAfter < 0
-                              ? r.signedLivesAfter
-                              : r.livesAfter}{' '}
-                            ♥
-                          </span>
-                        </div>
+                            {r.revivedByLeggeIvan && (
+                              <span
+                                data-testid={`legge-ivan-label-${r.playerId}`}
+                                className="text-[11px] sm:text-xs font-medium text-[#34d399] whitespace-nowrap inline-flex items-center gap-1"
+                              >
+                                {match.history[match.history.length - 1]?.leggeIvanPerpetualTriggered ? (
+                                  <>
+                                    <span>Legge Ivan</span>
+                                    <InfinityPlusMark className="h-[0.66em] w-auto" />
+                                  </>
+                                ) : (
+                                  'Legge Ivan'
+                                )}
+                              </span>
+                            )}
+                            {r.survivedByTiebreak && (
+                              <span className="text-[11px] sm:text-xs font-medium text-[#f5d078] whitespace-nowrap">
+                                Spareggio
+                              </span>
+                            )}
+                            {r.bonusLifeByBlindWin && (
+                              <span className="text-[11px] sm:text-xs font-medium text-[#f87171] whitespace-nowrap">
+                                Bonus Balù · +1 ♥
+                              </span>
+                            )}
+                            {r.eliminatedNow && (
+                              <span className="text-[11px] sm:text-xs font-medium text-[#f87171] whitespace-nowrap">
+                                Affondato
+                              </span>
+                            )}
+                          </div>
+                        )}
+                        <span className="col-start-1 pl-6 font-mono-num text-xs text-[#cbbba0] whitespace-nowrap">
+                          Prese {r.won}/{r.declared}
+                        </span>
+                        <span
+                          className={`col-start-2 text-center font-mono-num text-xs whitespace-nowrap ${
+                            r.livesDelta > 0 || r.bonusLifeByBlindWin
+                              ? 'text-[#f87171] font-semibold'
+                              : r.livesDelta < 0
+                                ? 'text-[#f87171]'
+                                : 'text-[#a6957a]'
+                          }`}
+                        >
+                          {r.livesDelta > 0
+                            ? `+${r.livesDelta} ${r.livesDelta === 1 ? 'vita' : 'vite'}`
+                            : r.livesDelta === 0
+                              ? 'Salvo'
+                              : r.livesDelta === -1
+                                ? '-1 vita'
+                                : `${r.livesDelta} vite`}
+                        </span>
+                        <span
+                          className={`col-start-3 text-right font-mono-num text-xs whitespace-nowrap ${
+                            r.bonusLifeByBlindWin
+                              ? 'text-[#f87171] font-semibold'
+                              : r.eliminatedNow &&
+                                  typeof r.signedLivesAfter === 'number' &&
+                                  r.signedLivesAfter < 0
+                                ? 'text-[#f87171]'
+                                : r.livesAfter === 1 && ivanPlayerIds.has(r.playerId)
+                                  ? 'text-[#6ee7b7]'
+                                  : 'text-[#f5d078]'
+                          }`}
+                        >
+                          {r.eliminatedNow &&
+                          typeof r.signedLivesAfter === 'number' &&
+                          r.signedLivesAfter < 0
+                            ? r.signedLivesAfter
+                            : r.livesAfter}{' '}
+                          ♥
+                        </span>
                       </div>
                     );
                   })}
