@@ -12,9 +12,31 @@ import {
   RANKED_SOLO_MIN_BOTS,
 } from '../services/accountProtocol';
 import { ALL_RANKS } from '../data/deck';
+import type { PirateTitleCode } from '../games/elo';
 import { InfinityPlusMark } from './InfinityPlusMark';
 import { PirateCard } from './PirateCard';
 import { SuitEmblem } from './SuitArtwork';
+import {
+  PirateTitleTag,
+  VerifiedAccountBadge,
+} from './VerifiedAccountBadge';
+
+const RULES_BASE_RANKS: ReadonlyArray<{ label: string; range: string }> = [
+  { label: 'Mozzo', range: '< 1000 ELO' },
+  { label: 'Bucaniere', range: '1000 – 1399 ELO' },
+  { label: 'Supernova', range: '1400 – 1799 ELO' },
+];
+
+const RULES_LIFETIME_TITLES: ReadonlyArray<{
+  code: PirateTitleCode;
+  label: string;
+  range: string;
+}> = [
+  { code: 'F7', label: 'Flotta dei 7', range: '1800+ ELO' },
+  { code: 'AMM', label: 'Ammiraglio', range: '2100+ ELO' },
+  { code: 'IMP', label: 'Imperatore', range: '2400+ ELO' },
+  { code: 'GDR', label: 'Re dei Pirati', range: '2700+ ELO' },
+];
 
 const SUITS_ORDER = ['denari', 'coppe', 'spade', 'bastoni'] as const;
 const SUIT_TITLES: Record<(typeof SUITS_ORDER)[number], string> = {
@@ -165,13 +187,18 @@ export const RulesModal: React.FC<RulesModalProps> = ({
                   1.1 Obiettivo e Ciclo dei Round
                 </h3>
                 <p className="text-[#cbbba0]">
-                  Con le impostazioni attuali, ogni pirata parte con {rules.initialLives}{' '}
-                  {rules.initialLives === 1 ? 'vita' : 'vite'} e l’obiettivo è restare l’ultimo in
-                  gioco. La partita prevede una serie di round nei quali il numero di carte
-                  distribuite (e quindi di prese in palio) scende progressivamente da{' '}
-                  {effectiveStart} fino a 1. Il round da una carta è giocato alla cieca: ciascuno
-                  vede le carte degli avversari, ma non la propria. Concluso il round da una carta,
-                  il ciclo riparte subito da {effectiveStart} carte e prosegue finché resta un solo
+                  Con le impostazioni attuali, ogni pirata parte con{' '}
+                  <span className="font-semibold text-[#f5d078]">
+                    {rules.initialLives} {rules.initialLives === 1 ? 'vita' : 'vite'}
+                  </span>{' '}
+                  e l’obiettivo è restare l’ultimo in gioco. La partita prevede una serie di round
+                  nei quali il numero di carte distribuite (e quindi di prese in palio) scende
+                  progressivamente da{' '}
+                  <span className="font-semibold text-[#f5d078]">{effectiveStart} fino a 1</span>.
+                  Il round da una carta è giocato{' '}
+                  <span className="font-semibold text-[#f5d078]">alla cieca</span>: ciascuno vede
+                  le carte degli avversari, ma non la propria. Concluso il round da una carta, il
+                  ciclo riparte subito da {effectiveStart} carte e prosegue finché resta un solo
                   vincitore.
                 </p>
               </section>
@@ -183,11 +210,14 @@ export const RulesModal: React.FC<RulesModalProps> = ({
                   1.2 Gerarchia dei Semi e Valore delle Carte
                 </h3>
                 <p className="text-[#cbbba0] mb-3">
-                  In ogni presa ciascun giocatore butta una carta senza alcun obbligo di rispondere
-                  al seme giocato: vince la presa chi ha giocato la carta più forte e apre la mano
-                  successiva. Il seme di grado superiore prevale sempre su qualsiasi carta di un
-                  seme inferiore, indipendentemente dal valore numerico; a parità di seme vale
-                  l’ordine riportato sotto.
+                  In ogni presa ciascun giocatore butta una carta{' '}
+                  <span className="font-semibold text-[#f5d078]">
+                    senza alcun obbligo di rispondere al seme giocato
+                  </span>
+                  : vince la presa chi ha giocato la carta più forte e apre la mano successiva. Il{' '}
+                  <span className="font-semibold text-[#f5d078]">seme di grado superiore</span>{' '}
+                  prevale sempre su qualsiasi carta di un seme inferiore, indipendentemente dal
+                  valore numerico; a parità di seme vale l’ordine riportato sotto.
                 </p>
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
                   {SUITS_ORDER.map((suit, idx) => (
@@ -234,10 +264,14 @@ export const RulesModal: React.FC<RulesModalProps> = ({
                   1.3 Potere dell’Asso di Denari
                 </h3>
                 <p className="text-[#cbbba0]">
-                  Chi gioca l’Asso di Denari decide al momento della giocata se attribuirgli valore
-                  Massimo — vincendo la presa contro qualsiasi altra carta — oppure Minimo — cedendo
-                  la presa anche alla carta più debole sul tavolo. Anche nel round alla cieca è
-                  permesso scegliere tra valore Massimo e Minimo.
+                  Chi gioca l’<span className="font-semibold text-[#f5d078]">Asso di Denari</span>{' '}
+                  decide al momento della giocata se attribuirgli valore{' '}
+                  <span className="font-semibold text-[#f5d078]">Massimo</span> — vincendo la presa
+                  contro qualsiasi altra carta — oppure{' '}
+                  <span className="font-semibold text-[#f5d078]">Minimo</span> — cedendo la presa
+                  anche alla carta più debole sul tavolo. Anche nel{' '}
+                  <span className="font-semibold text-[#f5d078]">round alla cieca</span> è permesso
+                  scegliere tra valore Massimo e Minimo.
                 </p>
               </section>
 
@@ -249,16 +283,23 @@ export const RulesModal: React.FC<RulesModalProps> = ({
                 </h3>
                 <p className="text-[#cbbba0]">
                   Prima di calare la prima carta di ogni round, a partire dal giocatore alla destra
-                  del mazziere e procedendo in senso antiorario, ciascuno dichiara il numero esatto
-                  di prese che conta di vincere in quel round. Al termine del round conserva
-                  invariate le proprie vite solo chi centra esattamente la dichiarazione; per ogni
-                  presa di scarto, in eccesso o in difetto, si perde una vita. Se tutti i giocatori
-                  rimasti scendono a zero o meno vite nello stesso round (a Legge Ivan già usata o
-                  disattivata), si confrontano le vite rimanenti anche in negativo: se c’è un solo
-                  giocatore in testa vince subito la partita e gli altri si classificano in base
-                  alle vite rimaste (a parimerito se uguali); se invece due o più giocatori
-                  pareggiano in testa, chi ha meno vite viene eliminato e i giocatori in parità
-                  continuano rigiocando con una vita.
+                  del mazziere e procedendo in senso antiorario, ciascuno dichiara il{' '}
+                  <span className="font-semibold text-[#f5d078]">numero esatto di prese</span> che
+                  conta di vincere in quel round. Al termine del round conserva invariate le proprie
+                  vite solo chi centra esattamente la dichiarazione; per{' '}
+                  <span className="font-semibold text-[#f5d078]">ogni presa di scarto</span>, in
+                  eccesso o in difetto, si perde{' '}
+                  <span className="font-semibold text-[#f5d078]">una vita</span>. Se tutti i
+                  giocatori rimasti scendono a zero o meno vite nello stesso round (a Legge Ivan già
+                  usata o disattivata), si confrontano le{' '}
+                  <span className="font-semibold text-[#f5d078]">
+                    vite rimanenti anche in negativo
+                  </span>
+                  : se c’è un solo giocatore in testa vince subito la partita e gli altri si
+                  classificano in base alle vite rimaste (a parimerito se uguali); se invece due o
+                  più giocatori pareggiano in testa, chi ha meno vite viene eliminato e i giocatori
+                  in parità continuano rigiocando con{' '}
+                  <span className="font-semibold text-[#f5d078]">una vita</span>.
                 </p>
               </section>
 
@@ -269,12 +310,15 @@ export const RulesModal: React.FC<RulesModalProps> = ({
                   1.5 Limitazioni del Mazziere
                 </h3>
                 <p className="text-[#cbbba0]">
-                  Nei round con due o più carte, la somma delle dichiarazioni non può mai coincidere
-                  con il numero di prese in palio in quel round, altrimenti potrebbero salvarsi
-                  tutti. Per garantire che almeno un giocatore commetta uno scarto e perda una vita,
-                  il mazziere — essendo l’ultimo a parlare — non può chiamare il numero che
-                  pareggerebbe il totale del round. Nel round alla cieca con una carta questo
-                  divieto non si applica e il mazziere dichiara liberamente.
+                  Nei round con due o più carte, la{' '}
+                  <span className="font-semibold text-[#f5d078]">somma delle dichiarazioni</span>{' '}
+                  non può mai coincidere con il numero di prese in palio in quel round, altrimenti
+                  potrebbero salvarsi tutti. Per garantire che almeno un giocatore commetta uno
+                  scarto e perda una vita, il{' '}
+                  <span className="font-semibold text-[#f5d078]">mazziere</span> — essendo l’ultimo
+                  a parlare — non può chiamare il numero che pareggerebbe il totale del round. Nel{' '}
+                  <span className="font-semibold text-[#f5d078]">round alla cieca</span> con una
+                  carta questo divieto non si applica e il mazziere dichiara liberamente.
                 </p>
               </section>
             </>
@@ -287,10 +331,15 @@ export const RulesModal: React.FC<RulesModalProps> = ({
                   2.1 Legge Ivan
                 </h3>
                 <p className="text-[#cbbba0]">
-                  Il primo giocatore a esaurire tutte le vite — oppure tutti i giocatori che
-                  dovessero perdere l’ultima vita contemporaneamente nello stesso round — rientra
-                  immediatamente in partita con una vita. Questa regola vale una sola volta per
-                  partita e non si applica nelle partite iniziate con una sola vita a testa.
+                  Il{' '}
+                  <span className="font-semibold text-[#f5d078]">
+                    primo giocatore a esaurire tutte le vite
+                  </span>{' '}
+                  — oppure tutti i giocatori che dovessero perdere l’ultima vita contemporaneamente
+                  nello stesso round — rientra immediatamente in partita con{' '}
+                  <span className="font-semibold text-[#f5d078]">una vita</span>. Questa regola vale{' '}
+                  <span className="font-semibold text-[#f5d078]">una sola volta per partita</span> e
+                  non si applica nelle partite iniziate con una sola vita a testa.
                 </p>
               </section>
 
@@ -302,18 +351,20 @@ export const RulesModal: React.FC<RulesModalProps> = ({
                   <InfinityPlusMark className="h-[0.68em] w-auto" />
                 </h3>
                 <p className="text-[#cbbba0]">
-                  Questa regola vale esclusivamente per Ivan
+                  Questa regola vale{' '}
+                  <span className="font-semibold text-[#f5d078]">esclusivamente per Ivan</span>
                   {perpetualIvanNickname ? ` (username: ${perpetualIvanNickname})` : ''},
                   contraddistinto al tavolo dal simbolo{' '}
                   <span className="inline-flex items-center align-middle">
                     <InfinityPlusMark className="h-[0.68em] w-auto" />
                   </span>{' '}
                   accanto al nome: finché la Legge Ivan è ancora attiva, se Ivan perde tutte le
-                  vite da solo rientra in partita con una vita senza consumarla, potendo così
-                  risorgere più volte nella stessa partita. Se invece esaurisce le vite nello
-                  stesso round insieme ad almeno un altro giocatore, oppure se a perdere per primo
-                  tutte le vite è un altro pirata, la Legge Ivan si consuma normalmente per tutti.
-                  Come la versione classica, la Legge Ivan{' '}
+                  vite da solo rientra in partita con{' '}
+                  <span className="font-semibold text-[#f5d078]">una vita senza consumarla</span>,
+                  potendo così risorgere più volte nella stessa partita. Se invece esaurisce le vite
+                  nello stesso round insieme ad almeno un altro giocatore, oppure se a perdere per
+                  primo tutte le vite è un altro pirata, la Legge Ivan si consuma normalmente per
+                  tutti. Come la versione classica, la Legge Ivan{' '}
                   <span className="inline-flex items-center align-middle">
                     <InfinityPlusMark className="h-[0.68em] w-auto" />
                   </span>{' '}
@@ -328,11 +379,17 @@ export const RulesModal: React.FC<RulesModalProps> = ({
                   2.3 Bonus Balù
                 </h3>
                 <p className="text-[#cbbba0]">
-                  Se attivato nelle opzioni della stanza (disponibile solo con almeno due vite
-                  iniziali e con più di due giocatori rimasti al tavolo), nel round alla cieca da
-                  una carta permette a chi dichiara 1 e vince la presa di recuperare immediatamente
-                  una vita, senza però superare il numero massimo di vite. Il bonus resta valido in
-                  ogni round alla cieca finché al tavolo ci sono almeno tre giocatori.
+                  Se attivato nelle opzioni della stanza (disponibile solo con{' '}
+                  <span className="font-semibold text-[#f5d078]">almeno due vite iniziali</span> e
+                  con <span className="font-semibold text-[#f5d078]">più di due giocatori</span>{' '}
+                  rimasti al tavolo), nel round alla cieca da una carta permette a chi{' '}
+                  <span className="font-semibold text-[#f5d078]">
+                    dichiara 1 e vince la presa
+                  </span>{' '}
+                  di recuperare immediatamente{' '}
+                  <span className="font-semibold text-[#f5d078]">una vita</span>, senza però
+                  superare il numero massimo di vite. Il bonus resta valido in ogni round alla cieca
+                  finché al tavolo ci sono almeno tre giocatori.
                 </p>
               </section>
 
@@ -344,8 +401,11 @@ export const RulesModal: React.FC<RulesModalProps> = ({
                 </h3>
                 <p className="text-[#cbbba0]">
                   Se attivata nelle opzioni della stanza, consente a chi perde tutte le vite e viene
-                  abbandonato sull’isola di sbirciare le mani dei pirati ancora in gioco fino al
-                  termine della partita.
+                  abbandonato sull’isola di{' '}
+                  <span className="font-semibold text-[#f5d078]">
+                    sbirciare le mani dei pirati ancora in gioco
+                  </span>{' '}
+                  fino al termine della partita.
                 </p>
               </section>
             </>
@@ -359,11 +419,21 @@ export const RulesModal: React.FC<RulesModalProps> = ({
                 </h3>
                 <p className="text-[#cbbba0]">
                   Una partita online è valida per l’ELO e le statistiche classificate quando al
-                  tavolo ci sono almeno 2 giocatori loggati, oppure 1 giocatore loggato contro
-                  almeno {RANKED_SOLO_MIN_BOTS} bot. Se nella stanza sono presenti bot, devono
-                  essere tutti di livello Avanzato (valutati {ADVANCED_BOT_ELO} ELO); le partite
-                  online con bot non Avanzati o con meno di {RANKED_SOLO_MIN_BOTS} bot Avanzati in
-                  solitaria non incidono sull’ELO e vengono registrate nelle statistiche offline.
+                  tavolo ci sono{' '}
+                  <span className="font-semibold text-[#f5d078]">
+                    almeno 2 giocatori loggati
+                  </span>
+                  , oppure{' '}
+                  <span className="font-semibold text-[#f5d078]">
+                    1 giocatore loggato contro almeno {RANKED_SOLO_MIN_BOTS} bot
+                  </span>
+                  . Se nella stanza sono presenti bot, devono essere tutti di livello{' '}
+                  <span className="font-semibold text-[#f5d078]">
+                    Avanzato (valutati {ADVANCED_BOT_ELO} ELO)
+                  </span>
+                  ; le partite online con bot non Avanzati o con meno di {RANKED_SOLO_MIN_BOTS} bot
+                  Avanzati in solitaria non incidono sull’ELO e vengono registrate nelle statistiche
+                  offline.
                 </p>
               </section>
 
@@ -374,13 +444,22 @@ export const RulesModal: React.FC<RulesModalProps> = ({
                   3.2 Calcolo dell’ELO e Calibrazione
                 </h3>
                 <p className="text-[#cbbba0]">
-                  Ogni nuovo account parte da {INITIAL_ELO} ELO: si guadagnano o si perdono punti in
-                  base al piazzamento finale e alla forza degli avversari, con peso maggiore nelle
-                  partite con più vite e carte. Nelle prime {LEADERBOARD_MIN_GAMES} partite
-                  classificate le fluttuazioni di rating sono più ampie per calibrare rapidamente il
-                  tuo livello, poi si assestano progressivamente (e diventano ancora più stabili nei
-                  gradi più alti). Un tetto massimo alle perdite e uno scudo legato alle
-                  dichiarazioni esatte proteggono dalle partite sfortunate.
+                  Ogni nuovo account parte da{' '}
+                  <span className="font-semibold text-[#f5d078]">{INITIAL_ELO} ELO</span>: si
+                  guadagnano o si perdono punti in base al piazzamento finale e alla forza degli
+                  avversari, con peso maggiore nelle partite con più vite e carte. Nelle prime{' '}
+                  <span className="font-semibold text-[#f5d078]">
+                    {LEADERBOARD_MIN_GAMES} partite classificate
+                  </span>{' '}
+                  le fluttuazioni di rating sono più ampie per calibrare rapidamente il tuo livello,
+                  poi si assestano progressivamente (e diventano ancora più stabili nei gradi più
+                  alti). Un{' '}
+                  <span className="font-semibold text-[#f5d078]">tetto massimo alle perdite</span> e
+                  uno{' '}
+                  <span className="font-semibold text-[#f5d078]">
+                    scudo legato alle dichiarazioni esatte
+                  </span>{' '}
+                  proteggono dalle partite sfortunate.
                 </p>
               </section>
 
@@ -391,10 +470,73 @@ export const RulesModal: React.FC<RulesModalProps> = ({
                   3.3 Classifica Globale
                 </h3>
                 <p className="text-[#cbbba0]">
-                  Dopo {LEADERBOARD_MIN_GAMES} partite online valide si entra nella Classifica
-                  Globale, dove i giocatori sono ordinati in base al proprio rating ELO con grado
-                  pirata, vittorie, statistiche e storico dei badge conquistati.
+                  Dopo{' '}
+                  <span className="font-semibold text-[#f5d078]">
+                    {LEADERBOARD_MIN_GAMES} partite online valide
+                  </span>{' '}
+                  si entra nella{' '}
+                  <span className="font-semibold text-[#f5d078]">Classifica Globale</span>, dove i
+                  giocatori sono ordinati in base al proprio rating ELO con grado pirata, vittorie,
+                  statistiche e storico dei badge conquistati.
                 </p>
+              </section>
+
+              <hr className="border-white/10" />
+
+              <section data-testid="rules-pirate-ranks-section" className="space-y-3">
+                <h3 className="font-display text-base font-semibold text-[#e7c97f]">
+                  3.4 Gradi Pirata e Titoli a Vita
+                </h3>
+                <p className="text-[#cbbba0]">
+                  Ogni account ha un grado pirata legato al proprio ELO. Fino a{' '}
+                  <span className="font-semibold text-[#f5d078]">1799 ELO</span> i gradi sono
+                  dinamici e non prevedono sigle (gli account verificati mostrano la spunta dorata{' '}
+                  <span className="inline-flex items-center align-middle mx-0.5">
+                    <VerifiedAccountBadge size="xs" />
+                  </span>{' '}
+                  in lobby, al tavolo e in chat):
+                </p>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  {RULES_BASE_RANKS.map((rank) => (
+                    <div
+                      key={rank.label}
+                      className="flex items-center justify-between sm:flex-col sm:items-start gap-1 rounded-lg bg-[#110c09] border border-white/10 px-3 py-2"
+                    >
+                      <span className="font-semibold text-[#fdf8ec] text-xs">{rank.label}</span>
+                      <span className="text-[11px] font-mono-num text-[#b4a489]">{rank.range}</span>
+                    </div>
+                  ))}
+                </div>
+
+                <p className="text-[#cbbba0]">
+                  A partire da <span className="font-semibold text-[#f5d078]">1800 ELO</span> si
+                  sbloccano i{' '}
+                  <span className="font-semibold text-[#f5d078]">titoli permanenti a vita</span>,
+                  calcolati sul tuo <span className="font-semibold text-[#f5d078]">picco ELO</span>{' '}
+                  massimo mai raggiunto: una volta conquistato, un titolo resta tuo per sempre anche
+                  se il rating attuale dovesse scendere. In lobby, al tavolo, in chat e in classifica
+                  la sigla del titolo sostituisce la spunta gialla:
+                </p>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {RULES_LIFETIME_TITLES.map((item) => (
+                    <div
+                      key={item.code}
+                      className="flex items-center justify-between gap-2 rounded-lg bg-[#110c09] border border-[#d4a74a]/30 px-3 py-2"
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        <PirateTitleTag code={item.code} size="sm" />
+                        <span className="font-semibold text-[#fdf8ec] text-xs truncate">
+                          {item.label}
+                        </span>
+                      </div>
+                      <span className="text-[11px] font-mono-num text-[#e7c97f] shrink-0">
+                        {item.range}
+                      </span>
+                    </div>
+                  ))}
+                </div>
               </section>
             </>
           )}
@@ -406,10 +548,12 @@ export const RulesModal: React.FC<RulesModalProps> = ({
                   4.1 Come Funzionano
                 </h3>
                 <p className="text-[#cbbba0]">
-                  Al termine della partita, nella classifica finale vengono assegnati dei badge
-                  speciali che celebrano imprese, rimonte e beffe avvenute al tavolo. I badge
-                  vengono salvati nelle statistiche dell’account e, quando un’impresa riesce più
-                  volte nella stessa partita, mostrano anche il relativo moltiplicatore.
+                  Al termine della partita, nella classifica finale vengono assegnati dei{' '}
+                  <span className="font-semibold text-[#f5d078]">badge speciali</span> che celebrano
+                  imprese, rimonte e beffe avvenute al tavolo. I badge vengono salvati nelle
+                  statistiche dell’account e, quando un’impresa riesce più volte nella stessa
+                  partita, mostrano anche il relativo{' '}
+                  <span className="font-semibold text-[#f5d078]">moltiplicatore</span>.
                 </p>
               </section>
 

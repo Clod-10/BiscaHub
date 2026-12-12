@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Award,
@@ -37,7 +37,6 @@ import {
   triggerCreatorBeer,
 } from '../services/accountService';
 import {
-  PirateTitleEmblem,
   PirateTitleTag,
   PlayerIdentityBadge,
 } from './VerifiedAccountBadge';
@@ -48,7 +47,6 @@ export interface AccountProfileModalProps {
   isInOnlineRoom?: boolean;
   busy: boolean;
   onClose: () => void;
-  onOpenLeaderboard?: (gameType: GameType) => void;
   onSaveNickname: (
     nickname: string
   ) => Promise<{ ok: true; user: AuthUserSummary } | { ok: false; message: string }>;
@@ -80,7 +78,6 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
   isInOnlineRoom = false,
   busy,
   onClose,
-  onOpenLeaderboard,
   onSaveNickname,
   onLogout,
   onDeleteAccount,
@@ -105,13 +102,18 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
     'idle' | 'sending' | 'sent' | 'rate_limited' | 'error'
   >('idle');
 
+  const profileRequestSeqRef = useRef(0);
+
   const loadProfile = useCallback(async (targetId: string) => {
+    const seq = ++profileRequestSeqRef.current;
     setLoading(true);
     setLoadError(null);
     try {
       const data = await fetchPlayerProfile(targetId);
+      if (profileRequestSeqRef.current !== seq) return;
       setProfile(data);
     } catch (err) {
+      if (profileRequestSeqRef.current !== seq) return;
       setProfile(null);
       setLoadError(
         err instanceof AccountApiError
@@ -119,13 +121,17 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
           : 'Impossibile caricare il profilo. Controlla la connessione.'
       );
     } finally {
-      setLoading(false);
+      if (profileRequestSeqRef.current === seq) {
+        setLoading(false);
+      }
     }
   }, []);
 
   useEffect(() => {
     if (!userId) {
+      profileRequestSeqRef.current += 1;
       setProfile(null);
+      setLoading(false);
       setLoadError(null);
       setEditingNick(false);
       setConfirmDeleteOpen(false);
@@ -144,6 +150,9 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
     setBeerPopupOpen(false);
     setBeerStatus('idle');
     void loadProfile(userId);
+    return () => {
+      profileRequestSeqRef.current += 1;
+    };
   }, [userId, loadProfile]);
 
   useEffect(() => {
@@ -273,21 +282,8 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
               )}
             </div>
             {profile && (
-              <p className="text-[11px] text-[#9e8d73] mt-0.5 flex flex-wrap items-center gap-x-1.5">
-                {profile.user.isCreator && (
-                  <>
-                    <span
-                      data-testid="profile-creator-title"
-                      className="font-semibold uppercase tracking-[0.14em] text-[#f5d078]"
-                    >
-                      Creator
-                    </span>
-                    <span aria-hidden="true" className="text-[#d4a74a]/60">
-                      ·
-                    </span>
-                  </>
-                )}
-                <span>A bordo dal {formatItalianDate(profile.user.createdAt)}</span>
+              <p className="text-[11px] text-[#9e8d73] mt-0.5">
+                A bordo dal {formatItalianDate(profile.user.createdAt)}
               </p>
             )}
           </div>
@@ -299,7 +295,7 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
                 onClick={() => void handleCreatorSecretClick()}
                 className="creator-secret-btn px-3 py-1.5 rounded-lg text-xs font-extrabold tracking-wide border border-[#fef08a]/80 hover:brightness-110 active:scale-[0.98] transition-transform cursor-pointer whitespace-nowrap"
               >
-                Clicca qui
+                Clicca qui!
               </button>
             )}
             <button
@@ -410,32 +406,32 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
                   <div className="rounded-xl bg-gradient-to-br from-[#231910] via-[#19120d] to-[#120d09] border border-[#d4a74a]/40 p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
                     <div className="flex items-center gap-3.5 min-w-0">
                       <div className="w-12 h-12 rounded-xl bg-[#d4a74a]/15 border border-[#d4a74a]/50 flex items-center justify-center shrink-0">
-                        {gameSection.online.titleCode ? (
-                          <PirateTitleEmblem code={gameSection.online.titleCode} size="lg" />
-                        ) : (
-                          <Trophy className="w-6 h-6 text-[#f5d078]" />
-                        )}
+                        <Trophy className="w-6 h-6 text-[#f5d078]" />
                       </div>
                       <div className="min-w-0">
-                        <div className="flex flex-wrap items-center gap-1.5 text-[11px] uppercase tracking-wider text-[#b4a489] font-semibold">
-                          <span>ELO {activeGameMeta.label}</span>
+                        <div className="flex flex-wrap items-center gap-1.5">
                           {gameSection.online.titleCode ? (
                             <PirateTitleTag
                               code={gameSection.online.titleCode}
                               showLabel
-                              size="xs"
+                              size="md"
                               className="normal-case tracking-normal"
                             />
                           ) : (
-                            <span className="text-[#d4a74a]">
-                              · {getEloTier(gameSection.online.elo).label}
+                            <span className="text-xs uppercase tracking-wider font-semibold text-[#d4a74a]">
+                              {getEloTier(gameSection.online.elo).label}
                             </span>
                           )}
                         </div>
-                        <div className="flex flex-wrap items-baseline gap-2.5 mt-0.5">
-                          <span className="font-mono-num text-2xl sm:text-3xl font-bold text-[#f5d078]">
-                            {gameSection.online.elo}
-                          </span>
+                        <div className="flex flex-wrap items-baseline gap-2.5 mt-1">
+                          <div className="inline-flex items-baseline gap-1.5">
+                            <span className="font-mono-num text-2xl sm:text-3xl font-bold text-[#f5d078]">
+                              {gameSection.online.elo}
+                            </span>
+                            <span className="text-[11px] font-semibold uppercase tracking-wider text-[#b4a489]">
+                              ELO
+                            </span>
+                          </div>
                           {gameSection.online.leaderboardEligible &&
                           gameSection.online.rank !== null ? (
                             <span
@@ -458,24 +454,13 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
                         </div>
                       </div>
                     </div>
-
-                    {onOpenLeaderboard && (
-                      <button
-                        type="button"
-                        onClick={() => onOpenLeaderboard(selectedGame)}
-                        className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg border border-[#d4a74a]/45 bg-[#120d09] text-xs font-semibold text-[#f5d078] hover:bg-[#231910] transition-colors cursor-pointer shrink-0"
-                      >
-                        <Trophy className="w-3.5 h-3.5" />
-                        Vedi Classifica
-                      </button>
-                    )}
                   </div>
 
                   {/* Online Stats */}
                   <section className="space-y-2.5">
                     <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[#d4a74a]">
                       <Globe className="w-3.5 h-3.5" />
-                      Statistiche Online (Classificate)
+                      Statistiche Online
                     </div>
                     <div
                       className={`grid grid-cols-2 ${
@@ -821,7 +806,7 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
               id="creator-beer-modal-title"
               className="font-display text-xl font-bold text-[#f5d078] leading-snug"
             >
-              Bravo, ora mi devi una birra!
+              Congratulazioni! Hai ricevuto ufficialmente l&apos;onore di offrire una birra a Clod!
             </h3>
             <p
               data-testid="creator-beer-status"

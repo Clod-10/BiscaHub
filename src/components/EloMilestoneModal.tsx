@@ -1,7 +1,6 @@
 import React, { useEffect } from 'react';
 import { Trophy, X } from 'lucide-react';
 import { getEloTier, getPirateTitleByCode, type PirateTitleCode } from '../games/elo';
-import { PirateTitleEmblem, PirateTitleTag } from './VerifiedAccountBadge';
 
 export interface EloMilestoneModalProps {
   isOpen: boolean;
@@ -105,10 +104,15 @@ export const EloMilestoneModal: React.FC<EloMilestoneModalProps> = ({
         </button>
 
         <div className="px-6 pt-7 pb-6 text-center flex flex-col items-center">
-          {/* Medallion */}
+          {/* Hero emblem / acronym */}
           <div className="w-20 h-20 rounded-2xl bg-[#140e09] border border-[#f5d078]/55 shadow-[0_0_26px_rgba(245,208,120,0.28)] flex items-center justify-center mb-4">
             {titleDef ? (
-              <PirateTitleEmblem code={titleDef.code} size="lg" className="scale-[1.75]" />
+              <span
+                data-testid={`milestone-title-code-${titleDef.code}`}
+                className="font-mono-num text-2xl font-extrabold tracking-wider text-[#f5d078] drop-shadow-[0_0_10px_rgba(245,208,120,0.4)]"
+              >
+                {titleDef.code}
+              </span>
             ) : (
               <Trophy className="w-10 h-10 text-[#f5d078] drop-shadow-[0_0_10px_rgba(245,208,120,0.45)]" />
             )}
@@ -125,15 +129,9 @@ export const EloMilestoneModal: React.FC<EloMilestoneModalProps> = ({
             {titleDef ? titleDef.label : `${reachedMilestoneElo} ELO!`}
           </h2>
 
-          {titleDef && (
-            <div className="mt-2.5">
-              <PirateTitleTag code={titleDef.code} showLabel={false} size="sm" />
-            </div>
-          )}
-
           <p className="mt-3 text-xs sm:text-sm text-[#cbbba0] leading-relaxed max-w-[30ch]">
             {titleDef
-              ? `Congratulazioni! Hai sbloccato per sempre il titolo ${titleDef.label} (${titleDef.code}). Il tuo stemma brillerà accanto al tuo nome in lobby, partita e classifica.`
+              ? `Congratulazioni! Hai sbloccato per sempre il titolo ${titleDef.label} (${titleDef.code}). La tua sigla brillerà accanto al tuo nome in lobby, partita e classifica.`
               : `Congratulazioni! Hai toccato quota ${reachedMilestoneElo} ELO per la prima volta come ${currentTier.label}.`}
           </p>
 

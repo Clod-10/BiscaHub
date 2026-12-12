@@ -2357,6 +2357,13 @@ describe('Server game adapter & registry', () => {
       nowMs: t0 + 30,
     });
     applyRecordedMatchEloUpdates(state, {
+      usr_shanks: {
+        oldElo: 1790,
+        newElo: 1815,
+        delta: 25,
+        unlockedTitleCode: 'F7',
+        reachedMilestoneElo: 1800,
+      },
       usr_law: {
         oldElo: 1790,
         newElo: 1812,
@@ -2367,8 +2374,27 @@ describe('Server game adapter & registry', () => {
     });
     state.match!.phase = 'GAME_OVER';
     const overSnap = buildClientRoomSnapshot(state, 'pirate_p2_0002', connected, t0 + 40);
+    // Shanks already held IMP from another game -> unlocking F7 in this game must NOT downgrade IMP
+    assert.equal(overSnap.playerTitlesByUid?.['pirate_host_0001'], 'IMP');
+    assert.equal(
+      state.lobbyPlayers.find((p) => p.id === 'pirate_host_0001')?.titleCode,
+      'IMP'
+    );
     assert.equal(overSnap.playerTitlesByUid?.['pirate_p2_0002'], 'F7');
     assert.equal(overSnap.matchEloUpdates?.['pirate_p2_0002']?.unlockedTitleCode, 'F7');
     assert.equal(overSnap.matchEloUpdates?.['pirate_p2_0002']?.reachedMilestoneElo, 1800);
+
+    // Upgrading from F7 to AMM updates room title immediately
+    applyRecordedMatchEloUpdates(state, {
+      usr_law: {
+        oldElo: 2095,
+        newElo: 2110,
+        delta: 15,
+        unlockedTitleCode: 'AMM',
+        reachedMilestoneElo: 2100,
+      },
+    });
+    const upgradedSnap = buildClientRoomSnapshot(state, 'pirate_p2_0002', connected, t0 + 50);
+    assert.equal(upgradedSnap.playerTitlesByUid?.['pirate_p2_0002'], 'AMM');
   });
 });

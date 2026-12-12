@@ -1368,6 +1368,7 @@ jobs:
               '                .setDefaults(NotificationCompat.DEFAULT_ALL)',
               '                .setGroup(NOTIF_GROUP_KEY)',
               '                .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_CHILDREN)',
+              '                .setAllowSystemGeneratedContextualActions(false)',
               '                .setAutoCancel(true)',
               '                .setContentIntent(contentIntent);',
               '            if (largeBmp != null) {',

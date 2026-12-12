@@ -342,14 +342,18 @@ export async function registerUserPushToken(
   nowMs: number = Date.now()
 ): Promise<boolean> {
   try {
-    await db
-      .prepare(
-        `INSERT INTO user_push_tokens (user_id, token, updated_at)
-         VALUES (?, ?, ?)
-         ON CONFLICT(user_id, token) DO UPDATE SET updated_at = excluded.updated_at`
-      )
-      .bind(userId, token, nowMs)
-      .run();
+    await db.batch([
+      db
+        .prepare('DELETE FROM user_push_tokens WHERE token = ? AND user_id != ?')
+        .bind(token, userId),
+      db
+        .prepare(
+          `INSERT INTO user_push_tokens (user_id, token, updated_at)
+           VALUES (?, ?, ?)
+           ON CONFLICT(user_id, token) DO UPDATE SET updated_at = excluded.updated_at`
+        )
+        .bind(userId, token, nowMs),
+    ]);
     // Prune stale devices beyond MAX_PUSH_TOKENS_PER_USER
     const existing = await db
       .prepare('SELECT token FROM user_push_tokens WHERE user_id = ? ORDER BY updated_at DESC')

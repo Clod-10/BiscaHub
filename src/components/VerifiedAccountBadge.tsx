@@ -123,135 +123,16 @@ export const CreatorEmblem: React.FC<CreatorEmblemProps> = ({
   );
 };
 
-export interface PirateTitleEmblemProps {
-  code: PirateTitleCode;
-  size?: 'xs' | 'sm' | 'md' | 'lg';
-  title?: string;
-  className?: string;
-}
-
-const TITLE_EMBLEM_SIZE_CLASS: Record<NonNullable<PirateTitleEmblemProps['size']>, string> = {
-  xs: 'w-3.5 h-3.5',
-  sm: 'w-4 h-4',
-  md: 'w-5 h-5',
-  lg: 'w-7 h-7',
-};
-
-/**
- * Uniform antique-gold on obsidian permanent Pirate Title medallion (F7, AMM, IMP, GDR).
- * Replaces the yellow verified checkmark in Lobby, Table seats, and LiveChat for zero extra clutter.
- */
-export const PirateTitleEmblem: React.FC<PirateTitleEmblemProps> = ({
-  code,
-  size = 'sm',
-  title,
-  className = '',
-}) => {
-  const uid = useId();
-  const def = getPirateTitleByCode(code);
-  if (!def) return null;
-  const resolvedTitle = title ?? `${def.code} · ${def.label} (${def.minElo}+ ELO)`;
-  const ringGradId = `${uid}-ring`;
-  const metalGradId = `${uid}-metal`;
-
-  return (
-    <span
-      data-testid={`pirate-title-emblem-${code}`}
-      title={resolvedTitle}
-      aria-label={resolvedTitle}
-      className={`inline-flex items-center justify-center shrink-0 align-middle ${className}`}
-    >
-      <svg
-        viewBox="0 0 24 24"
-        className={`${TITLE_EMBLEM_SIZE_CLASS[size]} drop-shadow-[0_0_3px_rgba(212,167,74,0.4)]`}
-        fill="none"
-        aria-hidden="true"
-      >
-        <defs>
-          <linearGradient id={ringGradId} x1="2" y1="2" x2="22" y2="22" gradientUnits="userSpaceOnUse">
-            <stop offset="0%" stopColor="#f8df95" />
-            <stop offset="55%" stopColor="#d4a74a" />
-            <stop offset="100%" stopColor="#8f631d" />
-          </linearGradient>
-          <linearGradient id={metalGradId} x1="6" y1="5" x2="18" y2="19" gradientUnits="userSpaceOnUse">
-            <stop offset="0%" stopColor="#fef3c7" />
-            <stop offset="55%" stopColor="#e5be66" />
-            <stop offset="100%" stopColor="#b07c24" />
-          </linearGradient>
-        </defs>
-        <circle cx="12" cy="12" r="10.7" fill="#16100a" stroke={`url(#${ringGradId})`} strokeWidth="1.65" />
-        <circle cx="12" cy="12" r="8.5" stroke="#d4a74a" strokeOpacity="0.3" strokeWidth="0.65" />
-
-        {code === 'F7' && (
-          /* Flotta dei 7: 7-point corsair compass star */
-          <path
-            d="M12 5.4L13.5 9.1L17.3 7.8L15.1 11.2L18.4 13.4L14.4 14.1L14.9 18L12 15.3L9.1 18L9.6 14.1L5.6 13.4L8.9 11.2L6.7 7.8L10.5 9.1L12 5.4Z"
-            fill={`url(#${metalGradId})`}
-            stroke="#fef08a"
-            strokeWidth="0.55"
-            strokeLinejoin="round"
-          />
-        )}
-
-        {code === 'AMM' && (
-          /* Ammiraglio: engraved naval anchor */
-          <g stroke={`url(#${metalGradId})`} strokeLinecap="round" strokeLinejoin="round">
-            <circle cx="12" cy="7.3" r="1.45" strokeWidth="1.5" />
-            <path d="M12 8.8V17.4" strokeWidth="1.8" />
-            <path d="M8.8 11.1H15.2" strokeWidth="1.6" />
-            <path d="M7.2 14.2C7.8 16.5 9.7 17.7 12 17.7C14.3 17.7 16.2 16.5 16.8 14.2" strokeWidth="1.8" />
-            <path d="M6.4 14.5L7.3 13.5L8.3 14.8" strokeWidth="1.3" />
-            <path d="M17.6 14.5L16.7 13.5L15.7 14.8" strokeWidth="1.3" />
-          </g>
-        )}
-
-        {code === 'IMP' && (
-          /* Imperatore: imperial sea trident */
-          <g stroke={`url(#${metalGradId})`} strokeLinecap="round" strokeLinejoin="round">
-            <path d="M12 5.8V18.2" strokeWidth="1.75" />
-            <path d="M10.5 7.4L12 5.4L13.5 7.4" strokeWidth="1.45" />
-            <path d="M7.6 8.2V11.2C7.6 12.7 9.4 13.7 12 13.7C14.6 13.7 16.4 12.7 16.4 11.2V8.2" strokeWidth="1.65" />
-            <path d="M6.6 9.3L7.6 7.8L8.6 9.3" strokeWidth="1.3" />
-            <path d="M15.4 9.3L16.4 7.8L17.4 9.3" strokeWidth="1.3" />
-            <path d="M10.2 16.2H13.8" strokeWidth="1.4" />
-          </g>
-        )}
-
-        {code === 'GDR' && (
-          /* Re dei Pirati: grand sovereign helm & twin crossed blades */
-          <g>
-            <path
-              d="M7.2 16.8L16.8 7.2M16.8 16.8L7.2 7.2"
-              stroke="#d4a74a"
-              strokeOpacity="0.65"
-              strokeWidth="1.3"
-              strokeLinecap="round"
-            />
-            <path
-              d="M6.8 15.1L6 10.1L9.4 12L12 7.6L14.6 12L18 10.1L17.2 15.1H6.8Z"
-              fill={`url(#${metalGradId})`}
-              stroke="#fef08a"
-              strokeWidth="0.65"
-              strokeLinejoin="round"
-            />
-            <rect x="7.1" y="15.9" width="9.8" height="1.5" rx="0.75" fill={`url(#${ringGradId})`} />
-            <circle cx="12" cy="6.6" r="1" fill="#fef08a" />
-          </g>
-        )}
-      </svg>
-    </span>
-  );
-};
-
 export interface PirateTitleTagProps {
   code: PirateTitleCode;
   showLabel?: boolean;
-  size?: 'xs' | 'sm';
+  size?: 'xs' | 'sm' | 'md';
   className?: string;
 }
 
 /**
- * Compact antique-gold engraved title tag for Profile and Leaderboard (e.g. `F7` or `F7 · Flotta dei 7`).
+ * Compact antique-gold engraved title acronym badge (e.g. `F7`, `AMM`, `IMP`, `GDR` or `F7 · Flotta dei 7`).
+ * Replaces the yellow verified checkmark in Lobby, Table seats, Chat, and Leaderboard.
  */
 export const PirateTitleTag: React.FC<PirateTitleTagProps> = ({
   code,
@@ -263,13 +144,16 @@ export const PirateTitleTag: React.FC<PirateTitleTagProps> = ({
   if (!def) return null;
   const sizing =
     size === 'xs'
-      ? 'px-1.5 py-0.5 text-[10px] gap-1'
-      : 'px-2 py-0.5 text-[11px] gap-1.5';
+      ? 'px-1 py-[1px] text-[9px] leading-none gap-1'
+      : size === 'md'
+        ? 'px-2 py-0.5 text-[11px] leading-tight gap-1.5'
+        : 'px-1.5 py-[2px] text-[10px] leading-none gap-1';
   return (
     <span
       data-testid={`pirate-title-tag-${code}`}
       title={`${def.label} (${def.minElo}+ ELO, titolo permanente)`}
-      className={`inline-flex items-center rounded border border-[#d4a74a]/50 bg-[#22170d] font-semibold text-[#f5d078] shrink-0 ${sizing} ${className}`}
+      aria-label={`${def.code} · ${def.label}`}
+      className={`inline-flex items-center rounded border border-[#d4a74a]/55 bg-[#22170d] font-semibold text-[#f5d078] shrink-0 align-middle ${sizing} ${className}`}
     >
       <span className="font-mono-num font-bold tracking-wider">{def.code}</span>
       {showLabel && (
@@ -293,8 +177,8 @@ export interface PlayerIdentityBadgeProps {
 }
 
 /**
- * Unified player identity emblem shown next to names in Lobby, Table seats, Chat, Profile, and Leaderboard.
- * Priority: Creator emblem > Permanent Pirate Title emblem (replaces yellow checkmark!) > Verified checkmark.
+ * Unified player identity mark shown next to names in Lobby, Table seats, Chat, Profile, and Leaderboard.
+ * Priority: Creator emblem > Permanent Pirate Title acronym (replaces yellow checkmark!) > Verified checkmark.
  */
 export const PlayerIdentityBadge: React.FC<PlayerIdentityBadgeProps> = ({
   isCreator = false,
@@ -307,7 +191,8 @@ export const PlayerIdentityBadge: React.FC<PlayerIdentityBadgeProps> = ({
     return <CreatorEmblem size={size} className={className} />;
   }
   if (titleCode) {
-    return <PirateTitleEmblem code={titleCode} size={size} className={className} />;
+    const tagSize = size === 'xs' ? 'xs' : size === 'md' || size === 'lg' ? 'md' : 'sm';
+    return <PirateTitleTag code={titleCode} size={tagSize} className={className} />;
   }
   if (verified) {
     const checkSize = size === 'xs' ? 'xs' : 'sm';

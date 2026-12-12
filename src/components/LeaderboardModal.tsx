@@ -367,13 +367,6 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
                   </>
                 )}
               </div>
-              <button
-                type="button"
-                onClick={() => onSelectPlayer(data.selfEntry!.userId)}
-                className="text-[#f5d078] font-semibold hover:underline cursor-pointer shrink-0"
-              >
-                Apri il tuo profilo
-              </button>
             </div>
           )}
         </div>
@@ -506,11 +499,10 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
                               verified
                               size="xs"
                             />
-                            {entry.titleCode && (
+                            {isCreator && entry.titleCode && (
                               <PirateTitleTag
                                 code={entry.titleCode}
                                 size="xs"
-                                className="py-0 px-1 text-[9px] leading-tight"
                               />
                             )}
                           </div>

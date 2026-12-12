@@ -101,7 +101,7 @@ function trainMlpAdam(
   rng: () => number,
   label: string
 ): MlpWeights {
-  const { inputDim, hidden1, hidden2, outputDim } = weights;
+  const { inputDim, hidden1, hidden2 } = weights;
   const paramArrays = [weights.w1, weights.b1, weights.w2, weights.b2, weights.w3, weights.b3];
   const m = paramArrays.map((arr) => new Float64Array(arr.length));
   const v = paramArrays.map((arr) => new Float64Array(arr.length));

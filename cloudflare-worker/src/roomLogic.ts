@@ -6,6 +6,7 @@ import {
   type GameType,
 } from '../../src/games/gameTypes';
 import {
+  getPirateTitleByCode,
   isPirateTitleCode,
   type PirateTitleCode,
 } from '../../src/games/elo';
@@ -2104,13 +2105,23 @@ export function applyRecordedMatchEloUpdates(
         : {}),
     };
     if (unlockedTitleCode) {
-      state.playerTitlesByUid = {
-        ...(state.playerTitlesByUid ?? {}),
-        [roomUid]: unlockedTitleCode,
-      };
-      state.lobbyPlayers = state.lobbyPlayers.map((p) =>
-        p.id === roomUid && !p.isBot ? { ...p, titleCode: unlockedTitleCode } : p
-      );
+      const existingTitle =
+        state.playerTitlesByUid?.[roomUid] ??
+        state.lobbyPlayers.find((p) => p.id === roomUid && !p.isBot)?.titleCode ??
+        null;
+      const shouldPromote =
+        !existingTitle ||
+        getPirateTitleByCode(unlockedTitleCode).minElo >
+          getPirateTitleByCode(existingTitle).minElo;
+      if (shouldPromote) {
+        state.playerTitlesByUid = {
+          ...(state.playerTitlesByUid ?? {}),
+          [roomUid]: unlockedTitleCode,
+        };
+        state.lobbyPlayers = state.lobbyPlayers.map((p) =>
+          p.id === roomUid && !p.isBot ? { ...p, titleCode: unlockedTitleCode } : p
+        );
+      }
     }
   }
   state.matchEloUpdates = Object.keys(mapped).length > 0 ? mapped : undefined;

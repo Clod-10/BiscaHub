@@ -203,6 +203,14 @@ function createMockD1() {
       }
       return { results: [] };
     }
+    if (q.startsWith('DELETE FROM user_push_tokens WHERE token = ? AND user_id != ?')) {
+      const tok = String(args[0]);
+      const keepUid = String(args[1]);
+      for (const [k, v] of pushTokens.entries()) {
+        if (v.token === tok && v.user_id !== keepUid) pushTokens.delete(k);
+      }
+      return { results: [] };
+    }
     if (q.startsWith('DELETE FROM user_push_tokens WHERE token = ?')) {
       const tok = String(args[0]);
       for (const [k, v] of pushTokens.entries()) {
@@ -985,6 +993,42 @@ describe('D1 account, stats, ranking parity, and HTTP rate-limit regressions', (
     );
     assert.equal(delPush?.status, 200);
     assert.equal(pushTokens.size, 0);
+
+    // Switching accounts on the same device reassigns the push token away from the previous account
+    const regCreatorAgain = await handleAccountHttpRequest(
+      new Request('https://biscahub-realtime.claudiomuzi1999.workers.dev/api/me/push-token', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${creatorSession}`,
+        },
+        body: JSON.stringify({ token: fakeFcmToken }),
+      }),
+      new URL('https://biscahub-realtime.claudiomuzi1999.workers.dev/api/me/push-token'),
+      env,
+      {}
+    );
+    assert.equal(regCreatorAgain?.status, 200);
+    assert.equal(pushTokens.has(`${creator.id}:${fakeFcmToken}`), true);
+
+    const regGuestSameDevice = await handleAccountHttpRequest(
+      new Request('https://biscahub-realtime.claudiomuzi1999.workers.dev/api/me/push-token', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${guestSession}`,
+        },
+        body: JSON.stringify({ token: fakeFcmToken }),
+      }),
+      new URL('https://biscahub-realtime.claudiomuzi1999.workers.dev/api/me/push-token'),
+      env,
+      {}
+    );
+    assert.equal(regGuestSameDevice?.status, 200);
+    assert.equal(pushTokens.size, 1);
+    assert.equal(pushTokens.has(`${creator.id}:${fakeFcmToken}`), false);
+    assert.equal(pushTokens.has(`${guest.id}:${fakeFcmToken}`), true);
+
     resetAccountHttpRateLimitsForTest();
   });
 });

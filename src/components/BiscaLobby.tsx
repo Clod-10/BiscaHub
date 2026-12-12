@@ -39,7 +39,6 @@ interface BiscaLobbyProps {
   creatorUids?: readonly string[];
   playerTitlesByUid?: Record<string, PirateTitleCode>;
   onOpenPlayerProfile?: (accountUserId: string) => void;
-  serverClockOffsetMs?: number;
   players: LobbyPlayer[];
   gameType?: GameType;
   rules: BiscaRules;
@@ -87,7 +86,6 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
   creatorUids,
   playerTitlesByUid,
   onOpenPlayerProfile,
-  serverClockOffsetMs = 0,
   players,
   gameType = DEFAULT_GAME_TYPE,
   rules,

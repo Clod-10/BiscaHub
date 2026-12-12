@@ -1075,6 +1075,23 @@ export default function App() {
     return undefined;
   }, [isOnline, onlineRoom?.playerTitlesByUid, accountAuth.user, activeHumanId]);
 
+  const lastTitleSyncKeyRef = useRef<string | null>(null);
+  useEffect(() => {
+    const unlockedTitle = onlineRoom?.matchEloUpdates?.[activeHumanId]?.unlockedTitleCode;
+    if (!unlockedTitle || !accountAuth.user) return;
+    if (accountAuth.user.titleCode === unlockedTitle) return;
+    const syncKey = `${onlineRoom?.roomCode ?? 'online'}:${unlockedTitle}:${onlineRoom?.matchEloUpdates?.[activeHumanId]?.newElo ?? ''}`;
+    if (lastTitleSyncKeyRef.current === syncKey) return;
+    lastTitleSyncKeyRef.current = syncKey;
+    void accountAuth.refreshAccount();
+  }, [
+    onlineRoom?.roomCode,
+    onlineRoom?.matchEloUpdates,
+    activeHumanId,
+    accountAuth.user,
+    accountAuth.refreshAccount,
+  ]);
+
   const creatorIdentity = useMemo<CreatorPublicIdentity | null>(() => {
     if (accountAuth.user?.isCreator && accountAuth.user.nickname) {
       return {
@@ -1214,6 +1231,7 @@ export default function App() {
             ? {
                 accountUserId: accountAuth.user.id,
                 ...(accountAuth.user.isCreator ? { isCreator: true } : {}),
+                ...(accountAuth.user.titleCode ? { titleCode: accountAuth.user.titleCode } : {}),
               }
             : {}),
         },
@@ -1471,6 +1489,7 @@ export default function App() {
           ? {
               accountUserId: accountAuth.user.id,
               ...(accountAuth.user.isCreator ? { isCreator: true } : {}),
+              ...(accountAuth.user.titleCode ? { titleCode: accountAuth.user.titleCode } : {}),
             }
           : {}),
       },
@@ -2124,7 +2143,6 @@ export default function App() {
           creatorUids={activeCreatorUids}
           playerTitlesByUid={activePlayerTitlesByUid}
           onOpenPlayerProfile={(accountId) => setProfileModalUserId(accountId)}
-          serverClockOffsetMs={serverClockOffsetMs}
           players={activeLobbyPlayers}
           gameType={activeGameType}
           rules={activeRules}
@@ -2270,11 +2288,6 @@ export default function App() {
             isInOnlineRoom={isOnline}
             busy={accountAuth.busy}
             onClose={() => setProfileModalUserId(null)}
-            onOpenLeaderboard={(gt) => {
-              setProfileModalUserId(null);
-              setLeaderboardInitialGame(gt);
-              setLeaderboardOpen(true);
-            }}
             onSaveNickname={accountAuth.saveNickname}
             onLogout={accountAuth.logout}
             onDeleteAccount={accountAuth.deleteAccount}

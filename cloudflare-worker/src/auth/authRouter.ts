@@ -514,12 +514,13 @@ export async function handleAccountHttpRequest(
       const creatorTokens = await getUserPushTokens(env.DB, targetUserId);
       if (creatorTokens.length > 0) {
         const senderLabel = viewer?.nickname ? viewer.nickname : 'Un pirata';
+        const safeSenderLabel = senderLabel.replace(/\./g, '.\u200B');
         const invalidTokens: string[] = [];
         for (const fcmToken of creatorTokens) {
           const pushRes = await sendFcmDataPush(env.FCM_SERVICE_ACCOUNT_JSON, {
             token: fcmToken,
             title: 'Birra in arrivo!',
-            body: `${senderLabel} ha premuto il tasto segreto: ora ti deve una birra!`,
+            body: `${safeSenderLabel} ha premuto il tasto segreto: ora ti deve ufficialmente una birra!`,
             eventType: 'creator_beer',
             roomCode: '',
             eventKey: `creator_beer:${actorKey}:${nowMs}`,
