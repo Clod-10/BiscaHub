@@ -13,6 +13,7 @@ import {
   dealRound,
   DEFAULT_BISCA_RULES,
   detectHandArmadioKinds,
+  getBiscaHandReactionKey,
   getEffectiveInitialCards,
   getFinalStandingsAwardSuffix,
   getForbiddenDeclaration,
@@ -3182,6 +3183,41 @@ test('end-of-game edge cases: unused normal Legge Ivan saves all dying players e
   );
   assert.ok(duelStandings[0].awards.some((a) => a.id === 'miracolato'));
   assert.ok(!duelStandings[0].awards.some((a) => a.id === 're_dei_pirati'));
+});
+
+test('getBiscaHandReactionKey keeps BIDDING + trick 1 + TRICK_COMPLETE together and advances per mano and per round', () => {
+  const base = createMatch(
+    [
+      { id: 'p1', name: 'Capitano', isBot: false },
+      { id: 'p2', name: 'Ciurma', isBot: false },
+    ],
+    { ...DEFAULT_BISCA_RULES, initialCards: 3 },
+    () => 0.25
+  );
+  assert.equal(getBiscaHandReactionKey(base), '0-0');
+
+  const b1 = submitDeclaration(base, base.players[base.turnIndex].id, 1);
+  const playing1 = submitDeclaration(b1, b1.players[b1.turnIndex].id, 0);
+  assert.equal(playing1.phase, 'PLAYING');
+  assert.equal(getBiscaHandReactionKey(playing1), '0-0');
+
+  const p1Actor = playing1.players[playing1.turnIndex];
+  const afterFirstCard = playCard(playing1, p1Actor.id, p1Actor.hand[0].id);
+  assert.equal(getBiscaHandReactionKey(afterFirstCard), '0-0');
+
+  const p2Actor = afterFirstCard.players[afterFirstCard.turnIndex];
+  const trick1Done = playCard(afterFirstCard, p2Actor.id, p2Actor.hand[0].id);
+  assert.equal(trick1Done.phase, 'TRICK_COMPLETE');
+  assert.equal(getBiscaHandReactionKey(trick1Done), '0-0');
+
+  const playing2 = advanceAfterTrick(trick1Done);
+  assert.equal(playing2.phase, 'PLAYING');
+  assert.equal(playing2.roundIndex, 0);
+  assert.equal(getBiscaHandReactionKey(playing2), '0-1');
+
+  const round2 = startNextRound({ ...playing2, phase: 'ROUND_SUMMARY' }, () => 0.4);
+  assert.equal(round2.roundIndex, 1);
+  assert.equal(getBiscaHandReactionKey(round2), '1-0');
 });
 
 

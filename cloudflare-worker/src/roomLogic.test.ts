@@ -27,7 +27,7 @@ import {
   IDLE_ROOM_TTL_MS,
   isValidFcmToken,
   joinOrRejoinRoom,
-  MAX_HUMAN_REACTIONS_PER_ROUND,
+  MAX_HUMAN_REACTIONS_PER_HAND,
   NUDGE_COOLDOWN_MS,
   NUDGE_ELIGIBLE_AFTER_MS,
   PREMOVE_ACTION_DELAY_MS,
@@ -1079,8 +1079,9 @@ describe('Anti-cheat projection & full server-authoritative match flow', () => {
     });
     assert.ok(state.match);
 
-    // 3 quick reactions allowed in same round, 4th rejected
-    for (let i = 0; i < MAX_HUMAN_REACTIONS_PER_ROUND; i++) {
+    // 2 quick reactions allowed per player per mano, 3rd rejected
+    assert.equal(MAX_HUMAN_REACTIONS_PER_HAND, 2);
+    for (let i = 0; i < MAX_HUMAN_REACTIONS_PER_HAND; i++) {
       const res = applyClientAction({
         state,
         uid: 'pirate_host_0001',
@@ -1090,20 +1091,68 @@ describe('Anti-cheat projection & full server-authoritative match flow', () => {
       });
       assert.equal(res.ok, true);
     }
-    const snap3 = buildClientRoomSnapshot(state, 'pirate_host_0001', connected, matchStartMs + 900);
-    assert.equal(snap3.reactionCountsThisRound?.['pirate_host_0001'], 3);
+    const snap2 = buildClientRoomSnapshot(state, 'pirate_host_0001', connected, matchStartMs + 800);
+    assert.equal(snap2.reactionCountsThisHand?.['pirate_host_0001'], 2);
+    assert.equal(snap2.reactionCountsThisRound?.['pirate_host_0001'], 2);
 
-    const fourth = applyClientAction({
+    const third = applyClientAction({
+      state,
+      uid: 'pirate_host_0001',
+      msg: { type: 'send_reaction', emoji: '🍺', text: 'Beers?' },
+      connectedUids: connected,
+      nowMs: matchStartMs + 900,
+    });
+    assert.equal(third.ok, false);
+    if (!third.ok) {
+      assert.equal(third.code, 'COOLDOWN');
+      assert.match(third.message, /2 frasi di questa mano/);
+    }
+
+    // Other player still has their own independent 2-phrase quota in the same mano
+    const guestFirst = applyClientAction({
+      state,
+      uid: 'pirate_guest_0002',
+      msg: { type: 'send_reaction', emoji: '🍺', text: 'Beers?' },
+      connectedUids: connected,
+      nowMs: matchStartMs + 950,
+    });
+    assert.equal(guestFirst.ok, true);
+
+    // During TRICK_COMPLETE of mano 1 (tricksWon = 1), quota stays locked for mano 1
+    state.match.phase = 'TRICK_COMPLETE';
+    state.match.players[0].tricksWon = 1;
+    const stillLockedTrickComplete = applyClientAction({
       state,
       uid: 'pirate_host_0001',
       msg: { type: 'send_reaction', emoji: '🍺', text: 'Beers?' },
       connectedUids: connected,
       nowMs: matchStartMs + 1_000,
     });
-    assert.equal(fourth.ok, false);
+    assert.equal(stillLockedTrickComplete.ok, false);
 
-    // Reset happens automatically when roundIndex changes
+    // Reset happens automatically when advancing to mano 2 (PLAYING) within the SAME round
+    state.match.phase = 'PLAYING';
+    const nextHandSnap = buildClientRoomSnapshot(
+      state,
+      'pirate_host_0001',
+      connected,
+      matchStartMs + 1_050
+    );
+    assert.deepEqual(nextHandSnap.reactionCountsThisHand, {});
+    const nextHandReaction = applyClientAction({
+      state,
+      uid: 'pirate_host_0001',
+      msg: { type: 'send_reaction', emoji: '🍺', text: 'Beers?' },
+      connectedUids: connected,
+      nowMs: matchStartMs + 1_075,
+    });
+    assert.equal(nextHandReaction.ok, true);
+
+    // Reset also happens automatically when roundIndex changes
     state.match.roundIndex += 1;
+    state.match.players.forEach((p) => {
+      p.tricksWon = 0;
+    });
     const nextRoundReaction = applyClientAction({
       state,
       uid: 'pirate_host_0001',

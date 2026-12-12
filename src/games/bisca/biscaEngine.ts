@@ -198,6 +198,24 @@ export function isPerpetualLeggeIvanActiveForPlayer(
   return playerHasSpecialRule(state, playerId, 'legge_ivan_perpetua');
 }
 
+/**
+ * Computes the scope key for per-hand (per-mano) quick-phrase limits.
+ * - BIDDING and trick 1 PLAYING share `${roundIndex}-0`.
+ * - During TRICK_COMPLETE, `tricksWon` was just incremented for the finished trick,
+ *   so we subtract 1 to keep reactions to the completed trick in that same mano.
+ * - Advancing to trick k+1 (`PLAYING`) or starting a new round immediately yields a new key.
+ */
+export function getBiscaHandReactionKey(
+  state: Pick<BiscaMatchState, 'roundIndex' | 'phase' | 'players'>
+): string {
+  const completedTricks = state.players.reduce((acc, p) => acc + p.tricksWon, 0);
+  const activeHandIndex =
+    state.phase === 'TRICK_COMPLETE'
+      ? Math.max(0, completedTricks - 1)
+      : completedTricks;
+  return `${state.roundIndex}-${activeHandIndex}`;
+}
+
 // Gerarchia fissa dei semi: Denari > Coppe > Spade > Bastoni
 const SUIT_WEIGHTS: Record<EngineSuit, number> = {
   denari: 4,

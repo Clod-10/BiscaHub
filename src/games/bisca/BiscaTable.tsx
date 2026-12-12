@@ -7,6 +7,9 @@ import {
   Heart,
   Lock,
   Megaphone,
+  Minus,
+  TrendingDown,
+  TrendingUp,
 } from 'lucide-react';
 import {
   advanceAfterTrick,
@@ -14,6 +17,7 @@ import {
   computeBidBalanceInfo,
   computeMatchStandings,
   computeRoundSummaryRows,
+  getBiscaHandReactionKey,
   getCardsForRound,
   getFinalStandingsAwardSuffix,
   getForbiddenDeclaration,
@@ -147,7 +151,7 @@ interface GameTableProps {
   turnDeadlineAt?: number | null;
   bidPauseUntil?: number | null;
   lastNudgeAt?: number | null;
-  reactionCountsThisRound?: Record<string, number>;
+  reactionCountsThisHand?: Record<string, number>;
   activeTurnNudge?: RoomTurnNudgePayload | null;
   onNudgeTurn?: () => void;
   rulesOpen?: boolean;
@@ -195,7 +199,7 @@ export const GameTable: React.FC<GameTableProps> = ({
   turnDeadlineAt = null,
   bidPauseUntil = null,
   lastNudgeAt = null,
-  reactionCountsThisRound,
+  reactionCountsThisHand,
   activeTurnNudge = null,
   onNudgeTurn,
   rulesOpen = false,
@@ -504,6 +508,7 @@ export const GameTable: React.FC<GameTableProps> = ({
 
   const completedTricksInRound = match.players.reduce((acc, p) => acc + p.tricksWon, 0);
   const currentTrickKey = `${match.roundIndex}-${completedTricksInRound}`;
+  const currentReactionHandKey = getBiscaHandReactionKey(match);
 
   const isWaitingOtherHumanOnline = Boolean(
     isOnline &&
@@ -519,9 +524,9 @@ export const GameTable: React.FC<GameTableProps> = ({
     reactionsOpen,
     setReactionsOpen,
     hasVisibleBubbles,
-    remainingReactionsThisRound,
-    reactionLockedThisRound,
-    maxReactionsPerRound,
+    remainingReactionsThisHand,
+    reactionLockedThisHand,
+    maxReactionsPerHand,
     handlePickReaction,
     getActiveReaction,
     scheduleReactionBubble,
@@ -530,10 +535,10 @@ export const GameTable: React.FC<GameTableProps> = ({
   } = useTableReactions({
     isOnline,
     humanId: humanPlayer.id,
-    roundIndex: match.roundIndex,
+    handKey: currentReactionHandKey,
     reactions,
     botReaction,
-    reactionCountsThisRound,
+    reactionCountsThisHand,
     serverClockOffsetMs,
     onSendReaction,
     unmountedRef,
@@ -2735,8 +2740,8 @@ export const GameTable: React.FC<GameTableProps> = ({
 
           {reactionsOpen && (
             <ReactionsDrawer
-              remaining={remainingReactionsThisRound}
-              maxPerRound={maxReactionsPerRound}
+              remaining={remainingReactionsThisHand}
+              maxPerHand={maxReactionsPerHand}
               onPick={handlePickReaction}
             />
           )}
@@ -2935,9 +2940,9 @@ export const GameTable: React.FC<GameTableProps> = ({
 
               <ReactionsToggleButton
                 open={reactionsOpen}
-                locked={reactionLockedThisRound}
-                remaining={remainingReactionsThisRound}
-                maxPerRound={maxReactionsPerRound}
+                locked={reactionLockedThisHand}
+                remaining={remainingReactionsThisHand}
+                maxPerHand={maxReactionsPerHand}
                 onToggle={() => setReactionsOpen((v) => !v)}
               />
             </div>
@@ -3098,7 +3103,7 @@ export const GameTable: React.FC<GameTableProps> = ({
                     <button
                       type="button"
                       data-testid="cheer-player-btn"
-                      disabled={reactionLockedThisRound}
+                      disabled={reactionLockedThisHand}
                       onClick={() =>
                         handlePickReaction(
                           CHEER_REACTION_EMOJI,
@@ -3106,12 +3111,12 @@ export const GameTable: React.FC<GameTableProps> = ({
                         )
                       }
                       title={
-                        reactionLockedThisRound
-                          ? `Hai usato tutte le ${maxReactionsPerRound} frasi di questo round`
-                          : `Fai il tifo per ${selectedCheerTarget.name} (${remainingReactionsThisRound}/${maxReactionsPerRound} rimaste)`
+                        reactionLockedThisHand
+                          ? `Hai usato tutte le ${maxReactionsPerHand} frasi di questa mano`
+                          : `Fai il tifo per ${selectedCheerTarget.name} (${remainingReactionsThisHand}/${maxReactionsPerHand} rimaste questa mano)`
                       }
                       className={`inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl border text-xs sm:text-sm font-semibold transition-colors max-w-full ${
-                        reactionLockedThisRound
+                        reactionLockedThisHand
                           ? 'bg-[#1a130e] border-white/10 text-[#6d5f4b] cursor-not-allowed'
                           : 'bg-[#d4a74a] border-[#f5d078]/70 text-[#140e09] hover:bg-[#e5b95f] shadow-md cursor-pointer'
                       }`}
@@ -3643,7 +3648,7 @@ export const GameTable: React.FC<GameTableProps> = ({
                   return (
                   <div
                     key={s.playerId}
-                    className={`rounded-lg border px-3 py-2 text-xs ${
+                    className={`rounded-xl border px-3 py-2.5 text-xs ${
                       isStandingCreator
                         ? 'bg-gradient-to-r from-[#24190d] via-[#1b130a] to-[#110c09] border-[#e7b952]/70 shadow-[0_0_14px_rgba(212,167,74,0.12)]'
                         : s.isWinner
@@ -3651,7 +3656,7 @@ export const GameTable: React.FC<GameTableProps> = ({
                           : 'bg-[#110c09] border-white/10'
                     }`}
                   >
-                    <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center justify-between gap-2.5">
                       <div className="flex items-center gap-2 min-w-0">
                         <span className="font-mono-num font-bold text-[#d4a74a]">#{s.rank}</span>
                         <span
@@ -3693,20 +3698,61 @@ export const GameTable: React.FC<GameTableProps> = ({
                         if (!formattedElo) {
                           return null;
                         }
-                        const eloToneClass =
+                        const eloPlaqueStyles =
                           formattedElo.tone === 'positive'
-                            ? 'bg-emerald-500/15 border-emerald-400/35 text-emerald-300'
+                            ? {
+                                frame:
+                                  'bg-gradient-to-br from-[#17422f] via-[#0e2a1e] to-[#081912] border-[#34d399]/65 shadow-[inset_0_1px_0_rgba(167,243,208,0.28),0_4px_14px_rgba(16,185,129,0.22)]',
+                                iconBox:
+                                  'bg-emerald-400/15 border-emerald-300/35 text-[#6ee7b7]',
+                                value:
+                                  'text-[#86efac] drop-shadow-[0_1px_6px_rgba(52,211,153,0.32)]',
+                                unit: 'text-[#6ee7b7]/75',
+                                Icon: TrendingUp,
+                              }
                             : formattedElo.tone === 'negative'
-                              ? 'bg-red-500/15 border-red-400/35 text-[#f87171]'
-                              : 'bg-white/5 border-white/15 text-[#cbbba0]';
+                              ? {
+                                  frame:
+                                    'bg-gradient-to-br from-[#47161b] via-[#2d0e12] to-[#1a0709] border-[#f87171]/60 shadow-[inset_0_1px_0_rgba(254,202,202,0.24),0_4px_14px_rgba(239,68,68,0.22)]',
+                                  iconBox:
+                                    'bg-red-400/15 border-red-300/35 text-[#fca5a5]',
+                                  value:
+                                    'text-[#fca5a5] drop-shadow-[0_1px_6px_rgba(248,113,113,0.28)]',
+                                  unit: 'text-[#fca5a5]/75',
+                                  Icon: TrendingDown,
+                                }
+                              : {
+                                  frame:
+                                    'bg-gradient-to-br from-[#2d241b] via-[#1f1812] to-[#14100b] border-[#d4a74a]/45 shadow-[inset_0_1px_0_rgba(245,208,120,0.2),0_4px_12px_rgba(0,0,0,0.35)]',
+                                  iconBox:
+                                    'bg-[#d4a74a]/12 border-[#d4a74a]/30 text-[#e7c97f]',
+                                  value: 'text-[#f5ecd8]',
+                                  unit: 'text-[#cbbba0]/80',
+                                  Icon: Minus,
+                                };
+                        const EloIcon = eloPlaqueStyles.Icon;
                         return (
-                          <div className="flex items-center font-mono-num shrink-0">
+                          <div
+                            aria-label={formattedElo.ariaLabel}
+                            data-testid={`final-elo-delta-${s.playerId}`}
+                            className={`inline-flex items-center justify-between gap-2 min-w-[5.65rem] sm:min-w-[6.35rem] rounded-xl border px-2.5 py-1.5 font-mono-num tabular-nums shrink-0 ${eloPlaqueStyles.frame}`}
+                          >
                             <span
-                              aria-label={formattedElo.ariaLabel}
-                              data-testid={`final-elo-delta-${s.playerId}`}
-                              className={`inline-flex items-center rounded border px-1.5 py-0.5 text-[11px] font-semibold leading-none ${eloToneClass}`}
+                              className={`inline-flex items-center justify-center w-6 h-6 rounded-lg border shrink-0 ${eloPlaqueStyles.iconBox}`}
                             >
-                              {formattedElo.deltaText} ELO
+                              <EloIcon className="w-3.5 h-3.5 stroke-[2.4]" aria-hidden="true" />
+                            </span>
+                            <span className="flex flex-col items-end leading-none">
+                              <span
+                                className={`text-[15px] sm:text-base font-extrabold tracking-tight ${eloPlaqueStyles.value}`}
+                              >
+                                {formattedElo.deltaText}
+                              </span>
+                              <span
+                                className={`text-[8.5px] font-bold uppercase tracking-[0.18em] mt-0.5 ${eloPlaqueStyles.unit}`}
+                              >
+                                ELO
+                              </span>
                             </span>
                           </div>
                         );

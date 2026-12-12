@@ -2038,7 +2038,9 @@ export default function App() {
             turnDeadlineAt={onlineRoom?.turnDeadlineAt ?? null}
             bidPauseUntil={onlineRoom?.bidPauseUntil ?? null}
             lastNudgeAt={onlineRoom?.lastNudgeAt ?? null}
-            reactionCountsThisRound={onlineRoom?.reactionCountsThisRound}
+            reactionCountsThisHand={
+              onlineRoom?.reactionCountsThisHand ?? onlineRoom?.reactionCountsThisRound
+            }
             activeTurnNudge={activeTurnNudge}
             onNudgeTurn={
               isOnline && onlineRoomCode ? () => void sendOnlineNudgeTurn(onlineRoomCode) : undefined

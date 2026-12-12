@@ -52,8 +52,6 @@ export type GameActionResult<TMatch> =
       ok: true;
       match: TMatch;
       broadcastState: boolean;
-      /** When set (e.g. advancing to a new round), roomLogic resets per-round human reaction quotas. */
-      resetReactionsForRound?: number;
     };
 
 /**
@@ -131,6 +129,8 @@ export interface ServerGameAdapter<TRules = RoomRules, TMatch = RoomMatchState> 
   extractMatchScoreSummary(match: TMatch): MatchPlayerScoreSummary[];
   getPhase(match: TMatch): string;
   getRoundIndex(match: TMatch): number;
+  /** Scope key for per-hand (per-mano) quick-phrase quotas. Changing key resets counts automatically. */
+  getReactionScopeKey(match: TMatch): string;
   getPlayers(match: TMatch): readonly GameSeatSummary[];
   convertPlayerToBot(match: TMatch, targetPlayerId: string): TMatch;
   sanitizeMatchForViewer(match: TMatch, viewerUid: string): TMatch;

@@ -5,6 +5,7 @@ import {
   convertPlayerToBot as convertBiscaPlayerToBot,
   createMatch as createBiscaMatch,
   DEFAULT_BISCA_RULES,
+  getBiscaHandReactionKey,
   getCardsForRound,
   getForbiddenDeclaration,
   isAceOfDenari,
@@ -447,6 +448,10 @@ export const biscaServerAdapter: ServerGameAdapter<BiscaRules, BiscaMatchState> 
     return match.roundIndex;
   },
 
+  getReactionScopeKey(match: BiscaMatchState): string {
+    return getBiscaHandReactionKey(match);
+  },
+
   getPlayers(match: BiscaMatchState): readonly GameSeatSummary[] {
     return match.players;
   },
@@ -697,7 +702,6 @@ export const biscaServerAdapter: ServerGameAdapter<BiscaRules, BiscaMatchState> 
           ok: true,
           match: nextMatch,
           broadcastState: true,
-          resetReactionsForRound: nextMatch.roundIndex,
         };
       }
 

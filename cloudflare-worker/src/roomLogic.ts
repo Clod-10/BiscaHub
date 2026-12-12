@@ -78,7 +78,7 @@ export const HEARTBEAT_PROBE_MS = 12_000;
 export const HEARTBEAT_STALE_MS = 12_000;
 export const EMPTY_ROOM_CLEANUP_MS = 10 * 60_000;
 export const IDLE_ROOM_TTL_MS = 10 * 60_000;
-export const MAX_HUMAN_REACTIONS_PER_ROUND = 3;
+export const MAX_HUMAN_REACTIONS_PER_HAND = 2;
 export const NUDGE_ELIGIBLE_AFTER_MS = 10_000;
 export const NUDGE_COOLDOWN_MS = 10_000;
 const MAX_TRACKED_AUX_MAP_ENTRIES = 64;
@@ -139,7 +139,7 @@ export interface ServerRoomState {
   pastLobbyMembers: Record<string, string>;
   rematchReadyUids: string[];
   reactions: Record<string, RealtimeRoomReaction>;
-  reactionUsageRoundIndex?: number;
+  reactionUsageKey?: string;
   reactionCountsByUid?: Record<string, number>;
   botReaction?: RealtimeBotReaction;
   messages: RealtimeChatMessage[];
@@ -353,7 +353,7 @@ export function createInitialRoomState(params: {
     pastLobbyMembers: { [params.hostUid]: cleanName },
     rematchReadyUids: [],
     reactions: {},
-    reactionUsageRoundIndex: -1,
+    reactionUsageKey: '',
     reactionCountsByUid: {},
     messages: [],
     chatMeta: null,
@@ -1089,7 +1089,6 @@ export function applyClientAction(params: {
       state.matchEloUpdates = undefined;
       state.rematchReadyUids = [];
       state.reactions = {};
-      state.reactionUsageRoundIndex = 0;
       state.reactionCountsByUid = {};
       state.botReaction = undefined;
       state.lastManualRoundByBot = {};
@@ -1104,6 +1103,7 @@ export function applyClientAction(params: {
         specialRulesByPlayer:
           Object.keys(specialRulesSnapshot).length > 0 ? specialRulesSnapshot : undefined,
       });
+      state.reactionUsageKey = adapter.getReactionScopeKey(state.match);
       refreshMatchSchedules(state, nowMs);
       state.updatedAt = nowMs;
       return { ok: true, state, broadcastState: true };
@@ -1125,6 +1125,8 @@ export function applyClientAction(params: {
       state.matchResultRecorded = false;
       state.matchEloUpdates = undefined;
       state.rematchReadyUids = [];
+      state.reactionUsageKey = '';
+      state.reactionCountsByUid = {};
       state.activeTurnKey = null;
       state.turnStartedAt = null;
       state.lastNudgeAt = null;
@@ -1299,18 +1301,18 @@ export function applyClientAction(params: {
         return { ok: false, code: 'INVALID_ACTION', message: 'Reazione non valida.' };
       }
       if (state.status === 'PLAYING' && state.match) {
-        const roundIdx = adapter.getRoundIndex(state.match);
-        if (state.reactionUsageRoundIndex !== roundIdx) {
-          state.reactionUsageRoundIndex = roundIdx;
+        const scopeKey = adapter.getReactionScopeKey(state.match);
+        if (state.reactionUsageKey !== scopeKey) {
+          state.reactionUsageKey = scopeKey;
           state.reactionCountsByUid = {};
         }
         const counts = state.reactionCountsByUid ?? {};
         const used = counts[uid] ?? 0;
-        if (used >= MAX_HUMAN_REACTIONS_PER_ROUND) {
+        if (used >= MAX_HUMAN_REACTIONS_PER_HAND) {
           return {
             ok: false,
             code: 'COOLDOWN',
-            message: `Hai già usato tutte le ${MAX_HUMAN_REACTIONS_PER_ROUND} frasi di questo round.`,
+            message: `Hai già usato tutte le ${MAX_HUMAN_REACTIONS_PER_HAND} frasi di questa mano.`,
           };
         }
         state.reactionCountsByUid = {
@@ -1584,8 +1586,9 @@ export function applyClientAction(params: {
           return { ok: false, code: gameRes.code, message: gameRes.message };
         }
         state.match = gameRes.match;
-        if (gameRes.resetReactionsForRound !== undefined) {
-          state.reactionUsageRoundIndex = gameRes.resetReactionsForRound;
+        const nextScopeKey = adapter.getReactionScopeKey(state.match);
+        if (state.reactionUsageKey !== nextScopeKey) {
+          state.reactionUsageKey = nextScopeKey;
           state.reactionCountsByUid = {};
         }
         if (gameRes.broadcastState) {
@@ -1638,6 +1641,11 @@ export function processServerAlarmTick(
   const adapter = getServerGameAdapter(state.gameType);
   const matchTick = adapter.processMatchAlarmTick(match, state, nowMs);
   state.match = matchTick.match;
+  const nextScopeKey = adapter.getReactionScopeKey(state.match);
+  if (state.reactionUsageKey !== nextScopeKey) {
+    state.reactionUsageKey = nextScopeKey;
+    state.reactionCountsByUid = {};
+  }
   return { state, changed: changed || matchTick.changed };
 }
 
@@ -1843,11 +1851,13 @@ export function buildClientRoomSnapshot(
     }
   }
 
-  const currentRoundIdx = state.match ? adapter.getRoundIndex(state.match) : -1;
-  const reactionCountsThisRound =
+  const currentReactionScopeKey = state.match
+    ? adapter.getReactionScopeKey(state.match)
+    : null;
+  const reactionCountsThisHand =
     state.status === 'PLAYING' &&
     state.match &&
-    state.reactionUsageRoundIndex === currentRoundIdx &&
+    state.reactionUsageKey === currentReactionScopeKey &&
     state.reactionCountsByUid
       ? { ...state.reactionCountsByUid }
       : {};
@@ -1895,7 +1905,8 @@ export function buildClientRoomSnapshot(
     turnDeadlineAt: state.turnDeadlineAt,
     bidPauseUntil: state.bidPauseUntil,
     lastNudgeAt: state.lastNudgeAt ?? null,
-    reactionCountsThisRound,
+    reactionCountsThisHand,
+    reactionCountsThisRound: reactionCountsThisHand,
     createdAt: state.createdAt,
     updatedAt: state.updatedAt,
   };

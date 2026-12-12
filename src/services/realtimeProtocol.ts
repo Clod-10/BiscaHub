@@ -83,6 +83,8 @@ export interface RealtimeRoomSnapshot {
   turnDeadlineAt: number | null;
   bidPauseUntil: number | null;
   lastNudgeAt?: number | null;
+  reactionCountsThisHand?: Record<string, number>;
+  /** Legacy alias kept in sync with reactionCountsThisHand for older clients. */
   reactionCountsThisRound?: Record<string, number>;
   createdAt: number;
   updatedAt: number;

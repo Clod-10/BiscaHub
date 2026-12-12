@@ -29,13 +29,13 @@ export const SelfReactionBubble: React.FC<{ bubble: ActiveReactionBubble }> = ({
 
 export interface ReactionsDrawerProps {
   remaining: number;
-  maxPerRound: number;
+  maxPerHand: number;
   onPick: (emoji: string, text: string) => void;
 }
 
 export const ReactionsDrawer: React.FC<ReactionsDrawerProps> = ({
   remaining,
-  maxPerRound,
+  maxPerHand,
   onPick,
 }) => (
   <div
@@ -43,9 +43,9 @@ export const ReactionsDrawer: React.FC<ReactionsDrawerProps> = ({
     className="rounded-xl bg-[#1d140e] border border-[#d4a74a]/40 p-2 space-y-1.5"
   >
     <div className="text-[10px] font-mono-num text-[#cbbba0] text-center">
-      Frasi rimaste questo round:{' '}
+      Frasi rimaste questa mano:{' '}
       <strong className="text-[#f5d078]">
-        {remaining}/{maxPerRound}
+        {remaining}/{maxPerHand}
       </strong>
     </div>
     <div className="flex flex-wrap gap-1.5 justify-center">
@@ -68,7 +68,7 @@ export interface ReactionsToggleButtonProps {
   open: boolean;
   locked: boolean;
   remaining: number;
-  maxPerRound: number;
+  maxPerHand: number;
   onToggle: () => void;
 }
 
@@ -76,7 +76,7 @@ export const ReactionsToggleButton: React.FC<ReactionsToggleButtonProps> = ({
   open,
   locked,
   remaining,
-  maxPerRound,
+  maxPerHand,
   onToggle,
 }) => (
   <button
@@ -84,11 +84,11 @@ export const ReactionsToggleButton: React.FC<ReactionsToggleButtonProps> = ({
     disabled={locked}
     onClick={onToggle}
     aria-expanded={open}
-    aria-label={`Invia frase pirata (${remaining} rimaste questo round)`}
+    aria-label={`Invia frase pirata (${remaining} rimaste questa mano)`}
     title={
       locked
-        ? `Hai usato tutte le ${maxPerRound} frasi di questo round`
-        : `Invia una frase al tavolo (${remaining}/${maxPerRound} rimaste)`
+        ? `Hai usato tutte le ${maxPerHand} frasi di questa mano`
+        : `Invia una frase al tavolo (${remaining}/${maxPerHand} rimaste questa mano)`
     }
     className={`inline-flex items-center gap-1.5 px-2.5 py-2 sm:px-2.5 sm:py-2.5 rounded-xl border text-xs font-medium transition-colors shrink-0 ${
       locked
@@ -99,7 +99,7 @@ export const ReactionsToggleButton: React.FC<ReactionsToggleButtonProps> = ({
     }`}
   >
     <MessageCircle className="w-4 h-4" />
-    <span className="hidden sm:inline">{locked ? `0/${maxPerRound}` : `Frasi (${remaining})`}</span>
+    <span className="hidden sm:inline">{locked ? `0/${maxPerHand}` : `Frasi (${remaining})`}</span>
     <span className="sm:hidden font-mono-num text-[10px]">{remaining}</span>
   </button>
 );
