@@ -5,6 +5,10 @@ import {
   type RealtimePlayerEloDelta,
   type ServerWsMessage,
 } from '../../src/services/realtimeProtocol';
+import {
+  isPirateTitleCode,
+  type PirateTitleCode,
+} from '../../src/games/elo';
 import type { SpecialRuleId } from '../../src/services/accountProtocol';
 import {
   applyClientAction,
@@ -23,6 +27,7 @@ import {
   handleMemberDisconnected,
   HEARTBEAT_STALE_MS,
   HOST_STALE_FAILOVER_MS,
+  isRoomHibernatablePhase,
   isValidFcmToken,
   joinOrRejoinRoom,
   processServerAlarmTick,
@@ -33,7 +38,11 @@ import {
   type SocketLivenessEntry,
 } from './roomLogic';
 import { sendFcmDataPush } from './fcm';
-import { getCreatorUserIds, getSpecialRulesForUserIds } from './auth/accountStore';
+import {
+  getCreatorUserIds,
+  getLifetimeTitlesForUserIds,
+  getSpecialRulesForUserIds,
+} from './auth/accountStore';
 import {
   recordRankedOnlineMatch,
   recordUnrankedOnlineBotMatchAsOffline,
@@ -147,7 +156,8 @@ export class BiscaRoomDO extends DurableObject<WorkerEnv> {
 
   private async saveState(
     state: ServerRoomState | null,
-    excludeSockets?: ReadonlySet<WebSocket>
+    excludeSockets?: ReadonlySet<WebSocket>,
+    onlyIfEarlierAlarm: boolean = true
   ): Promise<void> {
     this.roomState = state;
     this.loaded = true;
@@ -158,7 +168,16 @@ export class BiscaRoomDO extends DurableObject<WorkerEnv> {
       return;
     }
     await this.ctx.storage.put(ROOM_STORAGE_KEY, state);
-    await this.scheduleNextAlarm(state, excludeSockets, true);
+    await this.scheduleNextAlarm(state, excludeSockets, onlyIfEarlierAlarm);
+  }
+
+  private refreshAllConnectedSocketLiveness(state: ServerRoomState, nowMs: number): void {
+    for (const ws of this.ctx.getWebSockets()) {
+      const att = ws.deserializeAttachment() as SocketAttachment | null;
+      if (!att?.uid) continue;
+      ws.serializeAttachment({ uid: att.uid, lastSeenAt: nowMs } satisfies SocketAttachment);
+      state.playerPings[att.uid] = nowMs;
+    }
   }
 
   private getConnectedUidSet(
@@ -345,6 +364,7 @@ export class BiscaRoomDO extends DurableObject<WorkerEnv> {
         accountUserId?: string;
         specialRules?: SpecialRuleId[];
         isCreator?: boolean;
+        titleCode?: PirateTitleCode | null;
       };
       const roomCode = typeof body.roomCode === 'string' ? body.roomCode : '';
       const hostUid = typeof body.hostUid === 'string' ? body.hostUid : '';
@@ -353,6 +373,7 @@ export class BiscaRoomDO extends DurableObject<WorkerEnv> {
       const accountUserId = typeof body.accountUserId === 'string' ? body.accountUserId : null;
       const specialRules = Array.isArray(body.specialRules) ? body.specialRules : null;
       const isCreator = body.isCreator === true;
+      const titleCode = isPirateTitleCode(body.titleCode) ? body.titleCode : null;
       if (!isValidRoomCode(roomCode) || !isValidUserId(hostUid)) {
         return this.jsonResponse({ code: 'INVALID_CODE', message: 'Parametri stanza non validi.' }, 400);
       }
@@ -365,6 +386,7 @@ export class BiscaRoomDO extends DurableObject<WorkerEnv> {
         accountUserId,
         specialRules,
         isCreator,
+        titleCode,
         nowMs,
       });
       await this.saveState(state);
@@ -399,6 +421,7 @@ export class BiscaRoomDO extends DurableObject<WorkerEnv> {
         accountUserId?: string;
         specialRules?: SpecialRuleId[];
         isCreator?: boolean;
+        titleCode?: PirateTitleCode | null;
         nicknameReservedByAccount?: boolean;
       };
       const uid = typeof body.uid === 'string' ? body.uid : '';
@@ -407,6 +430,7 @@ export class BiscaRoomDO extends DurableObject<WorkerEnv> {
       const accountUserId = typeof body.accountUserId === 'string' ? body.accountUserId : null;
       const specialRules = Array.isArray(body.specialRules) ? body.specialRules : null;
       const isCreator = body.isCreator === true;
+      const titleCode = isPirateTitleCode(body.titleCode) ? body.titleCode : null;
       const nicknameReservedByAccount = body.nicknameReservedByAccount === true;
       const existingToken = extractBearerToken(request.headers.get('Authorization'));
       const result = joinOrRejoinRoom({
@@ -418,6 +442,7 @@ export class BiscaRoomDO extends DurableObject<WorkerEnv> {
         accountUserId,
         specialRules,
         isCreator,
+        titleCode,
         nicknameReservedByAccount,
         nowMs,
       });
@@ -676,8 +701,8 @@ export class BiscaRoomDO extends DurableObject<WorkerEnv> {
       return;
     }
 
-    // Refresh profile special rules from D1 right before snapshotting a new match
-    // so server-side admin toggles apply cleanly from the very next match.
+    // Refresh profile special rules, Creator flag, and lifetime pirate titles from D1
+    // right before snapshotting a new match so updates apply cleanly immediately.
     if (
       (parsed.type === 'start_match' || parsed.type === 'restart_match') &&
       state.hostUid === att.uid &&
@@ -687,12 +712,14 @@ export class BiscaRoomDO extends DurableObject<WorkerEnv> {
     ) {
       try {
         const accountIds = Object.values(state.verifiedAccountsByUid);
-        const [rulesByUserId, creatorAccountIds] = await Promise.all([
+        const [rulesByUserId, creatorAccountIds, titlesByUserId] = await Promise.all([
           getSpecialRulesForUserIds(this.env.DB, accountIds),
           getCreatorUserIds(this.env.DB, accountIds),
+          getLifetimeTitlesForUserIds(this.env.DB, accountIds),
         ]);
         const refreshed: Record<string, SpecialRuleId[]> = {};
         const refreshedCreatorUids: string[] = [];
+        const refreshedTitles: Record<string, PirateTitleCode> = {};
         for (const [memberUid, accountUserId] of Object.entries(state.verifiedAccountsByUid)) {
           const rules = rulesByUserId[accountUserId];
           if (rules && rules.length > 0) {
@@ -701,14 +728,29 @@ export class BiscaRoomDO extends DurableObject<WorkerEnv> {
           if (creatorAccountIds.has(accountUserId)) {
             refreshedCreatorUids.push(memberUid);
           }
+          const titleCode = titlesByUserId[accountUserId];
+          if (titleCode) {
+            refreshedTitles[memberUid] = titleCode;
+          }
         }
         state.memberSpecialRulesByUid = refreshed;
         state.creatorUids = refreshedCreatorUids;
+        state.playerTitlesByUid = refreshedTitles;
+        state.lobbyPlayers = state.lobbyPlayers.map((p) => {
+          if (p.isBot) return p;
+          const nextTitle = refreshedTitles[p.id];
+          if (nextTitle) return { ...p, titleCode: nextTitle };
+          if (!p.titleCode) return p;
+          const copy = { ...p };
+          delete copy.titleCode;
+          return copy;
+        });
       } catch {
-        // Keep existing snapshotted rules if D1 is temporarily unreachable
+        // Keep existing snapshotted rules/titles if D1 is temporarily unreachable
       }
     }
 
+    const wasHibernatable = isRoomHibernatablePhase(state);
     const prevAlertState = captureRoomAlertState(state, nowMs);
     const connected = this.getConnectedUidSet();
     const result = applyClientAction({
@@ -762,6 +804,14 @@ export class BiscaRoomDO extends DurableObject<WorkerEnv> {
       }
     }
 
+    const isNowHibernatable = isRoomHibernatablePhase(result.state);
+    const hibernationModeChanged = wasHibernatable !== isNowHibernatable;
+    if (wasHibernatable && !isNowHibernatable) {
+      // Leaving hibernated LOBBY/GAME_OVER into active match: stamp all open sockets fresh
+      // so the 12s active-play stale detector never evicts healthy players on wakeup.
+      this.refreshAllConnectedSocketLiveness(result.state, nowMs);
+    }
+
     const hasStateChange = Boolean(
       result.broadcastState ||
         result.newChatMessage ||
@@ -772,7 +822,7 @@ export class BiscaRoomDO extends DurableObject<WorkerEnv> {
         isVoluntaryLeave
     );
     if (hasStateChange) {
-      await this.saveState(result.state, excludeSockets);
+      await this.saveState(result.state, excludeSockets, !hibernationModeChanged);
     }
 
     if (result.kickedUid) {
@@ -875,23 +925,27 @@ export class BiscaRoomDO extends DurableObject<WorkerEnv> {
     const state = await this.loadState();
     if (!state) return;
     const nowMs = Date.now();
+    const wasHibernatable = isRoomHibernatablePhase(state);
     const deadSockets = new Set<WebSocket>();
     const deadUids = new Set<string>();
 
-    // Direct server-side stale eviction after HEARTBEAT_STALE_MS (12.0s) without intermediate probe alarms
-    for (const ws of this.ctx.getWebSockets()) {
-      const att = ws.deserializeAttachment() as SocketAttachment | null;
-      if (!att?.uid || !state.memberUids.includes(att.uid)) continue;
-      const lastSeenAt = att.lastSeenAt ?? state.playerPings[att.uid] ?? state.updatedAt;
-      const elapsed = nowMs - lastSeenAt;
+    // Direct server-side stale eviction after HEARTBEAT_STALE_MS (12.0s) ONLY during active gameplay.
+    // During LOBBY and GAME_OVER, sockets rely on Cloudflare WebSocket Hibernation + edge 'ping'/'pong'.
+    if (!wasHibernatable) {
+      for (const ws of this.ctx.getWebSockets()) {
+        const att = ws.deserializeAttachment() as SocketAttachment | null;
+        if (!att?.uid || !state.memberUids.includes(att.uid)) continue;
+        const lastSeenAt = att.lastSeenAt ?? state.playerPings[att.uid] ?? state.updatedAt;
+        const elapsed = nowMs - lastSeenAt;
 
-      if (elapsed >= HEARTBEAT_STALE_MS) {
-        deadSockets.add(ws);
-        deadUids.add(att.uid);
-        try {
-          ws.close(1001, 'heartbeat_timeout');
-        } catch {
-          // Ignore already-closed sockets
+        if (elapsed >= HEARTBEAT_STALE_MS) {
+          deadSockets.add(ws);
+          deadUids.add(att.uid);
+          try {
+            ws.close(1001, 'heartbeat_timeout');
+          } catch {
+            // Ignore already-closed sockets
+          }
         }
       }
     }
@@ -924,8 +978,9 @@ export class BiscaRoomDO extends DurableObject<WorkerEnv> {
       return;
     }
 
+    const isNowHibernatable = isRoomHibernatablePhase(tick.state);
     if (tick.changed || staleDisconnected) {
-      await this.saveState(tick.state, deadSockets);
+      await this.saveState(tick.state, deadSockets, wasHibernatable === isNowHibernatable);
       this.broadcastRoomState(tick.state, nowMs, deadSockets);
       this.maybeRecordCompletedMatch(tick.state, nowMs);
       this.dispatchPushAlerts(

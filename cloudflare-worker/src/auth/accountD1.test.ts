@@ -2,6 +2,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   CREATOR_RULE_ID,
+  createSession,
   deleteUserAccount,
   getLeaderboard,
   getPlayerProfile,
@@ -29,6 +30,7 @@ interface MockStatsRow {
   user_id: string;
   game_type: string;
   elo: number;
+  peak_elo?: number;
   games_played: number;
   wins: number;
   current_win_streak: number;
@@ -67,6 +69,12 @@ function createMockD1() {
   const badges = new Map<string, MockBadgeRow>();
   const recordedMatches = new Set<string>();
   const profileRules: Array<{ google_sub: string; rule_id: string; enabled: number }> = [];
+  const sessions = new Map<
+    string,
+    { token_hash: string; user_id: string; created_at: number; expires_at: number; last_used_at: number }
+  >();
+  const pushTokens = new Map<string, { user_id: string; token: string; updated_at: number }>();
+  const creatorBeerClicks: Array<{ id: string; actor_key: string; created_at: number }> = [];
 
   function runSingle(sql: string, args: unknown[]): { results: unknown[] } {
     const q = sql.replace(/\s+/g, ' ').trim();
@@ -121,7 +129,109 @@ function createMockD1() {
       users.delete(String(args[0]));
       return { results: [] };
     }
-    if (q.startsWith('DELETE FROM auth_sessions WHERE user_id = ?') || q.startsWith('DELETE FROM auth_exchange_codes WHERE user_id = ?')) {
+    if (q.startsWith('DELETE FROM auth_sessions WHERE user_id = ?')) {
+      const uid = String(args[0]);
+      for (const [k, s] of sessions.entries()) {
+        if (s.user_id === uid) sessions.delete(k);
+      }
+      return { results: [] };
+    }
+    if (q.startsWith('DELETE FROM auth_exchange_codes WHERE user_id = ?')) {
+      return { results: [] };
+    }
+    if (q.startsWith('INSERT INTO auth_sessions (')) {
+      const row = {
+        token_hash: String(args[0]),
+        user_id: String(args[1]),
+        created_at: Number(args[2]),
+        expires_at: Number(args[3]),
+        last_used_at: Number(args[4]),
+      };
+      sessions.set(row.token_hash, row);
+      return { results: [] };
+    }
+    if (q.startsWith('SELECT u.*, s.expires_at AS session_expires_at')) {
+      const s = sessions.get(String(args[0]));
+      if (!s) return { results: [] };
+      const u = users.get(s.user_id);
+      if (!u) return { results: [] };
+      return {
+        results: [
+          {
+            ...u,
+            session_expires_at: s.expires_at,
+            session_last_used_at: s.last_used_at,
+          },
+        ],
+      };
+    }
+    if (q.startsWith('UPDATE auth_sessions SET last_used_at = ?')) {
+      const s = sessions.get(String(args[2]));
+      if (s) {
+        s.last_used_at = Number(args[0]);
+        s.expires_at = Number(args[1]);
+      }
+      return { results: [] };
+    }
+    if (q.startsWith('DELETE FROM auth_sessions WHERE token_hash = ?')) {
+      sessions.delete(String(args[0]));
+      return { results: [] };
+    }
+    if (q.startsWith('INSERT INTO user_push_tokens')) {
+      const userId = String(args[0]);
+      const token = String(args[1]);
+      const updatedAt = Number(args[2]);
+      pushTokens.set(`${userId}:${token}`, { user_id: userId, token, updated_at: updatedAt });
+      return { results: [] };
+    }
+    if (q.startsWith('SELECT token FROM user_push_tokens WHERE user_id = ?')) {
+      const uid = String(args[0]);
+      const matched = Array.from(pushTokens.values())
+        .filter((r) => r.user_id === uid)
+        .sort((a, b) => b.updated_at - a.updated_at)
+        .map((r) => ({ token: r.token }));
+      return { results: matched };
+    }
+    if (q.startsWith('DELETE FROM user_push_tokens WHERE user_id = ? AND token = ?')) {
+      pushTokens.delete(`${String(args[0])}:${String(args[1])}`);
+      return { results: [] };
+    }
+    if (q.startsWith('DELETE FROM user_push_tokens WHERE user_id = ?')) {
+      const uid = String(args[0]);
+      for (const k of Array.from(pushTokens.keys())) {
+        if (k.startsWith(`${uid}:`)) pushTokens.delete(k);
+      }
+      return { results: [] };
+    }
+    if (q.startsWith('DELETE FROM user_push_tokens WHERE token = ?')) {
+      const tok = String(args[0]);
+      for (const [k, v] of pushTokens.entries()) {
+        if (v.token === tok) pushTokens.delete(k);
+      }
+      return { results: [] };
+    }
+    if (q.startsWith('SELECT COUNT(*) AS cnt FROM creator_beer_clicks WHERE actor_key = ? AND created_at > ?')) {
+      const actorKey = String(args[0]);
+      const cutoff = Number(args[1]);
+      const cnt = creatorBeerClicks.filter((c) => c.actor_key === actorKey && c.created_at > cutoff).length;
+      return { results: [{ cnt }] };
+    }
+    if (q.startsWith('DELETE FROM creator_beer_clicks WHERE actor_key = ? AND created_at <= ?')) {
+      const actorKey = String(args[0]);
+      const cutoff = Number(args[1]);
+      for (let i = creatorBeerClicks.length - 1; i >= 0; i--) {
+        if (creatorBeerClicks[i].actor_key === actorKey && creatorBeerClicks[i].created_at <= cutoff) {
+          creatorBeerClicks.splice(i, 1);
+        }
+      }
+      return { results: [] };
+    }
+    if (q.startsWith('INSERT INTO creator_beer_clicks')) {
+      creatorBeerClicks.push({
+        id: String(args[0]),
+        actor_key: String(args[1]),
+        created_at: Number(args[2]),
+      });
       return { results: [] };
     }
     if (q.startsWith('DELETE FROM user_game_stats WHERE user_id = ?')) {
@@ -193,6 +303,18 @@ function createMockD1() {
       recordedMatches.add(String(args[0]));
       return { results: [] };
     }
+    if (q.startsWith('SELECT * FROM user_game_stats WHERE user_id = ? AND game_type = ?')) {
+      const row = stats.get(`${String(args[0])}:${String(args[1])}`);
+      return { results: row ? [{ ...row }] : [] };
+    }
+    if (q.startsWith('SELECT user_id, elo, peak_elo FROM user_game_stats WHERE user_id IN (')) {
+      const wanted = new Set(args.map(String));
+      return {
+        results: Array.from(stats.values())
+          .filter((s) => wanted.has(s.user_id))
+          .map((s) => ({ user_id: s.user_id, elo: s.elo, peak_elo: s.peak_elo ?? s.elo })),
+      };
+    }
     if (q.startsWith('SELECT elo, games_played, current_win_streak, best_win_streak FROM user_game_stats')) {
       const row = stats.get(`${String(args[0])}:${String(args[1])}`);
       return {
@@ -214,42 +336,48 @@ function createMockD1() {
         throw new Error(`FOREIGN KEY constraint failed: users(${userId})`);
       }
       const gameType = String(args[1]);
+      const hasPeakCol = q.includes('peak_elo');
+      const offset = hasPeakCol ? 1 : 0;
+      const nextElo = Number(args[2]);
+      const nextPeakElo = hasPeakCol ? Number(args[3]) : nextElo;
       const key = `${userId}:${gameType}`;
       const prev = stats.get(key);
       if (!prev) {
         stats.set(key, {
           user_id: userId,
           game_type: gameType,
-          elo: Number(args[2]),
+          elo: nextElo,
+          peak_elo: Math.max(1200, nextElo, nextPeakElo),
           games_played: 1,
-          wins: Number(args[3]),
-          current_win_streak: Number(args[4]),
-          best_win_streak: Number(args[5]),
-          bisca_rounds_played: Number(args[6]),
-          bisca_exact_bids: Number(args[7]),
-          bisca_lives_lost: Number(args[8]),
-          tressette_hands_played: Number(args[9]),
-          tressette_points_total: Number(args[10]),
-          tressette_cappotti_made: Number(args[11]),
-          tressette_cappotti_suffered: Number(args[12]),
-          tressette_times_last: Number(args[13]),
-          briscola_auctions_won: Number(args[14]),
-          briscola_auctions_succeeded: Number(args[15]),
-          briscola_auction_bid_sum: Number(args[16]),
-          briscola_times_partner: Number(args[17]),
-          briscola_solo_wins: Number(args[18]),
-          updated_at: Number(args[19]),
+          wins: Number(args[3 + offset]),
+          current_win_streak: Number(args[4 + offset]),
+          best_win_streak: Number(args[5 + offset]),
+          bisca_rounds_played: Number(args[6 + offset]),
+          bisca_exact_bids: Number(args[7 + offset]),
+          bisca_lives_lost: Number(args[8 + offset]),
+          tressette_hands_played: Number(args[9 + offset]),
+          tressette_points_total: Number(args[10 + offset]),
+          tressette_cappotti_made: Number(args[11 + offset]),
+          tressette_cappotti_suffered: Number(args[12 + offset]),
+          tressette_times_last: Number(args[13 + offset]),
+          briscola_auctions_won: Number(args[14 + offset]),
+          briscola_auctions_succeeded: Number(args[15 + offset]),
+          briscola_auction_bid_sum: Number(args[16 + offset]),
+          briscola_times_partner: Number(args[17 + offset]),
+          briscola_solo_wins: Number(args[18 + offset]),
+          updated_at: Number(args[19 + offset]),
         });
       } else {
-        prev.elo = Number(args[2]);
+        prev.elo = nextElo;
+        prev.peak_elo = Math.max(1200, prev.peak_elo ?? prev.elo, nextElo, nextPeakElo);
         prev.games_played += 1;
-        prev.wins += Number(args[3]);
-        prev.current_win_streak = Number(args[4]);
-        prev.best_win_streak = Math.max(prev.best_win_streak, Number(args[5]));
-        prev.bisca_rounds_played += Number(args[6]);
-        prev.bisca_exact_bids += Number(args[7]);
-        prev.bisca_lives_lost += Number(args[8]);
-        prev.updated_at = Number(args[19]);
+        prev.wins += Number(args[3 + offset]);
+        prev.current_win_streak = Number(args[4 + offset]);
+        prev.best_win_streak = Math.max(prev.best_win_streak, Number(args[5 + offset]));
+        prev.bisca_rounds_played += Number(args[6 + offset]);
+        prev.bisca_exact_bids += Number(args[7 + offset]);
+        prev.bisca_lives_lost += Number(args[8 + offset]);
+        prev.updated_at = Number(args[19 + offset]);
       }
       return { results: [] };
     }
@@ -363,7 +491,7 @@ function createMockD1() {
     },
   };
 
-  return { db: db as unknown as D1Database, users, stats, badges, profileRules };
+  return { db: db as unknown as D1Database, users, stats, badges, profileRules, pushTokens, creatorBeerClicks };
 }
 
 describe('D1 account, stats, ranking parity, and HTTP rate-limit regressions', () => {
@@ -651,5 +779,212 @@ describe('D1 account, stats, ranking parity, and HTTP rate-limit regressions', (
       perpetualIvan?: { userId: string; nickname: string } | null;
     };
     assert.deepEqual(body.perpetualIvan, { userId: ivan.id, nickname: 'CapitanIvano' });
+  });
+
+  it('tracks peak_elo permanently for One Piece lifetime titles and first-time milestone unlocks', async () => {
+    const { db, stats } = createMockD1();
+    const now = 1_750_000_000_000;
+    const zoro = await upsertUserByGoogleSub(db, 'sub_zoro', now);
+    const mihawk = await upsertUserByGoogleSub(db, 'sub_mihawk', now);
+    await setUserNickname(db, zoro.id, 'Roronoa', now);
+    await setUserNickname(db, mihawk.id, 'Mihawk', now);
+
+    stats.set(`${zoro.id}:bisca`, {
+      user_id: zoro.id,
+      game_type: 'bisca',
+      elo: 1790,
+      peak_elo: 1790,
+      games_played: 25,
+      wins: 16,
+      current_win_streak: 2,
+      best_win_streak: 4,
+      bisca_rounds_played: 80,
+      bisca_exact_bids: 50,
+      bisca_lives_lost: 40,
+      tressette_hands_played: 0,
+      tressette_points_total: 0,
+      tressette_cappotti_made: 0,
+      tressette_cappotti_suffered: 0,
+      tressette_times_last: 0,
+      briscola_auctions_won: 0,
+      briscola_auctions_succeeded: 0,
+      briscola_auction_bid_sum: 0,
+      briscola_times_partner: 0,
+      briscola_solo_wins: 0,
+      updated_at: now,
+    });
+    stats.set(`${mihawk.id}:bisca`, {
+      user_id: mihawk.id,
+      game_type: 'bisca',
+      elo: 1850,
+      peak_elo: 1850,
+      games_played: 30,
+      wins: 20,
+      current_win_streak: 1,
+      best_win_streak: 5,
+      bisca_rounds_played: 90,
+      bisca_exact_bids: 60,
+      bisca_lives_lost: 45,
+      tressette_hands_played: 0,
+      tressette_points_total: 0,
+      tressette_cappotti_made: 0,
+      tressette_cappotti_suffered: 0,
+      tressette_times_last: 0,
+      briscola_auctions_won: 0,
+      briscola_auctions_succeeded: 0,
+      briscola_auction_bid_sum: 0,
+      briscola_times_partner: 0,
+      briscola_solo_wins: 0,
+      updated_at: now,
+    });
+
+    // Zoro beats Mihawk -> crosses 1800 for the first time -> unlocks F7 + milestone 1800
+    const winRes = await recordRankedOnlineMatch(
+      db,
+      {
+        matchKey: 'TITLE1:1:1750000000000',
+        gameType: 'bisca',
+        humans: [
+          { accountUserId: zoro.id, rank: 1, isWinner: true },
+          { accountUserId: mihawk.id, rank: 2, isWinner: false },
+        ],
+        bots: [],
+      },
+      now + 5_000
+    );
+    assert.equal(winRes.recorded, true);
+    const zoroDelta = winRes.eloUpdatesByAccount?.[zoro.id];
+    assert.ok(zoroDelta && zoroDelta.newElo >= 1800);
+    assert.equal(zoroDelta.unlockedTitleCode, 'F7');
+    assert.equal(zoroDelta.reachedMilestoneElo, 1800);
+
+    // Even if Zoro later drops below 1800, peak_elo preserves F7 permanently
+    const zoroRow = stats.get(`${zoro.id}:bisca`)!;
+    zoroRow.elo = 1755;
+    const profile = await getPlayerProfile(db, zoro.id, zoro.id);
+    assert.equal(profile?.user.titleCode, 'F7');
+    assert.ok((profile?.games.bisca.online.peakElo ?? 0) >= 1800);
+
+    // Climbing back over 1800 later does NOT re-trigger F7 unlock
+    zoroRow.elo = 1795;
+    const reClimb = await recordRankedOnlineMatch(
+      db,
+      {
+        matchKey: 'TITLE1:2:1750000010000',
+        gameType: 'bisca',
+        humans: [
+          { accountUserId: zoro.id, rank: 1, isWinner: true },
+          { accountUserId: mihawk.id, rank: 2, isWinner: false },
+        ],
+        bots: [],
+      },
+      now + 15_000
+    );
+    assert.equal(reClimb.eloUpdatesByAccount?.[zoro.id]?.unlockedTitleCode, undefined);
+  });
+
+  it('registers/unregisters account push tokens and enforces 3-per-24h anti-spam on Creator beer button', async () => {
+    resetAccountHttpRateLimitsForTest();
+    const { db, profileRules, pushTokens } = createMockD1();
+    const now = Date.now();
+    profileRules.push({ google_sub: 'sub_creator_beer', rule_id: CREATOR_RULE_ID, enabled: 1 });
+    const creator = await upsertUserByGoogleSub(db, 'sub_creator_beer', now);
+    await setUserNickname(db, creator.id, 'CapitanoCreator', now);
+    const guest = await upsertUserByGoogleSub(db, 'sub_guest_beer', now);
+    await setUserNickname(db, guest.id, 'OspiteUno', now);
+
+    const creatorSession = await createSession(db, creator.id, now);
+    const guestSession = await createSession(db, guest.id, now);
+    const env = { DB: db } as unknown as WorkerEnv;
+    const fakeFcmToken = 'fcm_token_abcdefghijklmnopqrstuvwxyz_0123456789';
+
+    // Unauthenticated push token registration is rejected
+    const unauthPush = await handleAccountHttpRequest(
+      new Request('https://biscahub-realtime.claudiomuzi1999.workers.dev/api/me/push-token', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token: fakeFcmToken }),
+      }),
+      new URL('https://biscahub-realtime.claudiomuzi1999.workers.dev/api/me/push-token'),
+      env,
+      {}
+    );
+    assert.equal(unauthPush?.status, 401);
+
+    // Authenticated Creator registers push token
+    const regPush = await handleAccountHttpRequest(
+      new Request('https://biscahub-realtime.claudiomuzi1999.workers.dev/api/me/push-token', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${creatorSession}`,
+        },
+        body: JSON.stringify({ token: fakeFcmToken }),
+      }),
+      new URL('https://biscahub-realtime.claudiomuzi1999.workers.dev/api/me/push-token'),
+      env,
+      {}
+    );
+    assert.equal(regPush?.status, 200);
+    assert.equal(pushTokens.size, 1);
+
+    // Clicking beer button on a non-Creator profile returns 403
+    const wrongTarget = await handleAccountHttpRequest(
+      new Request(`https://biscahub-realtime.claudiomuzi1999.workers.dev/api/profile/${guest.id}/creator-beer`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${guestSession}`,
+          'CF-Connecting-IP': '198.51.100.77',
+        },
+      }),
+      new URL(`https://biscahub-realtime.claudiomuzi1999.workers.dev/api/profile/${guest.id}/creator-beer`),
+      env,
+      {}
+    );
+    assert.equal(wrongTarget?.status, 403);
+
+    // First 3 clicks by guest within 24h succeed; 4th click is rate-limited
+    for (let i = 1; i <= 4; i++) {
+      const res = await handleAccountHttpRequest(
+        new Request(`https://biscahub-realtime.claudiomuzi1999.workers.dev/api/profile/${creator.id}/creator-beer`, {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${guestSession}`,
+            'CF-Connecting-IP': '198.51.100.77',
+          },
+        }),
+        new URL(`https://biscahub-realtime.claudiomuzi1999.workers.dev/api/profile/${creator.id}/creator-beer`),
+        env,
+        {}
+      );
+      assert.equal(res?.status, 200);
+      const data = (await res!.json()) as { ok: boolean; rateLimited: boolean; remainingToday: number };
+      assert.equal(data.ok, true);
+      if (i <= 3) {
+        assert.equal(data.rateLimited, false);
+        assert.equal(data.remainingToday, 3 - i);
+      } else {
+        assert.equal(data.rateLimited, true);
+        assert.equal(data.remainingToday, 0);
+      }
+    }
+
+    // Authenticated Creator unregisters push token on logout
+    const delPush = await handleAccountHttpRequest(
+      new Request('https://biscahub-realtime.claudiomuzi1999.workers.dev/api/me/push-token', {
+        method: 'DELETE',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${creatorSession}`,
+        },
+        body: JSON.stringify({ token: fakeFcmToken }),
+      }),
+      new URL('https://biscahub-realtime.claudiomuzi1999.workers.dev/api/me/push-token'),
+      env,
+      {}
+    );
+    assert.equal(delPush?.status, 200);
+    assert.equal(pushTokens.size, 0);
+    resetAccountHttpRateLimitsForTest();
   });
 });

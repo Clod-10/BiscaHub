@@ -1,4 +1,5 @@
 import { getRealtimeBaseUrl, isRealtimeConfigured } from '../config/realtime';
+import { isPirateTitleCode } from '../games/elo';
 import type { GameType } from '../games/gameTypes';
 import {
   isSpecialRuleId,
@@ -6,6 +7,7 @@ import {
   type AuthMeResponse,
   type AuthSessionResponse,
   type AuthUserSummary,
+  type CreatorBeerTriggerResponse,
   type LeaderboardResponse,
   type OfflineMatchStatsRequest,
   type PlayerProfileResponse,
@@ -121,6 +123,7 @@ function sanitizeCachedUser(raw: unknown): AuthUserSummary | null {
     needsNickname: Boolean(obj.needsNickname ?? !nickname),
     specialRules,
     ...(obj.isCreator === true ? { isCreator: true } : {}),
+    ...(isPirateTitleCode(obj.titleCode) ? { titleCode: obj.titleCode } : {}),
     createdAt: typeof obj.createdAt === 'number' ? obj.createdAt : Date.now(),
   };
 }
@@ -334,9 +337,66 @@ export async function updateAccountNickname(nickname: string): Promise<AuthUserS
   return res.user;
 }
 
+export async function registerAccountPushToken(token: string): Promise<boolean> {
+  const clean = token.trim();
+  const accountToken = getStoredAccountToken();
+  if (!clean || !accountToken) return false;
+  try {
+    await accountFetchJson<{ ok: boolean }>(
+      '/api/me/push-token',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token: clean }),
+      },
+      { token: accountToken, timeoutMs: 8_000 }
+    );
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function unregisterAccountPushToken(token?: string): Promise<void> {
+  const accountToken = getStoredAccountToken();
+  if (!accountToken) return;
+  try {
+    await accountFetchJson<{ ok: boolean }>(
+      '/api/me/push-token',
+      {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(token ? { token } : {}),
+      },
+      { token: accountToken, timeoutMs: 6_000 }
+    );
+  } catch {
+    // Best-effort cleanup
+  }
+}
+
+export async function triggerCreatorBeer(
+  creatorUserId: string
+): Promise<CreatorBeerTriggerResponse> {
+  return accountFetchJson<CreatorBeerTriggerResponse>(
+    `/api/profile/${encodeURIComponent(creatorUserId)}/creator-beer`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{}',
+    },
+    { timeoutMs: 8_000 }
+  );
+}
+
 export async function logoutAccount(): Promise<void> {
   const token = getStoredAccountToken();
   if (token) {
+    try {
+      await unregisterAccountPushToken();
+    } catch {
+      // Ignore push cleanup error
+    }
     try {
       await accountFetchJson<{ ok: boolean }>('/api/auth/logout', { method: 'POST' }, { token });
     } catch {

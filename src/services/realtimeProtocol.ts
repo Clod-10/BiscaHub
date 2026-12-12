@@ -1,4 +1,5 @@
 import type { AceDenariChoice, BiscaMatchState, BiscaRules } from '../games/bisca/biscaEngine';
+import type { PirateTitleCode } from '../games/elo';
 import type { GameType } from '../games/gameTypes';
 import type { AbandonVerdict } from './accountProtocol';
 import type { RoomChatMetaSnapshot } from '../utils/liveChat';
@@ -11,6 +12,8 @@ export interface LobbyPlayer {
   accountUserId?: string;
   /** Purely cosmetic identity flag for the site creator (verified server-side). */
   isCreator?: boolean;
+  /** Highest permanent lifetime title unlocked (F7 / AMM / IMP / GDR), verified server-side. */
+  titleCode?: PirateTitleCode | null;
 }
 
 export const REALTIME_WS_SUBPROTOCOL = 'biscahub-v1';
@@ -49,6 +52,10 @@ export interface RealtimePlayerEloDelta {
   oldElo: number;
   newElo: number;
   delta: number;
+  previousPeakElo?: number;
+  newPeakElo?: number;
+  unlockedTitleCode?: PirateTitleCode | null;
+  reachedMilestoneElo?: number | null;
 }
 
 export interface RealtimeRoomSnapshot {
@@ -64,6 +71,8 @@ export interface RealtimeRoomSnapshot {
   verifiedAccountsByUid?: Record<string, string>;
   /** Room uids belonging to verified Creator account(s) (purely cosmetic styling). */
   creatorUids?: string[];
+  /** Room uid -> permanent lifetime One Piece title code (F7 / AMM / IMP / GDR), verified server-side. */
+  playerTitlesByUid?: Record<string, PirateTitleCode>;
   /** True while PLAYING a valid ranked match (decided at match start). */
   isRankedMatch?: boolean;
   /** Per-seat ELO delta computed once a ranked online match finishes (room uid -> delta). */

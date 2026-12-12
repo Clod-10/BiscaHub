@@ -14,7 +14,13 @@ export interface FcmPushMessage {
   token: string;
   title: string;
   body: string;
-  eventType: 'match_start' | 'turn_bid' | 'turn_play' | 'turn_nudge' | 'chat_mention';
+  eventType:
+    | 'match_start'
+    | 'turn_bid'
+    | 'turn_play'
+    | 'turn_nudge'
+    | 'chat_mention'
+    | 'creator_beer';
   roomCode: string;
   eventKey?: string;
 }

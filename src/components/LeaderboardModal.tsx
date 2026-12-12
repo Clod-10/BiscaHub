@@ -13,7 +13,11 @@ import {
   type LeaderboardResponse,
 } from '../services/accountProtocol';
 import { AccountApiError, fetchLeaderboard } from '../services/accountService';
-import { CreatorEmblem, GoogleGIcon, VerifiedAccountBadge } from './VerifiedAccountBadge';
+import {
+  GoogleGIcon,
+  PirateTitleTag,
+  PlayerIdentityBadge,
+} from './VerifiedAccountBadge';
 
 export interface LeaderboardModalProps {
   isOpen: boolean;
@@ -334,22 +338,32 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
 
           {isLoggedIn && data?.selfEntry && (
             <div className="rounded-lg bg-[#121a15] border border-[#34d399]/30 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
-              <div className="text-[#d1fae5]">
+              <div className="text-[#d1fae5] flex flex-wrap items-center gap-x-1.5 gap-y-1">
                 {data.selfEntry.leaderboardEligible ? (
                   <>
-                    {sortBy === 'elo' && sortDir === 'desc' ? 'La tua posizione:' : 'In questo ordinamento:'}{' '}
-                    <strong className="font-mono-num text-[#f5d078]">#{data.selfEntry.rank}</strong>{' '}
-                    · ELO{' '}
-                    <strong className="font-mono-num text-[#f5d078]">{data.selfEntry.elo}</strong>
+                    <span>
+                      {sortBy === 'elo' && sortDir === 'desc' ? 'La tua posizione:' : 'In questo ordinamento:'}{' '}
+                      <strong className="font-mono-num text-[#f5d078]">#{data.selfEntry.rank}</strong>{' '}
+                      · ELO{' '}
+                      <strong className="font-mono-num text-[#f5d078]">{data.selfEntry.elo}</strong>
+                    </span>
+                    {data.selfEntry.titleCode && (
+                      <PirateTitleTag code={data.selfEntry.titleCode} size="xs" />
+                    )}
                   </>
                 ) : (
                   <>
-                    Hai giocato{' '}
-                    <strong className="font-mono-num text-[#f5d078]">
-                      {data.selfEntry.gamesPlayed}/{data.minGamesRequired}
-                    </strong>{' '}
-                    partite online valide per entrare in classifica (ELO attuale:{' '}
-                    <strong className="font-mono-num text-[#f5d078]">{data.selfEntry.elo}</strong>).
+                    <span>
+                      Hai giocato{' '}
+                      <strong className="font-mono-num text-[#f5d078]">
+                        {data.selfEntry.gamesPlayed}/{data.minGamesRequired}
+                      </strong>{' '}
+                      partite online valide per entrare in classifica (ELO attuale:{' '}
+                      <strong className="font-mono-num text-[#f5d078]">{data.selfEntry.elo}</strong>).
+                    </span>
+                    {data.selfEntry.titleCode && (
+                      <PirateTitleTag code={data.selfEntry.titleCode} size="xs" />
+                    )}
                   </>
                 )}
               </div>
@@ -461,7 +475,7 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
                         <td
                           className={`sticky left-0 z-10 ${stickyBg} px-3 py-2.5 whitespace-nowrap border-r`}
                         >
-                          <div className="flex items-center gap-2 max-w-[160px] sm:max-w-[200px]">
+                          <div className="flex items-center gap-1.5 max-w-[185px] sm:max-w-[235px]">
                             <span
                               className={`font-mono-num font-bold w-6 shrink-0 ${
                                 entry.rank === 1
@@ -486,10 +500,18 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
                             >
                               {entry.nickname}
                             </span>
-                            {isCreator ? (
-                              <CreatorEmblem size="xs" />
-                            ) : (
-                              <VerifiedAccountBadge size="xs" />
+                            <PlayerIdentityBadge
+                              isCreator={isCreator}
+                              titleCode={entry.titleCode}
+                              verified
+                              size="xs"
+                            />
+                            {entry.titleCode && (
+                              <PirateTitleTag
+                                code={entry.titleCode}
+                                size="xs"
+                                className="py-0 px-1 text-[9px] leading-tight"
+                              />
                             )}
                           </div>
                         </td>

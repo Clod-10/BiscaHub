@@ -14,11 +14,19 @@ import {
   type BiscaMatchState,
   type BiscaRules,
 } from './games/bisca/biscaEngine';
-import { buildBiscaMatchPlayerStats } from './games/elo';
+import { buildBiscaMatchPlayerStats, type PirateTitleCode } from './games/elo';
 import type { AbandonVerdict, CreatorPublicIdentity } from './services/accountProtocol';
-import { submitOfflineMatchStats } from './services/accountService';
+import {
+  registerAccountPushToken,
+  submitOfflineMatchStats,
+  unregisterAccountPushToken,
+} from './services/accountService';
 import { useAccountAuth } from './hooks/useAccountAuth';
-import { CreatorEmblem, GoogleGIcon, VerifiedAccountBadge } from './components/VerifiedAccountBadge';
+import {
+  CreatorEmblem,
+  GoogleGIcon,
+  PlayerIdentityBadge,
+} from './components/VerifiedAccountBadge';
 import { GoogleSignInModal } from './components/GoogleSignInModal';
 import { NicknameOnboardingModal } from './components/NicknameOnboardingModal';
 import {
@@ -984,6 +992,40 @@ export default function App() {
     };
   }, [isOnline, onlineRoomCode, isWsConnected]);
 
+  // Sync native Android FCM push token at account level so account push alerts (e.g. Creator beer button)
+  // work WhatsApp-style even when the app is completely closed and the user is not in a room.
+  useEffect(() => {
+    const accountId = accountAuth.user?.id;
+    if (!accountId) return;
+    let cancelled = false;
+
+    const syncAccountFcmToken = async () => {
+      const token = await getNativeFcmPushToken();
+      if (cancelled || !token) return;
+      if (!getSavedNotificationsEnabled()) {
+        await unregisterAccountPushToken(token);
+        return;
+      }
+      await registerAccountPushToken(token);
+    };
+
+    void syncAccountFcmToken();
+    const unsubRefresh = subscribeNativeFcmPushToken((token) => {
+      if (!cancelled && getSavedNotificationsEnabled()) {
+        void registerAccountPushToken(token);
+      }
+    });
+    const onNotifPrefChanged = () => {
+      void syncAccountFcmToken();
+    };
+    window.addEventListener(NOTIFICATIONS_CHANGED_EVENT, onNotifPrefChanged);
+    return () => {
+      cancelled = true;
+      unsubRefresh();
+      window.removeEventListener(NOTIFICATIONS_CHANGED_EVENT, onNotifPrefChanged);
+    };
+  }, [accountAuth.user?.id]);
+
   const canStayInOnlineRoom =
     !isOnline || isUserStillRoomMember(onlineRoom, playerUid);
   const isHost = isOnline ? onlineRoom!.hostUid === playerUid : true;
@@ -1022,6 +1064,16 @@ export default function App() {
     }
     return undefined;
   }, [isOnline, onlineRoom?.creatorUids, accountAuth.user, activeHumanId]);
+
+  const activePlayerTitlesByUid = useMemo<Record<string, PirateTitleCode> | undefined>(() => {
+    if (isOnline) {
+      return onlineRoom?.playerTitlesByUid;
+    }
+    if (accountAuth.user?.titleCode && !accountAuth.user.needsNickname) {
+      return { [activeHumanId]: accountAuth.user.titleCode };
+    }
+    return undefined;
+  }, [isOnline, onlineRoom?.playerTitlesByUid, accountAuth.user, activeHumanId]);
 
   const creatorIdentity = useMemo<CreatorPublicIdentity | null>(() => {
     if (accountAuth.user?.isCreator && accountAuth.user.nickname) {
@@ -1852,7 +1904,11 @@ export default function App() {
                               <span className="font-display text-base font-bold truncate leading-tight text-[#fdf8ec]">
                                 {accountAuth.user.nickname}
                               </span>
-                              <VerifiedAccountBadge size="xs" />
+                              <PlayerIdentityBadge
+                                titleCode={accountAuth.user.titleCode}
+                                verified
+                                size="xs"
+                              />
                             </div>
                             <div className="mt-0.5 text-[10px] uppercase tracking-[0.16em] leading-none whitespace-nowrap text-[#a6957a] font-medium">
                               A bordo
@@ -2066,6 +2122,7 @@ export default function App() {
           offlineUids={onlineRoom?.offlineUids}
           verifiedAccountsByUid={activeVerifiedAccountsByUid}
           creatorUids={activeCreatorUids}
+          playerTitlesByUid={activePlayerTitlesByUid}
           onOpenPlayerProfile={(accountId) => setProfileModalUserId(accountId)}
           serverClockOffsetMs={serverClockOffsetMs}
           players={activeLobbyPlayers}
@@ -2127,6 +2184,7 @@ export default function App() {
             matchEloUpdates={onlineRoom?.matchEloUpdates}
             verifiedAccountsByUid={activeVerifiedAccountsByUid}
             creatorUids={activeCreatorUids}
+            playerTitlesByUid={activePlayerTitlesByUid}
             onOpenPlayerProfile={(accountId) => setProfileModalUserId(accountId)}
             serverClockOffsetMs={serverClockOffsetMs}
             turnStartedAt={onlineRoom?.turnStartedAt ?? null}

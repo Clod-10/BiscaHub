@@ -25,6 +25,7 @@ import {
   HOST_DISCONNECT_FAILOVER_MS,
   HOST_STALE_FAILOVER_MS,
   IDLE_ROOM_TTL_MS,
+  isRoomHibernatablePhase,
   isValidFcmToken,
   joinOrRejoinRoom,
   MAX_HUMAN_REACTIONS_PER_HAND,
@@ -558,7 +559,7 @@ describe('Anti-cheat projection & full server-authoritative match flow', () => {
     assert.equal(buildClientRoomSnapshot(legacyState, 'pirate_host_0001', connected, now).gameType, 'bisca');
   });
 
-  it('detects stale silently-killed lobby members via heartbeat timeout and marks them offline', () => {
+  it('hibernates heartbeat alarms in LOBBY/GAME_OVER and keeps snappy 12s heartbeat eviction during active PLAYING', () => {
     const t0 = 1_700_000_000_000;
     const { state } = createInitialRoomState({
       roomCode: 'PING99',
@@ -579,22 +580,36 @@ describe('Anti-cheat projection & full server-authoritative match flow', () => {
     handleMemberConnected(state, 'pirate_host_0001', t0 + 200);
     handleMemberConnected(state, 'pirate_guest_0002', t0 + 200);
 
-    // Next alarm schedules direct eviction at +5s (HEARTBEAT_STALE_MS) when socketLiveness is tracked
     const liveness = new Map([
       ['pirate_host_0001', { lastSeenAt: t0 + 200 }],
       ['pirate_guest_0002', { lastSeenAt: t0 + 200 }],
     ]);
+
+    // In LOBBY, modular hibernation skips 12s heartbeat alarms and only schedules the idle TTL alarm
+    assert.equal(isRoomHibernatablePhase(state), true);
+    assert.equal(getNextScheduledAlarmMs(state, connected, liveness), state.updatedAt + IDLE_ROOM_TTL_MS);
+
+    // Start the match -> active gameplay disables hibernation and immediately schedules 12s heartbeat eviction
+    const startRes = applyClientAction({
+      state,
+      uid: 'pirate_host_0001',
+      msg: { type: 'start_match' },
+      connectedUids: connected,
+      nowMs: t0 + 200,
+    });
+    assert.equal(startRes.ok, true);
+    assert.equal(isRoomHibernatablePhase(state), false);
     assert.equal(getNextScheduledAlarmMs(state, connected, liveness), t0 + 200 + HEARTBEAT_STALE_MS);
     assert.equal(HEARTBEAT_PROBE_MS, HEARTBEAT_STALE_MS);
 
-    // Host pings within the 5s window; just before 5s neither player is stale
+    // Host pings within the 12s window; just before 12s neither player is stale
     state.playerPings['pirate_host_0001'] = t0 + 200 + HEARTBEAT_STALE_MS - 1_000;
     assert.deepEqual(
       findStaleConnectedUids(state, connected, t0 + 200 + HEARTBEAT_STALE_MS - 1),
       []
     );
 
-    // At +5s (HEARTBEAT_STALE_MS), silent guest is detected as stale while host remains healthy
+    // At +12s (HEARTBEAT_STALE_MS), silent guest is detected as stale while host remains healthy
     const stale = findStaleConnectedUids(state, connected, t0 + 200 + HEARTBEAT_STALE_MS);
     assert.deepEqual(stale, ['pirate_guest_0002']);
 
@@ -615,6 +630,15 @@ describe('Anti-cheat projection & full server-authoritative match flow', () => {
     );
     assert.equal(snap.offlineUids.includes('pirate_guest_0002'), true);
     assert.equal(snap.offlineUids.includes('pirate_host_0001'), false);
+
+    // Once match reaches GAME_OVER, modular hibernation re-engages (skips 12s heartbeat alarms)
+    state.match!.phase = 'GAME_OVER';
+    assert.equal(isRoomHibernatablePhase(state), true);
+    const gameOverAlarm = getNextScheduledAlarmMs(state, new Set(['pirate_host_0001']), liveness);
+    assert.ok(
+      gameOverAlarm === null || gameOverAlarm >= state.updatedAt + IDLE_ROOM_TTL_MS,
+      `expected GAME_OVER alarm to skip 12s heartbeat, got ${gameOverAlarm}`
+    );
   });
 
   it('marks guest offline on voluntary mid-game leave and keeps Rientra eligible to reclaim seat', () => {
@@ -2299,5 +2323,52 @@ describe('Server game adapter & registry', () => {
     assert.equal(state.matchEloUpdates, undefined);
     const lobbySnap = buildClientRoomSnapshot(state, 'pirate_host_0001', connected, t0 + 100);
     assert.equal(lobbySnap.matchEloUpdates, undefined);
+  });
+
+  it('propagates verified pirate titles in snapshots and reflects newly unlocked titles immediately on GAME_OVER', () => {
+    const t0 = 1_700_000_000_000;
+    const { state } = createInitialRoomState({
+      roomCode: 'TITLE8',
+      hostUid: 'pirate_host_0001',
+      hostName: 'Shanks',
+      accountUserId: 'usr_shanks',
+      titleCode: 'IMP',
+      rules: DEFAULT_BISCA_RULES,
+      nowMs: t0,
+    });
+    joinOrRejoinRoom({
+      state,
+      uid: 'pirate_p2_0002',
+      playerName: 'Law',
+      accountUserId: 'usr_law',
+      titleCode: null,
+      nowMs: t0 + 10,
+    });
+    const connected = new Set(['pirate_host_0001', 'pirate_p2_0002']);
+    const lobbySnap = buildClientRoomSnapshot(state, 'pirate_host_0001', connected, t0 + 20);
+    assert.equal(lobbySnap.playerTitlesByUid?.['pirate_host_0001'], 'IMP');
+    assert.equal(lobbySnap.playerTitlesByUid?.['pirate_p2_0002'], undefined);
+
+    applyClientAction({
+      state,
+      uid: 'pirate_host_0001',
+      msg: { type: 'start_match' },
+      connectedUids: connected,
+      nowMs: t0 + 30,
+    });
+    applyRecordedMatchEloUpdates(state, {
+      usr_law: {
+        oldElo: 1790,
+        newElo: 1812,
+        delta: 22,
+        unlockedTitleCode: 'F7',
+        reachedMilestoneElo: 1800,
+      },
+    });
+    state.match!.phase = 'GAME_OVER';
+    const overSnap = buildClientRoomSnapshot(state, 'pirate_p2_0002', connected, t0 + 40);
+    assert.equal(overSnap.playerTitlesByUid?.['pirate_p2_0002'], 'F7');
+    assert.equal(overSnap.matchEloUpdates?.['pirate_p2_0002']?.unlockedTitleCode, 'F7');
+    assert.equal(overSnap.matchEloUpdates?.['pirate_p2_0002']?.reachedMilestoneElo, 1800);
   });
 });

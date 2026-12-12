@@ -1,4 +1,5 @@
 import type { BotDifficulty } from '../games/bisca/biscaEngine';
+import type { PirateTitleCode } from '../games/elo';
 import type { GameType } from '../games/gameTypes';
 
 /**
@@ -96,6 +97,8 @@ export interface AuthUserSummary {
   needsNickname: boolean;
   specialRules: SpecialRuleId[];
   isCreator?: boolean;
+  /** Highest permanent lifetime title unlocked (F7 / AMM / IMP / GDR), null/undefined below 1800 peak ELO. */
+  titleCode?: PirateTitleCode | null;
   createdAt: number;
 }
 
@@ -138,6 +141,8 @@ export interface BriscolaStatsDetails {
 export interface GameOnlineStatsSummary {
   gameType: GameType;
   elo: number;
+  peakElo?: number;
+  titleCode?: PirateTitleCode | null;
   rank: number | null;
   leaderboardEligible: boolean;
   gamesPlayed: number;
@@ -175,6 +180,7 @@ export interface PlayerProfileResponse {
     nickname: string;
     createdAt: number;
     isCreator?: boolean;
+    titleCode?: PirateTitleCode | null;
   };
   isSelf: boolean;
   nicknameChangedAt?: number | null;
@@ -183,12 +189,21 @@ export interface PlayerProfileResponse {
   games: Record<GameType, PlayerGameProfileSection>;
 }
 
+export interface CreatorBeerTriggerResponse {
+  ok: true;
+  notified: boolean;
+  rateLimited: boolean;
+  remainingToday: number;
+}
+
 export interface LeaderboardEntry {
   rank: number;
   userId: string;
   nickname: string;
   isCreator?: boolean;
+  titleCode?: PirateTitleCode | null;
   elo: number;
+  peakElo?: number;
   gamesPlayed: number;
   wins: number;
   winRate: number; // 0..100

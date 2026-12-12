@@ -49,7 +49,9 @@ import { HistoryDrawer } from './HistoryDrawer';
 import { InfinityPlusMark } from '../../components/InfinityPlusMark';
 import { TableFeltBackground } from '../../components/TableFeltBackground';
 import { RoomLiveChat } from '../../components/RoomLiveChat';
-import { CreatorEmblem, VerifiedAccountBadge } from '../../components/VerifiedAccountBadge';
+import { EloMilestoneModal } from '../../components/EloMilestoneModal';
+import { PlayerIdentityBadge } from '../../components/VerifiedAccountBadge';
+import type { PirateTitleCode } from '../elo';
 import type { AbandonVerdict } from '../../services/accountProtocol';
 import type { RealtimePlayerEloDelta } from '../../services/realtimeProtocol';
 import type { TableBackResult } from '../../utils/androidBackButton';
@@ -146,6 +148,7 @@ interface GameTableProps {
   matchEloUpdates?: Record<string, RealtimePlayerEloDelta>;
   verifiedAccountsByUid?: Record<string, string>;
   creatorUids?: readonly string[];
+  playerTitlesByUid?: Record<string, PirateTitleCode>;
   onOpenPlayerProfile?: (accountUserId: string) => void;
   serverClockOffsetMs?: number;
   turnStartedAt?: number | null;
@@ -195,6 +198,7 @@ export const GameTable: React.FC<GameTableProps> = ({
   matchEloUpdates,
   verifiedAccountsByUid,
   creatorUids,
+  playerTitlesByUid,
   onOpenPlayerProfile,
   serverClockOffsetMs = 0,
   turnStartedAt = null,
@@ -249,7 +253,34 @@ export const GameTable: React.FC<GameTableProps> = ({
   } = useTablePreferences({ isMatchActive: match.phase !== 'GAME_OVER' });
 
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [activeMilestone, setActiveMilestone] = useState<{
+    newElo: number;
+    reachedMilestoneElo: number | null;
+    unlockedTitleCode: PirateTitleCode | null;
+  } | null>(null);
+  const shownMilestoneKeyRef = useRef<string | null>(null);
   const [pendingAceCardId, setPendingAceCardId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!isOnline || !isRankedMatch || match.phase !== 'GAME_OVER') {
+      setActiveMilestone(null);
+      return;
+    }
+    const delta = matchEloUpdates?.[humanId];
+    if (!delta) return;
+    const unlockedTitleCode = delta.unlockedTitleCode ?? null;
+    const reachedMilestoneElo =
+      typeof delta.reachedMilestoneElo === 'number' ? delta.reachedMilestoneElo : null;
+    if (!unlockedTitleCode && !reachedMilestoneElo) return;
+    const key = `${roomCode ?? 'online'}:${delta.newElo}:${unlockedTitleCode ?? ''}:${reachedMilestoneElo ?? ''}`;
+    if (shownMilestoneKeyRef.current === key) return;
+    shownMilestoneKeyRef.current = key;
+    setActiveMilestone({
+      newElo: delta.newElo,
+      reachedMilestoneElo,
+      unlockedTitleCode,
+    });
+  }, [isOnline, isRankedMatch, match.phase, matchEloUpdates, humanId, roomCode]);
   const pendingAceCardIdRef = useRef<string | null>(pendingAceCardId);
   pendingAceCardIdRef.current = pendingAceCardId;
   const timeoutInFlightTurnKeyRef = useRef<string | null>(null);
@@ -2306,8 +2337,11 @@ export const GameTable: React.FC<GameTableProps> = ({
                             >
                               {opp.name}
                             </span>
-                            {!opp.isBot && (creatorUidSet.has(opp.id) || verifiedAccountsByUid?.[opp.id]) && (
-                              verifiedAccountsByUid?.[opp.id] && onOpenPlayerProfile ? (
+                            {!opp.isBot &&
+                              (creatorUidSet.has(opp.id) ||
+                                playerTitlesByUid?.[opp.id] ||
+                                verifiedAccountsByUid?.[opp.id]) &&
+                              (verifiedAccountsByUid?.[opp.id] && onOpenPlayerProfile ? (
                                 <button
                                   type="button"
                                   onClick={(e) => {
@@ -2317,18 +2351,21 @@ export const GameTable: React.FC<GameTableProps> = ({
                                   aria-label={`Apri profilo di ${opp.name}`}
                                   className="inline-flex items-center shrink-0 hover:scale-110 transition-transform cursor-pointer"
                                 >
-                                  {creatorUidSet.has(opp.id) ? (
-                                    <CreatorEmblem size="xs" />
-                                  ) : (
-                                    <VerifiedAccountBadge size="xs" />
-                                  )}
+                                  <PlayerIdentityBadge
+                                    isCreator={creatorUidSet.has(opp.id)}
+                                    titleCode={playerTitlesByUid?.[opp.id]}
+                                    verified={Boolean(verifiedAccountsByUid?.[opp.id])}
+                                    size="xs"
+                                  />
                                 </button>
-                              ) : creatorUidSet.has(opp.id) ? (
-                                <CreatorEmblem size="xs" />
                               ) : (
-                                <VerifiedAccountBadge size="xs" />
-                              )
-                            )}
+                                <PlayerIdentityBadge
+                                  isCreator={creatorUidSet.has(opp.id)}
+                                  titleCode={playerTitlesByUid?.[opp.id]}
+                                  verified={Boolean(verifiedAccountsByUid?.[opp.id])}
+                                  size="xs"
+                                />
+                              ))}
                             {isPerpetualLeggeIvanActiveForPlayer(match, opp.id) && (
                               <PerpetualIvanBadge playerId={opp.id} compact />
                             )}
@@ -2875,7 +2912,9 @@ export const GameTable: React.FC<GameTableProps> = ({
                       {humanPlayer.name}
                     </span>
                     {!humanPlayer.isBot &&
-                      (creatorUidSet.has(humanPlayer.id) || verifiedAccountsByUid?.[humanPlayer.id]) &&
+                      (creatorUidSet.has(humanPlayer.id) ||
+                        playerTitlesByUid?.[humanPlayer.id] ||
+                        verifiedAccountsByUid?.[humanPlayer.id]) &&
                       (verifiedAccountsByUid?.[humanPlayer.id] && onOpenPlayerProfile ? (
                         <button
                           type="button"
@@ -2886,16 +2925,20 @@ export const GameTable: React.FC<GameTableProps> = ({
                           aria-label="Apri il tuo profilo"
                           className="inline-flex items-center shrink-0 hover:scale-110 transition-transform cursor-pointer"
                         >
-                          {creatorUidSet.has(humanPlayer.id) ? (
-                            <CreatorEmblem size="xs" />
-                          ) : (
-                            <VerifiedAccountBadge size="xs" />
-                          )}
+                          <PlayerIdentityBadge
+                            isCreator={creatorUidSet.has(humanPlayer.id)}
+                            titleCode={playerTitlesByUid?.[humanPlayer.id]}
+                            verified={Boolean(verifiedAccountsByUid?.[humanPlayer.id])}
+                            size="xs"
+                          />
                         </button>
-                      ) : creatorUidSet.has(humanPlayer.id) ? (
-                        <CreatorEmblem size="xs" />
                       ) : (
-                        <VerifiedAccountBadge size="xs" />
+                        <PlayerIdentityBadge
+                          isCreator={creatorUidSet.has(humanPlayer.id)}
+                          titleCode={playerTitlesByUid?.[humanPlayer.id]}
+                          verified={Boolean(verifiedAccountsByUid?.[humanPlayer.id])}
+                          size="xs"
+                        />
                       ))}
                     <span className="text-[#d4a74a] text-[11px] sm:text-xs font-normal shrink-0">(Tu)</span>
                     {isPerpetualLeggeIvanActiveForPlayer(match, humanPlayer.id) && (
@@ -3521,15 +3564,18 @@ export const GameTable: React.FC<GameTableProps> = ({
                           >
                             {r.name}
                           </span>
-                          {isRowCreator ? (
+                          {(isRowCreator ||
+                            playerTitlesByUid?.[r.playerId] ||
+                            verifiedAccountsByUid?.[r.playerId]) && (
                             <span className="shrink-0 inline-flex items-center">
-                              <CreatorEmblem size="xs" />
+                              <PlayerIdentityBadge
+                                isCreator={isRowCreator}
+                                titleCode={playerTitlesByUid?.[r.playerId]}
+                                verified={Boolean(verifiedAccountsByUid?.[r.playerId])}
+                                size="xs"
+                              />
                             </span>
-                          ) : verifiedAccountsByUid?.[r.playerId] ? (
-                            <span className="shrink-0 inline-flex items-center">
-                              <VerifiedAccountBadge size="xs" />
-                            </span>
-                          ) : null}
+                          )}
                           {isPerpetualLeggeIvanActiveForPlayer(match, r.playerId) && (
                             <PerpetualIvanBadge playerId={r.playerId} compact />
                           )}
@@ -3728,26 +3774,32 @@ export const GameTable: React.FC<GameTableProps> = ({
                         >
                           {s.name}
                         </span>
-                        {!s.isBot && (isStandingCreator || verifiedAccountsByUid?.[s.playerId]) && (
-                          verifiedAccountsByUid?.[s.playerId] && onOpenPlayerProfile ? (
+                        {!s.isBot &&
+                          (isStandingCreator ||
+                            playerTitlesByUid?.[s.playerId] ||
+                            verifiedAccountsByUid?.[s.playerId]) &&
+                          (verifiedAccountsByUid?.[s.playerId] && onOpenPlayerProfile ? (
                             <button
                               type="button"
                               onClick={() => onOpenPlayerProfile(verifiedAccountsByUid[s.playerId])}
                               aria-label={`Apri profilo di ${s.name}`}
                               className="inline-flex items-center shrink-0 hover:scale-110 transition-transform cursor-pointer"
                             >
-                              {isStandingCreator ? (
-                                <CreatorEmblem size="xs" />
-                              ) : (
-                                <VerifiedAccountBadge size="xs" />
-                              )}
+                              <PlayerIdentityBadge
+                                isCreator={isStandingCreator}
+                                titleCode={playerTitlesByUid?.[s.playerId]}
+                                verified={Boolean(verifiedAccountsByUid?.[s.playerId])}
+                                size="xs"
+                              />
                             </button>
-                          ) : isStandingCreator ? (
-                            <CreatorEmblem size="xs" />
                           ) : (
-                            <VerifiedAccountBadge size="xs" />
-                          )
-                        )}
+                            <PlayerIdentityBadge
+                              isCreator={isStandingCreator}
+                              titleCode={playerTitlesByUid?.[s.playerId]}
+                              verified={Boolean(verifiedAccountsByUid?.[s.playerId])}
+                              size="xs"
+                            />
+                          ))}
                         {s.isBot && (
                           <span className="text-[10px] text-[#9e8d73]">Bot</span>
                         )}
@@ -3900,6 +3952,14 @@ export const GameTable: React.FC<GameTableProps> = ({
         />
       )}
 
+      <EloMilestoneModal
+        isOpen={Boolean(activeMilestone)}
+        newElo={activeMilestone?.newElo ?? 1200}
+        reachedMilestoneElo={activeMilestone?.reachedMilestoneElo ?? null}
+        unlockedTitleCode={activeMilestone?.unlockedTitleCode ?? null}
+        onClose={() => setActiveMilestone(null)}
+      />
+
       {shouldShowRoomLiveChat(isOnline) && roomCode && onCloseChat && (
         <RoomLiveChat
           isOpen={chatOpen}
@@ -3914,6 +3974,7 @@ export const GameTable: React.FC<GameTableProps> = ({
           hostUid={hostUid}
           verifiedAccountsByUid={verifiedAccountsByUid}
           creatorUids={creatorUids}
+          playerTitlesByUid={playerTitlesByUid}
           onOpenPlayerProfile={onOpenPlayerProfile}
           participants={match.players
             .filter((p) => !p.isBot)

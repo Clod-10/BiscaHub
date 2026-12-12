@@ -1,18 +1,30 @@
 import { normalizeGameType } from '../../../src/games/gameTypes';
-import type { AuthConfigResponse, AuthMeResponse } from '../../../src/services/accountProtocol';
+import type {
+  AuthConfigResponse,
+  AuthMeResponse,
+  CreatorBeerTriggerResponse,
+} from '../../../src/services/accountProtocol';
+import { sendFcmDataPush } from '../fcm';
+import { isValidFcmToken } from '../roomLogic';
 import { isOriginAllowed, MAX_HTTP_BODY_BYTES } from '../security';
 import {
   consumeExchangeCode,
   createExchangeCode,
   createSession,
   deleteUserAccount,
+  getCreatorUserIds,
   getLeaderboard,
   getPlayerProfile,
   getPublicCreatorIdentity,
   getPublicPerpetualIvanIdentity,
+  getUserPushTokens,
+  recordCreatorBeerClick,
+  registerUserPushToken,
+  removeInvalidUserPushTokens,
   resolveSessionUser,
   revokeSession,
   setUserNickname,
+  unregisterUserPushToken,
   upsertUserByGoogleSub,
 } from './accountStore';
 import { recordOfflineMatchStats, validateOfflineStatsRequest } from './statsStore';
@@ -23,6 +35,7 @@ import {
   extractAccountBearerOrHeaderToken,
   isAllowedAuthReturnTo,
   sanitizeClientAuthNonce,
+  sha256Hex,
   signOAuthState,
   verifyGoogleIdToken,
   verifyOAuthState,
@@ -424,6 +437,112 @@ export async function handleAccountHttpRequest(
     }
     await recordOfflineMatchStats(env.DB, user.id, validated.payload, nowMs);
     return jsonResponse({ ok: true }, 200, corsHeaders);
+  }
+
+  // 13. Register / clear account-level FCM push token (for WhatsApp-style push notifications outside rooms)
+  if ((method === 'POST' || method === 'DELETE') && path === '/api/me/push-token') {
+    if (!checkAccountHttpRateLimit(request, 'profile_write', 20, nowMs)) {
+      return jsonError('RATE_LIMITED', 'Troppe richieste ravvicinate.', 429, corsHeaders);
+    }
+    if (!env.DB) {
+      return jsonError('AUTH_DISABLED', 'Database account non disponibile.', 503, corsHeaders);
+    }
+    const token = extractAccountBearerOrHeaderToken(request);
+    const user = await resolveSessionUser(env.DB, token, nowMs);
+    if (!user) {
+      return jsonError('UNAUTHORIZED', 'Sessione non valida.', 401, corsHeaders);
+    }
+    if (method === 'DELETE') {
+      let bodyToken: string | undefined;
+      try {
+        const raw = await request.text();
+        if (raw.trim().length > 0 && raw.length <= MAX_HTTP_BODY_BYTES) {
+          const parsed = JSON.parse(raw) as { token?: unknown };
+          if (typeof parsed.token === 'string') bodyToken = parsed.token;
+        }
+      } catch {
+        // Optional body on DELETE
+      }
+      await unregisterUserPushToken(env.DB, user.id, bodyToken);
+      return jsonResponse({ ok: true }, 200, corsHeaders);
+    }
+    const parsed = await readJsonObjectBody(request);
+    if (!parsed.ok) {
+      return jsonError(parsed.code, parsed.message, parsed.status, corsHeaders);
+    }
+    if (!isValidFcmToken(parsed.body.token)) {
+      return jsonError('INVALID_TOKEN', 'Token notifiche non valido.', 400, corsHeaders);
+    }
+    await registerUserPushToken(env.DB, user.id, parsed.body.token.trim(), nowMs);
+    return jsonResponse({ ok: true }, 200, corsHeaders);
+  }
+
+  // 14. Creator profile secret button: "Clicca qui" -> popup + FCM push (anti-spam: max 3 per 24h per caller)
+  const creatorBeerMatch = /^\/api\/profile\/([A-Za-z0-9_-]{6,64})\/creator-beer$/.exec(path);
+  if (method === 'POST' && creatorBeerMatch) {
+    if (!checkAccountHttpRateLimit(request, 'profile_write', 12, nowMs)) {
+      return jsonError('RATE_LIMITED', 'Troppe richieste ravvicinate. Attendi un attimo.', 429, corsHeaders);
+    }
+    if (!env.DB) {
+      return jsonError('AUTH_DISABLED', 'Database account non disponibile.', 503, corsHeaders);
+    }
+    const targetUserId = creatorBeerMatch[1];
+    const creatorIds = await getCreatorUserIds(env.DB, [targetUserId]);
+    if (!creatorIds.has(targetUserId)) {
+      return jsonError('FORBIDDEN', 'Questa funzione è riservata al profilo del Creator.', 403, corsHeaders);
+    }
+
+    const token = extractAccountBearerOrHeaderToken(request);
+    const viewer = token ? await resolveSessionUser(env.DB, token, nowMs) : null;
+    const actorKey = viewer?.id
+      ? `user:${viewer.id}`
+      : `ip:${await sha256Hex(getClientIp(request))}`;
+
+    const clickResult = await recordCreatorBeerClick(env.DB, { actorKey, nowMs });
+    if (!clickResult.allowed) {
+      const limitedPayload: CreatorBeerTriggerResponse = {
+        ok: true,
+        notified: false,
+        rateLimited: true,
+        remainingToday: 0,
+      };
+      return jsonResponse(limitedPayload, 200, corsHeaders);
+    }
+
+    let notified = false;
+    if (env.FCM_SERVICE_ACCOUNT_JSON) {
+      const creatorTokens = await getUserPushTokens(env.DB, targetUserId);
+      if (creatorTokens.length > 0) {
+        const senderLabel = viewer?.nickname ? viewer.nickname : 'Un pirata';
+        const invalidTokens: string[] = [];
+        for (const fcmToken of creatorTokens) {
+          const pushRes = await sendFcmDataPush(env.FCM_SERVICE_ACCOUNT_JSON, {
+            token: fcmToken,
+            title: 'Birra in arrivo!',
+            body: `${senderLabel} ha premuto il tasto segreto: ora ti deve una birra!`,
+            eventType: 'creator_beer',
+            roomCode: '',
+            eventKey: `creator_beer:${actorKey}:${nowMs}`,
+          });
+          if (pushRes.ok) {
+            notified = true;
+          } else if (pushRes.invalidToken) {
+            invalidTokens.push(fcmToken);
+          }
+        }
+        if (invalidTokens.length > 0) {
+          await removeInvalidUserPushTokens(env.DB, invalidTokens);
+        }
+      }
+    }
+
+    const payload: CreatorBeerTriggerResponse = {
+      ok: true,
+      notified,
+      rateLimited: false,
+      remainingToday: clickResult.remainingToday,
+    };
+    return jsonResponse(payload, 200, corsHeaders);
   }
 
   // Not an account/leaderboard route (fall through to room routes)

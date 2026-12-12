@@ -39,7 +39,8 @@ import {
   type ChatTypingParticipant,
 } from '../utils/liveChat';
 import { getSavedVibrationEnabled, triggerMobileVibration } from '../utils/handHelpers';
-import { CreatorEmblem, VerifiedAccountBadge } from './VerifiedAccountBadge';
+import type { PirateTitleCode } from '../games/elo';
+import { PlayerIdentityBadge } from './VerifiedAccountBadge';
 
 interface RoomLiveChatProps {
   isOpen: boolean;
@@ -50,6 +51,7 @@ interface RoomLiveChatProps {
   hostUid?: string;
   verifiedAccountsByUid?: Record<string, string>;
   creatorUids?: readonly string[];
+  playerTitlesByUid?: Record<string, PirateTitleCode>;
   onOpenPlayerProfile?: (accountUserId: string) => void;
   participants?: ChatMentionCandidate[];
   initialUnreadCount?: number;
@@ -71,6 +73,7 @@ export const RoomLiveChat: React.FC<RoomLiveChatProps> = ({
   hostUid,
   verifiedAccountsByUid,
   creatorUids,
+  playerTitlesByUid,
   onOpenPlayerProfile,
   participants,
   initialUnreadCount = 0,
@@ -1003,14 +1006,16 @@ export const RoomLiveChat: React.FC<RoomLiveChatProps> = ({
                     <div className="flex items-baseline justify-between gap-2 text-[10px] mb-0.5">
                       {(() => {
                         const senderAccountId = verifiedAccountsByUid?.[msg.senderUid];
+                        const senderTitleCode = playerTitlesByUid?.[msg.senderUid] ?? null;
                         const content = (
                           <>
                             <span className="truncate">{authorLabel}</span>
-                            {isSenderCreator ? (
-                              <CreatorEmblem size="xs" />
-                            ) : senderAccountId ? (
-                              <VerifiedAccountBadge size="xs" />
-                            ) : null}
+                            <PlayerIdentityBadge
+                              isCreator={isSenderCreator}
+                              titleCode={senderTitleCode}
+                              verified={Boolean(senderAccountId)}
+                              size="xs"
+                            />
                           </>
                         );
                         const authorTone = isSenderCreator

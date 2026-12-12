@@ -6,6 +6,10 @@ import {
   type GameType,
 } from '../../src/games/gameTypes';
 import {
+  isPirateTitleCode,
+  type PirateTitleCode,
+} from '../../src/games/elo';
+import {
   ADVANCED_BOT_ELO,
   RANKED_SOLO_MIN_BOTS,
   isSpecialRuleId,
@@ -118,6 +122,8 @@ export interface ServerRoomState {
   verifiedAccountsByUid?: Record<string, string>;
   /** Room uids belonging to verified Creator account(s) (purely cosmetic). */
   creatorUids?: string[];
+  /** Room uid -> permanent One Piece pirate title code (purely cosmetic). */
+  playerTitlesByUid?: Record<string, PirateTitleCode>;
   /** Server-private snapshot of active per-profile special rules by room uid. */
   memberSpecialRulesByUid?: Record<string, SpecialRuleId[]>;
   /** Ranked-match snapshot captured at match start (decides ELO/leaderboard eligibility). */
@@ -301,6 +307,7 @@ export function createInitialRoomState(params: {
   accountUserId?: string | null;
   specialRules?: readonly SpecialRuleId[] | null;
   isCreator?: boolean;
+  titleCode?: PirateTitleCode | null;
   nowMs?: number;
 }): { state: ServerRoomState; sessionToken: string } {
   const nowMs = params.nowMs ?? Date.now();
@@ -318,6 +325,8 @@ export function createInitialRoomState(params: {
       : undefined;
   const cleanSpecialRules = (params.specialRules ?? []).filter(isSpecialRuleId);
   const verifiedCreator = Boolean(verifiedAccountId && params.isCreator === true);
+  const verifiedTitleCode =
+    verifiedAccountId && isPirateTitleCode(params.titleCode) ? params.titleCode : undefined;
 
   const state: ServerRoomState = {
     roomCode: params.roomCode,
@@ -333,10 +342,12 @@ export function createInitialRoomState(params: {
         isBot: false,
         ...(verifiedAccountId ? { accountUserId: verifiedAccountId } : {}),
         ...(verifiedCreator ? { isCreator: true } : {}),
+        ...(verifiedTitleCode ? { titleCode: verifiedTitleCode } : {}),
       },
     ],
     verifiedAccountsByUid: verifiedAccountId ? { [params.hostUid]: verifiedAccountId } : {},
     creatorUids: verifiedCreator ? [params.hostUid] : [],
+    playerTitlesByUid: verifiedTitleCode ? { [params.hostUid]: verifiedTitleCode } : {},
     memberSpecialRulesByUid:
       verifiedAccountId && cleanSpecialRules.length > 0
         ? { [params.hostUid]: cleanSpecialRules }
@@ -403,6 +414,7 @@ export function joinOrRejoinRoom(params: {
   accountUserId?: string | null;
   specialRules?: readonly SpecialRuleId[] | null;
   isCreator?: boolean;
+  titleCode?: PirateTitleCode | null;
   nicknameReservedByAccount?: boolean;
   nowMs?: number;
 }): { ok: true; state: ServerRoomState; sessionToken: string } | RoomActionFailure {
@@ -414,6 +426,8 @@ export function joinOrRejoinRoom(params: {
       : undefined;
   const cleanSpecialRules = (params.specialRules ?? []).filter(isSpecialRuleId);
   const verifiedCreator = Boolean(verifiedAccountId && params.isCreator === true);
+  const verifiedTitleCode =
+    verifiedAccountId && isPirateTitleCode(params.titleCode) ? params.titleCode : undefined;
   if (!state) {
     return {
       ok: false,
@@ -527,11 +541,20 @@ export function joinOrRejoinRoom(params: {
         nextCreatorUids.push(uid);
       }
       state.creatorUids = nextCreatorUids;
+      const nextTitles = { ...(state.playerTitlesByUid ?? {}) };
+      if (verifiedTitleCode) {
+        nextTitles[uid] = verifiedTitleCode;
+      } else {
+        delete nextTitles[uid];
+      }
+      state.playerTitlesByUid = nextTitles;
       state.lobbyPlayers = state.lobbyPlayers.map((p) => {
         if (p.id !== uid || p.isBot) return p;
         const nextPlayer: LobbyPlayer = { ...p, accountUserId: verifiedAccountId };
         if (verifiedCreator) nextPlayer.isCreator = true;
         else delete nextPlayer.isCreator;
+        if (verifiedTitleCode) nextPlayer.titleCode = verifiedTitleCode;
+        else delete nextPlayer.titleCode;
         return nextPlayer;
       });
       if (cleanSpecialRules.length > 0) {
@@ -596,6 +619,7 @@ export function joinOrRejoinRoom(params: {
       isBot: false,
       ...(verifiedAccountId ? { accountUserId: verifiedAccountId } : {}),
       ...(verifiedCreator ? { isCreator: true } : {}),
+      ...(verifiedTitleCode ? { titleCode: verifiedTitleCode } : {}),
     },
   ];
   if (verifiedAccountId) {
@@ -608,6 +632,12 @@ export function joinOrRejoinRoom(params: {
       if (!existingCreators.includes(uid)) {
         state.creatorUids = [...existingCreators, uid];
       }
+    }
+    if (verifiedTitleCode) {
+      state.playerTitlesByUid = {
+        ...(state.playerTitlesByUid ?? {}),
+        [uid]: verifiedTitleCode,
+      };
     }
     if (cleanSpecialRules.length > 0) {
       state.memberSpecialRulesByUid = {
@@ -965,6 +995,9 @@ export function applyClientAction(params: {
         if (state.creatorUids) {
           state.creatorUids = state.creatorUids.filter((id) => id !== targetId);
         }
+        if (state.playerTitlesByUid) {
+          delete state.playerTitlesByUid[targetId];
+        }
         if (state.memberSpecialRulesByUid) {
           delete state.memberSpecialRulesByUid[targetId];
         }
@@ -1176,6 +1209,9 @@ export function applyClientAction(params: {
       }
       if (state.creatorUids) {
         state.creatorUids = state.creatorUids.filter((id) => id !== uid);
+      }
+      if (state.playerTitlesByUid) {
+        delete state.playerTitlesByUid[uid];
       }
       if (state.memberSpecialRulesByUid) {
         delete state.memberSpecialRulesByUid[uid];
@@ -1653,6 +1689,20 @@ export interface SocketLivenessEntry {
   lastSeenAt: number;
 }
 
+/**
+ * Modular Hibernation: returns true when the room is in an idle phase (LOBBY or GAME_OVER)
+ * where Cloudflare WebSocket Hibernation + edge auto-response ('ping' -> 'pong') can keep
+ * sockets alive at 0 GB-s without waking the Durable Object every 12s.
+ * Active gameplay keeps the full 4s heartbeat / 12s stale eviction for crisp responsiveness.
+ */
+export function isRoomHibernatablePhase(state: ServerRoomState): boolean {
+  if (state.status === 'LOBBY') return true;
+  if (state.status === 'PLAYING' && state.match) {
+    return getServerGameAdapter(state.gameType).isGameOver(state.match);
+  }
+  return false;
+}
+
 export function getNextScheduledAlarmMs(
   state: ServerRoomState,
   connectedUids: ReadonlySet<string>,
@@ -1669,7 +1719,7 @@ export function getNextScheduledAlarmMs(
 
   if (connectedUids.size === 0 && state.allDisconnectedSince !== null) {
     candidates.push(state.allDisconnectedSince + EMPTY_ROOM_CLEANUP_MS);
-  } else {
+  } else if (!isRoomHibernatablePhase(state)) {
     for (const uid of connectedUids) {
       if (!state.memberUids.includes(uid)) continue;
       const entry = socketLiveness?.get(uid);
@@ -1876,6 +1926,9 @@ export function buildClientRoomSnapshot(
     ...(state.creatorUids && state.creatorUids.length > 0
       ? { creatorUids: [...state.creatorUids] }
       : {}),
+    ...(state.playerTitlesByUid && Object.keys(state.playerTitlesByUid).length > 0
+      ? { playerTitlesByUid: { ...state.playerTitlesByUid } }
+      : {}),
     ...(state.status === 'PLAYING' && state.matchRanked ? { isRankedMatch: true } : {}),
     ...(state.status === 'PLAYING' &&
     state.matchRanked &&
@@ -2031,11 +2084,34 @@ export function applyRecordedMatchEloUpdates(
     if (abandonVerdicts[roomUid] === 'ignore') continue;
     const entry = eloUpdatesByAccount[info.accountUserId];
     if (!entry) continue;
+    const unlockedTitleCode =
+      entry.unlockedTitleCode && isPirateTitleCode(entry.unlockedTitleCode)
+        ? entry.unlockedTitleCode
+        : null;
     mapped[roomUid] = {
       oldElo: Math.round(entry.oldElo),
       newElo: Math.round(entry.newElo),
       delta: Math.round(entry.delta),
+      ...(typeof entry.previousPeakElo === 'number'
+        ? { previousPeakElo: Math.round(entry.previousPeakElo) }
+        : {}),
+      ...(typeof entry.newPeakElo === 'number'
+        ? { newPeakElo: Math.round(entry.newPeakElo) }
+        : {}),
+      ...(unlockedTitleCode ? { unlockedTitleCode } : {}),
+      ...(typeof entry.reachedMilestoneElo === 'number'
+        ? { reachedMilestoneElo: Math.round(entry.reachedMilestoneElo) }
+        : {}),
     };
+    if (unlockedTitleCode) {
+      state.playerTitlesByUid = {
+        ...(state.playerTitlesByUid ?? {}),
+        [roomUid]: unlockedTitleCode,
+      };
+      state.lobbyPlayers = state.lobbyPlayers.map((p) =>
+        p.id === roomUid && !p.isBot ? { ...p, titleCode: unlockedTitleCode } : p
+      );
+    }
   }
   state.matchEloUpdates = Object.keys(mapped).length > 0 ? mapped : undefined;
   return mapped;

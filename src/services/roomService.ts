@@ -309,13 +309,24 @@ export interface RoomSubscriptionCallbacks {
 }
 
 // Tuned for zero online/offline flicker on mobile & desktop:
-// 4.0s client heartbeat vs 12.0s server eviction (3 full heartbeat cycles margin!) and 14.0s client watchdog.
+// - Active gameplay: 4.0s JSON heartbeat vs 12.0s server eviction and 14.0s client watchdog.
+// - Idle phases (LOBBY / GAME_OVER): 15.0s raw 'ping' answered at Cloudflare edge ('pong') without waking DO (0 GB-s).
 const CLIENT_HEARTBEAT_INTERVAL_MS = 4_000;
 const CLIENT_WATCHDOG_TIMEOUT_MS = 14_000;
+const CLIENT_IDLE_HEARTBEAT_INTERVAL_MS = 15_000;
+const CLIENT_IDLE_WATCHDOG_TIMEOUT_MS = 38_000;
 const CLIENT_HANDSHAKE_TIMEOUT_MS = 6_000;
 const CLIENT_RESUME_ACK_TIMEOUT_MS = 3_500;
 const PENDING_MESSAGE_TTL_MS = 3_000;
 const CLOCK_OFFSET_DEADBAND_MS = 150;
+
+export function isRoomIdleHibernationMode(
+  room: Pick<RealtimeRoomSnapshot, 'status' | 'match'> | null | undefined
+): boolean {
+  if (!room) return true;
+  if (room.status === 'LOBBY') return true;
+  return room.match?.phase === 'GAME_OVER';
+}
 
 interface QueuedClientMessage {
   msg: ClientWsMessage;
@@ -337,6 +348,8 @@ interface ActiveRoomConnection {
   resumeAckTimer: ReturnType<typeof setTimeout> | null;
   lastServerActivityAt: number;
   lastPingSentAt: number | null;
+  lastIdlePingSentAt: number;
+  idleHibernationMode: boolean;
   smoothedClockOffsetMs: number | null;
   lastEmittedClockOffsetMs: number | null;
   callbacks: RoomSubscriptionCallbacks;
@@ -573,16 +586,22 @@ async function openRoomWebSocket(conn: ActiveRoomConnection): Promise<void> {
     }
     conn.reconnectAttempt = 0;
     conn.lastServerActivityAt = Date.now();
+    conn.lastIdlePingSentAt = 0;
     conn.callbacks.onConnectionChange?.(true);
     flushPendingMessages(conn);
     if (conn.chatSubscribers.size > 0) {
       sendWsPayload(conn, { type: 'request_chat' });
     }
-    // 4.0s JSON heartbeat + 14.0s local dead-socket watchdog (aligned with 12.0s server eviction for zero flicker)
+    // Modular heartbeat:
+    // - Active play: 4.0s JSON heartbeat + 14.0s watchdog (aligned with 12.0s server eviction).
+    // - LOBBY / GAME_OVER: 15.0s raw 'ping' answered at Cloudflare edge ('pong') with 0 DO wakeups.
     conn.pingTimer = setInterval(() => {
       if (conn.ws !== ws) return;
       const now = Date.now();
-      if (now - conn.lastServerActivityAt >= CLIENT_WATCHDOG_TIMEOUT_MS) {
+      const watchdogMs = conn.idleHibernationMode
+        ? CLIENT_IDLE_WATCHDOG_TIMEOUT_MS
+        : CLIENT_WATCHDOG_TIMEOUT_MS;
+      if (now - conn.lastServerActivityAt >= watchdogMs) {
         cleanupSocketOnly(conn);
         conn.callbacks.onConnectionChange?.(false);
         scheduleReconnect(conn);
@@ -590,8 +609,15 @@ async function openRoomWebSocket(conn: ActiveRoomConnection): Promise<void> {
       }
       if (ws.readyState === WebSocket.OPEN) {
         try {
-          conn.lastPingSentAt = now;
-          ws.send(JSON.stringify({ type: 'ping' }));
+          if (conn.idleHibernationMode) {
+            if (now - conn.lastIdlePingSentAt >= CLIENT_IDLE_HEARTBEAT_INTERVAL_MS) {
+              conn.lastIdlePingSentAt = now;
+              ws.send('ping');
+            }
+          } else {
+            conn.lastPingSentAt = now;
+            ws.send(JSON.stringify({ type: 'ping' }));
+          }
         } catch {
           cleanupSocketOnly(conn);
           conn.callbacks.onConnectionChange?.(false);
@@ -617,7 +643,14 @@ async function openRoomWebSocket(conn: ActiveRoomConnection): Promise<void> {
     }
 
     switch (msg.type) {
-      case 'room_state':
+      case 'room_state': {
+        const prevIdle = conn.idleHibernationMode;
+        const nextIdle = isRoomIdleHibernationMode(msg.room);
+        conn.idleHibernationMode = nextIdle;
+        if (prevIdle && !nextIdle) {
+          conn.lastServerActivityAt = Date.now();
+          conn.lastIdlePingSentAt = 0;
+        }
         updateSmoothedClockOffset(conn, msg.serverNowMs);
         conn.callbacks.onState(msg.room, msg.serverNowMs);
         if (msg.room.chatMeta) {
@@ -627,6 +660,7 @@ async function openRoomWebSocket(conn: ActiveRoomConnection): Promise<void> {
           }
         }
         break;
+      }
       case 'chat_history':
         conn.chatMessages = msg.messages.slice(-LIVE_CHAT_MAX_MESSAGES);
         notifyChatSubscribers(conn);
@@ -787,6 +821,8 @@ export function subscribeToOnlineRoom(
     resumeAckTimer: null,
     lastServerActivityAt: Date.now(),
     lastPingSentAt: null,
+    lastIdlePingSentAt: 0,
+    idleHibernationMode: true,
     smoothedClockOffsetMs: null,
     lastEmittedClockOffsetMs: null,
     callbacks,
@@ -813,9 +849,12 @@ export function subscribeToOnlineRoom(
       return;
     }
     const now = Date.now();
+    const watchdogMs = conn.idleHibernationMode
+      ? CLIENT_IDLE_WATCHDOG_TIMEOUT_MS
+      : CLIENT_WATCHDOG_TIMEOUT_MS;
     if (conn.ws && conn.ws.readyState === WebSocket.OPEN) {
       // If socket was silent longer than watchdog while backgrounded, assume half-open TCP and reconnect immediately
-      if (isNetworkRestore || now - conn.lastServerActivityAt >= CLIENT_WATCHDOG_TIMEOUT_MS) {
+      if (isNetworkRestore || now - conn.lastServerActivityAt >= watchdogMs) {
         forceImmediateReconnect();
         return;
       }

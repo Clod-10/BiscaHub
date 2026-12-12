@@ -31,8 +31,16 @@ import {
   type AuthUserSummary,
   type PlayerProfileResponse,
 } from '../services/accountProtocol';
-import { AccountApiError, fetchPlayerProfile } from '../services/accountService';
-import { CreatorEmblem, VerifiedAccountBadge } from './VerifiedAccountBadge';
+import {
+  AccountApiError,
+  fetchPlayerProfile,
+  triggerCreatorBeer,
+} from '../services/accountService';
+import {
+  PirateTitleEmblem,
+  PirateTitleTag,
+  PlayerIdentityBadge,
+} from './VerifiedAccountBadge';
 
 export interface AccountProfileModalProps {
   userId: string | null;
@@ -91,6 +99,12 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
 
+  // Creator secret button popup state
+  const [beerPopupOpen, setBeerPopupOpen] = useState(false);
+  const [beerStatus, setBeerStatus] = useState<
+    'idle' | 'sending' | 'sent' | 'rate_limited' | 'error'
+  >('idle');
+
   const loadProfile = useCallback(async (targetId: string) => {
     setLoading(true);
     setLoadError(null);
@@ -118,6 +132,8 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
       setNickError(null);
       setNickSuccess(null);
       setDeleteError(null);
+      setBeerPopupOpen(false);
+      setBeerStatus('idle');
       return;
     }
     setEditingNick(false);
@@ -125,6 +141,8 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
     setNickError(null);
     setNickSuccess(null);
     setDeleteError(null);
+    setBeerPopupOpen(false);
+    setBeerStatus('idle');
     void loadProfile(userId);
   }, [userId, loadProfile]);
 
@@ -132,6 +150,10 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
     if (!userId) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && !busy) {
+        if (beerPopupOpen) {
+          setBeerPopupOpen(false);
+          return;
+        }
         if (confirmDeleteOpen) {
           setConfirmDeleteOpen(false);
           return;
@@ -145,7 +167,7 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [userId, busy, confirmDeleteOpen, editingNick, onClose]);
+  }, [userId, busy, beerPopupOpen, confirmDeleteOpen, editingNick, onClose]);
 
   const activeGameMeta = GAME_CATALOG[selectedGame];
   const isActiveGamePlayable = isPlayableGameType(selectedGame);
@@ -188,6 +210,18 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
     onClose();
   };
 
+  const handleCreatorSecretClick = async () => {
+    if (!profile?.user.isCreator) return;
+    setBeerPopupOpen(true);
+    setBeerStatus('sending');
+    try {
+      const res = await triggerCreatorBeer(profile.user.id);
+      setBeerStatus(res.rateLimited ? 'rate_limited' : 'sent');
+    } catch {
+      setBeerStatus('error');
+    }
+  };
+
   return (
     <div
       className="fixed inset-0 z-[65] flex items-center justify-center bg-black/80 p-3 sm:p-4"
@@ -224,13 +258,15 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
               >
                 {profile ? profile.user.nickname : 'Profilo Giocatore'}
               </h2>
-              {profile &&
-                (profile.user.isCreator ? (
-                  <CreatorEmblem size="md" />
-                ) : (
-                  <VerifiedAccountBadge />
-                ))}
-              {profile && !profile.isSelf && (
+              {profile && (
+                <PlayerIdentityBadge
+                  isCreator={profile.user.isCreator}
+                  titleCode={profile.user.titleCode}
+                  verified
+                  size="md"
+                />
+              )}
+              {profile && !profile.isSelf && !profile.user.isCreator && (
                 <span className="hidden sm:inline-flex items-center px-2 py-0.5 rounded-full bg-white/5 border border-white/10 text-[10px] font-medium text-[#cbbba0] shrink-0">
                   Profilo pubblico
                 </span>
@@ -255,15 +291,27 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
               </p>
             )}
           </div>
-          <button
-            type="button"
-            disabled={busy}
-            onClick={onClose}
-            aria-label="Chiudi profilo"
-            className="p-2 rounded-lg text-[#cbbba0] hover:text-white hover:bg-white/10 disabled:opacity-40 cursor-pointer shrink-0"
-          >
-            <X className="w-5 h-5" />
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            {profile?.user.isCreator && (
+              <button
+                type="button"
+                data-testid="creator-secret-btn"
+                onClick={() => void handleCreatorSecretClick()}
+                className="creator-secret-btn px-3 py-1.5 rounded-lg text-xs font-extrabold tracking-wide border border-[#fef08a]/80 hover:brightness-110 active:scale-[0.98] transition-transform cursor-pointer whitespace-nowrap"
+              >
+                Clicca qui
+              </button>
+            )}
+            <button
+              type="button"
+              disabled={busy}
+              onClick={onClose}
+              aria-label="Chiudi profilo"
+              className="p-2 rounded-lg text-[#cbbba0] hover:text-white hover:bg-white/10 disabled:opacity-40 cursor-pointer shrink-0"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
         </div>
 
         {/* Scrollable Body */}
@@ -360,18 +408,31 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
                 <>
                   {/* Hero ELO & Rank Card */}
                   <div className="rounded-xl bg-gradient-to-br from-[#231910] via-[#19120d] to-[#120d09] border border-[#d4a74a]/40 p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-                    <div className="flex items-center gap-3.5">
+                    <div className="flex items-center gap-3.5 min-w-0">
                       <div className="w-12 h-12 rounded-xl bg-[#d4a74a]/15 border border-[#d4a74a]/50 flex items-center justify-center shrink-0">
-                        <Trophy className="w-6 h-6 text-[#f5d078]" />
+                        {gameSection.online.titleCode ? (
+                          <PirateTitleEmblem code={gameSection.online.titleCode} size="lg" />
+                        ) : (
+                          <Trophy className="w-6 h-6 text-[#f5d078]" />
+                        )}
                       </div>
-                      <div>
-                        <div className="text-[11px] uppercase tracking-wider text-[#b4a489] font-semibold">
-                          ELO {activeGameMeta.label}{' '}
-                          <span className="text-[#d4a74a]">
-                            · {getEloTier(gameSection.online.elo).label}
-                          </span>
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-1.5 text-[11px] uppercase tracking-wider text-[#b4a489] font-semibold">
+                          <span>ELO {activeGameMeta.label}</span>
+                          {gameSection.online.titleCode ? (
+                            <PirateTitleTag
+                              code={gameSection.online.titleCode}
+                              showLabel
+                              size="xs"
+                              className="normal-case tracking-normal"
+                            />
+                          ) : (
+                            <span className="text-[#d4a74a]">
+                              · {getEloTier(gameSection.online.elo).label}
+                            </span>
+                          )}
                         </div>
-                        <div className="flex items-baseline gap-2.5">
+                        <div className="flex flex-wrap items-baseline gap-2.5 mt-0.5">
                           <span className="font-mono-num text-2xl sm:text-3xl font-bold text-[#f5d078]">
                             {gameSection.online.elo}
                           </span>
@@ -388,6 +449,12 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
                               {gameSection.online.gamesPlayed}/{LEADERBOARD_MIN_GAMES} partite per la classifica
                             </span>
                           )}
+                          {typeof gameSection.online.peakElo === 'number' &&
+                            gameSection.online.peakElo > gameSection.online.elo && (
+                              <span className="text-[11px] font-mono-num text-[#9e8d73]">
+                                Picco {gameSection.online.peakElo}
+                              </span>
+                            )}
                         </div>
                       </div>
                     </div>
@@ -733,6 +800,52 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
           )}
         </div>
       </div>
+
+      {/* Playful Creator Beer Popup */}
+      {beerPopupOpen && (
+        <div
+          className="fixed inset-0 z-[80] flex items-center justify-center bg-black/75 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="creator-beer-modal-title"
+          data-testid="creator-beer-modal"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setBeerPopupOpen(false);
+          }}
+        >
+          <div className="w-full max-w-xs rounded-2xl bg-gradient-to-b from-[#251a0f] via-[#19120d] to-[#130d09] border border-[#f5d078]/65 shadow-[0_24px_60px_rgba(0,0,0,0.85),0_0_32px_rgba(245,208,120,0.22)] px-6 py-6 text-center space-y-3.5">
+            <div className="text-4xl leading-none select-none" aria-hidden="true">
+              🍺
+            </div>
+            <h3
+              id="creator-beer-modal-title"
+              className="font-display text-xl font-bold text-[#f5d078] leading-snug"
+            >
+              Bravo, ora mi devi una birra!
+            </h3>
+            <p
+              data-testid="creator-beer-status"
+              className="text-xs text-[#cbbba0] leading-relaxed"
+            >
+              {beerStatus === 'sending'
+                ? 'Sto avvisando il Creator...'
+                : beerStatus === 'rate_limited'
+                  ? 'Hai già avvisato il Creator 3 volte nelle ultime 24 ore — la birra resta comunque valida!'
+                  : beerStatus === 'sent'
+                    ? 'Notifica inviata direttamente al Creator!'
+                    : 'La promessa è comunque registrata nei sette mari!'}
+            </p>
+            <button
+              type="button"
+              data-testid="creator-beer-close-btn"
+              onClick={() => setBeerPopupOpen(false)}
+              className="w-full min-h-[42px] px-4 py-2 rounded-xl bg-[#d4a74a] text-[#140e09] text-sm font-bold hover:bg-[#e5b95f] transition-colors cursor-pointer"
+            >
+              Alla salute!
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

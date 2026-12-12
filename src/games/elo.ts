@@ -67,15 +67,69 @@ export const ELO_MAX_SKILL_SHIELD = 0.35;
 export const ELO_MAX_SINGLE_MATCH_LOSS = 18;
 export const ELO_PLACEMENT_MAX_LOSS = 28;
 
+export type PirateTitleCode = 'F7' | 'AMM' | 'IMP' | 'GDR';
+
+export interface PirateTitleDef {
+  id: string;
+  code: PirateTitleCode;
+  label: string;
+  minElo: number;
+}
+
+export const PIRATE_TITLES: readonly PirateTitleDef[] = [
+  { id: 're_dei_pirati', code: 'GDR', label: 'Re dei Pirati', minElo: 2700 },
+  { id: 'imperatore', code: 'IMP', label: 'Imperatore', minElo: 2400 },
+  { id: 'ammiraglio', code: 'AMM', label: 'Ammiraglio', minElo: 2100 },
+  { id: 'flotta_dei_7', code: 'F7', label: 'Flotta dei 7', minElo: 1800 },
+];
+
 export const ELO_TIERS: readonly EloTier[] = [
-  { id: 'divinita', label: 'Divinità dei Mari', minElo: 2900 },
-  { id: 'leggenda', label: 'Leggenda', minElo: 2600 },
-  { id: 'ammiraglio', label: 'Ammiraglio', minElo: 2200 },
-  { id: 'capitano', label: 'Capitano', minElo: 1800 },
-  { id: 'corsaro', label: 'Corsaro', minElo: 1400 },
-  { id: 'marinaio', label: 'Marinaio', minElo: 1000 },
+  { id: 're_dei_pirati', label: 'Re dei Pirati', minElo: 2700 },
+  { id: 'imperatore', label: 'Imperatore', minElo: 2400 },
+  { id: 'ammiraglio', label: 'Ammiraglio', minElo: 2100 },
+  { id: 'flotta_dei_7', label: 'Flotta dei 7', minElo: 1800 },
+  { id: 'supernova', label: 'Supernova', minElo: 1400 },
+  { id: 'bucaniere', label: 'Bucaniere', minElo: 1000 },
   { id: 'mozzo', label: 'Mozzo', minElo: 0 },
 ];
+
+export const ELO_MILESTONE_STEP = 100;
+
+export function isPirateTitleCode(value: unknown): value is PirateTitleCode {
+  return value === 'F7' || value === 'AMM' || value === 'IMP' || value === 'GDR';
+}
+
+export function getPirateTitleByCode(code: PirateTitleCode | null | undefined): PirateTitleDef | null {
+  if (!code) return null;
+  return PIRATE_TITLES.find((t) => t.code === code) ?? null;
+}
+
+/**
+ * Resolves the highest permanent lifetime title unlocked by a player's peak ELO (1800+).
+ * Returns null below 1800 (Mozzo / Bucaniere / Supernova have no title badge or acronym).
+ */
+export function getLifetimePirateTitle(peakElo: number | null | undefined): PirateTitleDef | null {
+  if (typeof peakElo !== 'number' || !Number.isFinite(peakElo)) return null;
+  for (const title of PIRATE_TITLES) {
+    if (peakElo >= title.minElo) {
+      return title;
+    }
+  }
+  return null;
+}
+
+/**
+ * Resolves the highest permanent title code from a set of peak ELO values across games.
+ */
+export function getHighestPirateTitleCode(peakElos: readonly (number | null | undefined)[]): PirateTitleCode | null {
+  let maxPeak = -Infinity;
+  for (const v of peakElos) {
+    if (typeof v === 'number' && Number.isFinite(v) && v > maxPeak) {
+      maxPeak = v;
+    }
+  }
+  return getLifetimePirateTitle(maxPeak)?.code ?? null;
+}
 
 export function getEloTier(elo: number): EloTier {
   const safe = Number.isFinite(elo) ? elo : INITIAL_ELO;
@@ -85,6 +139,62 @@ export function getEloTier(elo: number): EloTier {
     }
   }
   return ELO_TIERS[ELO_TIERS.length - 1];
+}
+
+export interface EloMilestoneCelebration {
+  kind: 'title' | 'milestone';
+  reachedElo: number;
+  milestoneElo: number;
+  title: PirateTitleDef | null;
+}
+
+/**
+ * Evaluates whether crossing from `previousPeakElo` to `newElo` triggers a first-time
+ * Chess.com-style congratulation popup:
+ * - Crossing a lifetime title threshold (1800 F7, 2100 AMM, 2400 IMP, 2700 GDR) -> `kind: 'title'`
+ * - Otherwise crossing a new 100-ELO step (1300, 1400, 1500, ...) -> `kind: 'milestone'`
+ * Never re-triggers if `newElo <= previousPeakElo`.
+ */
+export function evaluateEloMilestoneCelebration(params: {
+  oldElo: number;
+  newElo: number;
+  previousPeakElo?: number | null;
+}): EloMilestoneCelebration | null {
+  const safeOld = Number.isFinite(params.oldElo) ? Math.round(params.oldElo) : INITIAL_ELO;
+  const safeNew = Number.isFinite(params.newElo) ? Math.round(params.newElo) : safeOld;
+  const prevPeakRaw =
+    typeof params.previousPeakElo === 'number' && Number.isFinite(params.previousPeakElo)
+      ? Math.round(params.previousPeakElo)
+      : safeOld;
+  const prevPeak = Math.max(safeOld, prevPeakRaw, INITIAL_ELO);
+
+  if (safeNew <= prevPeak) {
+    return null;
+  }
+
+  const prevTitle = getLifetimePirateTitle(prevPeak);
+  const nextTitle = getLifetimePirateTitle(safeNew);
+  if (nextTitle && (!prevTitle || nextTitle.minElo > prevTitle.minElo)) {
+    return {
+      kind: 'title',
+      reachedElo: safeNew,
+      milestoneElo: nextTitle.minElo,
+      title: nextTitle,
+    };
+  }
+
+  const prevHundred = Math.floor(prevPeak / ELO_MILESTONE_STEP) * ELO_MILESTONE_STEP;
+  const nextHundred = Math.floor(safeNew / ELO_MILESTONE_STEP) * ELO_MILESTONE_STEP;
+  if (nextHundred > prevHundred) {
+    return {
+      kind: 'milestone',
+      reachedElo: safeNew,
+      milestoneElo: nextHundred,
+      title: null,
+    };
+  }
+
+  return null;
 }
 
 function round2(value: number): number {

@@ -20,7 +20,8 @@ import {
 } from '../games/gameTypes';
 import { LobbyGameSelector } from './LobbyGameSelector';
 import { RoomLiveChat } from './RoomLiveChat';
-import { CreatorEmblem, VerifiedAccountBadge } from './VerifiedAccountBadge';
+import { PlayerIdentityBadge } from './VerifiedAccountBadge';
+import type { PirateTitleCode } from '../games/elo';
 
 export type { LobbyPlayer } from '../services/realtimeProtocol';
 import type { LobbyPlayer } from '../services/realtimeProtocol';
@@ -36,6 +37,7 @@ interface BiscaLobbyProps {
   offlineUids?: readonly string[];
   verifiedAccountsByUid?: Record<string, string>;
   creatorUids?: readonly string[];
+  playerTitlesByUid?: Record<string, PirateTitleCode>;
   onOpenPlayerProfile?: (accountUserId: string) => void;
   serverClockOffsetMs?: number;
   players: LobbyPlayer[];
@@ -83,6 +85,7 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
   offlineUids,
   verifiedAccountsByUid,
   creatorUids,
+  playerTitlesByUid,
   onOpenPlayerProfile,
   serverClockOffsetMs = 0,
   players,
@@ -444,11 +447,17 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
                         const nameColorClass = isSeatCreator
                           ? 'text-[#f5d078] font-semibold'
                           : 'text-[#fdf8ec] font-medium';
-                        const badgeEl = isSeatCreator ? (
-                          <CreatorEmblem size="sm" />
-                        ) : accountId ? (
-                          <VerifiedAccountBadge size="xs" />
-                        ) : null;
+                        const titleCode = !p.isBot
+                          ? playerTitlesByUid?.[p.id] ?? p.titleCode ?? null
+                          : null;
+                        const badgeEl = (
+                          <PlayerIdentityBadge
+                            isCreator={isSeatCreator}
+                            titleCode={titleCode}
+                            verified={Boolean(accountId)}
+                            size={isSeatCreator ? 'sm' : 'xs'}
+                          />
+                        );
                         if (accountId && onOpenPlayerProfile) {
                           return (
                             <button
@@ -905,6 +914,7 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
           hostUid={hostUid}
           verifiedAccountsByUid={verifiedAccountsByUid}
           creatorUids={creatorUids}
+          playerTitlesByUid={playerTitlesByUid}
           onOpenPlayerProfile={onOpenPlayerProfile}
           participants={players
             .filter((p) => !p.isBot)

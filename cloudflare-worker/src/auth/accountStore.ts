@@ -1,4 +1,9 @@
 import type { BotDifficulty } from '../../../src/games/bisca/biscaEngine';
+import {
+  getHighestPirateTitleCode,
+  getLifetimePirateTitle,
+  type PirateTitleCode,
+} from '../../../src/games/elo';
 import { ALL_GAME_TYPES, type GameType } from '../../../src/games/gameTypes';
 import {
   INITIAL_ELO,
@@ -25,6 +30,9 @@ import {
 import { generateSecureAccountToken, sha256Hex } from './googleAuth';
 
 export const CREATOR_RULE_ID = 'creator';
+export const CREATOR_BEER_MAX_CLICKS_24H = 3;
+export const CREATOR_BEER_WINDOW_MS = 24 * 60 * 60 * 1000;
+const MAX_PUSH_TOKENS_PER_USER = 5;
 
 const SESSION_TTL_MS = 90 * 24 * 60 * 60 * 1000; // 90 days
 const SESSION_TOUCH_INTERVAL_MS = 60 * 60 * 1000; // Refresh last_used_at at most hourly
@@ -45,6 +53,7 @@ interface GameStatsRow {
   user_id: string;
   game_type: string;
   elo: number;
+  peak_elo?: number | null;
   games_played: number;
   wins: number;
   current_win_streak: number;
@@ -65,7 +74,7 @@ interface GameStatsRow {
   updated_at: number;
 }
 
-interface OfflineStatsRow extends Omit<GameStatsRow, 'elo'> {
+interface OfflineStatsRow extends Omit<GameStatsRow, 'elo' | 'peak_elo'> {
   bot_difficulty: string;
 }
 
@@ -91,10 +100,21 @@ function computeNextNicknameChangeAt(row: Pick<UserRow, 'nickname' | 'nickname_c
   return row.nickname_changed_at + NICKNAME_CHANGE_COOLDOWN_MS;
 }
 
+function resolveEffectivePeakElo(row?: Pick<GameStatsRow, 'elo' | 'peak_elo'> | null): number {
+  const curElo =
+    typeof row?.elo === 'number' && Number.isFinite(row.elo) ? Math.round(row.elo) : INITIAL_ELO;
+  const storedPeak =
+    typeof row?.peak_elo === 'number' && Number.isFinite(row.peak_elo)
+      ? Math.round(row.peak_elo)
+      : curElo;
+  return Math.max(INITIAL_ELO, curElo, storedPeak);
+}
+
 function toAuthUserSummary(
   row: UserRow,
   specialRules: SpecialRuleId[],
-  isCreator: boolean = false
+  isCreator: boolean = false,
+  titleCode: PirateTitleCode | null = null
 ): AuthUserSummary {
   return {
     id: row.id,
@@ -104,6 +124,7 @@ function toAuthUserSummary(
     needsNickname: !row.nickname,
     specialRules,
     ...(isCreator ? { isCreator: true } : {}),
+    ...(titleCode ? { titleCode } : {}),
     createdAt: row.created_at,
   };
 }
@@ -259,6 +280,180 @@ export async function getSpecialRulesForUserIds(
   return out;
 }
 
+/**
+ * Resolves the highest permanent lifetime pirate title (F7/AMM/IMP/GDR) for a batch of users.
+ * Safely falls back to current `elo` if migration 0002 (`peak_elo`) has not been applied yet.
+ */
+export async function getLifetimeTitlesForUserIds(
+  db: D1Database,
+  userIds: readonly string[]
+): Promise<Record<string, PirateTitleCode>> {
+  const uniqueIds = Array.from(
+    new Set(userIds.filter((id) => typeof id === 'string' && id.trim().length > 0))
+  );
+  if (uniqueIds.length === 0) return {};
+  const placeholders = uniqueIds.map(() => '?').join(', ');
+  let rows: Array<{ user_id: string; elo: number; peak_elo?: number | null }> = [];
+  try {
+    const res = await db
+      .prepare(`SELECT user_id, elo, peak_elo FROM user_game_stats WHERE user_id IN (${placeholders})`)
+      .bind(...uniqueIds)
+      .all<{ user_id: string; elo: number; peak_elo?: number | null }>();
+    rows = res.results ?? [];
+  } catch {
+    try {
+      const fallback = await db
+        .prepare(`SELECT user_id, elo FROM user_game_stats WHERE user_id IN (${placeholders})`)
+        .bind(...uniqueIds)
+        .all<{ user_id: string; elo: number }>();
+      rows = fallback.results ?? [];
+    } catch {
+      rows = [];
+    }
+  }
+  const peaksByUser = new Map<string, number[]>();
+  for (const row of rows) {
+    const list = peaksByUser.get(row.user_id) ?? [];
+    list.push(resolveEffectivePeakElo(row));
+    peaksByUser.set(row.user_id, list);
+  }
+  const out: Record<string, PirateTitleCode> = {};
+  for (const [uid, peaks] of peaksByUser.entries()) {
+    const code = getHighestPirateTitleCode(peaks);
+    if (code) {
+      out[uid] = code;
+    }
+  }
+  return out;
+}
+
+export async function getLifetimeTitleForUserId(
+  db: D1Database,
+  userId: string
+): Promise<PirateTitleCode | null> {
+  const map = await getLifetimeTitlesForUserIds(db, [userId]);
+  return map[userId] ?? null;
+}
+
+export async function registerUserPushToken(
+  db: D1Database,
+  userId: string,
+  token: string,
+  nowMs: number = Date.now()
+): Promise<boolean> {
+  try {
+    await db
+      .prepare(
+        `INSERT INTO user_push_tokens (user_id, token, updated_at)
+         VALUES (?, ?, ?)
+         ON CONFLICT(user_id, token) DO UPDATE SET updated_at = excluded.updated_at`
+      )
+      .bind(userId, token, nowMs)
+      .run();
+    // Prune stale devices beyond MAX_PUSH_TOKENS_PER_USER
+    const existing = await db
+      .prepare('SELECT token FROM user_push_tokens WHERE user_id = ? ORDER BY updated_at DESC')
+      .bind(userId)
+      .all<{ token: string }>();
+    const allTokens = existing.results ?? [];
+    if (allTokens.length > MAX_PUSH_TOKENS_PER_USER) {
+      const toDelete = allTokens.slice(MAX_PUSH_TOKENS_PER_USER);
+      await db.batch(
+        toDelete.map((row) =>
+          db
+            .prepare('DELETE FROM user_push_tokens WHERE user_id = ? AND token = ?')
+            .bind(userId, row.token)
+        )
+      );
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function unregisterUserPushToken(
+  db: D1Database,
+  userId: string,
+  token?: string | null
+): Promise<void> {
+  try {
+    if (token && token.trim().length > 0) {
+      await db
+        .prepare('DELETE FROM user_push_tokens WHERE user_id = ? AND token = ?')
+        .bind(userId, token.trim())
+        .run();
+    } else {
+      await db.prepare('DELETE FROM user_push_tokens WHERE user_id = ?').bind(userId).run();
+    }
+  } catch {
+    // Ignore when table is not yet migrated
+  }
+}
+
+export async function getUserPushTokens(
+  db: D1Database,
+  userId: string
+): Promise<string[]> {
+  try {
+    const res = await db
+      .prepare('SELECT token FROM user_push_tokens WHERE user_id = ? ORDER BY updated_at DESC')
+      .bind(userId)
+      .all<{ token: string }>();
+    return (res.results ?? []).map((r) => r.token).filter((t) => typeof t === 'string' && t.length > 0);
+  } catch {
+    return [];
+  }
+}
+
+export async function removeInvalidUserPushTokens(
+  db: D1Database,
+  tokens: readonly string[]
+): Promise<void> {
+  if (tokens.length === 0) return;
+  try {
+    await db.batch(
+      tokens.map((t) => db.prepare('DELETE FROM user_push_tokens WHERE token = ?').bind(t))
+    );
+  } catch {
+    // Ignore when table is not yet migrated
+  }
+}
+
+export async function recordCreatorBeerClick(
+  db: D1Database,
+  params: { actorKey: string; nowMs?: number }
+): Promise<{ allowed: boolean; remainingToday: number }> {
+  const nowMs = params.nowMs ?? Date.now();
+  const cutoff = nowMs - CREATOR_BEER_WINDOW_MS;
+  try {
+    const countRow = await db
+      .prepare('SELECT COUNT(*) AS cnt FROM creator_beer_clicks WHERE actor_key = ? AND created_at > ?')
+      .bind(params.actorKey, cutoff)
+      .first<{ cnt: number }>();
+    const recentCount = Number(countRow?.cnt ?? 0);
+    if (recentCount >= CREATOR_BEER_MAX_CLICKS_24H) {
+      return { allowed: false, remainingToday: 0 };
+    }
+    const clickId = `beer_${generateSecureAccountToken(12)}`;
+    await db.batch([
+      db
+        .prepare('DELETE FROM creator_beer_clicks WHERE actor_key = ? AND created_at <= ?')
+        .bind(params.actorKey, cutoff),
+      db
+        .prepare('INSERT INTO creator_beer_clicks (id, actor_key, created_at) VALUES (?, ?, ?)')
+        .bind(clickId, params.actorKey, nowMs),
+    ]);
+    return {
+      allowed: true,
+      remainingToday: Math.max(0, CREATOR_BEER_MAX_CLICKS_24H - (recentCount + 1)),
+    };
+  } catch {
+    // Fail closed against spam if table is not yet migrated
+    return { allowed: false, remainingToday: 0 };
+  }
+}
+
 export async function upsertUserByGoogleSub(
   db: D1Database,
   googleSub: string,
@@ -291,8 +486,11 @@ export async function upsertUserByGoogleSub(
     };
   }
 
-  const { specialRules, isCreator } = await getProfileFlagsForGoogleSub(db, googleSub);
-  return toAuthUserSummary(userRow, specialRules, isCreator);
+  const [{ specialRules, isCreator }, titleCode] = await Promise.all([
+    getProfileFlagsForGoogleSub(db, googleSub),
+    getLifetimeTitleForUserId(db, userRow.id),
+  ]);
+  return toAuthUserSummary(userRow, specialRules, isCreator, titleCode);
 }
 
 export async function createSession(
@@ -342,8 +540,11 @@ export async function resolveSessionUser(
       .run();
   }
 
-  const { specialRules, isCreator } = await getProfileFlagsForGoogleSub(db, row.google_sub);
-  return toAuthUserSummary(row, specialRules, isCreator);
+  const [{ specialRules, isCreator }, titleCode] = await Promise.all([
+    getProfileFlagsForGoogleSub(db, row.google_sub),
+    getLifetimeTitleForUserId(db, row.id),
+  ]);
+  return toAuthUserSummary(row, specialRules, isCreator, titleCode);
 }
 
 export async function revokeSession(db: D1Database, rawToken: string): Promise<void> {
@@ -385,8 +586,11 @@ export async function consumeExchangeCode(
   await db.prepare('DELETE FROM auth_exchange_codes WHERE code_hash = ?').bind(codeHash).run();
   if (!row || row.code_expires_at <= nowMs) return null;
 
-  const { specialRules, isCreator } = await getProfileFlagsForGoogleSub(db, row.google_sub);
-  return toAuthUserSummary(row, specialRules, isCreator);
+  const [{ specialRules, isCreator }, titleCode] = await Promise.all([
+    getProfileFlagsForGoogleSub(db, row.google_sub),
+    getLifetimeTitleForUserId(db, row.id),
+  ]);
+  return toAuthUserSummary(row, specialRules, isCreator, titleCode);
 }
 
 export type SetNicknameResult =
@@ -425,8 +629,11 @@ export async function setUserNickname(
 
   const isFirstChoice = !current.nickname;
   if (!isFirstChoice && current.nickname_key === validation.nicknameKey && current.nickname === validation.nickname) {
-    const { specialRules, isCreator } = await getProfileFlagsForGoogleSub(db, current.google_sub);
-    return { ok: true, user: toAuthUserSummary(current, specialRules, isCreator) };
+    const [{ specialRules, isCreator }, titleCode] = await Promise.all([
+      getProfileFlagsForGoogleSub(db, current.google_sub),
+      getLifetimeTitleForUserId(db, current.id),
+    ]);
+    return { ok: true, user: toAuthUserSummary(current, specialRules, isCreator, titleCode) };
   }
 
   if (!isFirstChoice && current.nickname_changed_at) {
@@ -480,11 +687,16 @@ export async function setUserNickname(
     nickname_changed_at: nextChangedAt,
     updated_at: nowMs,
   };
-  const { specialRules, isCreator } = await getProfileFlagsForGoogleSub(db, current.google_sub);
-  return { ok: true, user: toAuthUserSummary(updated, specialRules, isCreator) };
+  const [{ specialRules, isCreator }, titleCode] = await Promise.all([
+    getProfileFlagsForGoogleSub(db, current.google_sub),
+    getLifetimeTitleForUserId(db, current.id),
+  ]);
+  return { ok: true, user: toAuthUserSummary(updated, specialRules, isCreator, titleCode) };
 }
 
 export async function deleteUserAccount(db: D1Database, userId: string): Promise<boolean> {
+  // Best-effort cleanup of push tokens (table added in migration 0002)
+  await unregisterUserPushToken(db, userId);
   // Explicitly remove child rows too in case PRAGMA foreign_keys is off on a connection
   await db.batch([
     db.prepare('DELETE FROM auth_sessions WHERE user_id = ?').bind(userId),
@@ -599,9 +811,14 @@ export async function getPlayerProfile(
       rank = Number(ahead?.cnt ?? 0) + 1;
     }
 
+    const peakElo = resolveEffectivePeakElo(onlineRow);
+    const gameTitle = getLifetimePirateTitle(peakElo);
+
     const online: GameOnlineStatsSummary = {
       gameType,
       elo,
+      peakElo,
+      ...(gameTitle ? { titleCode: gameTitle.code } : {}),
       rank,
       leaderboardEligible: eligible,
       gamesPlayed,
@@ -640,6 +857,10 @@ export async function getPlayerProfile(
     };
   }
 
+  const highestTitleCode = getHighestPirateTitleCode(
+    ALL_GAME_TYPES.map((gt) => games[gt]?.online.peakElo)
+  );
+
   const { specialRules: fetchedRules, isCreator } = await getProfileFlagsForGoogleSub(
     db,
     userRow.google_sub
@@ -652,6 +873,7 @@ export async function getPlayerProfile(
       nickname: userRow.nickname,
       createdAt: userRow.created_at,
       ...(isCreator ? { isCreator: true } : {}),
+      ...(highestTitleCode ? { titleCode: highestTitleCode } : {}),
     },
     isSelf,
     ...(isSelf
@@ -767,27 +989,33 @@ export async function getLeaderboard(
     viewerUserId ? [...eligibleUserIds, viewerUserId] : eligibleUserIds
   );
 
-  const rawEntries: LeaderboardEntry[] = (statsRes.results ?? []).map((row) => ({
-    rank: 0,
-    userId: row.user_id,
-    nickname: row.user_nickname,
-    ...(creatorUserIds.has(row.user_id) ? { isCreator: true } : {}),
-    elo: Math.round(row.elo),
-    gamesPlayed: row.games_played,
-    wins: row.wins,
-    winRate: pct(row.wins, row.games_played),
-    bestWinStreak: row.best_win_streak,
-    ...(gameType === 'bisca'
-      ? {
-          bisca: {
-            ...buildBiscaDetails(row),
-            badges: badgesByUser.get(row.user_id) ?? {},
-          },
-        }
-      : {}),
-    ...(gameType === 'tressette_perdere' ? { tressette: buildTressetteDetails(row) } : {}),
-    ...(gameType === 'briscola_chiamata' ? { briscola: buildBriscolaDetails(row) } : {}),
-  }));
+  const rawEntries: LeaderboardEntry[] = (statsRes.results ?? []).map((row) => {
+    const peakElo = resolveEffectivePeakElo(row);
+    const title = getLifetimePirateTitle(peakElo);
+    return {
+      rank: 0,
+      userId: row.user_id,
+      nickname: row.user_nickname,
+      ...(creatorUserIds.has(row.user_id) ? { isCreator: true } : {}),
+      ...(title ? { titleCode: title.code } : {}),
+      elo: Math.round(row.elo),
+      peakElo,
+      gamesPlayed: row.games_played,
+      wins: row.wins,
+      winRate: pct(row.wins, row.games_played),
+      bestWinStreak: row.best_win_streak,
+      ...(gameType === 'bisca'
+        ? {
+            bisca: {
+              ...buildBiscaDetails(row),
+              badges: badgesByUser.get(row.user_id) ?? {},
+            },
+          }
+        : {}),
+      ...(gameType === 'tressette_perdere' ? { tressette: buildTressetteDetails(row) } : {}),
+      ...(gameType === 'briscola_chiamata' ? { briscola: buildBriscolaDetails(row) } : {}),
+    };
+  });
 
   const dirMul = sortDir === 'asc' ? 1 : -1;
   rawEntries.sort((a, b) => {
@@ -829,12 +1057,16 @@ export async function getLeaderboard(
         }
         const gp = selfRow?.games_played ?? 0;
         const w = selfRow?.wins ?? 0;
+        const selfPeakElo = resolveEffectivePeakElo(selfRow);
+        const selfTitle = getLifetimePirateTitle(selfPeakElo);
         selfEntry = {
           rank: 0,
           userId: selfUser.id,
           nickname: selfUser.nickname,
           ...(creatorUserIds.has(selfUser.id) ? { isCreator: true } : {}),
+          ...(selfTitle ? { titleCode: selfTitle.code } : {}),
           elo: Math.round(selfRow?.elo ?? INITIAL_ELO),
+          peakElo: selfPeakElo,
           gamesPlayed: gp,
           wins: w,
           winRate: pct(w, gp),
