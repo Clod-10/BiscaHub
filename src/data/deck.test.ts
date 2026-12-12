@@ -3,24 +3,25 @@ import assert from 'node:assert/strict';
 import {
   HOMEPAGE_SHOWCASE_POOL,
   HOMEPAGE_SHOWCASE_SLOT_SUITS,
+  pickAceHomepageShowcaseCard,
   pickHomepageShowcaseCards,
   pickNextHomepageShowcaseCard,
   type HomepageShowcaseItem,
 } from './deck';
 
-test('HOMEPAGE_SHOWCASE_POOL contains exactly 12 figures, 4 aces, and 1 card back', () => {
-  assert.equal(HOMEPAGE_SHOWCASE_POOL.length, 17);
+test('HOMEPAGE_SHOWCASE_POOL contains exactly 12 figures and 4 aces with no card back', () => {
+  assert.equal(HOMEPAGE_SHOWCASE_POOL.length, 16);
   const backs = HOMEPAGE_SHOWCASE_POOL.filter((item) => item.kind === 'back');
   const aces = HOMEPAGE_SHOWCASE_POOL.filter((item) => item.kind === 'card' && item.rank === 1);
   const figures = HOMEPAGE_SHOWCASE_POOL.filter(
     (item) => item.kind === 'card' && (item.rank === 8 || item.rank === 9 || item.rank === 10)
   );
-  assert.equal(backs.length, 1);
+  assert.equal(backs.length, 0);
   assert.equal(aces.length, 4);
   assert.equal(figures.length, 12);
 });
 
-test('pickHomepageShowcaseCards assigns fixed suit per slot (denari, coppe, spade, bastoni) with at most one back', () => {
+test('pickHomepageShowcaseCards assigns fixed suit per slot (denari, coppe, spade, bastoni) with only face-up figures and aces', () => {
   assert.deepEqual(HOMEPAGE_SHOWCASE_SLOT_SUITS, ['denari', 'coppe', 'spade', 'bastoni']);
 
   for (let run = 0; run < 40; run++) {
@@ -33,64 +34,44 @@ test('pickHomepageShowcaseCards assigns fixed suit per slot (denari, coppe, spad
     assert.equal(picked.length, 4);
     assert.equal(new Set(picked.map((c) => c.key)).size, 4);
 
-    let backCount = 0;
     picked.forEach((item, idx) => {
-      if (item.kind === 'back') {
-        backCount += 1;
-      } else {
-        assert.equal(item.suit, HOMEPAGE_SHOWCASE_SLOT_SUITS[idx]);
-        assert.ok([1, 8, 9, 10].includes(item.rank));
-      }
+      assert.equal(item.kind, 'card');
+      assert.equal(item.suit, HOMEPAGE_SHOWCASE_SLOT_SUITS[idx]);
+      assert.ok([1, 8, 9, 10].includes(item.rank));
     });
-    assert.ok(backCount <= 1);
   }
 });
 
-test('pickNextHomepageShowcaseCard stays within the slot suit (plus back if unused elsewhere) with zero duplicates', () => {
-  const noBack: HomepageShowcaseItem[] = [
+test('pickNextHomepageShowcaseCard stays strictly within the slot suit figures/aces and never returns back', () => {
+  const initial: HomepageShowcaseItem[] = [
     { kind: 'card', key: 'denari-1', suit: 'denari', rank: 1 },
     { kind: 'card', key: 'coppe-10', suit: 'coppe', rank: 10 },
     { kind: 'card', key: 'spade-9', suit: 'spade', rank: 9 },
     { kind: 'card', key: 'bastoni-8', suit: 'bastoni', rank: 8 },
   ];
 
-  // Without back visible, any slot can draw either another ace/figure of its own suit or the card back
   for (let slot = 0; slot < 4; slot++) {
     const seen = new Set<string>();
-    for (let sample = 0; sample < 20; sample++) {
-      const next = pickNextHomepageShowcaseCard(noBack, slot, () => sample / 20);
-      assert.notEqual(next.key, noBack[slot].key);
-      if (next.kind === 'card') {
-        assert.equal(next.suit, HOMEPAGE_SHOWCASE_SLOT_SUITS[slot]);
-        assert.ok([1, 8, 9, 10].includes(next.rank));
-      }
+    for (let sample = 0; sample < 24; sample++) {
+      const next = pickNextHomepageShowcaseCard(initial, slot, () => sample / 24);
+      assert.equal(next.kind, 'card');
+      assert.notEqual(next.key, initial[slot].key);
+      assert.equal(next.suit, HOMEPAGE_SHOWCASE_SLOT_SUITS[slot]);
+      assert.ok([1, 8, 9, 10].includes(next.rank));
       seen.add(next.key);
     }
-    assert.ok(seen.has('back'), `Slot ${slot} should be able to draw card back when not shown elsewhere`);
+    assert.equal(seen.size, 3, `Slot ${slot} should cycle across the other 3 ace/figure cards of its suit`);
+    assert.equal(seen.has('back'), false);
   }
+});
 
-  // When back is already shown in slot 2, other slots must NEVER draw a duplicate back
-  const withBackInSlot2: HomepageShowcaseItem[] = [
-    { kind: 'card', key: 'denari-1', suit: 'denari', rank: 1 },
-    { kind: 'card', key: 'coppe-10', suit: 'coppe', rank: 10 },
-    { kind: 'back', key: 'back' },
-    { kind: 'card', key: 'bastoni-8', suit: 'bastoni', rank: 8 },
-  ];
-
-  for (const slot of [0, 1, 3]) {
-    for (let sample = 0; sample < 12; sample++) {
-      const next = pickNextHomepageShowcaseCard(withBackInSlot2, slot, () => sample / 12);
-      assert.equal(next.kind, 'card');
-      assert.equal(next.suit, HOMEPAGE_SHOWCASE_SLOT_SUITS[slot]);
-      assert.notEqual(next.key, withBackInSlot2[slot].key);
-    }
-  }
-
-  // Flipping the back card in slot 2 strictly reveals a spade ace/figure
-  for (let sample = 0; sample < 12; sample++) {
-    const next = pickNextHomepageShowcaseCard(withBackInSlot2, 2, () => sample / 12);
-    assert.equal(next.kind, 'card');
-    assert.equal(next.suit, 'spade');
-    assert.ok([1, 8, 9, 10].includes(next.rank));
-  }
+test('pickAceHomepageShowcaseCard returns the ace (rank 1) for each slot fixed suit', () => {
+  const expectedKeys = ['denari-1', 'coppe-1', 'spade-1', 'bastoni-1'] as const;
+  expectedKeys.forEach((expectedKey, slot) => {
+    const ace = pickAceHomepageShowcaseCard(slot);
+    assert.equal(ace.kind, 'card');
+    assert.equal(ace.key, expectedKey);
+    assert.equal(ace.suit, HOMEPAGE_SHOWCASE_SLOT_SUITS[slot]);
+    assert.equal(ace.rank, 1);
+  });
 });

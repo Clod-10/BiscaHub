@@ -3764,59 +3764,43 @@ export const GameTable: React.FC<GameTableProps> = ({
                           formattedElo.tone === 'positive'
                             ? {
                                 frame:
-                                  'bg-gradient-to-br from-[#17422f] via-[#0e2a1e] to-[#081912] border-[#34d399]/65 shadow-[inset_0_1px_0_rgba(167,243,208,0.28),0_4px_14px_rgba(16,185,129,0.22)]',
-                                iconBox:
-                                  'bg-emerald-400/15 border-emerald-300/35 text-[#6ee7b7]',
-                                value:
-                                  'text-[#86efac] drop-shadow-[0_1px_6px_rgba(52,211,153,0.32)]',
-                                unit: 'text-[#6ee7b7]/75',
+                                  'bg-gradient-to-b from-[#132920] to-[#0a1712] border-[#34d399]/35 shadow-[inset_0_1px_0_rgba(110,231,183,0.18)]',
+                                icon: 'text-[#34d399]',
+                                value: 'text-[#6ee7b7]',
                                 Icon: TrendingUp,
                               }
                             : formattedElo.tone === 'negative'
                               ? {
                                   frame:
-                                    'bg-gradient-to-br from-[#47161b] via-[#2d0e12] to-[#1a0709] border-[#f87171]/60 shadow-[inset_0_1px_0_rgba(254,202,202,0.24),0_4px_14px_rgba(239,68,68,0.22)]',
-                                  iconBox:
-                                    'bg-red-400/15 border-red-300/35 text-[#fca5a5]',
-                                  value:
-                                    'text-[#fca5a5] drop-shadow-[0_1px_6px_rgba(248,113,113,0.28)]',
-                                  unit: 'text-[#fca5a5]/75',
+                                    'bg-gradient-to-b from-[#231919] to-[#150f0f] border-[#9c6966]/35 shadow-[inset_0_1px_0_rgba(216,162,158,0.12)]',
+                                  icon: 'text-[#bd827e]',
+                                  value: 'text-[#d8a5a1]',
                                   Icon: TrendingDown,
                                 }
                               : {
                                   frame:
-                                    'bg-gradient-to-br from-[#2d241b] via-[#1f1812] to-[#14100b] border-[#d4a74a]/45 shadow-[inset_0_1px_0_rgba(245,208,120,0.2),0_4px_12px_rgba(0,0,0,0.35)]',
-                                  iconBox:
-                                    'bg-[#d4a74a]/12 border-[#d4a74a]/30 text-[#e7c97f]',
-                                  value: 'text-[#f5ecd8]',
-                                  unit: 'text-[#cbbba0]/80',
+                                    'bg-gradient-to-b from-[#221c15] to-[#15110c] border-[#d4a74a]/30 shadow-[inset_0_1px_0_rgba(245,208,120,0.12)]',
+                                  icon: 'text-[#cbbba0]',
+                                  value: 'text-[#e7dac2]',
                                   Icon: Minus,
                                 };
                         const EloIcon = eloPlaqueStyles.Icon;
                         return (
-                          <div
+                          <span
                             aria-label={formattedElo.ariaLabel}
                             data-testid={`final-elo-delta-${s.playerId}`}
-                            className={`inline-flex items-center justify-between gap-2 min-w-[5.65rem] sm:min-w-[6.35rem] rounded-xl border px-2.5 py-1.5 font-mono-num tabular-nums shrink-0 ${eloPlaqueStyles.frame}`}
+                            className={`inline-flex items-center justify-center gap-1 min-w-[3.45rem] sm:min-w-[3.8rem] rounded-md border px-2 py-[3px] font-mono-num tabular-nums shrink-0 ${eloPlaqueStyles.frame}`}
                           >
+                            <EloIcon
+                              className={`w-3 h-3 stroke-[2.3] shrink-0 ${eloPlaqueStyles.icon}`}
+                              aria-hidden="true"
+                            />
                             <span
-                              className={`inline-flex items-center justify-center w-6 h-6 rounded-lg border shrink-0 ${eloPlaqueStyles.iconBox}`}
+                              className={`text-xs sm:text-[13px] font-bold leading-none tracking-tight ${eloPlaqueStyles.value}`}
                             >
-                              <EloIcon className="w-3.5 h-3.5 stroke-[2.4]" aria-hidden="true" />
+                              {formattedElo.deltaText}
                             </span>
-                            <span className="flex flex-col items-end leading-none">
-                              <span
-                                className={`text-[15px] sm:text-base font-extrabold tracking-tight ${eloPlaqueStyles.value}`}
-                              >
-                                {formattedElo.deltaText}
-                              </span>
-                              <span
-                                className={`text-[8.5px] font-bold uppercase tracking-[0.18em] mt-0.5 ${eloPlaqueStyles.unit}`}
-                              >
-                                ELO
-                              </span>
-                            </span>
-                          </div>
+                          </span>
                         );
                       })()}
                     </div>

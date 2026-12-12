@@ -225,19 +225,16 @@ export const HOMEPAGE_SHOWCASE_SLOT_SUITS: readonly [Suit, Suit, Suit, Suit] = [
 ];
 
 const HOMEPAGE_SHOWCASE_RANKS: readonly Rank[] = [1, 8, 9, 10];
-const HOMEPAGE_BACK_ITEM: HomepageShowcaseItem = { kind: 'back', key: 'back' };
 
-export const HOMEPAGE_SHOWCASE_POOL: readonly HomepageShowcaseItem[] = [
-  HOMEPAGE_BACK_ITEM,
-  ...HOMEPAGE_SHOWCASE_SLOT_SUITS.flatMap((suit) =>
+export const HOMEPAGE_SHOWCASE_POOL: readonly HomepageShowcaseItem[] =
+  HOMEPAGE_SHOWCASE_SLOT_SUITS.flatMap((suit) =>
     HOMEPAGE_SHOWCASE_RANKS.map((rank) => ({
       kind: 'card' as const,
       key: `${suit}-${rank}`,
       suit,
       rank,
     }))
-  ),
-];
+  );
 
 function getSuitShowcaseCards(suit: Suit): HomepageShowcaseItem[] {
   return HOMEPAGE_SHOWCASE_RANKS.map((rank) => ({
@@ -254,31 +251,22 @@ function pickRandomIndex(length: number, rng: () => number): number {
 }
 
 /**
- * Picks 4 homepage showcase items with fixed suit per slot:
- * 0 = denari, 1 = coppe, 2 = spade, 3 = bastoni (always aces + figures),
- * while allowing at most one card back ('back') in any slot.
+ * Picks 4 face-up homepage showcase cards with fixed suit per slot:
+ * 0 = denari, 1 = coppe, 2 = spade, 3 = bastoni (always aces + figures, never card back).
  */
 export function pickHomepageShowcaseCards(
   rng: () => number = Math.random
 ): HomepageShowcaseItem[] {
-  // ~4/17 chance (matching 1 back in the 17-item pool) that one random slot starts face-down
-  const includeBack = rng() < 4 / HOMEPAGE_SHOWCASE_POOL.length;
-  const backSlot = includeBack ? pickRandomIndex(HOMEPAGE_SHOWCASE_SLOT_SUITS.length, rng) : -1;
-
-  return HOMEPAGE_SHOWCASE_SLOT_SUITS.map((suit, slotIdx) => {
-    if (slotIdx === backSlot) {
-      return HOMEPAGE_BACK_ITEM;
-    }
+  return HOMEPAGE_SHOWCASE_SLOT_SUITS.map((suit) => {
     const suitCards = getSuitShowcaseCards(suit);
     return suitCards[pickRandomIndex(suitCards.length, rng)];
   });
 }
 
 /**
- * Draws a fresh showcase item for the clicked slot:
- * - Only figures (8-10) and ace (1) of that slot's fixed suit (0=denari, 1=coppe, 2=spade, 3=bastoni)
- * - Plus the card back ('back') if no other slot currently shows the back
- * - Always different from the card currently in that slot, and never creating duplicates.
+ * Draws a fresh face-up showcase card for the clicked slot:
+ * - Strictly figures (8-10) and ace (1) of that slot's fixed suit (0=denari, 1=coppe, 2=spade, 3=bastoni)
+ * - Always different from the card currently in that slot, never showing the card back.
  */
 export function pickNextHomepageShowcaseCard(
   currentCards: readonly HomepageShowcaseItem[],
@@ -289,16 +277,26 @@ export function pickNextHomepageShowcaseCard(
     HOMEPAGE_SHOWCASE_SLOT_SUITS.length;
   const suit = HOMEPAGE_SHOWCASE_SLOT_SUITS[safeSlot];
   const currentKey = currentCards[safeSlot]?.key;
-  const backShownElsewhere = currentCards.some(
-    (item, idx) => idx !== safeSlot && item.key === HOMEPAGE_BACK_ITEM.key
-  );
-
-  const slotPool: HomepageShowcaseItem[] = backShownElsewhere
-    ? getSuitShowcaseCards(suit)
-    : [...getSuitShowcaseCards(suit), HOMEPAGE_BACK_ITEM];
-
+  const slotPool = getSuitShowcaseCards(suit);
   const candidates = slotPool.filter((item) => item.key !== currentKey);
   return candidates[pickRandomIndex(candidates.length, rng)] ?? slotPool[0];
+}
+
+/**
+ * Returns the Ace (rank 1) for the given homepage showcase slot's fixed suit
+ * (0=denari, 1=coppe, 2=spade, 3=bastoni), used for double-click / double-tap reveals.
+ */
+export function pickAceHomepageShowcaseCard(slotIndex: number): HomepageShowcaseItem {
+  const safeSlot =
+    ((slotIndex % HOMEPAGE_SHOWCASE_SLOT_SUITS.length) + HOMEPAGE_SHOWCASE_SLOT_SUITS.length) %
+    HOMEPAGE_SHOWCASE_SLOT_SUITS.length;
+  const suit = HOMEPAGE_SHOWCASE_SLOT_SUITS[safeSlot];
+  return {
+    kind: 'card',
+    key: `${suit}-1`,
+    suit,
+    rank: 1,
+  };
 }
 
 

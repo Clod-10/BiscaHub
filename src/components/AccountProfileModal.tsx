@@ -296,7 +296,7 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
                     className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-white/20 text-xs font-medium text-[#f5ecd8] hover:bg-white/10 cursor-pointer"
                   >
                     <LogOut className="w-3.5 h-3.5" />
-                    Esci
+                    Logout
                   </button>
                 )}
               </div>
@@ -377,8 +377,11 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
                           </span>
                           {gameSection.online.leaderboardEligible &&
                           gameSection.online.rank !== null ? (
-                            <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-[#0f291c] border border-[#34d399]/50 text-xs font-mono-num font-bold text-[#6ee7b7]">
-                              #{gameSection.online.rank} in classifica
+                            <span
+                              data-testid="profile-rank-badge"
+                              className="inline-flex items-center px-2 py-0.5 rounded-full bg-[#0f291c] border border-[#34d399]/50 text-xs font-mono-num font-bold text-[#6ee7b7]"
+                            >
+                              #{gameSection.online.rank}
                             </span>
                           ) : (
                             <span className="text-xs font-mono-num text-[#cbbba0]">
@@ -698,19 +701,6 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
                       <button
                         type="button"
                         disabled={busy || isInOnlineRoom}
-                        data-testid="profile-logout-btn"
-                        onClick={() => {
-                          void onLogout().then(() => onClose());
-                        }}
-                        className="min-h-[44px] inline-flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl border border-white/15 bg-[#110c09] text-xs font-medium text-[#e6dac3] hover:bg-white/10 disabled:opacity-45 disabled:cursor-not-allowed transition-colors cursor-pointer whitespace-nowrap"
-                      >
-                        <LogOut className="w-3.5 h-3.5 shrink-0" />
-                        Esci
-                      </button>
-
-                      <button
-                        type="button"
-                        disabled={busy || isInOnlineRoom}
                         data-testid="profile-delete-btn"
                         onClick={() => {
                           setEditingNick(false);
@@ -721,6 +711,19 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
                       >
                         <Trash2 className="w-3.5 h-3.5 shrink-0" />
                         Elimina account
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={busy || isInOnlineRoom}
+                        data-testid="profile-logout-btn"
+                        onClick={() => {
+                          void onLogout().then(() => onClose());
+                        }}
+                        className="min-h-[44px] inline-flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl border border-white/15 bg-[#110c09] text-xs font-medium text-[#e6dac3] hover:bg-white/10 disabled:opacity-45 disabled:cursor-not-allowed transition-colors cursor-pointer whitespace-nowrap"
+                      >
+                        <LogOut className="w-3.5 h-3.5 shrink-0" />
+                        Logout
                       </button>
                     </div>
                   )}

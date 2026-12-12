@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   buildCardDef,
+  pickAceHomepageShowcaseCard,
   pickNextHomepageShowcaseCard,
   type HomepageShowcaseItem,
 } from '../data/deck';
@@ -141,7 +142,7 @@ const InteractiveShowcaseCard: React.FC<InteractiveShowcaseCardProps> = ({
             onPointerMove={handlePointerMove}
             onPointerLeave={handlePointerLeave}
             aria-label={getCardAriaLabel(item)}
-            className="showcase-card-scene relative block p-0 border-0 bg-transparent rounded-xl cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f5d078] focus-visible:ring-offset-2 focus-visible:ring-offset-[#0f0b08]"
+            className="showcase-card-scene relative block p-0 border-0 bg-transparent rounded-xl cursor-pointer touch-manipulation select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f5d078] focus-visible:ring-offset-2 focus-visible:ring-offset-[#0f0b08]"
           >
             {/* Hover lift (desktop/pointer hover only so mobile taps never stay stuck lifted) */}
             <div className="transition-transform duration-200 [@media(hover:hover)]:group-hover:-translate-y-3">
@@ -237,6 +238,15 @@ export const HomepageCardFan: React.FC<HomepageCardFanProps> = ({ cards, onRepla
   visualsRef.current = slotVisuals;
   const timersRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
 
+  const lastTapAtRef = useRef<number[]>([0, 0, 0, 0]);
+  const pendingMidpointTargetRef = useRef<Array<HomepageShowcaseItem | null>>([
+    null,
+    null,
+    null,
+    null,
+  ]);
+  const queuedAceAfterFlipRef = useRef<boolean[]>([false, false, false, false]);
+
   const scheduleTimer = useCallback((fn: () => void, ms: number) => {
     const id = setTimeout(() => {
       timersRef.current.delete(id);
@@ -254,82 +264,21 @@ export const HomepageCardFan: React.FC<HomepageCardFanProps> = ({ cards, onRepla
     };
   }, []);
 
-  const handleFlipSlot = useCallback(
-    (slotIndex: number) => {
-      const currentVisual = visualsRef.current[slotIndex];
-      const currentCards = cardsRef.current;
-      const currentItem = currentCards[slotIndex];
-      if (!currentVisual || !currentItem || currentVisual.isFlipping) return;
-
-      const nextItem = pickNextHomepageShowcaseCard(currentCards, slotIndex);
+  const launchFaceFlip = useCallback(
+    (slotIndex: number, initialTarget: HomepageShowcaseItem) => {
+      pendingMidpointTargetRef.current[slotIndex] = initialTarget;
+      queuedAceAfterFlipRef.current[slotIndex] = false;
       soundFx.playCardSelect();
+      onReplaceCard(slotIndex, initialTarget);
 
-      // Update logical cards array immediately so rapid flips on OTHER slots never draw a duplicate
-      onReplaceCard(slotIndex, nextItem);
-
-      const isCurrentlyShowingBack = Math.round(currentVisual.angleDeg / 180) % 2 !== 0;
-
-      if (isCurrentlyShowingBack) {
-        // Back -> Face card: load nextItem onto hidden front face and flip 180deg cleanly
-        setSlotVisuals((prev) =>
-          prev.map((slot, idx) =>
-            idx === slotIndex
-              ? {
-                  ...slot,
-                  frontItem: nextItem.kind === 'card' ? nextItem : slot.frontItem,
-                  angleDeg: slot.angleDeg + 180,
-                  durationMs: 430,
-                  easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
-                  isFlipping: true,
-                  flashSeq: slot.flashSeq + 1,
-                }
-              : slot
-          )
-        );
-        scheduleTimer(() => {
-          setSlotVisuals((prev) =>
-            prev.map((slot, idx) =>
-              idx === slotIndex ? { ...slot, isFlipping: false } : slot
-            )
-          );
-        }, 450);
-        return;
-      }
-
-      if (nextItem.kind === 'back') {
-        // Face card -> Back: single smooth 180deg flip onto the real PirateCardBack
-        setSlotVisuals((prev) =>
-          prev.map((slot, idx) =>
-            idx === slotIndex
-              ? {
-                  ...slot,
-                  angleDeg: slot.angleDeg + 180,
-                  durationMs: 420,
-                  easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
-                  isFlipping: true,
-                  flashSeq: slot.flashSeq + 1,
-                }
-              : slot
-          )
-        );
-        scheduleTimer(() => {
-          setSlotVisuals((prev) =>
-            prev.map((slot, idx) =>
-              idx === slotIndex ? { ...slot, isFlipping: false } : slot
-            )
-          );
-        }, 440);
-        return;
-      }
-
-      // Face card -> New face card: two-stage 360deg turn through the real PirateCardBack
+      // Stage 1: turn face-down onto real PirateCardBack (240ms gives double-taps a seamless override window)
       setSlotVisuals((prev) =>
         prev.map((slot, idx) =>
           idx === slotIndex
             ? {
                 ...slot,
                 angleDeg: slot.angleDeg + 180,
-                durationMs: 220,
+                durationMs: 235,
                 easing: 'cubic-bezier(0.45, 0, 0.85, 0.55)',
                 isFlipping: true,
               }
@@ -338,14 +287,18 @@ export const HomepageCardFan: React.FC<HomepageCardFanProps> = ({ cards, onRepla
       );
 
       scheduleTimer(() => {
+        const resolvedTarget = pendingMidpointTargetRef.current[slotIndex] ?? initialTarget;
+        pendingMidpointTargetRef.current[slotIndex] = null;
+
+        // Stage 2: swap hidden front face to resolved target and flip open
         setSlotVisuals((prev) =>
           prev.map((slot, idx) =>
             idx === slotIndex
               ? {
                   ...slot,
-                  frontItem: nextItem,
+                  frontItem: resolvedTarget.kind === 'card' ? resolvedTarget : slot.frontItem,
                   angleDeg: slot.angleDeg + 180,
-                  durationMs: 300,
+                  durationMs: 295,
                   easing: 'cubic-bezier(0.16, 1, 0.3, 1)',
                   flashSeq: slot.flashSeq + 1,
                 }
@@ -359,10 +312,58 @@ export const HomepageCardFan: React.FC<HomepageCardFanProps> = ({ cards, onRepla
               idx === slotIndex ? { ...slot, isFlipping: false } : slot
             )
           );
-        }, 320);
-      }, 225);
+
+          // If a slightly slower double-tap landed during Stage 2, immediately flip to the Ace
+          if (queuedAceAfterFlipRef.current[slotIndex]) {
+            queuedAceAfterFlipRef.current[slotIndex] = false;
+            const aceItem = pickAceHomepageShowcaseCard(slotIndex);
+            if (cardsRef.current[slotIndex]?.key !== aceItem.key) {
+              launchFaceFlip(slotIndex, aceItem);
+            }
+          }
+        }, 315);
+      }, 240);
     },
     [onReplaceCard, scheduleTimer]
+  );
+
+  const handleFlipSlot = useCallback(
+    (slotIndex: number) => {
+      const currentVisual = visualsRef.current[slotIndex];
+      const currentCards = cardsRef.current;
+      const currentItem = currentCards[slotIndex];
+      if (!currentVisual || !currentItem) return;
+
+      const now = Date.now();
+      const prevTapAt = lastTapAtRef.current[slotIndex] ?? 0;
+      const isDoubleTap = prevTapAt > 0 && now - prevTapAt <= 360;
+      lastTapAtRef.current[slotIndex] = isDoubleTap ? 0 : now;
+
+      if (isDoubleTap) {
+        const aceItem = pickAceHomepageShowcaseCard(slotIndex);
+        if (pendingMidpointTargetRef.current[slotIndex] !== null) {
+          // Still turning face-down in Stage 1: seamlessly redirect reveal straight to the Ace!
+          pendingMidpointTargetRef.current[slotIndex] = aceItem;
+          onReplaceCard(slotIndex, aceItem);
+          return;
+        }
+        if (currentVisual.isFlipping) {
+          // Already opening in Stage 2: queue an immediate follow-up flip to the Ace
+          if (currentItem.key !== aceItem.key) {
+            queuedAceAfterFlipRef.current[slotIndex] = true;
+          }
+          return;
+        }
+        launchFaceFlip(slotIndex, aceItem);
+        return;
+      }
+
+      if (currentVisual.isFlipping) return;
+
+      const nextItem = pickNextHomepageShowcaseCard(currentCards, slotIndex);
+      launchFaceFlip(slotIndex, nextItem);
+    },
+    [launchFaceFlip, onReplaceCard]
   );
 
   return (
