@@ -448,7 +448,7 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
                           {typeof gameSection.online.peakElo === 'number' &&
                             gameSection.online.peakElo > gameSection.online.elo && (
                               <span className="text-[11px] font-mono-num text-[#9e8d73]">
-                                Picco {gameSection.online.peakElo}
+                                Peak {gameSection.online.peakElo}
                               </span>
                             )}
                         </div>

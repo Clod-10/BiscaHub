@@ -178,7 +178,8 @@ export interface PlayerIdentityBadgeProps {
 
 /**
  * Unified player identity mark shown next to names in Lobby, Table seats, Chat, Profile, and Leaderboard.
- * Priority: Creator emblem > Permanent Pirate Title acronym (replaces yellow checkmark!) > Verified checkmark.
+ * Creator shows the sovereign crown (plus any earned Pirate Title acronym alongside it);
+ * non-Creator shows Pirate Title acronym (replacing the yellow checkmark) or Verified checkmark.
  */
 export const PlayerIdentityBadge: React.FC<PlayerIdentityBadgeProps> = ({
   isCreator = false,
@@ -187,11 +188,19 @@ export const PlayerIdentityBadge: React.FC<PlayerIdentityBadgeProps> = ({
   size = 'sm',
   className = '',
 }) => {
+  const tagSize = size === 'xs' ? 'xs' : size === 'md' || size === 'lg' ? 'md' : 'sm';
   if (isCreator) {
+    if (titleCode) {
+      return (
+        <span className={`inline-flex items-center gap-1 shrink-0 align-middle ${className}`}>
+          <CreatorEmblem size={size} />
+          <PirateTitleTag code={titleCode} size={tagSize} />
+        </span>
+      );
+    }
     return <CreatorEmblem size={size} className={className} />;
   }
   if (titleCode) {
-    const tagSize = size === 'xs' ? 'xs' : size === 'md' || size === 'lg' ? 'md' : 'sm';
     return <PirateTitleTag code={titleCode} size={tagSize} className={className} />;
   }
   if (verified) {

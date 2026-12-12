@@ -499,12 +499,6 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
                               verified
                               size="xs"
                             />
-                            {isCreator && entry.titleCode && (
-                              <PirateTitleTag
-                                code={entry.titleCode}
-                                size="xs"
-                              />
-                            )}
                           </div>
                         </td>
                         {columns.map((col) => (

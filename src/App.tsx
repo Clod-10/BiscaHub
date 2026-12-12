@@ -25,6 +25,7 @@ import { useAccountAuth } from './hooks/useAccountAuth';
 import {
   CreatorEmblem,
   GoogleGIcon,
+  PirateTitleTag,
   PlayerIdentityBadge,
 } from './components/VerifiedAccountBadge';
 import { GoogleSignInModal } from './components/GoogleSignInModal';
@@ -1908,32 +1909,29 @@ export default function App() {
                         )}
                       </div>
                       <div className="min-w-0 flex-1">
-                        {accountAuth.user.isCreator ? (
-                          <div className="inline-flex flex-col items-center max-w-full">
-                            <span className="font-display text-base font-bold truncate max-w-full leading-tight text-[#f5d078]">
-                              {accountAuth.user.nickname}
-                            </span>
-                            <span className="mt-0.5 text-[10px] leading-none whitespace-nowrap text-[#e7c97f] font-semibold">
-                              Creator
-                            </span>
-                          </div>
-                        ) : (
-                          <>
-                            <div className="flex items-center gap-1.5 min-w-0">
-                              <span className="font-display text-base font-bold truncate leading-tight text-[#fdf8ec]">
-                                {accountAuth.user.nickname}
-                              </span>
-                              <PlayerIdentityBadge
-                                titleCode={accountAuth.user.titleCode}
-                                verified
-                                size="xs"
-                              />
-                            </div>
-                            <div className="mt-0.5 text-[10px] uppercase tracking-[0.16em] leading-none whitespace-nowrap text-[#a6957a] font-medium">
-                              A bordo
-                            </div>
-                          </>
-                        )}
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <span
+                            className={`font-display text-base font-bold truncate leading-tight ${
+                              accountAuth.user.isCreator ? 'text-[#f5d078]' : 'text-[#fdf8ec]'
+                            }`}
+                          >
+                            {accountAuth.user.nickname}
+                          </span>
+                          {accountAuth.user.isCreator ? (
+                            accountAuth.user.titleCode ? (
+                              <PirateTitleTag code={accountAuth.user.titleCode} size="xs" />
+                            ) : null
+                          ) : (
+                            <PlayerIdentityBadge
+                              titleCode={accountAuth.user.titleCode}
+                              verified
+                              size="xs"
+                            />
+                          )}
+                        </div>
+                        <div className="mt-0.5 text-[10px] uppercase tracking-[0.16em] leading-none whitespace-nowrap text-[#a6957a] font-medium">
+                          A bordo
+                        </div>
                       </div>
                       <span className="inline-flex items-center gap-0.5 text-xs font-semibold text-[#e7c97f] group-hover:text-[#fdf8ec] transition-colors shrink-0 whitespace-nowrap">
                         Profilo

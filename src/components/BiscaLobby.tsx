@@ -489,12 +489,6 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
                     </div>
                     <div className="text-[11px] text-[#9e8d73]">
                       Pirata {idx + 1}
-                      {isSeatCreator ? (
-                        <>
-                          {' · '}
-                          <span className="text-[#e7c97f] font-medium">Creator</span>
-                        </>
-                      ) : null}
                       {' · '}
                       {p.isBot
                         ? `Bot (${crewMeta?.avatarTitle ?? 'Pirata'})`
