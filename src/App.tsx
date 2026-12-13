@@ -2284,6 +2284,15 @@ export default function App() {
             userId={profileModalUserId}
             isSelfFallback={Boolean(accountAuth.user && profileModalUserId === accountAuth.user.id)}
             isInOnlineRoom={isOnline}
+            viewerGuestName={
+              accountAuth.isLoggedIn
+                ? null
+                : isOnline
+                  ? ((onlineRoom?.lobbyPlayers ?? []).find((p) => p.id === playerUid)?.name ??
+                      playerName.trim()) ||
+                    null
+                  : playerName.trim() || null
+            }
             busy={accountAuth.busy}
             onClose={() => setProfileModalUserId(null)}
             onSaveNickname={accountAuth.saveNickname}

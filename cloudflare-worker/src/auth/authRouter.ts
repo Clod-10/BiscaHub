@@ -12,6 +12,7 @@ import {
   createExchangeCode,
   createSession,
   deleteUserAccount,
+  getCreatorBeerLedger,
   getCreatorUserIds,
   getLeaderboard,
   getPlayerProfile,
@@ -477,7 +478,7 @@ export async function handleAccountHttpRequest(
     return jsonResponse({ ok: true }, 200, corsHeaders);
   }
 
-  // 14. Creator profile secret button: "Clicca qui" -> popup + FCM push (anti-spam: max 3 per 24h per caller)
+  // 14. Creator profile visit beer trigger -> popup + FCM push + permanent ledger (anti-spam: max 3 per 24h per caller)
   const creatorBeerMatch = /^\/api\/profile\/([A-Za-z0-9_-]{6,64})\/creator-beer$/.exec(path);
   if (method === 'POST' && creatorBeerMatch) {
     if (!checkAccountHttpRateLimit(request, 'profile_write', 12, nowMs)) {
@@ -494,11 +495,58 @@ export async function handleAccountHttpRequest(
 
     const token = extractAccountBearerOrHeaderToken(request);
     const viewer = token ? await resolveSessionUser(env.DB, token, nowMs) : null;
-    const actorKey = viewer?.id
-      ? `user:${viewer.id}`
-      : `ip:${await sha256Hex(getClientIp(request))}`;
 
-    const clickResult = await recordCreatorBeerClick(env.DB, { actorKey, nowMs });
+    // Never trigger beer popup/push/ledger when the Creator opens their own profile
+    if (viewer?.id === targetUserId) {
+      const selfPayload: CreatorBeerTriggerResponse = {
+        ok: true,
+        notified: false,
+        rateLimited: false,
+        remainingToday: 3,
+      };
+      return jsonResponse(selfPayload, 200, corsHeaders);
+    }
+
+    let cleanGuestName: string | null = null;
+    try {
+      const rawBody = await request.text();
+      if (rawBody && rawBody.length <= 2048) {
+        const parsedBody = JSON.parse(rawBody) as { guestName?: unknown };
+        if (typeof parsedBody?.guestName === 'string') {
+          const cleaned = parsedBody.guestName
+            .replace(/[\u0000-\u001f\u007f-\u009f]/g, '')
+            .replace(/\s+/g, ' ')
+            .trim()
+            .slice(0, 24);
+          if (cleaned.length > 0) {
+            cleanGuestName = cleaned;
+          }
+        }
+      }
+    } catch {
+      // Ignore malformed optional body; treat as unnamed guest
+    }
+
+    const ipHash = viewer?.id ? null : await sha256Hex(getClientIp(request));
+    const rateLimitKey = viewer?.id ? `user:${viewer.id}` : `ip:${ipHash}`;
+    const displayName = viewer?.nickname
+      ? viewer.nickname
+      : cleanGuestName
+        ? cleanGuestName
+        : 'Ospite';
+    const ledgerActorKey = viewer?.id
+      ? `user:${viewer.id}`
+      : cleanGuestName
+        ? `guest:${cleanGuestName.toLowerCase()}`
+        : `guest_anon:${(ipHash ?? '').slice(0, 12)}`;
+
+    const clickResult = await recordCreatorBeerClick(env.DB, {
+      actorKey: rateLimitKey,
+      ledgerActorKey,
+      userId: viewer?.id ?? null,
+      displayName,
+      nowMs,
+    });
     if (!clickResult.allowed) {
       const limitedPayload: CreatorBeerTriggerResponse = {
         ok: true,
@@ -513,17 +561,21 @@ export async function handleAccountHttpRequest(
     if (env.FCM_SERVICE_ACCOUNT_JSON) {
       const creatorTokens = await getUserPushTokens(env.DB, targetUserId);
       if (creatorTokens.length > 0) {
-        const senderLabel = viewer?.nickname ? viewer.nickname : 'Un pirata';
+        const senderLabel = viewer?.nickname
+          ? viewer.nickname
+          : cleanGuestName
+            ? cleanGuestName
+            : 'Un pirata';
         const safeSenderLabel = senderLabel.replace(/\./g, '.\u200B');
         const invalidTokens: string[] = [];
         for (const fcmToken of creatorTokens) {
           const pushRes = await sendFcmDataPush(env.FCM_SERVICE_ACCOUNT_JSON, {
             token: fcmToken,
             title: 'Birra in arrivo!',
-            body: `${safeSenderLabel} ha premuto il tasto segreto: ora ti deve ufficialmente una birra!`,
+            body: `${safeSenderLabel} ha aperto il tuo profilo: ora ti deve ufficialmente una birra!`,
             eventType: 'creator_beer',
             roomCode: '',
-            eventKey: `creator_beer:${actorKey}:${nowMs}`,
+            eventKey: `creator_beer:${rateLimitKey}:${nowMs}`,
           });
           if (pushRes.ok) {
             notified = true;
@@ -544,6 +596,32 @@ export async function handleAccountHttpRequest(
       remainingToday: clickResult.remainingToday,
     };
     return jsonResponse(payload, 200, corsHeaders);
+  }
+
+  // 15. Creator-only permanent beer ledger (ordered oldest -> newest)
+  const creatorLedgerMatch = /^\/api\/profile\/([A-Za-z0-9_-]{6,64})\/beer-ledger$/.exec(path);
+  if (method === 'GET' && creatorLedgerMatch) {
+    if (!checkAccountHttpRateLimit(request, 'profile_read', 30, nowMs)) {
+      return jsonError('RATE_LIMITED', 'Troppe richieste. Riprova tra un minuto.', 429, corsHeaders);
+    }
+    if (!env.DB) {
+      return jsonError('AUTH_DISABLED', 'Database account non disponibile.', 503, corsHeaders);
+    }
+    const token = extractAccountBearerOrHeaderToken(request);
+    if (!token) {
+      return jsonError('UNAUTHORIZED', 'Accesso richiesto.', 401, corsHeaders);
+    }
+    const viewer = await resolveSessionUser(env.DB, token, nowMs);
+    if (!viewer) {
+      return jsonError('UNAUTHORIZED', 'Sessione scaduta o non valida.', 401, corsHeaders);
+    }
+    const targetUserId = creatorLedgerMatch[1];
+    const creatorIds = await getCreatorUserIds(env.DB, [targetUserId]);
+    if (viewer.id !== targetUserId || !creatorIds.has(targetUserId)) {
+      return jsonError('FORBIDDEN', 'Registro riservato esclusivamente al Creator.', 403, corsHeaders);
+    }
+    const ledger = await getCreatorBeerLedger(env.DB);
+    return jsonResponse(ledger, 200, corsHeaders);
   }
 
   // Not an account/leaderboard route (fall through to room routes)

@@ -7,6 +7,7 @@ import {
   Globe,
   LogOut,
   RefreshCw,
+  ScrollText,
   Trash2,
   Trophy,
   X,
@@ -29,10 +30,12 @@ import {
   NICKNAME_MIN_LENGTH,
   validateNickname,
   type AuthUserSummary,
+  type CreatorBeerLedgerResponse,
   type PlayerProfileResponse,
 } from '../services/accountProtocol';
 import {
   AccountApiError,
+  fetchCreatorBeerLedger,
   fetchPlayerProfile,
   triggerCreatorBeer,
 } from '../services/accountService';
@@ -45,6 +48,7 @@ export interface AccountProfileModalProps {
   userId: string | null;
   isSelfFallback?: boolean;
   isInOnlineRoom?: boolean;
+  viewerGuestName?: string | null;
   busy: boolean;
   onClose: () => void;
   onSaveNickname: (
@@ -76,6 +80,7 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
   userId,
   isSelfFallback = false,
   isInOnlineRoom = false,
+  viewerGuestName = null,
   busy,
   onClose,
   onSaveNickname,
@@ -96,13 +101,22 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
 
-  // Creator secret button popup state
+  // Creator profile visit beer popup state (auto-triggered for non-Creator visitors)
   const [beerPopupOpen, setBeerPopupOpen] = useState(false);
   const [beerStatus, setBeerStatus] = useState<
     'idle' | 'sending' | 'sent' | 'rate_limited' | 'error'
   >('idle');
 
+  // Creator-only parchment beer ledger modal state
+  const [ledgerOpen, setLedgerOpen] = useState(false);
+  const [ledgerLoading, setLedgerLoading] = useState(false);
+  const [ledgerError, setLedgerError] = useState<string | null>(null);
+  const [ledgerData, setLedgerData] = useState<CreatorBeerLedgerResponse | null>(null);
+
   const profileRequestSeqRef = useRef(0);
+  const ledgerRequestSeqRef = useRef(0);
+  const openVisitSeqRef = useRef(0);
+  const autoBeerTriggeredVisitSeqRef = useRef(0);
 
   const loadProfile = useCallback(async (targetId: string) => {
     const seq = ++profileRequestSeqRef.current;
@@ -127,9 +141,33 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
     }
   }, []);
 
+  const loadBeerLedger = useCallback(async (creatorUserId: string) => {
+    const seq = ++ledgerRequestSeqRef.current;
+    setLedgerLoading(true);
+    setLedgerError(null);
+    try {
+      const data = await fetchCreatorBeerLedger(creatorUserId);
+      if (ledgerRequestSeqRef.current !== seq) return;
+      setLedgerData(data);
+    } catch (err) {
+      if (ledgerRequestSeqRef.current !== seq) return;
+      setLedgerError(
+        err instanceof AccountApiError
+          ? err.message
+          : 'Impossibile caricare il registro delle birre.'
+      );
+    } finally {
+      if (ledgerRequestSeqRef.current === seq) {
+        setLedgerLoading(false);
+      }
+    }
+  }, []);
+
   useEffect(() => {
+    openVisitSeqRef.current += 1;
     if (!userId) {
       profileRequestSeqRef.current += 1;
+      ledgerRequestSeqRef.current += 1;
       setProfile(null);
       setLoading(false);
       setLoadError(null);
@@ -140,8 +178,13 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
       setDeleteError(null);
       setBeerPopupOpen(false);
       setBeerStatus('idle');
+      setLedgerOpen(false);
+      setLedgerLoading(false);
+      setLedgerError(null);
+      setLedgerData(null);
       return;
     }
+    setProfile(null);
     setEditingNick(false);
     setConfirmDeleteOpen(false);
     setNickError(null);
@@ -149,16 +192,52 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
     setDeleteError(null);
     setBeerPopupOpen(false);
     setBeerStatus('idle');
+    setLedgerOpen(false);
+    setLedgerLoading(false);
+    setLedgerError(null);
+    setLedgerData(null);
     void loadProfile(userId);
     return () => {
       profileRequestSeqRef.current += 1;
+      ledgerRequestSeqRef.current += 1;
     };
   }, [userId, loadProfile]);
+
+  // Automatically trigger beer popup + push notification whenever someone other than the Creator opens the Creator's profile
+  useEffect(() => {
+    if (!userId || !profile || profile.user.id !== userId) return;
+    if (!profile.user.isCreator || profile.isSelf || isSelfFallback) return;
+    const visitSeq = openVisitSeqRef.current;
+    if (autoBeerTriggeredVisitSeqRef.current === visitSeq) return;
+    autoBeerTriggeredVisitSeqRef.current = visitSeq;
+
+    let cancelled = false;
+    setBeerPopupOpen(true);
+    setBeerStatus('sending');
+    void triggerCreatorBeer(profile.user.id, viewerGuestName)
+      .then((res) => {
+        if (!cancelled) {
+          setBeerStatus(res.rateLimited ? 'rate_limited' : 'sent');
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setBeerStatus('error');
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [userId, profile, isSelfFallback, viewerGuestName]);
 
   useEffect(() => {
     if (!userId) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && !busy) {
+        if (ledgerOpen) {
+          setLedgerOpen(false);
+          return;
+        }
         if (beerPopupOpen) {
           setBeerPopupOpen(false);
           return;
@@ -176,7 +255,7 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [userId, busy, beerPopupOpen, confirmDeleteOpen, editingNick, onClose]);
+  }, [userId, busy, ledgerOpen, beerPopupOpen, confirmDeleteOpen, editingNick, onClose]);
 
   const activeGameMeta = GAME_CATALOG[selectedGame];
   const isActiveGamePlayable = isPlayableGameType(selectedGame);
@@ -219,16 +298,10 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
     onClose();
   };
 
-  const handleCreatorSecretClick = async () => {
-    if (!profile?.user.isCreator) return;
-    setBeerPopupOpen(true);
-    setBeerStatus('sending');
-    try {
-      const res = await triggerCreatorBeer(profile.user.id);
-      setBeerStatus(res.rateLimited ? 'rate_limited' : 'sent');
-    } catch {
-      setBeerStatus('error');
-    }
+  const handleOpenBeerLedger = () => {
+    if (!profile?.user.isCreator || !profile.isSelf) return;
+    setLedgerOpen(true);
+    void loadBeerLedger(profile.user.id);
   };
 
   return (
@@ -287,15 +360,17 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
               </p>
             )}
           </div>
-          <div className="flex items-center gap-2 shrink-0">
-            {profile?.user.isCreator && (
+          <div className="flex items-center gap-1.5 shrink-0">
+            {profile?.user.isCreator && profile.isSelf && (
               <button
                 type="button"
-                data-testid="creator-secret-btn"
-                onClick={() => void handleCreatorSecretClick()}
-                className="creator-secret-btn px-3 py-1.5 rounded-lg text-xs font-extrabold tracking-wide border border-[#fef08a]/80 hover:brightness-110 active:scale-[0.98] transition-transform cursor-pointer whitespace-nowrap"
+                data-testid="creator-beer-ledger-btn"
+                onClick={handleOpenBeerLedger}
+                title="Registro delle birre"
+                aria-label="Registro delle birre"
+                className="p-2 rounded-lg text-[#f5d078] bg-[#2a1d0d] border border-[#d4a74a]/45 hover:bg-[#382610] hover:border-[#f5d078]/80 transition-colors cursor-pointer shrink-0"
               >
-                Clicca qui!
+                <ScrollText className="w-4 h-4" />
               </button>
             )}
             <button
@@ -828,6 +903,92 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
             >
               Alla salute!
             </button>
+          </div>
+        </div>
+      )}
+
+      {/* Creator-only Parchment Beer Ledger Popup */}
+      {ledgerOpen && profile?.user.isCreator && profile.isSelf && (
+        <div
+          className="fixed inset-0 z-[80] flex items-center justify-center bg-black/75 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="creator-beer-ledger-title"
+          data-testid="creator-beer-ledger-modal"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setLedgerOpen(false);
+          }}
+        >
+          <div className="w-full max-w-sm max-h-[80dvh] flex flex-col rounded-2xl bg-gradient-to-b from-[#251a0f] via-[#19120d] to-[#130d09] border border-[#f5d078]/60 shadow-[0_24px_60px_rgba(0,0,0,0.85),0_0_28px_rgba(245,208,120,0.18)] overflow-hidden">
+            <div className="flex items-center justify-between gap-2 px-4 py-3.5 border-b border-[#d4a74a]/25 bg-[#160f0a] shrink-0">
+              <div className="flex items-center gap-2 min-w-0">
+                <ScrollText className="w-4 h-4 text-[#f5d078] shrink-0" />
+                <h3
+                  id="creator-beer-ledger-title"
+                  className="font-display text-base font-bold text-[#f5d078] truncate"
+                >
+                  Registro delle Birre
+                </h3>
+                {ledgerData && (
+                  <span className="text-[11px] font-mono-num text-[#cbbba0] bg-[#24190e] border border-[#d4a74a]/30 rounded px-1.5 py-0.5 shrink-0">
+                    {ledgerData.totalBeers}
+                  </span>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => setLedgerOpen(false)}
+                aria-label="Chiudi registro birre"
+                className="p-1.5 rounded-lg text-[#cbbba0] hover:text-white hover:bg-white/10 cursor-pointer shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto px-4 py-3 space-y-1.5">
+              {ledgerLoading && !ledgerData ? (
+                <div className="py-8 text-center text-xs text-[#cbbba0]">
+                  Caricamento registro...
+                </div>
+              ) : ledgerError ? (
+                <div className="py-6 text-center space-y-2.5">
+                  <p className="text-xs text-[#fca5a5]">{ledgerError}</p>
+                  <button
+                    type="button"
+                    onClick={() => void loadBeerLedger(profile.user.id)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#d4a74a] text-[#140e09] text-xs font-semibold hover:bg-[#e5b95f] cursor-pointer"
+                  >
+                    <RefreshCw className="w-3 h-3" />
+                    Riprova
+                  </button>
+                </div>
+              ) : ledgerData && ledgerData.entries.length === 0 ? (
+                <div className="py-8 text-center text-xs text-[#a6957a]">
+                  Nessuna birra registrata ancora.
+                </div>
+              ) : ledgerData ? (
+                <ol className="space-y-1.5" data-testid="creator-beer-ledger-list">
+                  {ledgerData.entries.map((entry, idx) => (
+                    <li
+                      key={`${entry.displayName}-${entry.firstAt}-${idx}`}
+                      className="flex items-center justify-between gap-3 rounded-lg bg-[#120d09] border border-[#d4a74a]/20 px-3 py-2 text-xs"
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className="font-mono-num text-[11px] text-[#9e8d73] w-5 shrink-0">
+                          {idx + 1}.
+                        </span>
+                        <span className="font-semibold text-[#fdf8ec] truncate">
+                          {entry.displayName}
+                        </span>
+                      </div>
+                      <span className="font-mono-num font-bold text-[#f5d078] bg-[#24190e] border border-[#d4a74a]/35 rounded px-2 py-0.5 shrink-0">
+                        {entry.count}
+                      </span>
+                    </li>
+                  ))}
+                </ol>
+              ) : null}
+            </div>
           </div>
         </div>
       )}

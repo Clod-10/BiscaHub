@@ -7,6 +7,7 @@ import {
   type AuthMeResponse,
   type AuthSessionResponse,
   type AuthUserSummary,
+  type CreatorBeerLedgerResponse,
   type CreatorBeerTriggerResponse,
   type LeaderboardResponse,
   type OfflineMatchStatsRequest,
@@ -376,16 +377,32 @@ export async function unregisterAccountPushToken(token?: string): Promise<void> 
 }
 
 export async function triggerCreatorBeer(
-  creatorUserId: string
+  creatorUserId: string,
+  guestName?: string | null
 ): Promise<CreatorBeerTriggerResponse> {
+  const trimmedGuest = typeof guestName === 'string' ? guestName.trim() : '';
   return accountFetchJson<CreatorBeerTriggerResponse>(
     `/api/profile/${encodeURIComponent(creatorUserId)}/creator-beer`,
     {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: '{}',
+      body: JSON.stringify(trimmedGuest ? { guestName: trimmedGuest } : {}),
     },
     { timeoutMs: 8_000 }
+  );
+}
+
+export async function fetchCreatorBeerLedger(
+  creatorUserId: string
+): Promise<CreatorBeerLedgerResponse> {
+  const token = getStoredAccountToken();
+  if (!token) {
+    throw new AccountApiError('UNAUTHORIZED', 'Accesso richiesto.', 401);
+  }
+  return accountFetchJson<CreatorBeerLedgerResponse>(
+    `/api/profile/${encodeURIComponent(creatorUserId)}/beer-ledger`,
+    { method: 'GET' },
+    { token, timeoutMs: 8_000 }
   );
 }
 

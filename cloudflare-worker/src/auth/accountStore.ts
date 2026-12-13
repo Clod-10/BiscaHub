@@ -17,6 +17,7 @@ import {
   type AuthUserSummary,
   type BiscaStatsDetails,
   type BriscolaStatsDetails,
+  type CreatorBeerLedgerResponse,
   type CreatorPublicIdentity,
   type GameOfflineDifficultyStats,
   type GameOnlineStatsSummary,
@@ -426,7 +427,13 @@ export async function removeInvalidUserPushTokens(
 
 export async function recordCreatorBeerClick(
   db: D1Database,
-  params: { actorKey: string; nowMs?: number }
+  params: {
+    actorKey: string;
+    ledgerActorKey?: string;
+    userId?: string | null;
+    displayName?: string;
+    nowMs?: number;
+  }
 ): Promise<{ allowed: boolean; remainingToday: number }> {
   const nowMs = params.nowMs ?? Date.now();
   const cutoff = nowMs - CREATOR_BEER_WINDOW_MS;
@@ -448,6 +455,28 @@ export async function recordCreatorBeerClick(
         .prepare('INSERT INTO creator_beer_clicks (id, actor_key, created_at) VALUES (?, ?, ?)')
         .bind(clickId, params.actorKey, nowMs),
     ]);
+
+    const ledgerActorKey = params.ledgerActorKey ?? params.actorKey;
+    const displayName = (params.displayName ?? 'Ospite').trim() || 'Ospite';
+    const userId = params.userId ?? null;
+    try {
+      const ledgerId = `ledger_${generateSecureAccountToken(12)}`;
+      await db
+        .prepare(
+          `INSERT INTO creator_beer_ledger (id, actor_key, user_id, display_name, beer_count, first_at, last_at)
+           VALUES (?, ?, ?, ?, 1, ?, ?)
+           ON CONFLICT(actor_key) DO UPDATE SET
+             display_name = excluded.display_name,
+             user_id = COALESCE(excluded.user_id, creator_beer_ledger.user_id),
+             beer_count = creator_beer_ledger.beer_count + 1,
+             last_at = excluded.last_at`
+        )
+        .bind(ledgerId, ledgerActorKey, userId, displayName, nowMs, nowMs)
+        .run();
+    } catch {
+      // Ignore if migration 0003 has not been applied yet
+    }
+
     return {
       allowed: true,
       remainingToday: Math.max(0, CREATOR_BEER_MAX_CLICKS_24H - (recentCount + 1)),
@@ -455,6 +484,43 @@ export async function recordCreatorBeerClick(
   } catch {
     // Fail closed against spam if table is not yet migrated
     return { allowed: false, remainingToday: 0 };
+  }
+}
+
+export async function getCreatorBeerLedger(
+  db: D1Database
+): Promise<CreatorBeerLedgerResponse> {
+  try {
+    const res = await db
+      .prepare(
+        `SELECT
+           l.user_id AS user_id,
+           COALESCE(u.nickname, l.display_name) AS display_name,
+           l.beer_count AS beer_count,
+           l.first_at AS first_at,
+           l.last_at AS last_at
+         FROM creator_beer_ledger l
+         LEFT JOIN users u ON l.user_id = u.id
+         ORDER BY l.first_at ASC, l.id ASC`
+      )
+      .all<{
+        user_id: string | null;
+        display_name: string;
+        beer_count: number;
+        first_at: number;
+        last_at: number;
+      }>();
+    const entries = (res.results ?? []).map((row) => ({
+      displayName: row.display_name,
+      count: Math.max(1, Number(row.beer_count) || 1),
+      isRegistered: Boolean(row.user_id),
+      firstAt: Number(row.first_at) || 0,
+      lastAt: Number(row.last_at) || 0,
+    }));
+    const totalBeers = entries.reduce((sum, e) => sum + e.count, 0);
+    return { entries, totalBeers };
+  } catch {
+    return { entries: [], totalBeers: 0 };
   }
 }
 

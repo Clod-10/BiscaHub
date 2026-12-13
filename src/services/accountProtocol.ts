@@ -196,6 +196,19 @@ export interface CreatorBeerTriggerResponse {
   remainingToday: number;
 }
 
+export interface CreatorBeerLedgerEntry {
+  displayName: string;
+  count: number;
+  isRegistered: boolean;
+  firstAt: number;
+  lastAt: number;
+}
+
+export interface CreatorBeerLedgerResponse {
+  entries: CreatorBeerLedgerEntry[];
+  totalBeers: number;
+}
+
 export interface LeaderboardEntry {
   rank: number;
   userId: string;

@@ -626,56 +626,6 @@
   will-change: transform, opacity;
 }
 
-@keyframes creator-secret-sheen {
-  0% {
-    transform: translateX(-140%) skewX(-22deg);
-    opacity: 0;
-  }
-  20% {
-    opacity: 0.85;
-  }
-  55% {
-    transform: translateX(260%) skewX(-22deg);
-    opacity: 0;
-  }
-  100% {
-    transform: translateX(260%) skewX(-22deg);
-    opacity: 0;
-  }
-}
-
-@keyframes creator-secret-glow {
-  0%, 100% {
-    box-shadow: 0 0 10px rgba(245, 208, 120, 0.38), inset 0 1px 0 rgba(255, 250, 224, 0.65);
-  }
-  50% {
-    box-shadow: 0 0 22px rgba(245, 208, 120, 0.72), inset 0 1px 0 rgba(255, 250, 224, 0.9);
-  }
-}
-
-.creator-secret-btn {
-  position: relative;
-  overflow: hidden;
-  background: linear-gradient(135deg, #f8df95 0%, #d4a74a 48%, #f5d078 100%);
-  color: #160f08;
-  animation: creator-secret-glow 2.4s ease-in-out infinite;
-}
-
-.creator-secret-btn::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  width: 48%;
-  background: linear-gradient(
-    90deg,
-    transparent 0%,
-    rgba(255, 252, 235, 0.78) 50%,
-    transparent 100%
-  );
-  animation: creator-secret-sheen 3.2s ease-in-out infinite;
-  pointer-events: none;
-}
-
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;
@@ -689,13 +639,11 @@
   .animate-creator-entry-halo,
   .animate-creator-entry-sheen,
   .showcase-foil-overlay,
-  .animate-milestone-confetti,
-  .creator-secret-btn::after {
+  .animate-milestone-confetti {
     display: none !important;
   }
   .animate-showcase-bob,
-  .animate-showcase-deal,
-  .creator-secret-btn {
+  .animate-showcase-deal {
     animation: none !important;
   }
 }

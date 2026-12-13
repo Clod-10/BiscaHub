@@ -75,6 +75,18 @@ function createMockD1() {
   >();
   const pushTokens = new Map<string, { user_id: string; token: string; updated_at: number }>();
   const creatorBeerClicks: Array<{ id: string; actor_key: string; created_at: number }> = [];
+  const creatorBeerLedger = new Map<
+    string,
+    {
+      id: string;
+      actor_key: string;
+      user_id: string | null;
+      display_name: string;
+      beer_count: number;
+      first_at: number;
+      last_at: number;
+    }
+  >();
 
   function runSingle(sql: string, args: unknown[]): { results: unknown[] } {
     const q = sql.replace(/\s+/g, ' ').trim();
@@ -241,6 +253,47 @@ function createMockD1() {
         created_at: Number(args[2]),
       });
       return { results: [] };
+    }
+    if (q.startsWith('INSERT INTO creator_beer_ledger')) {
+      const id = String(args[0]);
+      const actorKey = String(args[1]);
+      const userId = args[2] === null || args[2] === undefined ? null : String(args[2]);
+      const displayName = String(args[3]);
+      const firstAt = Number(args[4]);
+      const lastAt = Number(args[5]);
+      const existing = creatorBeerLedger.get(actorKey);
+      if (existing) {
+        existing.display_name = displayName;
+        existing.user_id = userId ?? existing.user_id;
+        existing.beer_count += 1;
+        existing.last_at = lastAt;
+      } else {
+        creatorBeerLedger.set(actorKey, {
+          id,
+          actor_key: actorKey,
+          user_id: userId,
+          display_name: displayName,
+          beer_count: 1,
+          first_at: firstAt,
+          last_at: lastAt,
+        });
+      }
+      return { results: [] };
+    }
+    if (q.includes('FROM creator_beer_ledger l')) {
+      const rows = Array.from(creatorBeerLedger.values())
+        .sort((a, b) => (a.first_at !== b.first_at ? a.first_at - b.first_at : a.id.localeCompare(b.id)))
+        .map((row) => {
+          const u = row.user_id ? users.get(row.user_id) : undefined;
+          return {
+            user_id: row.user_id,
+            display_name: u?.nickname ?? row.display_name,
+            beer_count: row.beer_count,
+            first_at: row.first_at,
+            last_at: row.last_at,
+          };
+        });
+      return { results: rows };
     }
     if (q.startsWith('DELETE FROM user_game_stats WHERE user_id = ?')) {
       const uid = String(args[0]);
@@ -1028,6 +1081,86 @@ describe('D1 account, stats, ranking parity, and HTTP rate-limit regressions', (
     assert.equal(pushTokens.size, 1);
     assert.equal(pushTokens.has(`${creator.id}:${fakeFcmToken}`), false);
     assert.equal(pushTokens.has(`${guest.id}:${fakeFcmToken}`), true);
+
+    // Creator opening own profile does NOT increment beer ledger
+    const selfVisit = await handleAccountHttpRequest(
+      new Request(`https://biscahub-realtime.claudiomuzi1999.workers.dev/api/profile/${creator.id}/creator-beer`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${creatorSession}`,
+          'CF-Connecting-IP': '198.51.100.78',
+        },
+      }),
+      new URL(`https://biscahub-realtime.claudiomuzi1999.workers.dev/api/profile/${creator.id}/creator-beer`),
+      env,
+      {}
+    );
+    assert.equal(selfVisit?.status, 200);
+
+    // Anonymous visitor with chosen username records username (never IP) in beer ledger
+    const anonVisit = await handleAccountHttpRequest(
+      new Request(`https://biscahub-realtime.claudiomuzi1999.workers.dev/api/profile/${creator.id}/creator-beer`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'CF-Connecting-IP': '203.0.113.42',
+        },
+        body: JSON.stringify({ guestName: 'PirataAnon' }),
+      }),
+      new URL(`https://biscahub-realtime.claudiomuzi1999.workers.dev/api/profile/${creator.id}/creator-beer`),
+      env,
+      {}
+    );
+    assert.equal(anonVisit?.status, 200);
+
+    // Beer ledger endpoint is strictly Creator-only (401 unauth, 403 non-Creator, 200 Creator)
+    const unauthLedger = await handleAccountHttpRequest(
+      new Request(`https://biscahub-realtime.claudiomuzi1999.workers.dev/api/profile/${creator.id}/beer-ledger`, {
+        method: 'GET',
+      }),
+      new URL(`https://biscahub-realtime.claudiomuzi1999.workers.dev/api/profile/${creator.id}/beer-ledger`),
+      env,
+      {}
+    );
+    assert.equal(unauthLedger?.status, 401);
+
+    const guestLedger = await handleAccountHttpRequest(
+      new Request(`https://biscahub-realtime.claudiomuzi1999.workers.dev/api/profile/${creator.id}/beer-ledger`, {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${guestSession}` },
+      }),
+      new URL(`https://biscahub-realtime.claudiomuzi1999.workers.dev/api/profile/${creator.id}/beer-ledger`),
+      env,
+      {}
+    );
+    assert.equal(guestLedger?.status, 403);
+
+    const creatorLedgerRes = await handleAccountHttpRequest(
+      new Request(`https://biscahub-realtime.claudiomuzi1999.workers.dev/api/profile/${creator.id}/beer-ledger`, {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${creatorSession}` },
+      }),
+      new URL(`https://biscahub-realtime.claudiomuzi1999.workers.dev/api/profile/${creator.id}/beer-ledger`),
+      env,
+      {}
+    );
+    assert.equal(creatorLedgerRes?.status, 200);
+    const ledgerBody = (await creatorLedgerRes!.json()) as {
+      entries: Array<{ displayName: string; count: number; isRegistered: boolean }>;
+      totalBeers: number;
+    };
+    assert.equal(ledgerBody.totalBeers, 4);
+    assert.deepEqual(
+      ledgerBody.entries.map((e) => ({
+        displayName: e.displayName,
+        count: e.count,
+        isRegistered: e.isRegistered,
+      })),
+      [
+        { displayName: 'OspiteUno', count: 3, isRegistered: true },
+        { displayName: 'PirataAnon', count: 1, isRegistered: false },
+      ]
+    );
 
     resetAccountHttpRateLimitsForTest();
   });

@@ -2538,12 +2538,6 @@ export const GameTable: React.FC<GameTableProps> = ({
                 pendingAceCardId ? 'min-h-[126px] sm:min-h-[164px]' : ''
               }`}
             >
-              {isBlindRound && (match.phase === 'BIDDING' || match.phase === 'PLAYING') && (
-                <div className="rounded-lg bg-[#19120d]/85 border border-[#f59e0b]/45 px-3 py-1 text-[11px] sm:text-xs text-[#fcd34d] text-center max-w-md">
-                  Giro alla cieca: non vedi la tua carta, ma vedi quelle degli altri pirati
-                </div>
-              )}
-
               {nudgeBanner && <TurnNudgeBanner banner={nudgeBanner} />}
 
               <div
@@ -2940,7 +2934,6 @@ export const GameTable: React.FC<GameTableProps> = ({
                           size="xs"
                         />
                       ))}
-                    <span className="text-[#d4a74a] text-[11px] sm:text-xs font-normal shrink-0">(Tu)</span>
                     {isPerpetualLeggeIvanActiveForPlayer(match, humanPlayer.id) && (
                       <PerpetualIvanBadge playerId={humanPlayer.id} />
                     )}
