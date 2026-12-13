@@ -48,7 +48,11 @@ import {
   sendFriendRequest,
   triggerCreatorBeer,
 } from '../services/accountService';
-import { buildEloChartModel } from '../utils/eloChart';
+import {
+  buildEloChartModel,
+  findNearestEloChartNodeIndex,
+  getEloChartNodeTag,
+} from '../utils/eloChart';
 import {
   PirateTitleTag,
   PlayerIdentityBadge,
@@ -695,6 +699,17 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
                           ? selectedChartIdx
                           : chartModel.nodes.length - 1;
                       const activeNode = chartModel.nodes[activeIdx];
+                      const activeNodeTag = getEloChartNodeTag(activeNode);
+                      const scrubChartFromClientX = (
+                        clientX: number,
+                        svgEl: SVGSVGElement
+                      ) => {
+                        const rect = svgEl.getBoundingClientRect();
+                        if (rect.width <= 0) return;
+                        const svgX = ((clientX - rect.left) / rect.width) * 320;
+                        const nearest = findNearestEloChartNodeIndex(chartModel.nodes, svgX);
+                        setSelectedChartIdx(nearest);
+                      };
                       return (
                         <div
                           data-testid="elo-chart-panel"
@@ -706,11 +721,11 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
                                 {chartModel.matchCount}
                               </strong>{' '}
                               {chartModel.matchCount === 1 ? 'partita' : 'partite'}
-                              {chartModel.hasEstimatedHistory && (
-                                <span className="text-[#8f7e64]"> · storico stimato</span>
-                              )}
                             </span>
-                            <span className="font-mono-num text-[#e6dac3] flex items-center gap-1.5">
+                            <span
+                              data-testid="elo-chart-readout"
+                              className="font-mono-num text-[#e6dac3] flex items-center gap-1.5"
+                            >
                               <strong className="text-[#f5d078]">{activeNode.elo} ELO</strong>
                               {!activeNode.isBaseline && !activeNode.isEstimated && (
                                 <span
@@ -732,19 +747,32 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
                                   · {formatItalianDate(activeNode.recordedAt)}
                                 </span>
                               )}
-                              {activeNode.isBaseline && (
-                                <span className="text-[#9e8d73]">· Inizio</span>
-                              )}
-                              {!activeNode.isBaseline && activeNode.isEstimated && (
-                                <span className="text-[#9e8d73]">· Stima storica</span>
+                              {activeNodeTag && (
+                                <span className="text-[#9e8d73]">· {activeNodeTag}</span>
                               )}
                             </span>
                           </div>
                           <svg
+                            data-testid="elo-chart-svg"
                             viewBox="0 0 320 112"
-                            className="w-full h-28 select-none overflow-visible"
+                            className="w-full h-28 select-none overflow-visible cursor-crosshair touch-none"
                             role="img"
                             aria-label="Grafico andamento ELO"
+                            onPointerDown={(e) => {
+                              if (e.pointerType !== 'mouse') {
+                                try {
+                                  e.currentTarget.setPointerCapture(e.pointerId);
+                                } catch {
+                                  // Ignore capture failures on synthetic events
+                                }
+                              }
+                              scrubChartFromClientX(e.clientX, e.currentTarget);
+                            }}
+                            onPointerMove={(e) => {
+                              if (e.pointerType === 'mouse' || e.buttons > 0) {
+                                scrubChartFromClientX(e.clientX, e.currentTarget);
+                              }
+                            }}
                           >
                             <defs>
                               <linearGradient id="elo-chart-fill" x1="0" y1="0" x2="0" y2="1">
@@ -796,7 +824,7 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
                                   y1={chartModel.peakLineY}
                                   x2="310"
                                   y2={chartModel.peakLineY}
-                                  stroke="rgba(245,208,120,0.4)"
+                                  stroke="rgba(245,208,120,0.35)"
                                   strokeWidth="1"
                                   strokeDasharray="3 3"
                                 />
@@ -815,60 +843,40 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
                             {chartModel.areaPath && (
                               <path d={chartModel.areaPath} fill="url(#elo-chart-fill)" />
                             )}
-                            {chartModel.estimatedLinePath && (
+                            {chartModel.linePath && (
                               <path
-                                d={chartModel.estimatedLinePath}
-                                fill="none"
-                                stroke="#d4a74a"
-                                strokeOpacity="0.68"
-                                strokeWidth="1.8"
-                                strokeDasharray="3.5 2.5"
-                                strokeLinecap="round"
-                                strokeLinejoin="round"
-                              />
-                            )}
-                            {chartModel.realLinePath && (
-                              <path
-                                d={chartModel.realLinePath}
+                                d={chartModel.linePath}
                                 fill="none"
                                 stroke="#f5d078"
-                                strokeWidth="2.2"
+                                strokeWidth="2.1"
                                 strokeLinecap="round"
                                 strokeLinejoin="round"
                               />
                             )}
-                            {chartModel.nodes.map((node, idx) => {
-                              const isSelected = idx === activeIdx;
-                              const isEndpoint = idx === 0 || idx === chartModel.nodes.length - 1;
-                              const showVisibleDot =
-                                isSelected || !node.isEstimated || isEndpoint || node.elo === chartModel.peakElo;
-                              return (
-                                <g
-                                  key={`${node.recordedAt}-${idx}`}
-                                  onClick={() => setSelectedChartIdx(idx)}
-                                  onMouseEnter={() => setSelectedChartIdx(idx)}
-                                  className="cursor-pointer"
-                                >
-                                  <circle cx={node.x} cy={node.y} r="8" fill="transparent" />
-                                  {showVisibleDot && (
-                                    <circle
-                                      cx={node.x}
-                                      cy={node.y}
-                                      r={isSelected ? 4 : node.isEstimated ? 1.8 : 2.3}
-                                      fill={
-                                        isSelected
-                                          ? '#fef08a'
-                                          : node.isEstimated
-                                            ? '#b78b36'
-                                            : '#d4a74a'
-                                      }
-                                      stroke="#19120d"
-                                      strokeWidth="1.2"
-                                    />
-                                  )}
-                                </g>
-                              );
-                            })}
+                            {/* Chess.com-style vertical guide + single active marker on the continuous curve */}
+                            <line
+                              x1={activeNode.x}
+                              y1="12"
+                              x2={activeNode.x}
+                              y2="100"
+                              stroke="rgba(245,208,120,0.34)"
+                              strokeWidth="1"
+                              strokeDasharray="2 2"
+                            />
+                            <circle
+                              cx={activeNode.x}
+                              cy={activeNode.y}
+                              r="7"
+                              fill="rgba(245,208,120,0.18)"
+                            />
+                            <circle
+                              cx={activeNode.x}
+                              cy={activeNode.y}
+                              r="3.6"
+                              fill="#fef08a"
+                              stroke="#19120d"
+                              strokeWidth="1.4"
+                            />
                           </svg>
                         </div>
                       );

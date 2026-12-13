@@ -1825,10 +1825,12 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setRulesOpen(true)}
-                className="inline-flex items-center justify-center gap-1 sm:gap-2 h-8 sm:h-9 px-2 sm:px-3.5 rounded-lg border border-white/15 bg-[#18110c]/85 text-[11px] sm:text-xs font-medium text-[#d6cbb8] hover:text-white hover:bg-white/10 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                aria-label="Regole"
+                title="Regole"
+                className="inline-flex items-center justify-center sm:gap-2 w-8 h-8 sm:w-auto sm:h-9 sm:px-3.5 rounded-lg border border-white/15 bg-[#18110c]/85 text-xs font-medium text-[#d6cbb8] hover:text-white hover:bg-white/10 transition-colors cursor-pointer whitespace-nowrap shrink-0"
               >
-                <BookOpen className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
-                Regole
+                <BookOpen className="w-4 h-4" />
+                <span className="hidden sm:inline">Regole</span>
               </button>
               {accountAuth.isLoggedIn && accountAuth.user ? (
                 <>

@@ -822,7 +822,7 @@ export async function handleAccountHttpRequest(
           const pushRes = await sendFcmDataPush(env.FCM_SERVICE_ACCOUNT_JSON, {
             token: fcmToken,
             title: 'Invito al tavolo',
-            body: `${safeSender} ti invita nella stanza ${roomCode}!`,
+            body: `${safeSender} ti invita a giocare con lui!`,
             eventType: 'room_invite',
             roomCode,
             eventKey: `room_invite:${roomCode}:${user.id}:${nowMs}`,

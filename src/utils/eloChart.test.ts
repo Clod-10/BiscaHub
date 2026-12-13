@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { buildEloChartModel } from './eloChart';
+import {
+  buildEloChartModel,
+  findNearestEloChartNodeIndex,
+  getEloChartNodeTag,
+} from './eloChart';
 
 test('buildEloChartModel returns null when history is empty and no games played', () => {
   assert.equal(buildEloChartModel({ history: [], currentElo: 1200, peakElo: 1200, gamesPlayed: 0 }), null);
@@ -84,6 +88,17 @@ test('buildEloChartModel stitches reconstructed prior games seamlessly into real
   assert.equal(estNodes[estNodes.length - 1].elo, 1500);
   assert.ok(model.estimatedLinePath.startsWith('M '));
   assert.ok(model.realLinePath.startsWith('M '));
+
+  // Tag visibility: baseline -> Inizio, estimated -> Stima, real (including default latest node) -> null
+  assert.equal(getEloChartNodeTag(model.nodes[0]), 'Inizio');
+  assert.equal(getEloChartNodeTag(estNodes[1]), 'Stima');
+  assert.equal(getEloChartNodeTag(model.nodes[model.nodes.length - 1]), null);
+
+  // Continuous pointer scrubbing snaps to nearest node across the chart width
+  assert.equal(findNearestEloChartNodeIndex(model.nodes, 0), 0);
+  assert.equal(findNearestEloChartNodeIndex(model.nodes, 999), model.nodes.length - 1);
+  const midIdx = Math.floor(model.nodes.length / 2);
+  assert.equal(findNearestEloChartNodeIndex(model.nodes, model.nodes[midIdx].x + 0.2), midIdx);
 });
 
 test('buildEloChartModel handles flat series and distant historical peak without NaN', () => {
@@ -104,3 +119,5 @@ test('buildEloChartModel handles flat series and distant historical peak without
   assert.equal(model.peakLineY, null);
   assert.equal(model.peakElo, 1950);
 });
+
+

@@ -379,3 +379,40 @@ export function buildEloChartModel(params: {
     maxObservedElo,
   };
 }
+
+/**
+ * Returns the concise suffix tag for the currently selected ELO chart node:
+ * - 'Inizio' for the 1200 starting baseline node
+ * - 'Stima' only when an estimated historical node is selected
+ * - null for real recorded match nodes (so no estimate label is shown)
+ */
+export function getEloChartNodeTag(
+  node: Pick<EloChartNode, 'isBaseline' | 'isEstimated'>
+): 'Inizio' | 'Stima' | null {
+  if (node.isBaseline) return 'Inizio';
+  if (node.isEstimated) return 'Stima';
+  return null;
+}
+
+/**
+ * Finds the index of the ELO chart node closest horizontally to an SVG X coordinate,
+ * enabling Chess.com-style continuous hover/touch scrubbing without static dot clutter.
+ */
+export function findNearestEloChartNodeIndex(
+  nodes: readonly Pick<EloChartNode, 'x'>[],
+  svgX: number
+): number {
+  if (nodes.length <= 1) return 0;
+  let bestIdx = 0;
+  let bestDist = Math.abs(nodes[0].x - svgX);
+  for (let i = 1; i < nodes.length; i++) {
+    const dist = Math.abs(nodes[i].x - svgX);
+    if (dist < bestDist) {
+      bestDist = dist;
+      bestIdx = i;
+    }
+  }
+  return bestIdx;
+}
+
+
