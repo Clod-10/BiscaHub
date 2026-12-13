@@ -80,6 +80,7 @@ export function normalizeBiscaRules(raw: Partial<BiscaRules> | undefined): Bisca
     raw?.ghostViewOnEliminated === undefined
       ? Boolean(DEFAULT_BISCA_RULES.ghostViewOnEliminated)
       : Boolean(raw.ghostViewOnEliminated);
+  const botPersonalities = Boolean(raw?.botPersonalities);
 
   return {
     initialLives,
@@ -88,6 +89,7 @@ export function normalizeBiscaRules(raw: Partial<BiscaRules> | undefined): Bisca
     botDifficulty,
     bonusLifeOnBlindWin,
     ghostViewOnEliminated,
+    botPersonalities,
   };
 }
 
@@ -267,6 +269,7 @@ function refreshBiscaMatchSchedules(
         trickAwards: newlyAdded,
         players: match.players,
         allowRandomBeers: false,
+        botPersonalities: Boolean(match.rules.botPersonalities),
       });
       if (decision) {
         schedule.lastManualRoundByBot[decision.botId] = match.roundIndex;
@@ -845,6 +848,7 @@ export const biscaServerAdapter: ServerGameAdapter<BiscaRules, BiscaMatchState> 
         const picked = chooseImpatientBotReaction({
           players: match.players,
           activePlayerId: active.id,
+          botPersonalities: Boolean(match.rules.botPersonalities),
         });
         if (picked) {
           schedule.lastManualRoundByBot[picked.botId] = match.roundIndex;
@@ -871,6 +875,7 @@ export const biscaServerAdapter: ServerGameAdapter<BiscaRules, BiscaMatchState> 
         players: match.players,
         roundIndex: match.roundIndex,
         lastManualRoundByBot: schedule.lastManualRoundByBot,
+        botPersonalities: Boolean(match.rules.botPersonalities),
       });
       if (decision) {
         schedule.lastManualRoundByBot[decision.botId] = match.roundIndex;

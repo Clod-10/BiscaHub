@@ -1970,7 +1970,7 @@ export function buildClientRoomSnapshot(
  * Builds the server-authoritative ranked scoring payload when a valid online match
  * reaches GAME_OVER (once per match). Applies host abandon verdicts ('loss' = last place,
  * 'ignore' = excluded from ELO & stats), ignores anonymous humans, attaches luck-adjusted
- * match context (lives & starting cards), and includes initial Avanzato bots at ADVANCED_BOT_ELO (1800).
+ * match context (lives & starting cards), and includes initial Avanzato bots at ADVANCED_BOT_ELO (2000).
  */
 export function buildOnlineMatchScoringPayload(
   state: ServerRoomState

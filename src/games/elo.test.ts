@@ -4,14 +4,19 @@ import {
   ADVANCED_BOT_ELO,
   BOT_DIFFICULTY_ELO,
   buildBiscaMatchPlayerStats,
+  computeExpectedPairwiseScore,
   computeMatchLuckWeight,
   computePairwiseEloUpdates,
   ELO_LEGEND_K_FACTOR,
   ELO_LOGISTIC_SCALE,
   ELO_MASTER_K_FACTOR,
+  ELO_MAX_LUCK_BRAKE,
   ELO_MAX_SINGLE_MATCH_LOSS,
+  ELO_MAX_SKILL_SHIELD,
+  ELO_PLACEMENT_GAMES,
   ELO_PLACEMENT_K_FACTOR,
   ELO_PLACEMENT_MAX_LOSS,
+  ELO_VARIANCE_FLOOR,
   evaluateEloMilestoneCelebration,
   getEloTier,
   getHighestPirateTitleCode,
@@ -20,6 +25,7 @@ import {
   INITIAL_ELO,
   PIRATE_TITLES,
   resolvePlayerBaseKFactor,
+  resolvePlayerMaxSingleMatchLoss,
 } from './elo';
 import {
   createMatch,
@@ -29,12 +35,20 @@ import {
 
 test('ELO scale constants align with 3000 theoretical ceiling and calibrated bot anchors', () => {
   assert.equal(INITIAL_ELO, 1200);
-  assert.equal(BOT_DIFFICULTY_ELO.principiante, 900);
-  assert.equal(BOT_DIFFICULTY_ELO.intermedio, 1350);
-  assert.equal(BOT_DIFFICULTY_ELO.difficile, 1800);
-  assert.equal(ADVANCED_BOT_ELO, 1800);
+  assert.equal(BOT_DIFFICULTY_ELO.principiante, 1000);
+  assert.equal(BOT_DIFFICULTY_ELO.intermedio, 1500);
+  assert.equal(BOT_DIFFICULTY_ELO.difficile, 2000);
+  assert.equal(ADVANCED_BOT_ELO, 2000);
   assert.equal(GOD_BOT_THEORETICAL_ELO, 3000);
   assert.equal(ELO_LOGISTIC_SCALE, 800);
+  assert.equal(ELO_VARIANCE_FLOOR, 0.12);
+
+  // Symmetry & card-variance floor checks
+  assert.equal(computeExpectedPairwiseScore(1200, 1200), 0.5);
+  const eLow = computeExpectedPairwiseScore(1200, 2000);
+  const eHigh = computeExpectedPairwiseScore(2000, 1200);
+  assert.ok(Math.abs(eLow + eHigh - 1) < 1e-12, 'expected scores must remain strictly symmetric');
+  assert.ok(eLow > 0.18 && eLow < 0.20, `expected 1200 vs 2000 pairwise ~0.189, got ${eLow}`);
 });
 
 test('computePairwiseEloUpdates: 2-player established equal ELO win/loss is zero-sum (+16 / -16) and ties are 0', () => {
@@ -55,20 +69,50 @@ test('computePairwiseEloUpdates: 2-player established equal ELO win/loss is zero
   assert.equal(tie.u2.delta, 0);
 });
 
-test('computePairwiseEloUpdates: dynamic K-factor accelerates placement (<10 games) and stabilizes Master/Legend tiers', () => {
+test('computePairwiseEloUpdates: dynamic K-factor tapers smoothly over first 20 games and stabilizes Master/Legend tiers', () => {
+  assert.equal(ELO_PLACEMENT_GAMES, 20);
+  // Game 1 (gamesPlayed=0) starts at K=64 and smoothly decreases every game down to K=32 at game 20 (gamesPlayed=19)
   assert.equal(resolvePlayerBaseKFactor(1200, 0), ELO_PLACEMENT_K_FACTOR);
-  assert.equal(resolvePlayerBaseKFactor(1200, 9), ELO_PLACEMENT_K_FACTOR);
-  assert.equal(resolvePlayerBaseKFactor(1200, 10), 32);
+  assert.equal(resolvePlayerBaseKFactor(1200, 19), 32);
+  assert.equal(resolvePlayerBaseKFactor(1200, 20), 32);
+  assert.equal(resolvePlayerMaxSingleMatchLoss(0), ELO_PLACEMENT_MAX_LOSS);
+  assert.equal(resolvePlayerMaxSingleMatchLoss(19), ELO_MAX_SINGLE_MATCH_LOSS);
+  assert.equal(resolvePlayerMaxSingleMatchLoss(20), ELO_MAX_SINGLE_MATCH_LOSS);
+  for (let g = 1; g < ELO_PLACEMENT_GAMES; g++) {
+    assert.ok(
+      resolvePlayerBaseKFactor(1200, g) < resolvePlayerBaseKFactor(1200, g - 1),
+      `expected K to decrease strictly from game ${g} to ${g + 1}`
+    );
+    assert.ok(
+      resolvePlayerMaxSingleMatchLoss(g) < resolvePlayerMaxSingleMatchLoss(g - 1),
+      `expected maxLoss to decrease strictly from game ${g} to ${g + 1}`
+    );
+  }
   assert.equal(resolvePlayerBaseKFactor(2250, 30), ELO_MASTER_K_FACTOR);
   assert.equal(resolvePlayerBaseKFactor(2650, 50), ELO_LEGEND_K_FACTOR);
 
-  // Placement players get K=64 (+32 on equal 1v1 win, capped at -28 on loss)
-  const placement = computePairwiseEloUpdates([
-    { id: 'u1', elo: 1200, rank: 1, isBot: false, gamesPlayed: 3 },
-    { id: 'u2', elo: 1200, rank: 2, isBot: false, gamesPlayed: 3 },
+  // First ranked game (gamesPlayed=0) gets full K=64 (+32 on equal 1v1 win, capped at -28 on loss)
+  const game1 = computePairwiseEloUpdates([
+    { id: 'u1', elo: 1200, rank: 1, isBot: false, gamesPlayed: 0 },
+    { id: 'u2', elo: 1200, rank: 2, isBot: false, gamesPlayed: 0 },
   ]);
-  assert.equal(placement.u1.delta, 32);
-  assert.equal(placement.u2.delta, -ELO_PLACEMENT_MAX_LOSS);
+  assert.equal(game1.u1.delta, 32);
+  assert.equal(game1.u2.delta, -ELO_PLACEMENT_MAX_LOSS);
+
+  // Mid-calibration (game 10, gamesPlayed=9) sits cleanly between game 1 (+32) and game 20 (+16)
+  const game10 = computePairwiseEloUpdates([
+    { id: 'u1', elo: 1200, rank: 1, isBot: false, gamesPlayed: 9 },
+    { id: 'u2', elo: 1200, rank: 2, isBot: false, gamesPlayed: 9 },
+  ]);
+  assert.ok(game10.u1.delta > 16 && game10.u1.delta < 32, `unexpected mid-calibration delta: ${game10.u1.delta}`);
+
+  // Game 20 (gamesPlayed=19) reaches normal established K=32 (+16 / -16)
+  const game20 = computePairwiseEloUpdates([
+    { id: 'u1', elo: 1200, rank: 1, isBot: false, gamesPlayed: 19 },
+    { id: 'u2', elo: 1200, rank: 2, isBot: false, gamesPlayed: 19 },
+  ]);
+  assert.equal(game20.u1.delta, 16);
+  assert.equal(game20.u2.delta, -16);
 
   // Legend players (2600+) get K=16 (+8 / -8 on equal 1v1)
   const legend = computePairwiseEloUpdates([
@@ -121,7 +165,7 @@ test('computeMatchLuckWeight and luck-adjusted ELO dampen short high-luck matche
   assert.ok(Number.isInteger(deepRes.u1.newElo) && Number.isInteger(deepRes.u1.delta));
 });
 
-test('computePairwiseEloUpdates: multi-player with Avanzato bots (1800) rewards beating stronger bots', () => {
+test('computePairwiseEloUpdates: multi-player with Avanzato bots (2000) rewards beating stronger bots', () => {
   const res = computePairwiseEloUpdates([
     { id: 'u1', elo: 1200, rank: 1, isBot: false, gamesPlayed: 20 },
     { id: 'u2', elo: 1200, rank: 3, isBot: false, gamesPlayed: 20 },
@@ -132,12 +176,12 @@ test('computePairwiseEloUpdates: multi-player with Avanzato bots (1800) rewards 
   assert.equal('bot2' in res, false);
   assert.ok(Number.isInteger(res.u1.newElo) && Number.isInteger(res.u1.delta));
   assert.ok(Number.isInteger(res.u2.newElo) && Number.isInteger(res.u2.delta));
-  // u1 beat u2 (1200) and 2 Avanzato bots (1800) -> strong gain (> +22)
-  assert.ok(res.u1.delta > 22 && res.u1.delta < 26, `unexpected u1 delta: ${res.u1.delta}`);
-  // u2 (1200) beat one 1800 bot -> small positive gain even finishing 3rd
-  assert.ok(res.u2.delta >= 2 && res.u2.delta <= 4, `unexpected u2 delta: ${res.u2.delta}`);
+  // u1 beat u2 (1200) and 2 Avanzato bots (2000) -> strong gain (~+23)
+  assert.ok(res.u1.delta >= 21 && res.u1.delta <= 25, `unexpected u1 delta: ${res.u1.delta}`);
+  // u2 (1200) beat one 2000 bot -> breaks even / tiny gain finishing 3rd (~+1)
+  assert.ok(res.u2.delta >= 0 && res.u2.delta <= 3, `unexpected u2 delta: ${res.u2.delta}`);
 
-  // Finishing last behind 1200 human and two 1800 bots loses moderate ELO (not catastrophic)
+  // Finishing last behind 1200 human and two 2000 bots loses moderate ELO (not catastrophic, ~-9)
   const lastPlace = computePairwiseEloUpdates([
     { id: 'u1', elo: 1200, rank: 1, isBot: false, gamesPlayed: 20 },
     { id: 'u2', elo: 1200, rank: 4, isBot: false, gamesPlayed: 20 },
@@ -145,7 +189,22 @@ test('computePairwiseEloUpdates: multi-player with Avanzato bots (1800) rewards 
     { id: 'bot2', elo: ADVANCED_BOT_ELO, rank: 3, isBot: true },
   ]);
   assert.ok(Number.isInteger(lastPlace.u2.newElo) && Number.isInteger(lastPlace.u2.delta));
-  assert.ok(lastPlace.u2.delta < -6 && lastPlace.u2.delta > -11, `unexpected lastPlace delta: ${lastPlace.u2.delta}`);
+  assert.ok(lastPlace.u2.delta <= -7 && lastPlace.u2.delta >= -11, `unexpected lastPlace delta: ${lastPlace.u2.delta}`);
+
+  // Pure-bot solo table (humanShare === 0) disables asymmetric skill shield so bots cannot be farmed
+  const soloVsBotsBadBids = computePairwiseEloUpdates([
+    { id: 'u1', elo: 1600, rank: 4, isBot: false, gamesPlayed: 30, performanceScore: 0.3 },
+    { id: 'b1', elo: ADVANCED_BOT_ELO, rank: 1, isBot: true },
+    { id: 'b2', elo: ADVANCED_BOT_ELO, rank: 2, isBot: true },
+    { id: 'b3', elo: ADVANCED_BOT_ELO, rank: 3, isBot: true },
+  ]);
+  const soloVsBotsGoodBids = computePairwiseEloUpdates([
+    { id: 'u1', elo: 1600, rank: 4, isBot: false, gamesPlayed: 30, performanceScore: 0.85 },
+    { id: 'b1', elo: ADVANCED_BOT_ELO, rank: 1, isBot: true },
+    { id: 'b2', elo: ADVANCED_BOT_ELO, rank: 2, isBot: true },
+    { id: 'b3', elo: ADVANCED_BOT_ELO, rank: 3, isBot: true },
+  ]);
+  assert.equal(soloVsBotsBadBids.u1.delta, soloVsBotsGoodBids.u1.delta);
 });
 
 test('getEloTier maps all One Piece pirate ELO brackets cleanly up to 3000', () => {
@@ -221,6 +280,13 @@ test('computePairwiseEloUpdates: single remaining human with 0 opponents yields 
     { id: 'u2', elo: 105, rank: 1, isBot: false, gamesPlayed: 15 },
   ]);
   assert.equal(floored.u1.newElo, 100);
+
+  const capped = computePairwiseEloUpdates([
+    { id: 'g', elo: GOD_BOT_THEORETICAL_ELO, rank: 1, isBot: false, gamesPlayed: 100 },
+    { id: 'o', elo: 1200, rank: 2, isBot: false, gamesPlayed: 100 },
+  ]);
+  assert.equal(capped.g.newElo, GOD_BOT_THEORETICAL_ELO);
+  assert.equal(capped.g.delta, 0);
 });
 
 test('anti-bad-luck ELO: favorite softening, exact-bid skill shield, loss cap, and rank monotonicity', () => {
@@ -263,6 +329,29 @@ test('anti-bad-luck ELO: favorite softening, exact-bid skill shield, loss cap, a
       `monotonicity violated at rank ${i + 1}: ${deltasByRank.join(', ')}`
     );
   }
+
+  // Symmetric table-relative luck brake & chaotic-table neutrality (25% / 25%)
+  assert.equal(ELO_MAX_SKILL_SHIELD, 0.25);
+  assert.equal(ELO_MAX_LUCK_BRAKE, 0.25);
+
+  // Lucky winner (30% exact bids) vs table averaging 60% -> gain trimmed by 25% (+16 -> +12)
+  const luckyWin = computePairwiseEloUpdates([
+    { id: 'lucky', elo: 1200, rank: 1, isBot: false, gamesPlayed: 30, performanceScore: 0.30 },
+    { id: 'p2', elo: 1200, rank: 2, isBot: false, gamesPlayed: 30, performanceScore: 0.60 },
+    { id: 'p3', elo: 1200, rank: 3, isBot: false, gamesPlayed: 30, performanceScore: 0.60 },
+    { id: 'p4', elo: 1200, rank: 4, isBot: false, gamesPlayed: 30, performanceScore: 0.60 },
+  ]);
+  assert.equal(luckyWin.lucky.delta, 12);
+
+  // Chaotic match where everyone only hit 35% exact bids -> winner gets full +16 (no unfair penalty)
+  const chaoticWin = computePairwiseEloUpdates([
+    { id: 'w', elo: 1200, rank: 1, isBot: false, gamesPlayed: 30, performanceScore: 0.35 },
+    { id: 'p2', elo: 1200, rank: 2, isBot: false, gamesPlayed: 30, performanceScore: 0.35 },
+    { id: 'p3', elo: 1200, rank: 3, isBot: false, gamesPlayed: 30, performanceScore: 0.35 },
+    { id: 'p4', elo: 1200, rank: 4, isBot: false, gamesPlayed: 30, performanceScore: 0.35 },
+  ]);
+  assert.equal(chaoticWin.w.delta, 16);
+  assert.equal(chaoticWin.p4.delta, -16);
 });
 
 test('buildBiscaMatchPlayerStats extracts exact bids, lives lost, ranks, and badge counts', () => {

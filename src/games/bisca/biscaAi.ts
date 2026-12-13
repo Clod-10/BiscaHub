@@ -19,6 +19,10 @@ import {
   PLAY_Q_WEIGHTS,
   PLAY_VALUE_WEIGHTS,
 } from './biscaRlWeights';
+import {
+  BASELINE_BOT_TABLE_ADAPT_STRENGTH,
+  getBotPersonalityForName,
+} from './botPersonalities';
 
 const SUIT_WEIGHTS: Record<EngineSuit, number> = {
   denari: 4,
@@ -1605,7 +1609,6 @@ export function chooseSmartBotDeclaration(
       return chooseBlindDeclarationAvanzato(state, bot, alivePlayers, forbidden);
     }
 
-    // Shifted tiers: principiante = old intermedio, intermedio = old difficile
     const opponents = alivePlayers.filter((p) => p.id !== botId);
     const oppCards = opponents.flatMap((p) => p.hand);
     let maxOppScore = -20000;
@@ -1622,6 +1625,16 @@ export function chooseSmartBotDeclaration(
       }
     }
 
+    // Principiante (~1000 ELO): rough by-eye blind read with beginner hesitation mistakes
+    if (difficulty === 'principiante') {
+      let bid = maxOppScore <= 306 ? 1 : 0;
+      if (rng() < 0.34) {
+        bid = 1 - bid;
+      }
+      return pickNearestValidBid(bid, cardsCount, forbidden);
+    }
+
+    // Intermedio (~1500 ELO): counts unseen cards beating max visible opponent card
     const unseen = getUnseenCards(state, oppCards);
     const winningDraws = unseen.filter((c) => {
       if (isAceDenari(c)) return true;
@@ -1631,15 +1644,13 @@ export function chooseSmartBotDeclaration(
 
     const declaredOpponents = opponents.filter((p) => p.declaration !== null);
     const declaredOnes = declaredOpponents.reduce((acc, p) => acc + (p.declaration ?? 0), 0);
-    const isOldAvanzato = difficulty === 'intermedio';
-    let threshold = isOldAvanzato ? 0.51 : 0.5;
+    let threshold = 0.5;
     if (declaredOnes >= 1) {
-      threshold += isOldAvanzato ? 0.06 : 0.03;
+      threshold += 0.04;
     } else if (declaredOpponents.length >= Math.ceil(opponents.length / 2)) {
-      threshold -= isOldAvanzato ? 0.07 : 0.03;
+      threshold -= 0.04;
     }
-
-    const bid = winProb >= threshold ? 1 : 0;
+    const bid = winProb + (rng() - 0.5) * 0.24 >= threshold ? 1 : 0;
     return pickNearestValidBid(bid, cardsCount, forbidden);
   }
 
@@ -1658,9 +1669,98 @@ export function chooseSmartBotDeclaration(
   const seatOffset = getSeatOffsetFromLeader(state.players, actualLeadIdx, botIdx);
   const isDealer = botIdx === state.dealerIndex;
 
+  const hasAceDenariInHand = bot.hand.some(isAceDenari);
+  // Global Bisca rule: a bot holding Asso di Denari NEVER declares 0 unless forced by the dealer
+  // restriction (i.e. dealer is forbidden from declaring 1, so 0 vs 2+ is the only legal choice).
+  const disallowZeroForAce = hasAceDenariInHand && forbidden !== 1;
+
+  const personalitiesOn = Boolean(state.rules.botPersonalities);
+  const personality = personalitiesOn ? getBotPersonalityForName(bot.name) : null;
+  // Universal table bid-adaptation: all bots adapt slightly to declared table pressure,
+  // while Cotton ('opportunista') adapts significantly more strongly when personalities are enabled.
+  // For Avanzato without personalities, keep the extra heuristic gentle because Bayesian rollouts already model opponent bids.
+  const tableAdaptStrength = personality
+    ? personality.tableAdaptStrength
+    : difficulty === 'difficile'
+      ? 0.012
+      : BASELINE_BOT_TABLE_ADAPT_STRENGTH;
+  const expectedShareSoFar =
+    declaredOpponents.length > 0
+      ? (cardsCount * declaredOpponents.length) / Math.max(2, alivePlayers.length)
+      : 0;
+  const tableBidPressure =
+    declaredOpponents.length > 0 ? othersDeclared - expectedShareSoFar : 0;
+
+  const seedStr = `bid:${state.roundIndex}:${botId}:${bot.hand.map((c) => c.id).join(',')}:${othersDeclared}:${Math.floor(rng() * 1e6)}`;
+  const simRng = createMulberry32(hashSeed(seedStr));
+
+  // Principiante (~1000 ELO): intuitive human-beginner heuristic without RL neural net or Monte Carlo search.
+  // Still respects universal rules (no unforced 0 with Asso di Denari, mild table adaptation, optional personalities).
+  if (difficulty === 'principiante') {
+    const oppScale = Math.max(0.78, Math.min(1.22, 3 / Math.max(2, numOpponents)));
+    let rawEst = 0;
+    for (const c of bot.hand) {
+      const sc = cardScore(c, 'max');
+      if (isAceDenari(c)) {
+        rawEst += 0.98;
+      } else if (sc >= 406) {
+        rawEst += 0.88 * oppScale;
+      } else if (sc >= 402) {
+        rawEst += 0.65 * oppScale;
+      } else if (sc >= 307) {
+        rawEst += 0.52 * oppScale;
+      } else if (sc >= 304) {
+        rawEst += 0.30 * oppScale;
+      } else if (sc >= 208) {
+        rawEst += 0.26 * oppScale;
+      }
+    }
+
+    // Mild universal table pressure & optional personality nudge
+    if (Math.abs(tableBidPressure) > 0.4) {
+      rawEst += -Math.max(-2.0, Math.min(2.0, tableBidPressure)) * tableAdaptStrength * 2.5;
+    }
+    if (personality) {
+      rawEst += personality.bidAggressionBias * 3.5;
+      if (personality.bidVariance > 0) {
+        rawEst += (simRng() - 0.5) * 2 * personality.bidVariance * 3.0;
+      }
+    }
+    // Universal forced-dealer rule: with [Asso di Denari, weak non-Ace] and forbidden===1, always bid 0 over reckless 2
+    if (hasAceDenariInHand && forbidden === 1 && cardsCount === 2) {
+      const nonAceCard = bot.hand.find((c) => !isAceDenari(c));
+      if (nonAceCard && cardScore(nonAceCard, 'max') < 306) {
+        return 0;
+      }
+    }
+
+    // Realistic beginner misjudgment (~43-45% exact bids -> ~1000 ELO)
+    rawEst += 0.13 + (simRng() - 0.5) * 2.82;
+
+    const legalBids: number[] = [];
+    for (let b = 0; b <= cardsCount; b++) {
+      if (forbidden !== null && b === forbidden) continue;
+      if (disallowZeroForAce && b === 0) continue;
+      legalBids.push(b);
+    }
+    if (legalBids.length === 0) return 0;
+
+    let bestBid = legalBids[0];
+    let bestDist = Infinity;
+    for (const b of legalBids) {
+      const dist = Math.abs(b - rawEst);
+      if (dist < bestDist) {
+        bestDist = dist;
+        bestBid = b;
+      }
+    }
+    return bestBid;
+  }
+
   const rlScores: { bid: number; rlScore: number }[] = [];
   for (let b = 0; b <= cardsCount; b++) {
     if (forbidden !== null && b === forbidden) continue;
+    if (disallowZeroForAce && b === 0) continue;
     const rlScore = scoreBidWithRlNet(
       bot.hand,
       cardsCount,
@@ -1681,6 +1781,37 @@ export function chooseSmartBotDeclaration(
     return rlScores[0]?.bid ?? 0;
   }
 
+  const computeBidStyleAdjustment = (
+    bid: number,
+    anchorBid: number,
+    bidRng: () => number
+  ): number => {
+    let adj = 0;
+    const diffFromAnchor = bid - anchorBid;
+
+    // 1. Table bid-pressure adaptation (all bots, strongest for Cotton):
+    //    Over-declared table (pressure > 0) -> nudge toward lower/safer bids.
+    //    Under-declared table (pressure < 0) -> nudge toward claiming unclaimed tricks.
+    if (Math.abs(tableBidPressure) > 0.25 && diffFromAnchor !== 0) {
+      const clampedPressure = Math.max(-2.5, Math.min(2.5, tableBidPressure));
+      adj += -clampedPressure * tableAdaptStrength * Math.sign(diffFromAnchor);
+    }
+
+    // 2. Optional personality modifiers (bounded so strong bots never blunder)
+    if (personality) {
+      if (diffFromAnchor !== 0 && personality.bidAggressionBias !== 0) {
+        adj += personality.bidAggressionBias * Math.sign(diffFromAnchor);
+      }
+      if (bid === 0 && !hasAceDenariInHand && personality.zeroBidBias !== 0) {
+        adj += personality.zeroBidBias;
+      }
+      if (personality.bidVariance > 0) {
+        adj += (bidRng() - 0.5) * 2 * personality.bidVariance;
+      }
+    }
+    return adj;
+  };
+
   const unseenSorted = [...unseen].sort((a, b) => cardScore(a, 'max') - cardScore(b, 'max'));
   const simBaseCtx = buildSimBaseContext(state);
   const winProbTable = buildUnseenWinProbTable(unseenSorted, numOpponents);
@@ -1689,21 +1820,21 @@ export function chooseSmartBotDeclaration(
     typeof navigator !== 'undefined' && navigator.userAgent === 'Cloudflare-Workers';
   const ivanUnavailable = state.leggeIvanUsed || state.rules.initialLives <= 1;
 
-  const seedStr = `bid:${state.roundIndex}:${botId}:${bot.hand.map((c) => c.id).join(',')}:${othersDeclared}:${Math.floor(rng() * 1e6)}`;
-  const simRng = createMulberry32(hashSeed(seedStr));
-
   // New Avanzato ('difficile'): 2-stage progressive racing with stratified hand sampling,
   // upgraded tactical playouts, and survival/elimination-aware scoring
   if (difficulty === 'difficile') {
-    const allCandidates = rlScores;
-    // On Cloudflare Workers Free Tier (10ms CPU hard limit), budget by total work = cands * cards * players
+    // On Cloudflare Workers, focus rollouts on the top 4 RL bid candidates (99.9%+ recall) so
+    // the same <4ms CPU budget yields ~3x deeper Monte Carlo accuracy on the real contending bids.
+    const allCandidates = isCloudflareWorkerRuntime
+      ? rlScores.slice(0, Math.min(4, rlScores.length))
+      : rlScores;
     const workerBidWork1 = Math.max(1, allCandidates.length * cardsCount * alivePlayers.length);
-    const workerBidWork2 = Math.max(1, Math.min(3, allCandidates.length) * cardsCount * alivePlayers.length);
+    const workerBidWork2 = Math.max(1, Math.min(2, allCandidates.length) * cardsCount * alivePlayers.length);
     const stage1Rollouts = isCloudflareWorkerRuntime
-      ? Math.max(3, Math.min(12, Math.floor(460 / workerBidWork1)))
+      ? Math.max(8, Math.min(24, Math.floor(850 / workerBidWork1)))
       : 120;
     const stage2Rollouts = isCloudflareWorkerRuntime
-      ? Math.max(4, Math.min(16, Math.floor(520 / workerBidWork2)))
+      ? Math.max(12, Math.min(36, Math.floor(1050 / workerBidWork2)))
       : 240;
 
     const rolloutTotals = new Map<number, number>();
@@ -1713,9 +1844,10 @@ export function chooseSmartBotDeclaration(
       weightTotals.set(c.bid, 0);
     }
 
-    // On 2-card and 3-card rounds offline/browser when bot leads Trick 1, evaluate each bid under its optimal Trick-1 lead
+    // On 2-card (always) and 3-card (browser/offline) rounds when bot leads Trick 1,
+    // evaluate each bid under its optimal Trick-1 lead.
     const botLeadsShortRound =
-      !isCloudflareWorkerRuntime && (cardsCount === 2 || cardsCount === 3) && actualLeadIdx === botIdx;
+      actualLeadIdx === botIdx && (cardsCount === 2 || (!isCloudflareWorkerRuntime && cardsCount === 3));
     const bot2CardLeads = botLeadsShortRound ? listCandidateActions(bot.hand) : null;
     const lead2Totals = bot2CardLeads
       ? new Map<number, number[]>(allCandidates.map((c) => [c.bid, new Array<number>(bot2CardLeads.length).fill(0)]))
@@ -1893,7 +2025,8 @@ export function chooseSmartBotDeclaration(
       const avgB = getBidRolloutAvg(b.bid);
       return avgB / 15 + 0.03 * b.rlScore - (avgA / 15 + 0.03 * a.rlScore);
     });
-    const finalists = rankedAfterStage1.slice(0, Math.min(3, rankedAfterStage1.length));
+    const finalistCap = isCloudflareWorkerRuntime ? 2 : 3;
+    const finalists = rankedAfterStage1.slice(0, Math.min(finalistCap, rankedAfterStage1.length));
     if (finalists.length > 1) {
       runBidBatch(finalists, stage2Rollouts);
     }
@@ -1901,9 +2034,11 @@ export function chooseSmartBotDeclaration(
     let bestBid = finalists[0].bid;
     let bestCombined = -Infinity;
     const rlWeight = 0.03;
+    const baseBestBid = finalists[0].bid;
     for (const cand of finalists) {
       const avgRollout = getBidRolloutAvg(cand.bid);
-      const combined = (1 - rlWeight) * (avgRollout / 15) + rlWeight * cand.rlScore;
+      const baseCombined = (1 - rlWeight) * (avgRollout / 15) + rlWeight * cand.rlScore;
+      const combined = baseCombined + computeBidStyleAdjustment(cand.bid, baseBestBid, simRng);
       if (combined > bestCombined) {
         bestCombined = combined;
         bestBid = cand.bid;
@@ -1912,101 +2047,20 @@ export function chooseSmartBotDeclaration(
     return bestBid;
   }
 
-  // Shifted tiers:
-  // Principiante ('principiante') = Lighter tactical tier (top 2, 8 rollouts, soft conditioning 0.35) -> ~64-65% exact
-  // Intermedio ('intermedio') = Old Avanzato (all bids, 160 rollouts, Bayesian likelihood, conditioning 2.8) -> ~68-69% exact
-  const isOldAvanzato = difficulty === 'intermedio';
-  const candidateLimit = isOldAvanzato
-    ? isCloudflareWorkerRuntime
-      ? Math.min(rlScores.length, 5)
-      : rlScores.length
-    : 2;
-  const topCandidates = rlScores.slice(0, candidateLimit);
-  const baseRollouts = isOldAvanzato ? 160 : 8;
-  // On Cloudflare Workers Free Tier (10ms CPU hard limit), bound total work = cands * cards * players
-  const workerBidWork = Math.max(1, topCandidates.length * cardsCount * alivePlayers.length);
-  const rollouts = isCloudflareWorkerRuntime
-    ? Math.max(4, Math.min(baseRollouts, Math.floor((isOldAvanzato ? 520 : 320) / workerBidWork)))
-    : baseRollouts;
-  const conditioning = isOldAvanzato ? 2.8 : 0.35;
-
-  const rolloutTotals = new Map<number, number>();
-  for (const c of topCandidates) {
-    rolloutTotals.set(c.bid, 0);
-  }
-  let weightSum = 0;
-
-  for (let w = 0; w < rollouts; w++) {
-    const hands = sampleOpponentHands(state, botIdx, unseenSorted, simRng, conditioning);
-    const baseDecls = estimateImplicitDeclarationsFast(state, hands, unseenSorted, winProbTable);
-    const worldW = isOldAvanzato
-      ? computeWorldLikelihood(state, botIdx, hands, unseenSorted, winProbTable)
-      : 1;
-    weightSum += worldW;
-
-    const leaderHand = hands[actualLeadIdx];
-    if (leaderHand.length === 0) continue;
-    let leaderMaxUnseen = -1;
-    for (let p = 0; p < hands.length; p++) {
-      if (p === actualLeadIdx || state.players[p].eliminated) continue;
-      const oppHand = hands[p];
-      if (oppHand.length > 0) {
-        const sc = cardScore(oppHand[oppHand.length - 1], 'max');
-        if (sc > leaderMaxUnseen) leaderMaxUnseen = sc;
-      }
-    }
-
-    for (const cand of topCandidates) {
-      const b = cand.bid;
-      const decls = [...baseDecls];
-      decls[botIdx] = b;
-
-      const leadMove = pickPlayoutMove(
-        leaderHand,
-        decls[actualLeadIdx],
-        0,
-        [],
-        leaderMaxUnseen,
-        true,
-        decls.some(
-          (d, idx) => idx !== actualLeadIdx && !state.players[idx].eliminated && d > 0
-        ),
-        numOpponents,
-        true
-      );
-      const outcome = simulateRestOfRound(
-        state,
-        actualLeadIdx,
-        botIdx,
-        hands,
-        decls,
-        leadMove,
-        false,
-        false,
-        simBaseCtx
-      );
-      const val = scoreRoundOutcome(
-        outcome.botWon,
-        b,
-        bot.lives,
-        ivanUnavailable,
-        isOldAvanzato ? 0 : outcome.oppLossSum
-      );
-      rolloutTotals.set(b, (rolloutTotals.get(b) ?? 0) + val * worldW);
-    }
-  }
-
-  let bestBid = topCandidates[0].bid;
+  // Intermedio (~1500 ELO): solid human club-player bidding using the RL Bid Net directly
+  // (without Monte Carlo rollout simulation or Bayesian hand inference) plus natural borderline judgment.
+  let bestBid = rlScores[0].bid;
   let bestCombined = -Infinity;
-  const rlWeight = isOldAvanzato ? 0.04 : 0.62;
-  const denom = Math.max(1e-6, weightSum);
+  const baseBestBid = rlScores[0].bid;
+  const evalCandidates = rlScores.slice(0, Math.min(rlScores.length, 3));
 
-  for (const cand of topCandidates) {
-    const avgRollout = (rolloutTotals.get(cand.bid) ?? -Infinity) / denom;
-    const normalizedRollout = avgRollout / 14;
-    // Gentle deterministic tie softness for Principiante so close 50/50 marginal bids feel human (~64-65% exact)
-    const beginnerNoise = isOldAvanzato ? 0 : (simRng() - 0.5) * 0.22;
-    const combined = (1 - rlWeight) * normalizedRollout + rlWeight * cand.rlScore + beginnerNoise;
+  for (const cand of evalCandidates) {
+    // Natural human club-player uncertainty on close bids (~63-65% exact bid rate -> ~1500 ELO)
+    const clubNoise = (simRng() - 0.5) * 2.15;
+    const combined =
+      cand.rlScore +
+      clubNoise +
+      computeBidStyleAdjustment(cand.bid, baseBestBid, simRng);
     if (combined > bestCombined) {
       bestCombined = combined;
       bestBid = cand.bid;
@@ -2538,6 +2592,129 @@ export function evaluateDifficileTrapOpportunity(
   };
 }
 
+interface AceSabotageEval {
+  sabotageCount: number;
+  immediateBonus: number;
+  holdPenalty: number;
+}
+
+/**
+ * Evaluates universal Bisca Asso di Denari endgame strategy for ALL bots:
+ * - Hold Asso di Denari for late/final tricks rather than wasting it early.
+ * - Use it to sabotage ("attonnare") as many opponents as possible (at least 1 when viable):
+ *   - As 'max': steal a trick that 1+ opponents on the table committed to / desperately need.
+ *   - As 'min': duck beneath an already-satisfied opponent so they are forced to take an unwanted trick.
+ */
+function evaluateAceDenariEndgameSabotage(
+  state: BiscaMatchState,
+  botIdx: number,
+  cand: { card: CardInstance; aceChoice?: AceDenariChoice },
+  unseen: readonly CardInstance[]
+): AceSabotageEval {
+  if (!isAceDenari(cand.card)) {
+    return { sabotageCount: 0, immediateBonus: 0, holdPenalty: 0 };
+  }
+  const bot = state.players[botIdx];
+  if (!bot) {
+    return { sabotageCount: 0, immediateBonus: 0, holdPenalty: 0 };
+  }
+
+  const choice: AceDenariChoice = cand.aceChoice ?? 'max';
+  const aliveCount = state.players.filter((p) => !p.eliminated).length;
+  const remainingOppsToAct = Math.max(0, aliveCount - 1 - state.tableTrick.length);
+  const botIsLastInTrick = remainingOppsToAct === 0;
+
+  let sabotageCount = 0;
+  let immediateBonus = 0;
+
+  if (state.tableTrick.length > 0) {
+    let currentBestPlay = state.tableTrick[0];
+    let currentBestScore = cardScore(currentBestPlay.card, currentBestPlay.aceChoice ?? 'max');
+    for (let i = 1; i < state.tableTrick.length; i++) {
+      const play = state.tableTrick[i];
+      const sc = cardScore(play.card, play.aceChoice ?? 'max');
+      if (sc > currentBestScore) {
+        currentBestScore = sc;
+        currentBestPlay = play;
+      }
+    }
+
+    if (choice === 'max') {
+      // Ace = 11 wins the trick unconditionally! Count opponents on the table who get hurt.
+      for (const play of state.tableTrick) {
+        const opp = state.players.find((p) => p.id === play.playerId);
+        if (!opp || opp.id === bot.id || opp.eliminated || opp.declaration === null) continue;
+        const neededBefore = opp.declaration - opp.tricksWon;
+        const tricksRemIncludingThis = opp.hand.length + 1;
+        if (neededBefore <= 0 || neededBefore > tricksRemIncludingThis) continue;
+
+        const playScore = cardScore(play.card, play.aceChoice ?? 'max');
+        const isCurrentWinner = play.playerId === currentBestPlay.playerId;
+        const isFatalMiss = neededBefore === tricksRemIncludingThis;
+        // Count every opponent fatally sunk by losing this trick, plus the current trick leader trying to win
+        if (isFatalMiss) {
+          sabotageCount += 1;
+          immediateBonus += isCurrentWinner ? 2.8 : 2.1;
+        } else if (isCurrentWinner && playScore >= 306) {
+          sabotageCount += 1;
+          immediateBonus += 1.65;
+        }
+      }
+      // Extra reward when sinking multiple opponents in a single Ace strike ("più sono meglio è")
+      if (sabotageCount >= 2) {
+        immediateBonus += (sabotageCount - 1) * 1.1;
+      }
+    } else {
+      // Ace = 0 ('min'): check if the current trick winner is ALREADY satisfied and forced to bust!
+      const winVictim = state.players.find((p) => p.id === currentBestPlay.playerId);
+      if (
+        winVictim &&
+        winVictim.id !== bot.id &&
+        !winVictim.eliminated &&
+        winVictim.declaration !== null &&
+        winVictim.tricksWon === winVictim.declaration
+      ) {
+        let higherUnseen = 0;
+        for (let i = 0; i < unseen.length; i++) {
+          if (cardScore(unseen[i], 'max') > currentBestScore) {
+            higherUnseen += 1;
+          }
+        }
+        const holdCertainty = botIsLastInTrick
+          ? 1
+          : higherUnseen === 0
+            ? 0.95
+            : higherUnseen <= 3
+              ? 0.72
+              : 0.35;
+        sabotageCount = 1;
+        immediateBonus += 2.6 * holdCertainty;
+      }
+    }
+  }
+
+  // Endgame holding: keep Asso di Denari for the final tricks ONLY when the bot can safely do so
+  // without compromising its own exact bid (never as an absolute rule).
+  let holdPenalty = 0;
+  const botNeeded = (bot.declaration ?? 0) - bot.tricksWon;
+  const mustWinAllRemaining = botNeeded >= bot.hand.length;
+  if (bot.hand.length >= 2 && sabotageCount === 0 && !mustWinAllRemaining) {
+    if (bot.hand.length >= 4) {
+      holdPenalty = 1.15;
+    } else if (bot.hand.length === 3) {
+      holdPenalty = 0.85;
+    } else {
+      holdPenalty = 0.5;
+    }
+    // Leading the trick with Ace of Denari gives opponents zero chance to fall into a trap
+    if (state.tableTrick.length === 0) {
+      holdPenalty += 0.25;
+    }
+  }
+
+  return { sabotageCount, immediateBonus, holdPenalty };
+}
+
 export function chooseSmartBotPlay(
   state: BiscaMatchState,
   botId: string
@@ -2556,6 +2733,34 @@ export function chooseSmartBotPlay(
   if (legal.length === 1) {
     const only = legal[0];
     if (isAceDenari(only)) {
+      const canHitExactWithMax = bot.tricksWon + 1 === declared;
+      const canHitExactWithMin = bot.tricksWon === declared;
+      if (canHitExactWithMax) {
+        return { cardId: only.id, aceChoice: 'max' };
+      }
+      if (canHitExactWithMin) {
+        return { cardId: only.id, aceChoice: 'min' };
+      }
+      // Already busted either way on the final trick: pick whichever Ace choice sabotages MORE opponents!
+      const unseenFinal = getUnseenCards(state, bot.hand);
+      const maxEval = evaluateAceDenariEndgameSabotage(
+        state,
+        botIdx,
+        { card: only, aceChoice: 'max' },
+        unseenFinal
+      );
+      const minEval = evaluateAceDenariEndgameSabotage(
+        state,
+        botIdx,
+        { card: only, aceChoice: 'min' },
+        unseenFinal
+      );
+      if (maxEval.immediateBonus !== minEval.immediateBonus) {
+        return {
+          cardId: only.id,
+          aceChoice: maxEval.immediateBonus > minEval.immediateBonus ? 'max' : 'min',
+        };
+      }
       return { cardId: only.id, aceChoice: needsTricks ? 'max' : 'min' };
     }
     return { cardId: only.id };
@@ -2570,15 +2775,187 @@ export function chooseSmartBotPlay(
       ? Math.max(...state.tableTrick.map((t) => cardScore(t.card, t.aceChoice ?? 'max')))
       : -20000;
 
-  // Shifted tiers:
-  // 'principiante' -> Old Intermedio
-  // 'intermedio'   -> Old Avanzato (difficile)
-  // 'difficile'    -> New Avanzato (stratified sampling, 2-stage racing, upgraded playouts & match-aware scoring)
-  const isNewAvanzato = difficulty === 'difficile';
-  const isOldAvanzato = difficulty === 'intermedio';
-  const hasAdvancedFeatures = isNewAvanzato || isOldAvanzato;
+  // Calibrated 3-tier play architecture:
+  // 'principiante' (~1000 ELO) -> Greedy human-beginner heuristic (no Monte Carlo, no RL/DMC, keeps Asso di Denari rules)
+  // 'intermedio'   (~1500 ELO) -> Natural club-player tactical heuristic + RL bid net (no Monte Carlo, no 2-ply, no DMC)
+  // 'difficile'    (~2000 ELO) -> Full Avanzato (stratified Bayesian sampling, 2-ply Info-Set Expectimax on 2..6 cards, DMC Q-Net, traps)
+  const tableKey = state.tableTrick.map((t) => `${t.playerId}:${t.card.id}`).join('|');
+  const seedStr = `play:${state.roundIndex}:${state.playedInRound?.length ?? 0}:${botId}:${bot.hand.map((c) => c.id).join(',')}:${declared}:${bot.tricksWon}:${tableKey}`;
+  const simRng = createMulberry32(hashSeed(seedStr));
 
-  const dmcQValues = hasAdvancedFeatures
+  if (difficulty === 'principiante') {
+    const nonAce = legal.filter((c) => !isAceDenari(c));
+    const ace = legal.find((c) => isAceDenari(c));
+    const mustWinAll = declared - bot.tricksWon >= legal.length;
+
+    // Universal Asso di Denari sabotage check even for beginners when a clear trap is right on the table
+    if (ace && state.tableTrick.length > 0) {
+      const preferredChoice: AceDenariChoice = needsTricks ? 'max' : 'min';
+      const sab = evaluateAceDenariEndgameSabotage(
+        state,
+        botIdx,
+        { card: ace, aceChoice: preferredChoice },
+        unseen
+      );
+      if (sab.sabotageCount > 0 && (sab.sabotageCount >= 2 || legal.length <= 2 || simRng() < 0.7)) {
+        return { cardId: ace.id, aceChoice: preferredChoice };
+      }
+    }
+
+    // Hold Asso di Denari for endgame when safe (non-Ace cards available and not forced to win every remaining trick)
+    const pool = ace && nonAce.length > 0 && !mustWinAll ? nonAce : legal;
+    const sortedPool = [...pool].sort((a, b) => cardScore(a, 'max') - cardScore(b, 'max'));
+
+    let chosenCard = sortedPool[0];
+    if (needsTricks) {
+      if (state.tableTrick.length === 0) {
+        // Beginners often lead their biggest non-Ace card or an erratic card
+        chosenCard =
+          simRng() < 0.41
+            ? sortedPool[sortedPool.length - 1]
+            : sortedPool[Math.floor(simRng() * sortedPool.length)];
+      } else {
+        const beating = sortedPool.filter((c) => cardScore(c, 'max') > currentBestScore);
+        if (beating.length > 0) {
+          // 39% minimal winning card, 61% overspend a higher winning card or misread
+          chosenCard =
+            simRng() < 0.39
+              ? beating[0]
+              : sortedPool[Math.floor(simRng() * sortedPool.length)];
+        } else {
+          chosenCard =
+            simRng() < 0.45
+              ? sortedPool[0]
+              : sortedPool[Math.floor(simRng() * sortedPool.length)];
+        }
+      }
+    } else {
+      if (state.tableTrick.length === 0) {
+        chosenCard =
+          simRng() < 0.43
+            ? sortedPool[0]
+            : sortedPool[Math.floor(simRng() * sortedPool.length)];
+      } else {
+        const losing = sortedPool.filter((c) => cardScore(c, 'max') < currentBestScore);
+        if (losing.length > 0) {
+          // 41% highest losing card, 59% suboptimal discard
+          chosenCard = simRng() < 0.41 ? losing[losing.length - 1] : sortedPool[Math.floor(simRng() * sortedPool.length)];
+        } else {
+          chosenCard =
+            simRng() < 0.45
+              ? sortedPool[0]
+              : sortedPool[Math.floor(simRng() * sortedPool.length)];
+        }
+      }
+    }
+
+    if (isAceDenari(chosenCard)) {
+      return { cardId: chosenCard.id, aceChoice: needsTricks ? 'max' : 'min' };
+    }
+    return { cardId: chosenCard.id };
+  }
+
+  // Intermedio (~1500 ELO): natural club-player tactical heuristic WITHOUT Monte Carlo search,
+  // 2-ply expectimax, DMC Q-Net, or Bayesian hand inference.
+  // Executes universal Asso di Denari endgame hold & sabotage cleanly while playing solid club Bisca.
+  if (difficulty === 'intermedio') {
+    const personality = state.rules.botPersonalities ? getBotPersonalityForName(bot.name) : null;
+    const nonAce = legal.filter((c) => !isAceDenari(c));
+    const ace = legal.find((c) => isAceDenari(c));
+    const tricksNeeded = declared - bot.tricksWon;
+    const mustWinAll = tricksNeeded >= legal.length;
+
+    // 1. Universal Asso di Denari endgame sabotage check
+    if (ace && state.tableTrick.length > 0) {
+      const preferredChoice: AceDenariChoice = needsTricks ? 'max' : 'min';
+      const sab = evaluateAceDenariEndgameSabotage(
+        state,
+        botIdx,
+        { card: ace, aceChoice: preferredChoice },
+        unseen
+      );
+      if (sab.sabotageCount > 0 && (sab.sabotageCount >= 2 || legal.length <= 2 || sab.immediateBonus >= 1.5)) {
+        return { cardId: ace.id, aceChoice: preferredChoice };
+      }
+    }
+
+    // 2. Hold Asso di Denari for endgame when safe (non-Ace cards available and not forced to win all)
+    const pool = ace && nonAce.length > 0 && !mustWinAll ? nonAce : legal;
+    const sortedPool = [...pool].sort((a, b) => cardScore(a, 'max') - cardScore(b, 'max'));
+
+    // Occasional natural club-player tactical imprecision on non-trivial multi-card tricks
+    const isSharpClubMove = legal.length <= 2 || simRng() < 0.55;
+    let chosenCard = sortedPool[0];
+
+    if (needsTricks) {
+      if (state.tableTrick.length === 0) {
+        const topCard = sortedPool[sortedPool.length - 1];
+        const conserveTopMaster =
+          !mustWinAll && sortedPool.length >= 3 && tricksNeeded < sortedPool.length && cardScore(topCard, 'max') >= 406;
+        if (conserveTopMaster) {
+          // Club player conserves a high Denari master early and probes with a lower/mid card
+          chosenCard = isSharpClubMove
+            ? sortedPool[Math.floor((sortedPool.length - 1) / 2)]
+            : sortedPool[0];
+        } else if (isSharpClubMove) {
+          const preferMid =
+            personality && personality.proactiveMidPlayBias > 0 && sortedPool.length >= 3 && simRng() < 0.45;
+          chosenCard = preferMid
+            ? sortedPool[Math.floor(sortedPool.length / 2)]
+            : topCard;
+        } else {
+          chosenCard = sortedPool[Math.max(0, sortedPool.length - 2)];
+        }
+      } else {
+        const beating = sortedPool.filter((c) => cardScore(c, 'max') > currentBestScore);
+        if (beating.length > 0) {
+          // Always play minimal winning card when conserving a high Denari master on partial follows
+          const highTop = beating[beating.length - 1];
+          const shouldConserveHigh = beating.length >= 2 && cardScore(highTop, 'max') >= 406;
+          chosenCard =
+            isSharpClubMove || shouldConserveHigh
+              ? beating[0]
+              : beating[Math.min(beating.length - 1, 1)];
+        } else {
+          chosenCard = isSharpClubMove
+            ? sortedPool[0]
+            : sortedPool[Math.min(sortedPool.length - 1, 1)];
+        }
+      }
+    } else {
+      if (state.tableTrick.length === 0) {
+        chosenCard = isSharpClubMove
+          ? sortedPool[0]
+          : sortedPool[Math.min(sortedPool.length - 1, 1)];
+      } else {
+        const losing = sortedPool.filter((c) => cardScore(c, 'max') < currentBestScore);
+        if (losing.length > 0) {
+          // Club player sheds highest safe losing card most of the time
+          chosenCard = isSharpClubMove
+            ? losing[losing.length - 1]
+            : losing[Math.max(0, losing.length - 2)];
+        } else {
+          // Forced to beat the trick: if holding Asso di Denari we can safely play Ace MIN!
+          if (ace) {
+            return { cardId: ace.id, aceChoice: 'min' };
+          }
+          chosenCard = isSharpClubMove
+            ? sortedPool[0]
+            : sortedPool[Math.min(sortedPool.length - 1, 1)];
+        }
+      }
+    }
+
+    if (isAceDenari(chosenCard)) {
+      return { cardId: chosenCard.id, aceChoice: needsTricks ? 'max' : 'min' };
+    }
+    return { cardId: chosenCard.id };
+  }
+
+  const isNewAvanzato = difficulty === 'difficile';
+  const hasAdvancedFeatures = isNewAvanzato;
+
+  const dmcQValues = isNewAvanzato
     ? scoreCandidatesWithDmcQNet(state, botIdx, candidates, unseenSorted, currentBestScore)
     : [];
 
@@ -2590,10 +2967,6 @@ export function chooseSmartBotPlay(
   const winProbTable = buildUnseenWinProbTable(unseenSorted, Math.max(1, activeAliveCount - 1));
   const upperBounds = inferTableTrickUpperBounds(state, botIdx);
 
-  const tableKey = state.tableTrick.map((t) => `${t.playerId}:${t.card.id}`).join('|');
-  const seedStr = `play:${state.roundIndex}:${state.playedInRound?.length ?? 0}:${botId}:${bot.hand.map((c) => c.id).join(',')}:${declared}:${bot.tricksWon}:${tableKey}`;
-  const simRng = createMulberry32(hashSeed(seedStr));
-
   // In PLAYING phase all declarations are already known; avoid recomputing inside every rollout
   const allDeclarationsKnown = state.players.every((p) => p.eliminated || p.declaration !== null);
   const knownDecls = allDeclarationsKnown
@@ -2603,8 +2976,8 @@ export function chooseSmartBotPlay(
     knownDecls[botIdx] = declared;
   }
 
-  const rlPlayBonusScale = isNewAvanzato ? 0.48 : isOldAvanzato ? 0.65 : 1.4;
-  const dmcQScale = isNewAvanzato ? 0.22 : isOldAvanzato ? 0.28 : 0;
+  const rlPlayBonusScale = isNewAvanzato ? 0.48 : 0;
+  const dmcQScale = isNewAvanzato ? 0.22 : 0;
 
   const avgRollouts = new Array<number>(candidates.length).fill(-Infinity);
   const baseScores = new Array<number>(candidates.length).fill(-Infinity);
@@ -2613,14 +2986,18 @@ export function chooseSmartBotPlay(
   let eligibleCandidateIndices: number[] | null = null;
 
   if (isNewAvanzato) {
-    // On Cloudflare Workers with 6-8 players, use fast direct rollouts instead of 2-ply branching to stay <5ms
-    const useInfoSet2Ply = legal.length === 3 && (!isCloudflareWorkerRuntime || activeAliveCount <= 5);
+    // Exact Information-Set 2-Ply Expectimax on BOTH 2-card and 3-card endgames (bounded on Cloudflare Workers)
+    const useInfoSet2Ply =
+      (legal.length === 2 || legal.length === 3) &&
+      (!isCloudflareWorkerRuntime || activeAliveCount <= 5);
 
     if (useInfoSet2Ply) {
-      const worker2PlyWork = Math.max(1, candidates.length * activeAliveCount * 2.5);
+      const worker2PlyWork = Math.max(1, candidates.length * activeAliveCount * (legal.length === 2 ? 1.8 : 2.5));
       const rollouts = isCloudflareWorkerRuntime
-        ? Math.max(8, Math.min(28, Math.floor(420 / worker2PlyWork)))
-        : 280;
+        ? Math.max(14, Math.min(56, Math.floor(900 / worker2PlyWork)))
+        : legal.length === 2
+          ? 320
+          : 280;
       const wonBuckets = candidates.map(() => new Map<string, number>());
       const lostBuckets = candidates.map(() => new Map<string, number>());
       let totalWorldWeight = 0;
@@ -2685,7 +3062,7 @@ export function chooseSmartBotPlay(
       // 2-card endgame (or 3-card 6-8p on Cloudflare Worker): run deep direct stratified rollouts across all candidates
       const workerEndWork = Math.max(1, candidates.length * legal.length * activeAliveCount);
       const rollouts = isCloudflareWorkerRuntime
-        ? Math.max(10, Math.min(36, Math.floor(950 / workerEndWork)))
+        ? Math.max(16, Math.min(56, Math.floor(1400 / workerEndWork)))
         : 300;
       const totals = new Array<number>(candidates.length).fill(0);
       let totalWorldWeight = 0;
@@ -2745,12 +3122,12 @@ export function chooseSmartBotPlay(
     } else {
       // 4+ cards: deep 2-stage progressive racing (plus 2-bucket 2-ply Trick-2 Expectimax on 4-card finalists in browser/offline!)
       const workerPlayWork1 = Math.max(1, candidates.length * legal.length * activeAliveCount);
-      const workerPlayWork2 = Math.max(1, Math.min(3, candidates.length) * legal.length * activeAliveCount);
+      const workerPlayWork2 = Math.max(1, Math.min(2, candidates.length) * legal.length * activeAliveCount);
       const stage1Rollouts = isCloudflareWorkerRuntime
-        ? Math.max(3, Math.min(12, Math.floor(520 / workerPlayWork1)))
+        ? Math.max(7, Math.min(22, Math.floor(950 / workerPlayWork1)))
         : 96;
       const stage2Rollouts = isCloudflareWorkerRuntime
-        ? Math.max(4, Math.min(16, Math.floor(580 / workerPlayWork2)))
+        ? Math.max(12, Math.min(36, Math.floor(1100 / workerPlayWork2)))
         : 224;
       const leafLimit = isCloudflareWorkerRuntime ? 0 : Math.min(28, stage1Rollouts);
 
@@ -2824,7 +3201,8 @@ export function chooseSmartBotPlay(
           dmcQValues[b] * dmcQScale;
         return avgB - avgA;
       });
-      const finalists = stage1Ranked.slice(0, Math.min(3, stage1Ranked.length));
+      const finalistCap = isCloudflareWorkerRuntime ? 2 : 3;
+      const finalists = stage1Ranked.slice(0, Math.min(finalistCap, stage1Ranked.length));
       eligibleCandidateIndices = finalists;
 
       // On 4..6-card tricks offline/browser, evaluate the top 3 finalists with 2-bucket 2-ply Trick-2 Expectimax!
@@ -2912,43 +3290,16 @@ export function chooseSmartBotPlay(
       }
     }
   } else {
-    // Shifted tiers:
-    // Principiante ('principiante') = Lighter tactical tier (~64-65% exact)
-    // Intermedio ('intermedio')     = Old Avanzato (difficile, ~68-69% exact)
-    const baseRollouts = isOldAvanzato
-      ? legal.length <= 3
-        ? 140
-        : 130
-      : legal.length <= 3
-        ? 12
-        : 10;
-    // Non-clairvoyant Information-Set 2-Ply Expectimax at 3 cards for Old Avanzato (now Intermedio)
-    const useInfoSet2Ply =
-      isOldAvanzato && legal.length === 3 && (!isCloudflareWorkerRuntime || activeAliveCount <= 5);
-    const workerPlayWork = Math.max(
-      1,
-      candidates.length * legal.length * activeAliveCount * (useInfoSet2Ply ? 2.5 : 1)
-    );
+    // Intermedio (~1500 ELO): lightweight 1-ply Monte Carlo without 2-ply search, DMC Q-Net, or Bayesian likelihood
+    const baseRollouts = legal.length <= 3 ? 6 : 5;
+    const workerPlayWork = Math.max(1, candidates.length * legal.length * activeAliveCount);
     const rollouts = isCloudflareWorkerRuntime
-      ? Math.max(
-          5,
-          Math.min(baseRollouts, Math.floor((isOldAvanzato ? 1300 : 600) / workerPlayWork))
-        )
+      ? Math.max(3, Math.min(baseRollouts, Math.floor(420 / workerPlayWork)))
       : baseRollouts;
-    const conditioning = isOldAvanzato ? 2.6 : 0.35;
-    const leafLimit = isCloudflareWorkerRuntime
-      ? 0
-      : isOldAvanzato
-        ? Math.min(32, rollouts)
-        : 0;
+    const conditioning = 0.2;
 
     const totals = new Array<number>(candidates.length).fill(0);
-    const rlPlayTotals = new Array<number>(candidates.length).fill(0);
-    const rlPlayCounts = new Array<number>(candidates.length).fill(0);
     let totalWorldWeight = 0;
-
-    const wonBuckets = useInfoSet2Ply ? candidates.map(() => new Map<string, number>()) : [];
-    const lostBuckets = useInfoSet2Ply ? candidates.map(() => new Map<string, number>()) : [];
 
     for (let w = 0; w < rollouts; w++) {
       const hands = sampleOpponentHands(state, botIdx, unseenSorted, simRng, conditioning);
@@ -2957,90 +3308,56 @@ export function chooseSmartBotPlay(
         decls[botIdx] = declared;
       }
 
-      const worldW = isOldAvanzato
-        ? computeWorldLikelihood(state, botIdx, hands, unseenSorted, winProbTable)
-        : 1;
-      totalWorldWeight += worldW;
+      totalWorldWeight += 1;
 
       for (let cIdx = 0; cIdx < candidates.length; cIdx++) {
         const cand = candidates[cIdx];
-        if (useInfoSet2Ply) {
-          const res = evaluateInfoSetTrick2Branches(
-            state,
-            botIdx,
-            hands,
-            decls,
-            cand,
-            false,
-            simBaseCtx
-          );
-          const bucket = res.wonTrick1 ? wonBuckets[cIdx] : lostBuckets[cIdx];
-          for (const br of res.branches) {
-            bucket.set(br.key, (bucket.get(br.key) ?? 0) + br.outcomeScore * worldW);
-          }
-        } else {
-          const outcome = simulateRestOfRound(
-            state,
-            botIdx,
-            botIdx,
-            hands,
-            decls,
-            cand,
-            w < leafLimit,
-            false,
-            simBaseCtx
-          );
-          totals[cIdx] +=
-            worldW *
-            scoreRoundOutcome(
-              outcome.botWon,
-              outcome.botDecl,
-              bot.lives,
-              ivanUnavailable,
-              outcome.oppLossSum
-            );
-          if (outcome.postFirstTrickBotFeatures) {
-            rlPlayTotals[cIdx] +=
-              worldW * forwardMlp(PLAY_VALUE_WEIGHTS, outcome.postFirstTrickBotFeatures)[0];
-            rlPlayCounts[cIdx] += worldW;
-          }
-        }
+        const outcome = simulateRestOfRound(
+          state,
+          botIdx,
+          botIdx,
+          hands,
+          decls,
+          cand,
+          false,
+          false,
+          simBaseCtx
+        );
+        totals[cIdx] += scoreRoundOutcome(
+          outcome.botWon,
+          outcome.botDecl,
+          bot.lives,
+          ivanUnavailable,
+          outcome.oppLossSum * 0.4
+        );
       }
     }
 
     const denom = Math.max(1e-6, totalWorldWeight);
     for (let i = 0; i < candidates.length; i++) {
-      let avgRollout: number;
-      if (useInfoSet2Ply) {
-        let bestWon = 0;
-        if (wonBuckets[i].size > 0) {
-          bestWon = -Infinity;
-          for (const v of wonBuckets[i].values()) {
-            if (v > bestWon) bestWon = v;
-          }
-        }
-        let bestLost = 0;
-        if (lostBuckets[i].size > 0) {
-          bestLost = -Infinity;
-          for (const v of lostBuckets[i].values()) {
-            if (v > bestLost) bestLost = v;
-          }
-        }
-        avgRollout = (bestWon + bestLost) / denom;
-      } else {
-        avgRollout = totals[i] / denom;
-      }
-
-      const avgRlLeaf = rlPlayCounts[i] > 0 ? rlPlayTotals[i] / rlPlayCounts[i] : 0;
-      const dmcQ = isOldAvanzato ? dmcQValues[i] : 0;
-      const baseScore = avgRollout + avgRlLeaf * rlPlayBonusScale + dmcQ * dmcQScale;
-
+      const avgRollout = totals[i] / denom;
+      const baseScore = avgRollout;
       avgRollouts[i] = avgRollout;
       baseScores[i] = baseScore;
       if (avgRollout > maxRollout) maxRollout = avgRollout;
       if (baseScore > maxBaseScore) maxBaseScore = baseScore;
     }
   }
+
+  const personalitiesOn = Boolean(state.rules.botPersonalities);
+  const personality = personalitiesOn ? getBotPersonalityForName(bot.name) : null;
+  const sabotageMult = personality ? personality.sabotageMultiplier : 1;
+
+  // Remaining table deficit for Cotton's opportunistic play adaptation
+  let remainingOppNeed = 0;
+  for (let p = 0; p < state.players.length; p++) {
+    if (p === botIdx || state.players[p].eliminated) continue;
+    const pl = state.players[p];
+    if (pl.declaration !== null) {
+      remainingOppNeed += Math.max(0, pl.declaration - pl.tricksWon);
+    }
+  }
+  const tricksLeft = legal.length;
 
   const finalSelectionIndices = eligibleCandidateIndices ?? candidates.map((_, idx) => idx);
   let bestCandidate = candidates[finalSelectionIndices[0]];
@@ -3052,30 +3369,40 @@ export function chooseSmartBotPlay(
     let tie = 0;
     let trapBonus = 0;
 
+    const rolloutGap = maxRollout - avgRollouts[i];
+    const baseGap = maxBaseScore - baseScores[i];
+
+    // Universal Ace of Denari endgame hold & multi-victim sabotage (avoid double-counting with Avanzato trapEval)
+    const aceSabotage = evaluateAceDenariEndgameSabotage(state, botIdx, cand, unseen);
+    let aceSabotageBonus = 0;
+    if (isAceDenari(cand.card)) {
+      const safeForAceStrike =
+        maxRollout < 0
+          ? rolloutGap <= 1.8
+          : rolloutGap <= (aceSabotage.sabotageCount >= 2 ? 1.55 : 1.15) &&
+            baseGap <= (aceSabotage.sabotageCount >= 2 ? 1.8 : 1.35);
+      if (aceSabotage.sabotageCount > 0 && safeForAceStrike) {
+        aceSabotageBonus = aceSabotage.immediateBonus * sabotageMult;
+      }
+      // Hold Ace for endgame ONLY when safe (softer on Avanzato since 2-ply rollout already models endgame value)
+      if (aceSabotage.holdPenalty > 0) {
+        tie -= aceSabotage.holdPenalty * (isNewAvanzato ? 0.45 : 1);
+      }
+    }
+
     if (hasAdvancedFeatures) {
       const trapEval = evaluateDifficileTrapOpportunity(state, botIdx, cand, unseen);
-      const rolloutGap = maxRollout - avgRollouts[i];
-      const baseGap = maxBaseScore - baseScores[i];
-      const maxSafeRolloutGap = isNewAvanzato
-        ? trapEval.causesPiccionato
-          ? 1.35
-          : 1.15
-        : 1.25;
-      const maxSafeBaseGap = isNewAvanzato
-        ? trapEval.causesPiccionato
-          ? 1.65
-          : 1.45
-        : 1.55;
+      const maxSafeRolloutGap = trapEval.causesPiccionato ? 1.35 : 1.15;
+      const maxSafeBaseGap = trapEval.causesPiccionato ? 1.65 : 1.45;
       const isSimpleAndSafe =
         maxRollout < 0
           ? rolloutGap <= 1.65
           : rolloutGap <= maxSafeRolloutGap && baseGap <= maxSafeBaseGap;
-      if (isSimpleAndSafe) {
-        trapBonus += trapEval.immediateBonus;
-      }
+      const diffTrapBonus = isSimpleAndSafe ? trapEval.immediateBonus * sabotageMult : 0;
+      trapBonus += Math.max(aceSabotageBonus, diffTrapBonus);
       tie += trapEval.aceHoldAdjustment;
-    } else if (isAceDenari(cand.card)) {
-      tie -= 0.04;
+    } else {
+      trapBonus += aceSabotageBonus;
     }
 
     if (!isAceDenari(cand.card)) {
@@ -3092,11 +3419,37 @@ export function chooseSmartBotPlay(
           tie -= score * 0.0001;
         }
       }
+
+      // Optional personality card-play tempo & style biases (bounded to close plays so bots stay sharp)
+      if (personality && rolloutGap <= 1.1 && baseGap <= 1.3) {
+        const isEarlyInRound = tricksLeft >= 3;
+        if (isEarlyInRound && personality.earlyLeadTempoBias !== 0) {
+          if (needsTricks || state.tableTrick.length === 0) {
+            tie += score * personality.earlyLeadTempoBias;
+          }
+        }
+        if (isEarlyInRound && personality.proactiveMidPlayBias !== 0) {
+          const isMidCard = score >= 205 && score <= 406;
+          if (isMidCard && needsTricks) {
+            tie += personality.proactiveMidPlayBias;
+          }
+        }
+        if (personality.id === 'opportunista' && tricksLeft >= 2) {
+          // Cotton adapts play tempo to table saturation: ducks when table is crowded, claims early when open
+          const saturated = remainingOppNeed > tricksLeft;
+          if (saturated && !needsTricks && state.tableTrick.length > 0 && score < currentBestScore) {
+            tie += 0.12;
+          } else if (!saturated && needsTricks && score > currentBestScore) {
+            tie += 0.12;
+          }
+        }
+      }
     }
 
-    // Mild human-like softness for Principiante on close plays so Principiante stays ~64-65% exact without obvious blunders
-    const beginnerPlaySoftness = hasAdvancedFeatures ? 0 : (simRng() - 0.5) * 3.0;
-    const totalScore = baseScores[i] + trapBonus + tie + beginnerPlaySoftness;
+    // Human-club-player play softness for Intermedio on normal tricks (disabled on clear Asso di Denari endgame traps)
+    const intermedioPlaySoftness =
+      hasAdvancedFeatures || Math.abs(trapBonus) >= 2.0 ? 0 : (simRng() - 0.5) * 11.5;
+    const totalScore = baseScores[i] + trapBonus + tie + intermedioPlaySoftness;
     if (totalScore > bestCombined) {
       bestCombined = totalScore;
       bestCandidate = cand;

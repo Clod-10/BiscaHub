@@ -1,6 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { AtSign, Bell, BellOff, BookOpen, Check, Copy, Info, LogOut, MessageSquare, Play, Send, Share2, Trash2, Trophy, UserPlus, Users, X } from 'lucide-react';
-import { BOT_CREW_ROSTER } from '../data/deck';
 import {
   getEffectiveInitialCards,
   getLobbyCardOptions,
@@ -8,6 +7,7 @@ import {
   type BiscaRules,
   type BotDifficulty,
 } from '../games/bisca/biscaEngine';
+import { getBotLobbyRoleLabel } from '../games/bisca/botPersonalities';
 
 import { resolveOnlinePlayerStatus } from '../services/roomService';
 import { useNotificationControl } from '../hooks/useNotificationControl';
@@ -414,7 +414,6 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
 
           <div className="space-y-2.5">
             {players.map((p, idx) => {
-              const crewMeta = BOT_CREW_ROSTER.find((b) => b.name === p.name);
               const isSeatHost = isOnline ? p.id === hostUid : idx === 0;
               const isSeatOnline = resolveOnlinePlayerStatus({
                 isOnline,
@@ -501,15 +500,9 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
                       )}
                     </div>
                     <div className="text-[11px] text-[#9e8d73]">
-                      Pirata {idx + 1}
-                      {' · '}
                       {p.isBot
-                        ? `Bot (${crewMeta?.avatarTitle ?? 'Pirata'})`
-                        : isOnline
-                          ? isSeatOnline
-                            ? 'Online'
-                            : 'Offline'
-                          : 'Giocatore al tavolo'}
+                        ? `Bot (${getBotLobbyRoleLabel(p.name, Boolean(rules.botPersonalities))})`
+                        : 'Human'}
                     </div>
                   </div>
                   {canEdit && !isSeatHost && (
@@ -789,6 +782,55 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
                 ))}
               </div>
             </div>
+
+            {/* Opzione: Personalità Bot */}
+            {(() => {
+              const personalitiesActive = hasBots && Boolean(rules.botPersonalities);
+              const canTogglePersonalities = canEdit && hasBots;
+              return (
+                <div
+                  className={`rounded-lg bg-[#110c09] border border-white/10 px-3.5 py-2.5 flex items-center justify-between gap-3 ${
+                    !hasBots ? 'opacity-50' : ''
+                  }`}
+                >
+                  <div className="min-w-0">
+                    <div className="text-xs font-medium text-[#f5ecd8]">
+                      Personalità Bot
+                    </div>
+                    <p className="text-[11px] text-[#9e8d73] leading-snug mt-0.5">
+                      {!hasBots
+                        ? 'Aggiungi almeno un bot per attivare gli stili di gioco.'
+                        : 'Ogni pirata bot segue il proprio stile su dichiarazioni e giocate.'}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={personalitiesActive}
+                    aria-label="Personalità Bot"
+                    data-testid="bot-personalities-toggle"
+                    disabled={!canTogglePersonalities}
+                    onClick={() =>
+                      onUpdateRules({
+                        ...rules,
+                        botPersonalities: !Boolean(rules.botPersonalities),
+                      })
+                    }
+                    className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors ${
+                      personalitiesActive
+                        ? 'bg-[#d4a74a] border-[#f5d078]'
+                        : 'bg-[#1b140f] border-white/15'
+                    } ${!canTogglePersonalities ? 'cursor-not-allowed' : 'cursor-pointer'}`}
+                  >
+                    <span
+                      className={`inline-block h-4 w-4 rounded-full bg-[#f5ecd8] shadow transition-transform ${
+                        personalitiesActive ? 'translate-x-5' : 'translate-x-1'
+                      }`}
+                    />
+                  </button>
+                </div>
+              );
+            })()}
 
             {/* Opzione: +1 vita nel round alla cieca */}
             {(() => {

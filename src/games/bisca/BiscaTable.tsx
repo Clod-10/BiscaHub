@@ -302,7 +302,8 @@ export const GameTable: React.FC<GameTableProps> = ({
   const [selectedCardId, setSelectedCardId] = useState<string | null>(null);
   const [keyboardBidDraft, setKeyboardBidDraft] = useState<number | null>(null);
   const [aceDraftChoice, setAceDraftChoice] = useState<AceDenariChoice | null>(null);
-  const [ghostViewEnabled, setGhostViewEnabled] = useState(true);
+  const [ghostViewEnabled, setGhostViewEnabled] = useState(false);
+  const prevHumanEliminatedRef = useRef<boolean>(false);
   const [sortMode, setSortMode] = useState<HandSortMode>('deal');
   const [confirmBotId, setConfirmBotId] = useState<string | null>(null);
   const [botMenuOppId, setBotMenuOppId] = useState<string | null>(null);
@@ -1156,6 +1157,7 @@ export const GameTable: React.FC<GameTableProps> = ({
       prevDeclarations: prevBidDeclsRef.current,
       prevRoundIndex: prevBidRoundRef.current,
       spokenBidKeys: spokenBidKeysRef.current,
+      botPersonalities: Boolean(match.rules.botPersonalities),
     });
     prevBidDeclsRef.current = nextDeclarations;
     prevBidRoundRef.current = nextRoundIndex;
@@ -1163,7 +1165,7 @@ export const GameTable: React.FC<GameTableProps> = ({
     events.forEach((ev, idx) => {
       scheduleLocalBidReaction(ev.playerId, ev.reaction.emoji, ev.reaction.text, 160 + idx * 320);
     });
-  }, [match.phase, match.roundIndex, match.players]);
+  }, [match.phase, match.roundIndex, match.players, match.rules.botPersonalities]);
 
   // Bot impatient reactions ("JAMOOOO", "Lo zì...") when a human player takes a long time on their turn (offline only; server handles online)
   useEffect(() => {
@@ -1189,6 +1191,7 @@ export const GameTable: React.FC<GameTableProps> = ({
       const picked = chooseImpatientBotReaction({
         players: latestPlayersRef.current,
         activePlayerId: targetPlayerId,
+        botPersonalities: Boolean(match.rules.botPersonalities),
       });
       if (!picked) return;
       lastBotImpatientTurnKeyRef.current = expectedTurnKey;
@@ -1204,6 +1207,7 @@ export const GameTable: React.FC<GameTableProps> = ({
     match.phase,
     match.roundIndex,
     match.rules.turnTimerSeconds,
+    match.rules.botPersonalities,
     isBidPauseActive,
     activePlayerId,
     activePlayerIsBot,
@@ -1223,6 +1227,7 @@ export const GameTable: React.FC<GameTableProps> = ({
         players: latestPlayersRef.current,
         roundIndex: expectedRound,
         lastManualRoundByBot: lastManualRoundByBotRef.current,
+        botPersonalities: Boolean(match.rules.botPersonalities),
       });
       if (!decision) return;
       lastManualRoundByBotRef.current[decision.botId] = expectedRound;
@@ -1231,7 +1236,7 @@ export const GameTable: React.FC<GameTableProps> = ({
     }, delayMs);
 
     return () => clearTimeout(timer);
-  }, [isOnline, isHost, match.phase, match.roundIndex, beersCycleTick]);
+  }, [isOnline, isHost, match.phase, match.roundIndex, match.rules.botPersonalities, beersCycleTick]);
 
   // Bot trick reactions: Attonnato/Piccionato/Serpiente context phrases (offline only; server handles online)
   useEffect(() => {
@@ -1244,11 +1249,21 @@ export const GameTable: React.FC<GameTableProps> = ({
       trickAwards: trickAddedAwards,
       players: match.players,
       allowRandomBeers: false,
+      botPersonalities: Boolean(match.rules.botPersonalities),
     });
     if (!decision) return;
     lastManualRoundByBotRef.current[decision.botId] = match.roundIndex;
     scheduleBotReaction(decision.botId, decision.reaction.emoji, decision.reaction.text, 320);
-  }, [isOnline, isHost, match.phase, match.roundIndex, match.players, trickAddedAwards, currentTrickKey]);
+  }, [
+    isOnline,
+    isHost,
+    match.phase,
+    match.roundIndex,
+    match.players,
+    match.rules.botPersonalities,
+    trickAddedAwards,
+    currentTrickKey,
+  ]);
 
   // Turn timer countdown (wall-clock accurate even when mobile tabs throttle; synced to server deadline in online mode)
   useEffect(() => {
@@ -2007,6 +2022,18 @@ export const GameTable: React.FC<GameTableProps> = ({
     Boolean(match.rules.ghostViewOnEliminated) &&
     humanPlayer.eliminated &&
     match.phase !== 'GAME_OVER';
+
+  // Ghost View always starts OFF when a player gets eliminated (or when a fresh match begins),
+  // requiring an explicit click to activate peeking.
+  useEffect(() => {
+    const wasEliminated = prevHumanEliminatedRef.current;
+    prevHumanEliminatedRef.current = humanPlayer.eliminated;
+    if (!humanPlayer.eliminated) {
+      setGhostViewEnabled(false);
+    } else if (!wasEliminated && humanPlayer.eliminated) {
+      setGhostViewEnabled(false);
+    }
+  }, [humanPlayer.eliminated, match.roundIndex === 0 && match.history.length === 0]);
   const bidPauseSecondsLeft = bidBalanceBanner
     ? Math.max(1, Math.min(5, Math.ceil((bidBalanceBanner.expiresAt - nowMs) / 1000)))
     : 0;
@@ -2949,6 +2976,8 @@ export const GameTable: React.FC<GameTableProps> = ({
                         <button
                           type="button"
                           data-testid="ghost-view-spectator-toggle"
+                          aria-pressed={ghostViewEnabled}
+                          title={ghostViewEnabled ? 'Disattiva Vista Fantasma' : 'Attiva Vista Fantasma'}
                           onClick={(e) => {
                             e.stopPropagation();
                             setGhostViewEnabled((v) => !v);
@@ -2967,7 +2996,7 @@ export const GameTable: React.FC<GameTableProps> = ({
                           ) : (
                             <>
                               <EyeOff className="w-3 h-3 shrink-0" />
-                              Carte nascoste
+                              Attiva Vista Fantasma
                             </>
                           )}
                         </button>

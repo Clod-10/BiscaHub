@@ -21,11 +21,11 @@ export const NICKNAME_CHANGE_COOLDOWN_MS = NICKNAME_CHANGE_COOLDOWN_DAYS * 24 * 
 export const LEADERBOARD_MIN_GAMES = 10;
 export const RANKED_SOLO_MIN_BOTS = 3;
 export const INITIAL_ELO = 1200;
-export const ADVANCED_BOT_ELO = 1800;
+export const ADVANCED_BOT_ELO = 2000;
 export const GOD_BOT_THEORETICAL_ELO = 3000;
 export const BOT_DIFFICULTY_ELO: Readonly<Record<BotDifficulty, number>> = {
-  principiante: 900,
-  intermedio: 1350,
+  principiante: 1000,
+  intermedio: 1500,
   difficile: ADVANCED_BOT_ELO,
 };
 

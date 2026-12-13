@@ -9,6 +9,7 @@ import {
   PIRATE_QUICK_REACTIONS,
   type PirateQuickReaction,
 } from '../../utils/handHelpers';
+import { getBotReactionChatterRate } from './botPersonalities';
 
 export function getReactionByText(text: string): PirateQuickReaction {
   const manualFound = PIRATE_QUICK_REACTIONS.find((r) => r.text === text);
@@ -21,6 +22,18 @@ export function getReactionByText(text: string): PirateQuickReaction {
 function pickRandom<T>(items: readonly T[], rng: () => number): T {
   const idx = Math.floor(Math.max(0, Math.min(0.999999, rng())) * items.length);
   return items[idx];
+}
+
+function shouldBotSpeakWithPersonality(
+  player: PlayerState | undefined,
+  botPersonalities: boolean,
+  rng: () => number
+): boolean {
+  if (!botPersonalities || !player || !player.isBot) return true;
+  const rate = getBotReactionChatterRate(player.name, true);
+  if (rate >= 1) return true;
+  if (rate <= 0) return false;
+  return rng() < rate;
 }
 
 export function getAutoBidReaction(declaredBid: number): PirateQuickReaction | null {
@@ -40,12 +53,23 @@ export function collectAutoBidReactions(params: {
   prevDeclarations: Record<string, number | null>;
   prevRoundIndex: number | null;
   spokenBidKeys: Set<string>;
+  botPersonalities?: boolean;
+  rng?: () => number;
 }): {
   events: AutoBidReactionEvent[];
   nextDeclarations: Record<string, number | null>;
   nextRoundIndex: number;
 } {
-  const { phase, roundIndex, players, prevDeclarations, prevRoundIndex, spokenBidKeys } = params;
+  const {
+    phase,
+    roundIndex,
+    players,
+    prevDeclarations,
+    prevRoundIndex,
+    spokenBidKeys,
+    botPersonalities = false,
+    rng = Math.random,
+  } = params;
   const nextDeclarations: Record<string, number | null> = {};
   for (const p of players) {
     nextDeclarations[p.id] = p.declaration;
@@ -79,6 +103,9 @@ export function collectAutoBidReactions(params: {
     if (!reaction) continue;
 
     spokenBidKeys.add(bidKey);
+    if (p.isBot && !shouldBotSpeakWithPersonality(p, botPersonalities, rng)) {
+      continue;
+    }
     events.push({
       playerId: p.id,
       declaredBid: p.declaration,
@@ -115,6 +142,7 @@ export interface BotReactionDecision {
 
 export const BOT_ATTONNATO_ATTACKER_PHRASES = [
   'Attonnato!',
+  'Godo!',
   'Stai a fa il bambino',
   'Gni gni gni',
 ] as const;
@@ -133,34 +161,48 @@ export function evaluateBotTrickReaction(params: {
   trickAwards: readonly MatchAwardEvent[];
   players: readonly PlayerState[];
   allowRandomBeers?: boolean;
+  botPersonalities?: boolean;
   rng?: () => number;
 }): BotReactionDecision | null {
-  const { trickAwards, players, allowRandomBeers = true, rng = Math.random } = params;
+  const {
+    trickAwards,
+    players,
+    allowRandomBeers = true,
+    botPersonalities = false,
+    rng = Math.random,
+  } = params;
   const botById = new Map(
     players.filter((p) => p.isBot && !p.eliminated).map((p) => [p.id, p])
   );
   if (botById.size === 0) return null;
 
-  const attackerBotIds = Array.from(
-    new Set(
-      trickAwards
-        .filter(
-          (ev) =>
-            (ev.kind === 'serpente' || ev.kind === 'marraffa') &&
-            botById.has(ev.playerId)
-        )
-        .map((ev) => ev.playerId)
+  const filterWillingIds = (ids: string[]) =>
+    ids.filter((id) => shouldBotSpeakWithPersonality(botById.get(id), botPersonalities, rng));
+
+  const attackerBotIds = filterWillingIds(
+    Array.from(
+      new Set(
+        trickAwards
+          .filter(
+            (ev) =>
+              (ev.kind === 'serpente' || ev.kind === 'marraffa') &&
+              botById.has(ev.playerId)
+          )
+          .map((ev) => ev.playerId)
+      )
     )
   );
-  const victimBotIds = Array.from(
-    new Set(
-      trickAwards
-        .filter(
-          (ev) =>
-            (ev.kind === 'attonnato' || ev.kind === 'piccionato') &&
-            botById.has(ev.playerId)
-        )
-        .map((ev) => ev.playerId)
+  const victimBotIds = filterWillingIds(
+    Array.from(
+      new Set(
+        trickAwards
+          .filter(
+            (ev) =>
+              (ev.kind === 'attonnato' || ev.kind === 'piccionato') &&
+              botById.has(ev.playerId)
+          )
+          .map((ev) => ev.playerId)
+      )
     )
   );
 
@@ -196,7 +238,8 @@ export function evaluateBotTrickReaction(params: {
   }
 
   if (allowRandomBeers && rng() < 0.14) {
-    const aliveBotIds = Array.from(botById.keys());
+    const aliveBotIds = filterWillingIds(Array.from(botById.keys()));
+    if (aliveBotIds.length === 0) return null;
     return {
       botId: pickRandom(aliveBotIds, rng),
       reaction: getReactionByText('Beers?'),
@@ -210,11 +253,16 @@ export function evaluateBotTrickReaction(params: {
 export function chooseImpatientBotReaction(params: {
   players: readonly PlayerState[];
   activePlayerId: string;
+  botPersonalities?: boolean;
   rng?: () => number;
 }): { botId: string; reaction: PirateQuickReaction } | null {
-  const { players, activePlayerId, rng = Math.random } = params;
+  const { players, activePlayerId, botPersonalities = false, rng = Math.random } = params;
   const eligibleBots = players.filter(
-    (p) => p.isBot && !p.eliminated && p.id !== activePlayerId
+    (p) =>
+      p.isBot &&
+      !p.eliminated &&
+      p.id !== activePlayerId &&
+      shouldBotSpeakWithPersonality(p, botPersonalities, rng)
   );
   if (eligibleBots.length === 0) return null;
 
@@ -230,9 +278,16 @@ export function chooseAnytimeBeersBotReaction(params: {
   players: readonly PlayerState[];
   roundIndex: number;
   lastManualRoundByBot: Readonly<Record<string, number>>;
+  botPersonalities?: boolean;
   rng?: () => number;
 }): { botId: string; reaction: PirateQuickReaction } | null {
-  const { players, roundIndex, lastManualRoundByBot, rng = Math.random } = params;
+  const {
+    players,
+    roundIndex,
+    lastManualRoundByBot,
+    botPersonalities = false,
+    rng = Math.random,
+  } = params;
   const aliveBots = players.filter((p) => p.isBot && !p.eliminated);
   if (aliveBots.length === 0) return null;
 
@@ -249,8 +304,8 @@ export function chooseAnytimeBeersBotReaction(params: {
   // Automatic bid phrases (0..3) do NOT update lastManualRoundByBot and therefore never block this.
   const restedBots = aliveBots.filter((b) => {
     const lastRound = lastManualRoundByBot[b.id];
-    if (lastRound === undefined) return true;
-    return lastRound < roundIndex - 1;
+    const rested = lastRound === undefined || lastRound < roundIndex - 1;
+    return rested && shouldBotSpeakWithPersonality(b, botPersonalities, rng);
   });
 
   if (restedBots.length === 0) {

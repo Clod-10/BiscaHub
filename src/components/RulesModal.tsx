@@ -12,7 +12,7 @@ import {
   RANKED_SOLO_MIN_BOTS,
 } from '../services/accountProtocol';
 import { ALL_RANKS } from '../data/deck';
-import type { PirateTitleCode } from '../games/elo';
+import { ELO_PLACEMENT_GAMES, type PirateTitleCode } from '../games/elo';
 import { InfinityPlusMark } from './InfinityPlusMark';
 import { PirateCard } from './PirateCard';
 import { SuitEmblem } from './SuitArtwork';
@@ -448,17 +448,19 @@ export const RulesModal: React.FC<RulesModalProps> = ({
                   guadagnano o si perdono punti in base al piazzamento finale e alla forza degli
                   avversari, con peso maggiore nelle partite con più vite e carte. Nelle prime{' '}
                   <span className="font-semibold text-[#f5d078]">
-                    {LEADERBOARD_MIN_GAMES} partite classificate
+                    {ELO_PLACEMENT_GAMES} partite classificate
                   </span>{' '}
-                  le fluttuazioni di rating sono più ampie per calibrare rapidamente il tuo livello,
-                  poi si assestano progressivamente (e diventano ancora più stabili nei gradi più
-                  alti). Un{' '}
-                  <span className="font-semibold text-[#f5d078]">tetto massimo alle perdite</span> e
-                  uno{' '}
+                  le fluttuazioni di rating partono più ampie e diminuiscono gradualmente partita
+                  dopo partita fino ad arrivare ai valori normali alla ventesima (e diventano ancora
+                  più stabili nei gradi più alti). Un{' '}
+                  <span className="font-semibold text-[#f5d078]">tetto massimo alle perdite</span>{' '}
+                  protegge sempre dalle partite più sfortunate, mentre nei tavoli con altri giocatori
+                  umani un{' '}
                   <span className="font-semibold text-[#f5d078]">
-                    scudo legato alle dichiarazioni esatte
+                    bilanciamento sulle dichiarazioni esatte
                   </span>{' '}
-                  proteggono dalle partite sfortunate.
+                  rispetto alla media del tavolo (fino al ±25%) attutisce sia le sconfitte
+                  sfortunate sia le vittorie molto fortunate.
                 </p>
               </section>
 

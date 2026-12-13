@@ -1807,10 +1807,10 @@ describe('Server game adapter & registry', () => {
 
     const payload = buildOnlineMatchScoringPayload(state);
     assert.ok(payload);
-    // Humans: Claudio + Ivan (anonymous excluded!); Bots: only initial Avanzato bot (1800)
+    // Humans: Claudio + Ivan (anonymous excluded!); Bots: only initial Avanzato bot (2000)
     assert.equal(payload.humans.length, 2);
     assert.equal(payload.bots.length, 1);
-    assert.equal(payload.bots[0].elo, 1800);
+    assert.equal(payload.bots[0].elo, 2000);
     assert.deepEqual(payload.luckContext, {
       initialLives: state.rules.initialLives,
       initialCards: state.rules.initialCards,
@@ -1961,7 +1961,7 @@ describe('Server game adapter & registry', () => {
     assert.equal(payload.humans.length, 1);
     assert.equal(payload.humans[0].accountUserId, 'usr_clod');
     assert.equal(payload.bots.length, 3);
-    assert.ok(payload.bots.every((b) => b.elo === 1800));
+    assert.ok(payload.bots.every((b) => b.elo === 2000));
     assert.equal(buildUnrankedOnlineOfflineStatsPayload(state), null);
 
     // Anonymous host + 3 Avanzato bots must NOT be ranked and must NOT emit offline payload

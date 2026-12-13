@@ -7,7 +7,6 @@ import {
   BOT_DIFFICULTY_ELO,
   GOD_BOT_THEORETICAL_ELO,
   INITIAL_ELO,
-  LEADERBOARD_MIN_GAMES,
 } from '../services/accountProtocol';
 
 export interface EloParticipant {
@@ -49,7 +48,13 @@ export interface EloTier {
  * - Luck-adjusted match weight scales K in [0.60, 1.25] based on match depth (lives & cards).
  */
 export const ELO_LOGISTIC_SCALE = 800;
-export const ELO_PLACEMENT_GAMES = LEADERBOARD_MIN_GAMES;
+/**
+ * Natural card-deal variance floor/ceiling for 4-player Bisca pairwise expectations.
+ * Keeps equal-ELO tables strictly 50/50 and zero-sum (E(A,B) + E(B,A) === 1), while
+ * matching the empirical ~19% pairwise score of a 1200 human vs three 2000 Avanzato bots.
+ */
+export const ELO_VARIANCE_FLOOR = 0.12;
+export const ELO_PLACEMENT_GAMES = 20;
 export const ELO_PLACEMENT_K_FACTOR = 64;
 export const DEFAULT_ELO_K_FACTOR = 32;
 export const ELO_MASTER_K_FACTOR = 24;
@@ -59,10 +64,16 @@ export const ELO_LEGEND_THRESHOLD = 2600;
 export const MIN_ELO_FLOOR = 100;
 export const MIN_LUCK_WEIGHT = 0.6;
 export const MAX_LUCK_WEIGHT = 1.25;
-/** Softens expected-score downside when a higher-rated favorite loses to lower-rated opponents. */
+/** Softens expected-score downside when a higher-rated favorite loses to lower-rated human opponents. */
 export const ELO_FAVORITE_LOSS_BLEND = 0.55;
-/** Maximum loss reduction (35%) earned by accurate declarations despite an unlucky placement. */
-export const ELO_MAX_SKILL_SHIELD = 0.35;
+/** Maximum loss reduction (25%) earned by outperforming the table on exact bids despite losing. */
+export const ELO_MAX_SKILL_SHIELD = 0.25;
+/** Maximum gain reduction (25%) when winning despite significantly worse exact-bid accuracy than the table. */
+export const ELO_MAX_LUCK_BRAKE = 0.25;
+/** Exact-bid accuracy gap vs table average (+/-25 percentage points) that triggers full shield or brake. */
+export const ELO_PERF_DIFF_FULL_RANGE = 0.25;
+/** Neutral fallback baseline exact-bid rate when no other participant reports performanceScore. */
+const ELO_DEFAULT_PERF_BASELINE = 0.55;
 /** Hard cap on single-match ELO loss so one unlucky game never wipes out many wins. */
 export const ELO_MAX_SINGLE_MATCH_LOSS = 18;
 export const ELO_PLACEMENT_MAX_LOSS = 28;
@@ -232,22 +243,7 @@ export function computeMatchLuckWeight(context?: MatchLuckContext | null): numbe
   return round2(Math.max(MIN_LUCK_WEIGHT, Math.min(MAX_LUCK_WEIGHT, raw)));
 }
 
-/**
- * Resolves a player's base K-factor based on placement status and rating bracket.
- * - Calibration (< 10 ranked games): K = 64 so skilled players reach their true tier quickly.
- * - Standard (< 2200): K = 32.
- * - Master (2200..2599): K = 24.
- * - Legend (2600+): K = 16.
- */
-export function resolvePlayerBaseKFactor(elo: number, gamesPlayed?: number): number {
-  if (
-    typeof gamesPlayed === 'number' &&
-    Number.isFinite(gamesPlayed) &&
-    gamesPlayed >= 0 &&
-    gamesPlayed < ELO_PLACEMENT_GAMES
-  ) {
-    return ELO_PLACEMENT_K_FACTOR;
-  }
+function resolveEstablishedKFactor(elo: number): number {
   if (elo >= ELO_LEGEND_THRESHOLD) {
     return ELO_LEGEND_K_FACTOR;
   }
@@ -258,13 +254,73 @@ export function resolvePlayerBaseKFactor(elo: number, gamesPlayed?: number): num
 }
 
 /**
+ * Resolves a player's base K-factor based on placement progress and rating bracket.
+ * - Calibration (games 1..20, i.e. prior gamesPlayed 0..19): starts at K = 64 on game 1
+ *   and smoothly tapers linearly down to the normal established K at game 20 (gamesPlayed >= 19).
+ * - Standard (< 2200): K = 32.
+ * - Master (2200..2599): K = 24.
+ * - Legend (2600+): K = 16.
+ */
+export function resolvePlayerBaseKFactor(elo: number, gamesPlayed?: number): number {
+  const establishedK = resolveEstablishedKFactor(elo);
+  if (
+    typeof gamesPlayed === 'number' &&
+    Number.isFinite(gamesPlayed) &&
+    gamesPlayed >= 0 &&
+    gamesPlayed < ELO_PLACEMENT_GAMES
+  ) {
+    const progress = Math.min(1, gamesPlayed / Math.max(1, ELO_PLACEMENT_GAMES - 1));
+    const startK = Math.max(establishedK, ELO_PLACEMENT_K_FACTOR);
+    return round2(startK + (establishedK - startK) * progress);
+  }
+  return establishedK;
+}
+
+/**
+ * Resolves the single-match anti-bad-luck loss cap, tapering smoothly from
+ * ELO_PLACEMENT_MAX_LOSS (28) on game 1 down to ELO_MAX_SINGLE_MATCH_LOSS (18) by game 20.
+ */
+export function resolvePlayerMaxSingleMatchLoss(gamesPlayed?: number): number {
+  if (
+    typeof gamesPlayed === 'number' &&
+    Number.isFinite(gamesPlayed) &&
+    gamesPlayed >= 0 &&
+    gamesPlayed < ELO_PLACEMENT_GAMES
+  ) {
+    const progress = Math.min(1, gamesPlayed / Math.max(1, ELO_PLACEMENT_GAMES - 1));
+    return round2(
+      ELO_PLACEMENT_MAX_LOSS + (ELO_MAX_SINGLE_MATCH_LOSS - ELO_PLACEMENT_MAX_LOSS) * progress
+    );
+  }
+  return ELO_MAX_SINGLE_MATCH_LOSS;
+}
+
+/**
+ * Computes the Bisca-calibrated expected pairwise score in `[varianceFloor, 1 - varianceFloor]`.
+ * Strictly symmetric (`E(A, B) + E(B, A) === 1`) and exact `0.5` at equal ratings.
+ */
+export function computeExpectedPairwiseScore(
+  playerElo: number,
+  opponentElo: number,
+  logisticScale: number = ELO_LOGISTIC_SCALE,
+  varianceFloor: number = ELO_VARIANCE_FLOOR
+): number {
+  const floor = Math.max(0, Math.min(0.45, varianceFloor));
+  const logistic = 1 / (1 + Math.pow(10, (opponentElo - playerElo) / logisticScale));
+  return floor + (1 - 2 * floor) * logistic;
+}
+
+/**
  * Multi-player pairwise ELO update based on final match placement (`rank`, lower is better).
- * - Uses logistic scale 800 calibrated for card-game variance up to a ~3000 theoretical ceiling.
+ * - Uses logistic scale 800 + natural card-deal variance floor (12%) calibrated for 4-player Bisca
+ *   up to a ~3000 theoretical ceiling.
  * - Ties (`rank_i === rank_j`) count as draws (`0.5`).
  * - Normalized by `(N - 1)` opponents so gain/loss scale stays consistent from 2 to 8 players
- *   and zero-sum among equal-K human tables.
+ *   and strictly zero-sum among equal-K human tables.
  * - Scales K by luck-adjusted match weight (`luckContext`) and per-player dynamic K-factor.
- * - Bots (`isBot: true`, e.g. Avanzato at 1800) act as rated anchors without receiving updates.
+ * - Bots (`isBot: true`, e.g. Avanzato at 2000) act as rated anchors without receiving updates.
+ * - Asymmetric loss shields (favorite softening & exact-bid shield) scale by human opponent share
+ *   so solo bot tables cannot inflate ratings upward over time.
  */
 export function computePairwiseEloUpdates(
   participants: readonly EloParticipant[],
@@ -272,12 +328,14 @@ export function computePairwiseEloUpdates(
     kFactor?: number;
     minElo?: number;
     logisticScale?: number;
+    varianceFloor?: number;
     luckContext?: MatchLuckContext | null;
   }
 ): Record<string, EloUpdateResult> {
   const explicitK = options?.kFactor;
   const minElo = options?.minElo ?? MIN_ELO_FLOOR;
   const logisticScale = options?.logisticScale ?? ELO_LOGISTIC_SCALE;
+  const varianceFloor = options?.varianceFloor ?? ELO_VARIANCE_FLOOR;
   const luckWeight = computeMatchLuckWeight(options?.luckContext);
   const n = participants.length;
   const results: Record<string, EloUpdateResult> = {};
@@ -294,23 +352,33 @@ export function computePairwiseEloUpdates(
 
     let actualSum = 0;
     let expectedSum = 0;
+    let humanOpponents = 0;
+    let otherPerfSum = 0;
+    let otherPerfCount = 0;
     for (let j = 0; j < n; j++) {
       if (i === j) continue;
       const opp = participants[j];
+      if (!opp.isBot) humanOpponents++;
+      if (typeof opp.performanceScore === 'number' && Number.isFinite(opp.performanceScore)) {
+        otherPerfSum += Math.max(0, Math.min(1, opp.performanceScore));
+        otherPerfCount++;
+      }
       actualSum += p.rank < opp.rank ? 1 : p.rank > opp.rank ? 0 : 0.5;
-      expectedSum += 1 / (1 + Math.pow(10, (opp.elo - oldElo) / logisticScale));
+      expectedSum += computeExpectedPairwiseScore(oldElo, opp.elo, logisticScale, varianceFloor);
     }
 
     const avgActual = actualSum / (n - 1);
     const avgExpected = expectedSum / (n - 1);
+    const humanShare = humanOpponents / (n - 1);
     const isLossOutcome = avgActual < avgExpected;
 
-    // 1. Soften favorite downside: blend expected score toward neutral placement (0.5)
-    //    only when a higher-rated favorite finishes below expectation, so bad luck vs
-    //    lower-rated tables never causes brutal -30 drops while keeping upward progression honest.
+    // 1. Soften favorite downside on human tables: blend expected score toward neutral placement (0.5)
+    //    only when a higher-rated favorite finishes below expectation. Scaled by humanShare so
+    //    solo bot tables remain strictly unbiased without upward ELO drift.
+    const blendedFavoriteExpected = 0.5 + ELO_FAVORITE_LOSS_BLEND * (avgExpected - 0.5);
     const effectiveExpected =
-      isLossOutcome && avgExpected > 0.5
-        ? 0.5 + ELO_FAVORITE_LOSS_BLEND * (avgExpected - 0.5)
+      isLossOutcome && avgExpected > 0.5 && humanShare > 0
+        ? avgExpected + humanShare * (blendedFavoriteExpected - avgExpected)
         : avgExpected;
 
     const baseK = explicitK ?? resolvePlayerBaseKFactor(oldElo, p.gamesPlayed);
@@ -320,29 +388,45 @@ export function computePairwiseEloUpdates(
       rawDelta = Math.min(0, rawDelta);
     }
 
+    const hasPerf =
+      humanShare > 0 &&
+      typeof p.performanceScore === 'number' &&
+      Number.isFinite(p.performanceScore);
+    const clampedPerf = hasPerf ? Math.max(0, Math.min(1, p.performanceScore!)) : 0;
+    const tablePerfBaseline =
+      otherPerfCount > 0 ? otherPerfSum / otherPerfCount : ELO_DEFAULT_PERF_BASELINE;
+    const perfDiff = hasPerf ? clampedPerf - tablePerfBaseline : 0;
+
     if (rawDelta < 0) {
-      // 2. Bisca exact-bid skill shield: accurate reading of bad hands (40%..85% exact bids)
-      //    reduces ELO loss by up to 35%.
-      if (typeof p.performanceScore === 'number' && Number.isFinite(p.performanceScore)) {
-        const clampedPerf = Math.max(0, Math.min(1, p.performanceScore));
-        const shieldRatio = Math.max(0, Math.min(1, (clampedPerf - 0.4) / 0.45));
-        rawDelta *= 1 - shieldRatio * ELO_MAX_SKILL_SHIELD;
+      // 2a. Table-relative Bisca skill shield on human tables: outperforming the table on exact bids
+      //     (up to +25pp above table average) reduces ELO loss by up to 25%.
+      if (hasPerf && perfDiff > 0) {
+        const shieldRatio = Math.min(1, perfDiff / ELO_PERF_DIFF_FULL_RANGE);
+        rawDelta *= 1 - shieldRatio * ELO_MAX_SKILL_SHIELD * humanShare;
       }
 
-      // 3. Anti-bad-luck single-match loss cap.
-      const isPlacement =
-        typeof p.gamesPlayed === 'number' &&
-        Number.isFinite(p.gamesPlayed) &&
-        p.gamesPlayed >= 0 &&
-        p.gamesPlayed < ELO_PLACEMENT_GAMES;
-      const maxLoss = isPlacement ? ELO_PLACEMENT_MAX_LOSS : ELO_MAX_SINGLE_MATCH_LOSS;
+      // 3. Anti-bad-luck single-match loss cap (tapers smoothly across the first 20 ranked games).
+      const maxLoss = resolvePlayerMaxSingleMatchLoss(p.gamesPlayed);
       rawDelta = Math.max(-maxLoss, rawDelta);
-    } else if (avgActual === 1 && oldElo < GOD_BOT_THEORETICAL_ELO && rawDelta < 1) {
-      // Sole 1st place always earns at least +1 below the 3000 theoretical ceiling.
+    } else if (rawDelta > 0) {
+      // 2b. Symmetric table-relative luck brake on human tables: winning/gaining ELO despite much
+      //     lower exact-bid accuracy than the rest of the table trims the gain by up to 25%.
+      if (hasPerf && perfDiff < 0) {
+        const luckRatio = Math.min(1, -perfDiff / ELO_PERF_DIFF_FULL_RANGE);
+        rawDelta *= 1 - luckRatio * ELO_MAX_LUCK_BRAKE * humanShare;
+      }
+      if (avgActual === 1 && oldElo < GOD_BOT_THEORETICAL_ELO && rawDelta < 1) {
+        // Sole 1st place always earns at least +1 below the 3000 theoretical ceiling.
+        rawDelta = 1;
+      }
+    } else if (avgActual === 1 && oldElo < GOD_BOT_THEORETICAL_ELO) {
       rawDelta = 1;
     }
 
-    const newElo = Math.max(minElo, Math.round(oldElo + rawDelta));
+    const newElo = Math.max(
+      minElo,
+      Math.min(GOD_BOT_THEORETICAL_ELO, Math.round(oldElo + rawDelta))
+    );
     const delta = newElo - oldElo;
     results[p.id] = {
       oldElo,

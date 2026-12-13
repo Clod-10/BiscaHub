@@ -803,7 +803,9 @@ export default function App() {
               Boolean(room.rules.bonusLifeOnBlindWin) ===
                 Boolean(pendingRules.rules.bonusLifeOnBlindWin) &&
               Boolean(room.rules.ghostViewOnEliminated) ===
-                Boolean(pendingRules.rules.ghostViewOnEliminated);
+                Boolean(pendingRules.rules.ghostViewOnEliminated) &&
+              Boolean(room.rules.botPersonalities) ===
+                Boolean(pendingRules.rules.botPersonalities);
             if (sameRules) {
               setOptimisticOnlineRules(null);
             }
@@ -1584,6 +1586,7 @@ export default function App() {
       bonusLifeOnBlindWin:
         nextRules.initialLives > 1 ? Boolean(nextRules.bonusLifeOnBlindWin) : false,
       ghostViewOnEliminated: Boolean(nextRules.ghostViewOnEliminated),
+      botPersonalities: Boolean(nextRules.botPersonalities),
     };
     if (isOnline && onlineRoomCode) {
       if (!isHost) return;

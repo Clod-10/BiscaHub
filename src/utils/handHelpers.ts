@@ -478,6 +478,7 @@ export const AUTO_BID_REACTIONS: Readonly<Record<number, PirateQuickReaction>> =
 
 export const PIRATE_QUICK_REACTIONS: readonly PirateQuickReaction[] = [
   { emoji: '🦜', text: 'Attonnato!' },
+  { emoji: '😊', text: 'Godo!' },
   { emoji: '😏', text: 'Lo zì...' },
   { emoji: '😭', text: 'Stai a fa il bambino' },
   { emoji: '🤬', text: 'JAMOOOO' },
