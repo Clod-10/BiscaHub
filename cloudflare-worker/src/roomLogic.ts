@@ -2111,8 +2111,8 @@ export function applyRecordedMatchEloUpdates(
         null;
       const shouldPromote =
         !existingTitle ||
-        getPirateTitleByCode(unlockedTitleCode).minElo >
-          getPirateTitleByCode(existingTitle).minElo;
+        (getPirateTitleByCode(unlockedTitleCode)?.minElo ?? 0) >
+          (getPirateTitleByCode(existingTitle)?.minElo ?? 0);
       if (shouldPromote) {
         state.playerTitlesByUid = {
           ...(state.playerTitlesByUid ?? {}),

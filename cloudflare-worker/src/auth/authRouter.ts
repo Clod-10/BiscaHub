@@ -601,7 +601,7 @@ export async function handleAccountHttpRequest(
   // 15. Creator-only permanent beer ledger (ordered oldest -> newest)
   const creatorLedgerMatch = /^\/api\/profile\/([A-Za-z0-9_-]{6,64})\/beer-ledger$/.exec(path);
   if (method === 'GET' && creatorLedgerMatch) {
-    if (!checkAccountHttpRateLimit(request, 'profile_read', 30, nowMs)) {
+    if (!checkAccountHttpRateLimit(request, 'public_read', 30, nowMs)) {
       return jsonError('RATE_LIMITED', 'Troppe richieste. Riprova tra un minuto.', 429, corsHeaders);
     }
     if (!env.DB) {
