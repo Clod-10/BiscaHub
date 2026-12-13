@@ -3,11 +3,14 @@ import type {
   AuthConfigResponse,
   AuthMeResponse,
   CreatorBeerTriggerResponse,
+  FriendActionResponse,
+  RoomInviteFriendResponse,
 } from '../../../src/services/accountProtocol';
 import { sendFcmDataPush } from '../fcm';
 import { isValidFcmToken } from '../roomLogic';
 import { isOriginAllowed, MAX_HTTP_BODY_BYTES } from '../security';
 import {
+  areUsersFriends,
   consumeExchangeCode,
   createExchangeCode,
   createSession,
@@ -18,12 +21,16 @@ import {
   getPlayerProfile,
   getPublicCreatorIdentity,
   getPublicPerpetualIvanIdentity,
+  getUserFriendsList,
   getUserPushTokens,
   recordCreatorBeerClick,
   registerUserPushToken,
+  removeFriendship,
   removeInvalidUserPushTokens,
   resolveSessionUser,
+  respondToFriendRequest,
   revokeSession,
+  sendFriendRequest,
   setUserNickname,
   unregisterUserPushToken,
   upsertUserByGoogleSub,
@@ -45,10 +52,13 @@ import type { WorkerEnv } from '../BiscaRoomDO';
 
 const HTTP_RATE_WINDOW_MS = 60_000;
 const HTTP_RATE_MAX_BUCKETS = 1_000;
+const ROOM_INVITE_COOLDOWN_MS = 60_000;
 const httpRateBuckets = new Map<string, number[]>();
+const roomInviteCooldowns = new Map<string, number>();
 
 export function resetAccountHttpRateLimitsForTest(): void {
   httpRateBuckets.clear();
+  roomInviteCooldowns.clear();
 }
 
 function getClientIp(request: Request): string {
@@ -527,18 +537,23 @@ export async function handleAccountHttpRequest(
       // Ignore malformed optional body; treat as unnamed guest
     }
 
+    // Ignore anonymous visitors without a chosen username (no push notification, no ledger entry)
+    if (!viewer?.id && !cleanGuestName) {
+      const ignoredPayload: CreatorBeerTriggerResponse = {
+        ok: true,
+        notified: false,
+        rateLimited: false,
+        remainingToday: 3,
+      };
+      return jsonResponse(ignoredPayload, 200, corsHeaders);
+    }
+
     const ipHash = viewer?.id ? null : await sha256Hex(getClientIp(request));
     const rateLimitKey = viewer?.id ? `user:${viewer.id}` : `ip:${ipHash}`;
-    const displayName = viewer?.nickname
-      ? viewer.nickname
-      : cleanGuestName
-        ? cleanGuestName
-        : 'Ospite';
+    const displayName = viewer?.nickname ? viewer.nickname : cleanGuestName!;
     const ledgerActorKey = viewer?.id
       ? `user:${viewer.id}`
-      : cleanGuestName
-        ? `guest:${cleanGuestName.toLowerCase()}`
-        : `guest_anon:${(ipHash ?? '').slice(0, 12)}`;
+      : `guest:${cleanGuestName!.toLowerCase()}`;
 
     const clickResult = await recordCreatorBeerClick(env.DB, {
       actorKey: rateLimitKey,
@@ -561,11 +576,7 @@ export async function handleAccountHttpRequest(
     if (env.FCM_SERVICE_ACCOUNT_JSON) {
       const creatorTokens = await getUserPushTokens(env.DB, targetUserId);
       if (creatorTokens.length > 0) {
-        const senderLabel = viewer?.nickname
-          ? viewer.nickname
-          : cleanGuestName
-            ? cleanGuestName
-            : 'Un pirata';
+        const senderLabel = displayName;
         const safeSenderLabel = senderLabel.replace(/\./g, '.\u200B');
         const invalidTokens: string[] = [];
         for (const fcmToken of creatorTokens) {
@@ -622,6 +633,243 @@ export async function handleAccountHttpRequest(
     }
     const ledger = await getCreatorBeerLedger(env.DB);
     return jsonResponse(ledger, 200, corsHeaders);
+  }
+
+  // 16. Friends list (accepted + incoming/outgoing requests)
+  if (method === 'GET' && path === '/api/friends') {
+    if (!checkAccountHttpRateLimit(request, 'public_read', 60, nowMs)) {
+      return jsonError('RATE_LIMITED', 'Troppe richieste. Riprova tra un minuto.', 429, corsHeaders);
+    }
+    if (!env.DB) {
+      return jsonError('AUTH_DISABLED', 'Database account non disponibile.', 503, corsHeaders);
+    }
+    const token = extractAccountBearerOrHeaderToken(request);
+    if (!token) {
+      return jsonError('UNAUTHORIZED', 'Accesso richiesto.', 401, corsHeaders);
+    }
+    const user = await resolveSessionUser(env.DB, token, nowMs);
+    if (!user) {
+      return jsonError('UNAUTHORIZED', 'Sessione scaduta o non valida.', 401, corsHeaders);
+    }
+    const list = await getUserFriendsList(env.DB, user.id);
+    return jsonResponse(list, 200, corsHeaders);
+  }
+
+  // 17. Send friend request (or auto-accept reciprocal pending request)
+  if (method === 'POST' && path === '/api/friends/request') {
+    if (!checkAccountHttpRateLimit(request, 'profile_write', 25, nowMs)) {
+      return jsonError('RATE_LIMITED', 'Troppe richieste. Riprova tra un minuto.', 429, corsHeaders);
+    }
+    if (!env.DB) {
+      return jsonError('AUTH_DISABLED', 'Database account non disponibile.', 503, corsHeaders);
+    }
+    const token = extractAccountBearerOrHeaderToken(request);
+    if (!token) {
+      return jsonError('UNAUTHORIZED', 'Accesso richiesto.', 401, corsHeaders);
+    }
+    const user = await resolveSessionUser(env.DB, token, nowMs);
+    if (!user || !user.nickname) {
+      return jsonError('UNAUTHORIZED', 'Sessione non valida o nickname mancante.', 401, corsHeaders);
+    }
+    const parsed = await readJsonObjectBody(request);
+    if (!parsed.ok) {
+      return jsonError(parsed.code, parsed.message, parsed.status, corsHeaders);
+    }
+    const targetUserId =
+      typeof parsed.body.targetUserId === 'string' ? parsed.body.targetUserId.trim() : '';
+    if (!/^[A-Za-z0-9_-]{6,64}$/.test(targetUserId)) {
+      return jsonError('INVALID_TARGET', 'ID giocatore non valido.', 400, corsHeaders);
+    }
+    const result = await sendFriendRequest(env.DB, user.id, targetUserId, nowMs);
+    if (!result.ok) {
+      return jsonError(result.code, result.message, result.httpStatus, corsHeaders);
+    }
+
+    if ((result.createdNewPending || result.autoAccepted) && env.FCM_SERVICE_ACCOUNT_JSON) {
+      const targetTokens = await getUserPushTokens(env.DB, targetUserId);
+      if (targetTokens.length > 0) {
+        const safeSender = user.nickname.replace(/\./g, '.\u200B');
+        const invalidTokens: string[] = [];
+        for (const fcmToken of targetTokens) {
+          const pushRes = await sendFcmDataPush(env.FCM_SERVICE_ACCOUNT_JSON, {
+            token: fcmToken,
+            title: result.autoAccepted ? 'Nuovo amico a bordo!' : 'Richiesta di amicizia',
+            body: result.autoAccepted
+              ? `${safeSender} ha accettato la tua richiesta di amicizia.`
+              : `${safeSender} vuole aggiungerti alla lista amici.`,
+            eventType: 'friend_request',
+            roomCode: '',
+            eventKey: `friend_req:${user.id}:${targetUserId}:${nowMs}`,
+          });
+          if (!pushRes.ok && pushRes.invalidToken) {
+            invalidTokens.push(fcmToken);
+          }
+        }
+        if (invalidTokens.length > 0) {
+          await removeInvalidUserPushTokens(env.DB, invalidTokens);
+        }
+      }
+    }
+
+    const payload: FriendActionResponse = {
+      ok: true,
+      friendshipStatus: result.friendshipStatus,
+    };
+    return jsonResponse(payload, 200, corsHeaders);
+  }
+
+  // 18. Accept or decline incoming friend request
+  if (method === 'POST' && path === '/api/friends/respond') {
+    if (!checkAccountHttpRateLimit(request, 'profile_write', 30, nowMs)) {
+      return jsonError('RATE_LIMITED', 'Troppe richieste. Riprova tra un minuto.', 429, corsHeaders);
+    }
+    if (!env.DB) {
+      return jsonError('AUTH_DISABLED', 'Database account non disponibile.', 503, corsHeaders);
+    }
+    const token = extractAccountBearerOrHeaderToken(request);
+    if (!token) {
+      return jsonError('UNAUTHORIZED', 'Accesso richiesto.', 401, corsHeaders);
+    }
+    const user = await resolveSessionUser(env.DB, token, nowMs);
+    if (!user) {
+      return jsonError('UNAUTHORIZED', 'Sessione scaduta o non valida.', 401, corsHeaders);
+    }
+    const parsed = await readJsonObjectBody(request);
+    if (!parsed.ok) {
+      return jsonError(parsed.code, parsed.message, parsed.status, corsHeaders);
+    }
+    const requesterId =
+      typeof parsed.body.requesterId === 'string' ? parsed.body.requesterId.trim() : '';
+    const action =
+      parsed.body.action === 'accept' || parsed.body.action === 'decline'
+        ? parsed.body.action
+        : null;
+    if (!/^[A-Za-z0-9_-]{6,64}$/.test(requesterId) || !action) {
+      return jsonError('INVALID_BODY', 'Parametri non validi.', 400, corsHeaders);
+    }
+    const result = await respondToFriendRequest(env.DB, user.id, requesterId, action, nowMs);
+    if (!result.ok) {
+      return jsonError(result.code, result.message, result.httpStatus, corsHeaders);
+    }
+    const payload: FriendActionResponse = {
+      ok: true,
+      friendshipStatus: result.friendshipStatus,
+    };
+    return jsonResponse(payload, 200, corsHeaders);
+  }
+
+  // 19. Invite an accepted friend to an active online room via FCM push
+  if (method === 'POST' && path === '/api/friends/invite') {
+    if (!checkAccountHttpRateLimit(request, 'profile_write', 25, nowMs)) {
+      return jsonError('RATE_LIMITED', 'Troppe richieste. Riprova tra un minuto.', 429, corsHeaders);
+    }
+    if (!env.DB) {
+      return jsonError('AUTH_DISABLED', 'Database account non disponibile.', 503, corsHeaders);
+    }
+    const token = extractAccountBearerOrHeaderToken(request);
+    if (!token) {
+      return jsonError('UNAUTHORIZED', 'Accesso richiesto.', 401, corsHeaders);
+    }
+    const user = await resolveSessionUser(env.DB, token, nowMs);
+    if (!user || !user.nickname) {
+      return jsonError('UNAUTHORIZED', 'Sessione scaduta o non valida.', 401, corsHeaders);
+    }
+    const parsed = await readJsonObjectBody(request);
+    if (!parsed.ok) {
+      return jsonError(parsed.code, parsed.message, parsed.status, corsHeaders);
+    }
+    const targetUserId =
+      typeof parsed.body.targetUserId === 'string' ? parsed.body.targetUserId.trim() : '';
+    const roomCode =
+      typeof parsed.body.roomCode === 'string' ? parsed.body.roomCode.trim().toUpperCase() : '';
+    if (!/^[A-Za-z0-9_-]{6,64}$/.test(targetUserId) || !/^[A-Z0-9]{4,8}$/.test(roomCode)) {
+      return jsonError('INVALID_BODY', 'Parametri invito non validi.', 400, corsHeaders);
+    }
+    const isFriend = await areUsersFriends(env.DB, user.id, targetUserId);
+    if (!isFriend) {
+      return jsonError(
+        'NOT_FRIENDS',
+        'Puoi invitare direttamente solo giocatori presenti nella tua lista amici.',
+        403,
+        corsHeaders
+      );
+    }
+
+    const cooldownKey = `${user.id}:${targetUserId}:${roomCode}`;
+    const lastSentAt = roomInviteCooldowns.get(cooldownKey) ?? 0;
+    if (nowMs - lastSentAt < ROOM_INVITE_COOLDOWN_MS) {
+      const cooldownPayload: RoomInviteFriendResponse = {
+        ok: true,
+        notified: false,
+        cooldown: true,
+      };
+      return jsonResponse(cooldownPayload, 200, corsHeaders);
+    }
+    if (roomInviteCooldowns.size > 500) {
+      for (const [k, ts] of roomInviteCooldowns.entries()) {
+        if (nowMs - ts >= ROOM_INVITE_COOLDOWN_MS) roomInviteCooldowns.delete(k);
+      }
+    }
+    roomInviteCooldowns.set(cooldownKey, nowMs);
+
+    let notified = false;
+    if (env.FCM_SERVICE_ACCOUNT_JSON) {
+      const targetTokens = await getUserPushTokens(env.DB, targetUserId);
+      if (targetTokens.length > 0) {
+        const safeSender = user.nickname.replace(/\./g, '.\u200B');
+        const invalidTokens: string[] = [];
+        for (const fcmToken of targetTokens) {
+          const pushRes = await sendFcmDataPush(env.FCM_SERVICE_ACCOUNT_JSON, {
+            token: fcmToken,
+            title: 'Invito al tavolo',
+            body: `${safeSender} ti invita nella stanza ${roomCode}!`,
+            eventType: 'room_invite',
+            roomCode,
+            eventKey: `room_invite:${roomCode}:${user.id}:${nowMs}`,
+          });
+          if (pushRes.ok) {
+            notified = true;
+          } else if (pushRes.invalidToken) {
+            invalidTokens.push(fcmToken);
+          }
+        }
+        if (invalidTokens.length > 0) {
+          await removeInvalidUserPushTokens(env.DB, invalidTokens);
+        }
+      }
+    }
+
+    const payload: RoomInviteFriendResponse = {
+      ok: true,
+      notified,
+    };
+    return jsonResponse(payload, 200, corsHeaders);
+  }
+
+  // 20. Remove friend or cancel outgoing request
+  const removeFriendMatch = /^\/api\/friends\/([A-Za-z0-9_-]{6,64})$/.exec(path);
+  if (method === 'DELETE' && removeFriendMatch) {
+    if (!checkAccountHttpRateLimit(request, 'profile_write', 30, nowMs)) {
+      return jsonError('RATE_LIMITED', 'Troppe richieste. Riprova tra un minuto.', 429, corsHeaders);
+    }
+    if (!env.DB) {
+      return jsonError('AUTH_DISABLED', 'Database account non disponibile.', 503, corsHeaders);
+    }
+    const token = extractAccountBearerOrHeaderToken(request);
+    if (!token) {
+      return jsonError('UNAUTHORIZED', 'Accesso richiesto.', 401, corsHeaders);
+    }
+    const user = await resolveSessionUser(env.DB, token, nowMs);
+    if (!user) {
+      return jsonError('UNAUTHORIZED', 'Sessione scaduta o non valida.', 401, corsHeaders);
+    }
+    const targetUserId = removeFriendMatch[1];
+    const nextStatus = await removeFriendship(env.DB, user.id, targetUserId);
+    const payload: FriendActionResponse = {
+      ok: true,
+      friendshipStatus: nextStatus,
+    };
+    return jsonResponse(payload, 200, corsHeaders);
   }
 
   // Not an account/leaderboard route (fall through to room routes)

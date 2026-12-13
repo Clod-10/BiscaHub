@@ -418,6 +418,7 @@ export function shouldPlayHomepageThemeMusic(params: {
 
 export function shouldToggleMusicOnKeydown(params: {
   screen: 'TITLE' | 'LOBBY' | 'PLAYING';
+  matchPhase?: string | null;
   key: string;
   code?: string;
   repeat?: boolean;
@@ -431,6 +432,7 @@ export function shouldToggleMusicOnKeydown(params: {
 }): boolean {
   const {
     screen,
+    matchPhase = null,
     key,
     code,
     repeat = false,
@@ -444,7 +446,7 @@ export function shouldToggleMusicOnKeydown(params: {
   } = params;
 
   if (isMobile) return false;
-  if (screen !== 'TITLE' && screen !== 'LOBBY') return false;
+  if (!shouldPlayHomepageThemeMusic({ screen, matchPhase })) return false;
   if (repeat || metaKey || ctrlKey || altKey) return false;
   const isSpace = code === 'Space' || key === ' ';
   if (!isSpace) return false;

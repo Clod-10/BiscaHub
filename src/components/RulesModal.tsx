@@ -379,17 +379,16 @@ export const RulesModal: React.FC<RulesModalProps> = ({
                   2.3 Bonus Balù
                 </h3>
                 <p className="text-[#cbbba0]">
-                  Se attivato nelle opzioni della stanza (disponibile solo con{' '}
-                  <span className="font-semibold text-[#f5d078]">almeno due vite iniziali</span> e
-                  con <span className="font-semibold text-[#f5d078]">più di due giocatori</span>{' '}
-                  rimasti al tavolo), nel round alla cieca da una carta permette a chi{' '}
+                  Se attivato nelle opzioni della stanza, nel round alla cieca da una carta permette
+                  a chi{' '}
                   <span className="font-semibold text-[#f5d078]">
                     dichiara 1 e vince la presa
                   </span>{' '}
                   di recuperare immediatamente{' '}
                   <span className="font-semibold text-[#f5d078]">una vita</span>, senza però
                   superare il numero massimo di vite. Il bonus resta valido in ogni round alla cieca
-                  finché al tavolo ci sono almeno tre giocatori.
+                  finché al tavolo ci sono{' '}
+                  <span className="font-semibold text-[#f5d078]">almeno quattro giocatori</span>.
                 </p>
               </section>
 

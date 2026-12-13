@@ -38,6 +38,7 @@ const DEFAULT_TILT: TiltState = {
 
 const DEAL_DELAYS_MS = [0, 85, 170, 255] as const;
 const BOB_DELAYS_S = ['0s', '0.8s', '1.6s', '2.4s'] as const;
+const AUTO_SHEEN_DELAYS_S = ['0.8s', '1.05s', '1.3s', '1.55s'] as const;
 const TILT_CLASSES = ['-rotate-6', '-rotate-2', 'rotate-2', 'rotate-6'] as const;
 
 const MOBILE_SLOT_CLASSES = [
@@ -180,7 +181,7 @@ const InteractiveShowcaseCard: React.FC<InteractiveShowcaseCardProps> = ({
                         <PirateCardBack size={size} />
                       )}
 
-                      {/* Diagonal warm gold foil sheen (hover on PC + subtle flash on flip) */}
+                      {/* Diagonal warm gold foil sheen (hover on PC, periodic 5s wave on app/touch, flash on flip) */}
                       <div className="showcase-foil-overlay" aria-hidden="true">
                         <div
                           className="showcase-foil-glint"
@@ -189,6 +190,12 @@ const InteractiveShowcaseCard: React.FC<InteractiveShowcaseCardProps> = ({
                             transform: `translate3d(${tilt.foilShiftPct}%, 0, 0)`,
                           }}
                         />
+                        {!visual.isFlipping && (
+                          <div
+                            className="showcase-foil-glint showcase-foil-glint-auto"
+                            style={{ animationDelay: AUTO_SHEEN_DELAYS_S[slotIndex] }}
+                          />
+                        )}
                         {visual.flashSeq > 0 && (
                           <div
                             key={`front-flash-${visual.flashSeq}`}
@@ -209,6 +216,12 @@ const InteractiveShowcaseCard: React.FC<InteractiveShowcaseCardProps> = ({
                             transform: `translate3d(${tilt.foilShiftPct}%, 0, 0)`,
                           }}
                         />
+                        {!visual.isFlipping && (
+                          <div
+                            className="showcase-foil-glint showcase-foil-glint-auto"
+                            style={{ animationDelay: AUTO_SHEEN_DELAYS_S[slotIndex] }}
+                          />
+                        )}
                         {visual.flashSeq > 0 && (
                           <div
                             key={`back-flash-${visual.flashSeq}`}

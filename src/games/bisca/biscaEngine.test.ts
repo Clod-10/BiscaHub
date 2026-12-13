@@ -1395,7 +1395,7 @@ test('detectHandArmadioKinds and computeMatchStandings award Armadio and ARMADIO
   }
 });
 
-test('bonusLifeOnBlindWin grants +1 life capped at initialLives when declaring 1 and winning 1 with 3+ active players, and disables in 1vs1', () => {
+test('bonusLifeOnBlindWin grants +1 life capped at initialLives when declaring 1 and winning 1 with 4+ active players, and disables with <= 3 alive players', () => {
   assert.equal(DEFAULT_BISCA_RULES.bonusLifeOnBlindWin, false);
 
   const mkBlindEndState = (
@@ -1403,18 +1403,16 @@ test('bonusLifeOnBlindWin grants +1 life capped at initialLives when declaring 1
     p1Lives: number,
     p1Declared: number,
     p1Won: number,
-    options?: { twoPlayersOnly?: boolean; thirdEliminated?: boolean }
+    options?: { playerCount?: 2 | 3 | 4; fourthEliminated?: boolean }
   ) => {
-    const roster = options?.twoPlayersOnly
-      ? [
-          { id: 'p1', name: 'Jack', isBot: false },
-          { id: 'p2', name: 'Barbossa', isBot: true },
-        ]
-      : [
-          { id: 'p1', name: 'Jack', isBot: false },
-          { id: 'p2', name: 'Barbossa', isBot: true },
-          { id: 'p3', name: 'Gibbs', isBot: true },
-        ];
+    const count = options?.playerCount ?? 4;
+    const fullRoster = [
+      { id: 'p1', name: 'Jack', isBot: false },
+      { id: 'p2', name: 'Barbossa', isBot: true },
+      { id: 'p3', name: 'Gibbs', isBot: true },
+      { id: 'p4', name: 'Will', isBot: true },
+    ];
+    const roster = fullRoster.slice(0, count);
     const base = createMatch(roster, {
       ...DEFAULT_BISCA_RULES,
       initialLives: 3,
@@ -1437,10 +1435,20 @@ test('bonusLifeOnBlindWin grants +1 life capped at initialLives when declaring 1
             tricksWon: p1Won === 1 ? 0 : 1,
           };
         }
+        if (idx === 3 && options?.fourthEliminated) {
+          return {
+            ...pl,
+            lives: 0,
+            eliminated: true,
+            hand: [],
+            declaration: 0,
+            tricksWon: 0,
+          };
+        }
         return {
           ...pl,
-          lives: options?.thirdEliminated ? 0 : 3,
-          eliminated: Boolean(options?.thirdEliminated),
+          lives: 3,
+          eliminated: false,
           hand: [],
           declaration: 0,
           tricksWon: 0,
@@ -1449,7 +1457,7 @@ test('bonusLifeOnBlindWin grants +1 life capped at initialLives when declaring 1
     };
   };
 
-  // Enabled with 3 active players, 2/3 lives, declared 1 & won 1 -> gains +1 life (up to 3) and flags history
+  // Enabled with 4 active players, 2/3 lives, declared 1 & won 1 -> gains +1 life (up to 3) and flags history
   const gained = advanceAfterTrick(mkBlindEndState({ bonusLifeOnBlindWin: true }, 2, 1, 1));
   assert.equal(gained.players[0].lives, 3);
   assert.equal(gained.history[0].results[0].livesDelta, 1);
@@ -1489,21 +1497,30 @@ test('bonusLifeOnBlindWin grants +1 life capped at initialLives when declaring 1
 
   // 1vs1 (2-player match from start): Bonus Balù is disabled even when option is true
   const oneVsOneMatch = advanceAfterTrick(
-    mkBlindEndState({ bonusLifeOnBlindWin: true }, 2, 1, 1, { twoPlayersOnly: true })
+    mkBlindEndState({ bonusLifeOnBlindWin: true }, 2, 1, 1, { playerCount: 2 })
   );
   assert.equal(oneVsOneMatch.players[0].lives, 2);
   assert.equal(oneVsOneMatch.history[0].results[0].livesDelta, 0);
   assert.equal(oneVsOneMatch.history[0].blindBonusTriggered, false);
   assert.equal(oneVsOneMatch.history[0].results[0].bonusLifeByBlindWin, false);
 
-  // 1vs1 endgame (started with 3 players, 1 eliminated before blind round): Bonus Balù is disabled
-  const oneVsOneEndgame = advanceAfterTrick(
-    mkBlindEndState({ bonusLifeOnBlindWin: true }, 2, 1, 1, { thirdEliminated: true })
+  // 3-player match from start: Bonus Balù is disabled (requires 4+ alive players)
+  const threePlayerMatch = advanceAfterTrick(
+    mkBlindEndState({ bonusLifeOnBlindWin: true }, 2, 1, 1, { playerCount: 3 })
   );
-  assert.equal(oneVsOneEndgame.players[0].lives, 2);
-  assert.equal(oneVsOneEndgame.history[0].results[0].livesDelta, 0);
-  assert.equal(oneVsOneEndgame.history[0].blindBonusTriggered, false);
-  assert.equal(oneVsOneEndgame.history[0].results[0].bonusLifeByBlindWin, false);
+  assert.equal(threePlayerMatch.players[0].lives, 2);
+  assert.equal(threePlayerMatch.history[0].results[0].livesDelta, 0);
+  assert.equal(threePlayerMatch.history[0].blindBonusTriggered, false);
+  assert.equal(threePlayerMatch.history[0].results[0].bonusLifeByBlindWin, false);
+
+  // 3-player endgame (started with 4 players, 1 eliminated before blind round): Bonus Balù is disabled
+  const threeAliveEndgame = advanceAfterTrick(
+    mkBlindEndState({ bonusLifeOnBlindWin: true }, 2, 1, 1, { playerCount: 4, fourthEliminated: true })
+  );
+  assert.equal(threeAliveEndgame.players[0].lives, 2);
+  assert.equal(threeAliveEndgame.history[0].results[0].livesDelta, 0);
+  assert.equal(threeAliveEndgame.history[0].blindBonusTriggered, false);
+  assert.equal(threeAliveEndgame.history[0].results[0].bonusLifeByBlindWin, false);
 });
 
 test('2-player match plays cleanly through bidding, tricks, and round summary', () => {

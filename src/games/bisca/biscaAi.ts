@@ -1493,7 +1493,7 @@ function chooseBlindDeclarationAvanzato(
   const wrongPenalty = -12.5 - (fatalIfWrong ? (ivanUnavailable ? 105 : 10) : 0);
   const baluEligible =
     Boolean(state.rules.bonusLifeOnBlindWin) &&
-    alivePlayers.length >= 3 &&
+    alivePlayers.length >= 4 &&
     bot.lives < state.rules.initialLives;
   const win1Reward = 15 + (baluEligible ? 5.2 : 0);
   const win0Reward = 15;

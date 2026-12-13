@@ -9,9 +9,12 @@ import {
   type AuthUserSummary,
   type CreatorBeerLedgerResponse,
   type CreatorBeerTriggerResponse,
+  type FriendActionResponse,
+  type FriendsListResponse,
   type LeaderboardResponse,
   type OfflineMatchStatsRequest,
   type PlayerProfileResponse,
+  type RoomInviteFriendResponse,
 } from './accountProtocol';
 
 const ACCOUNT_TOKEN_STORAGE_KEY = 'biscahub_account_token_v1';
@@ -473,3 +476,53 @@ export async function submitOfflineMatchStats(
     return false;
   }
 }
+
+export async function fetchFriendsList(): Promise<FriendsListResponse> {
+  const token = getStoredAccountToken();
+  if (!token) {
+    return { friends: [], incomingRequests: [], outgoingRequests: [] };
+  }
+  return accountFetchJson<FriendsListResponse>(
+    '/api/friends',
+    { method: 'GET' },
+    { token, timeoutMs: 8_000 }
+  );
+}
+
+export async function sendFriendRequest(targetUserId: string): Promise<FriendActionResponse> {
+  return accountFetchJson<FriendActionResponse>('/api/friends/request', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ targetUserId }),
+  });
+}
+
+export async function respondFriendRequest(
+  requesterId: string,
+  action: 'accept' | 'decline'
+): Promise<FriendActionResponse> {
+  return accountFetchJson<FriendActionResponse>('/api/friends/respond', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ requesterId, action }),
+  });
+}
+
+export async function removeFriend(targetUserId: string): Promise<FriendActionResponse> {
+  return accountFetchJson<FriendActionResponse>(
+    `/api/friends/${encodeURIComponent(targetUserId)}`,
+    { method: 'DELETE' }
+  );
+}
+
+export async function inviteFriendToRoom(
+  targetUserId: string,
+  roomCode: string
+): Promise<RoomInviteFriendResponse> {
+  return accountFetchJson<RoomInviteFriendResponse>('/api/friends/invite', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ targetUserId, roomCode }),
+  });
+}
+

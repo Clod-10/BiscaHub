@@ -3,13 +3,18 @@ import {
   AlertTriangle,
   Award,
   Bot,
+  Clock,
   Edit3,
   Globe,
   LogOut,
   RefreshCw,
   ScrollText,
   Trash2,
+  TrendingUp,
   Trophy,
+  UserCheck,
+  UserPlus,
+  Users,
   X,
 } from 'lucide-react';
 import {
@@ -31,14 +36,19 @@ import {
   validateNickname,
   type AuthUserSummary,
   type CreatorBeerLedgerResponse,
+  type FriendshipStatus,
   type PlayerProfileResponse,
 } from '../services/accountProtocol';
 import {
   AccountApiError,
   fetchCreatorBeerLedger,
   fetchPlayerProfile,
+  removeFriend,
+  respondFriendRequest,
+  sendFriendRequest,
   triggerCreatorBeer,
 } from '../services/accountService';
+import { buildEloChartModel } from '../utils/eloChart';
 import {
   PirateTitleTag,
   PlayerIdentityBadge,
@@ -48,6 +58,7 @@ export interface AccountProfileModalProps {
   userId: string | null;
   isSelfFallback?: boolean;
   isInOnlineRoom?: boolean;
+  isViewerLoggedIn?: boolean;
   viewerGuestName?: string | null;
   busy: boolean;
   onClose: () => void;
@@ -56,6 +67,7 @@ export interface AccountProfileModalProps {
   ) => Promise<{ ok: true; user: AuthUserSummary } | { ok: false; message: string }>;
   onLogout: () => Promise<void>;
   onDeleteAccount: () => Promise<{ ok: true } | { ok: false; message: string }>;
+  onFriendsChanged?: () => void;
 }
 
 const BOT_DIFFICULTY_ROWS: { key: BotDifficulty; label: string }[] = [
@@ -80,12 +92,14 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
   userId,
   isSelfFallback = false,
   isInOnlineRoom = false,
+  isViewerLoggedIn = false,
   viewerGuestName = null,
   busy,
   onClose,
   onSaveNickname,
   onLogout,
   onDeleteAccount,
+  onFriendsChanged,
 }) => {
   const [profile, setProfile] = useState<PlayerProfileResponse | null>(null);
   const [loading, setLoading] = useState(false);
@@ -112,6 +126,14 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
   const [ledgerLoading, setLedgerLoading] = useState(false);
   const [ledgerError, setLedgerError] = useState<string | null>(null);
   const [ledgerData, setLedgerData] = useState<CreatorBeerLedgerResponse | null>(null);
+
+  // Collapsible ELO trend chart state (hidden by default to keep profile uncluttered)
+  const [eloChartOpen, setEloChartOpen] = useState(false);
+  const [selectedChartIdx, setSelectedChartIdx] = useState<number | null>(null);
+
+  // Compact header friend action state
+  const [friendBusy, setFriendBusy] = useState(false);
+  const [friendStatusOverride, setFriendStatusOverride] = useState<FriendshipStatus | null>(null);
 
   const profileRequestSeqRef = useRef(0);
   const ledgerRequestSeqRef = useRef(0);
@@ -182,6 +204,10 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
       setLedgerLoading(false);
       setLedgerError(null);
       setLedgerData(null);
+      setEloChartOpen(false);
+      setSelectedChartIdx(null);
+      setFriendBusy(false);
+      setFriendStatusOverride(null);
       return;
     }
     setProfile(null);
@@ -196,6 +222,10 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
     setLedgerLoading(false);
     setLedgerError(null);
     setLedgerData(null);
+    setEloChartOpen(false);
+    setSelectedChartIdx(null);
+    setFriendBusy(false);
+    setFriendStatusOverride(null);
     void loadProfile(userId);
     return () => {
       profileRequestSeqRef.current += 1;
@@ -203,10 +233,17 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
     };
   }, [userId, loadProfile]);
 
+  useEffect(() => {
+    setSelectedChartIdx(null);
+  }, [selectedGame, eloChartOpen]);
+
   // Automatically trigger beer popup + push notification whenever someone other than the Creator opens the Creator's profile
+  // (skipped for anonymous visitors who have not entered a username)
   useEffect(() => {
     if (!userId || !profile || profile.user.id !== userId) return;
     if (!profile.user.isCreator || profile.isSelf || isSelfFallback) return;
+    const trimmedGuest = typeof viewerGuestName === 'string' ? viewerGuestName.trim() : '';
+    if (!isViewerLoggedIn && !trimmedGuest) return;
     const visitSeq = openVisitSeqRef.current;
     if (autoBeerTriggeredVisitSeqRef.current === visitSeq) return;
     autoBeerTriggeredVisitSeqRef.current = visitSeq;
@@ -214,7 +251,7 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
     let cancelled = false;
     setBeerPopupOpen(true);
     setBeerStatus('sending');
-    void triggerCreatorBeer(profile.user.id, viewerGuestName)
+    void triggerCreatorBeer(profile.user.id, trimmedGuest || null)
       .then((res) => {
         if (!cancelled) {
           setBeerStatus(res.rateLimited ? 'rate_limited' : 'sent');
@@ -228,7 +265,7 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [userId, profile, isSelfFallback, viewerGuestName]);
+  }, [userId, profile, isSelfFallback, isViewerLoggedIn, viewerGuestName]);
 
   useEffect(() => {
     if (!userId) return;
@@ -304,6 +341,34 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
     void loadBeerLedger(profile.user.id);
   };
 
+  const effectiveFriendStatus: FriendshipStatus =
+    friendStatusOverride ?? profile?.friendshipStatus ?? 'none';
+
+  const handleFriendHeaderAction = async () => {
+    if (!profile || profile.isSelf || !isViewerLoggedIn || friendBusy) return;
+    setFriendBusy(true);
+    try {
+      if (effectiveFriendStatus === 'none') {
+        const res = await sendFriendRequest(profile.user.id);
+        setFriendStatusOverride(res.friendshipStatus);
+      } else if (effectiveFriendStatus === 'pending_incoming') {
+        const res = await respondFriendRequest(profile.user.id, 'accept');
+        setFriendStatusOverride(res.friendshipStatus);
+      } else if (effectiveFriendStatus === 'pending_outgoing') {
+        const res = await removeFriend(profile.user.id);
+        setFriendStatusOverride(res.friendshipStatus);
+      } else if (effectiveFriendStatus === 'accepted') {
+        const res = await removeFriend(profile.user.id);
+        setFriendStatusOverride(res.friendshipStatus);
+      }
+      onFriendsChanged?.();
+    } catch {
+      // Keep previous state on transient network failure
+    } finally {
+      setFriendBusy(false);
+    }
+  };
+
   return (
     <div
       className="fixed inset-0 z-[65] flex items-center justify-center bg-black/80 p-3 sm:p-4"
@@ -361,6 +426,63 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
             )}
           </div>
           <div className="flex items-center gap-1.5 shrink-0">
+            {isViewerLoggedIn && profile && !profile.isSelf && !isSelfFallback && (
+              <button
+                type="button"
+                data-testid="profile-friend-action-btn"
+                disabled={friendBusy}
+                onClick={() => void handleFriendHeaderAction()}
+                title={
+                  effectiveFriendStatus === 'accepted'
+                    ? 'Amici (clicca per rimuovere)'
+                    : effectiveFriendStatus === 'pending_outgoing'
+                      ? 'Richiesta inviata (clicca per annullare)'
+                      : effectiveFriendStatus === 'pending_incoming'
+                        ? 'Accetta richiesta di amicizia'
+                        : 'Aggiungi agli amici'
+                }
+                aria-label={
+                  effectiveFriendStatus === 'accepted'
+                    ? 'Amici'
+                    : effectiveFriendStatus === 'pending_outgoing'
+                      ? 'Richiesta in attesa'
+                      : effectiveFriendStatus === 'pending_incoming'
+                        ? 'Accetta richiesta di amicizia'
+                        : 'Aggiungi agli amici'
+                }
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-semibold transition-colors disabled:opacity-50 cursor-pointer shrink-0 ${
+                  effectiveFriendStatus === 'accepted'
+                    ? 'bg-[#0f291c] border-[#34d399]/50 text-[#6ee7b7] hover:bg-[#173626]'
+                    : effectiveFriendStatus === 'pending_incoming'
+                      ? 'bg-[#d4a74a] border-[#f5d078] text-[#140e09] hover:bg-[#e5b95f]'
+                      : effectiveFriendStatus === 'pending_outgoing'
+                        ? 'bg-[#231910] border-white/15 text-[#cbbba0] hover:text-white hover:border-white/30'
+                        : 'bg-[#2a1d0d] border-[#d4a74a]/55 text-[#f5d078] hover:bg-[#382610] hover:border-[#f5d078]'
+                }`}
+              >
+                {effectiveFriendStatus === 'accepted' ? (
+                  <>
+                    <Users className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">Amici</span>
+                  </>
+                ) : effectiveFriendStatus === 'pending_incoming' ? (
+                  <>
+                    <UserCheck className="w-3.5 h-3.5" />
+                    <span>Accetta</span>
+                  </>
+                ) : effectiveFriendStatus === 'pending_outgoing' ? (
+                  <>
+                    <Clock className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">In attesa</span>
+                  </>
+                ) : (
+                  <>
+                    <UserPlus className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">Aggiungi</span>
+                  </>
+                )}
+              </button>
+            )}
             {profile?.user.isCreator && profile.isSelf && (
               <button
                 type="button"
@@ -478,57 +600,279 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
               {isActiveGamePlayable && gameSection && (
                 <>
                   {/* Hero ELO & Rank Card */}
-                  <div className="rounded-xl bg-gradient-to-br from-[#231910] via-[#19120d] to-[#120d09] border border-[#d4a74a]/40 p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-                    <div className="flex items-center gap-3.5 min-w-0">
-                      <div className="w-12 h-12 rounded-xl bg-[#d4a74a]/15 border border-[#d4a74a]/50 flex items-center justify-center shrink-0">
-                        <Trophy className="w-6 h-6 text-[#f5d078]" />
-                      </div>
-                      <div className="min-w-0">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          {gameSection.online.titleCode ? (
-                            <PirateTitleTag
-                              code={gameSection.online.titleCode}
-                              showLabel
-                              size="md"
-                              className="normal-case tracking-normal"
-                            />
-                          ) : (
-                            <span className="text-xs uppercase tracking-wider font-semibold text-[#d4a74a]">
-                              {getEloTier(gameSection.online.elo).label}
-                            </span>
-                          )}
+                  <div className="rounded-xl bg-gradient-to-br from-[#231910] via-[#19120d] to-[#120d09] border border-[#d4a74a]/40 p-4 space-y-3">
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="flex items-center gap-3.5 min-w-0">
+                        <div className="w-12 h-12 rounded-xl bg-[#d4a74a]/15 border border-[#d4a74a]/50 flex items-center justify-center shrink-0">
+                          <Trophy className="w-6 h-6 text-[#f5d078]" />
                         </div>
-                        <div className="flex flex-wrap items-baseline gap-2.5 mt-1">
-                          <div className="inline-flex items-baseline gap-1.5">
-                            <span className="font-mono-num text-2xl sm:text-3xl font-bold text-[#f5d078]">
-                              {gameSection.online.elo}
-                            </span>
-                            <span className="text-[11px] font-semibold uppercase tracking-wider text-[#b4a489]">
-                              ELO
-                            </span>
-                          </div>
-                          {gameSection.online.leaderboardEligible &&
-                          gameSection.online.rank !== null ? (
-                            <span
-                              data-testid="profile-rank-badge"
-                              className="inline-flex items-center px-2 py-0.5 rounded-full bg-[#0f291c] border border-[#34d399]/50 text-xs font-mono-num font-bold text-[#6ee7b7]"
-                            >
-                              #{gameSection.online.rank}
-                            </span>
-                          ) : (
-                            <span className="text-xs font-mono-num text-[#cbbba0]">
-                              {gameSection.online.gamesPlayed}/{LEADERBOARD_MIN_GAMES} partite per la classifica
-                            </span>
-                          )}
-                          {typeof gameSection.online.peakElo === 'number' &&
-                            gameSection.online.peakElo > gameSection.online.elo && (
-                              <span className="text-[11px] font-mono-num text-[#9e8d73]">
-                                Peak {gameSection.online.peakElo}
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {gameSection.online.titleCode ? (
+                              <PirateTitleTag
+                                code={gameSection.online.titleCode}
+                                showLabel
+                                size="md"
+                                className="normal-case tracking-normal"
+                              />
+                            ) : (
+                              <span className="text-xs uppercase tracking-wider font-semibold text-[#d4a74a]">
+                                {getEloTier(gameSection.online.elo).label}
                               </span>
                             )}
+                          </div>
+                          <div className="flex flex-wrap items-baseline gap-2.5 mt-1">
+                            <div className="inline-flex items-baseline gap-1.5">
+                              <span className="font-mono-num text-2xl sm:text-3xl font-bold text-[#f5d078]">
+                                {gameSection.online.elo}
+                              </span>
+                              <span className="text-[11px] font-semibold uppercase tracking-wider text-[#b4a489]">
+                                ELO
+                              </span>
+                            </div>
+                            {gameSection.online.leaderboardEligible &&
+                            gameSection.online.rank !== null ? (
+                              <span
+                                data-testid="profile-rank-badge"
+                                className="inline-flex items-center px-2 py-0.5 rounded-full bg-[#0f291c] border border-[#34d399]/50 text-xs font-mono-num font-bold text-[#6ee7b7]"
+                              >
+                                #{gameSection.online.rank}
+                              </span>
+                            ) : (
+                              <span className="text-xs font-mono-num text-[#cbbba0]">
+                                {gameSection.online.gamesPlayed}/{LEADERBOARD_MIN_GAMES} partite per la classifica
+                              </span>
+                            )}
+                            {typeof gameSection.online.peakElo === 'number' &&
+                              gameSection.online.peakElo > gameSection.online.elo && (
+                                <span className="text-[11px] font-mono-num text-[#9e8d73]">
+                                  Peak {gameSection.online.peakElo}
+                                </span>
+                              )}
+                          </div>
                         </div>
                       </div>
+                      <button
+                        type="button"
+                        data-testid="elo-chart-toggle-btn"
+                        aria-expanded={eloChartOpen}
+                        aria-label={eloChartOpen ? 'Nascondi andamento ELO' : 'Mostra andamento ELO'}
+                        title={eloChartOpen ? 'Nascondi andamento ELO' : 'Andamento ELO'}
+                        onClick={() => setEloChartOpen((prev) => !prev)}
+                        className={`p-2 rounded-lg border transition-colors cursor-pointer shrink-0 ${
+                          eloChartOpen
+                            ? 'bg-[#d4a74a] border-[#f5d078] text-[#140e09]'
+                            : 'bg-[#2a1d0d] border-[#d4a74a]/65 text-[#f5d078] hover:bg-[#382610] hover:border-[#f5d078]'
+                        }`}
+                      >
+                        <TrendingUp className="w-4 h-4" />
+                      </button>
                     </div>
+
+                    {eloChartOpen && (() => {
+                      const chartModel = buildEloChartModel({
+                        seedKey: `${profile.user.id}:${selectedGame}`,
+                        history: gameSection.online.eloHistory,
+                        currentElo: gameSection.online.elo,
+                        peakElo: gameSection.online.peakElo,
+                        gamesPlayed: gameSection.online.gamesPlayed,
+                        wins: gameSection.online.wins,
+                        width: 320,
+                        height: 112,
+                      });
+                      if (!chartModel) {
+                        return (
+                          <div
+                            data-testid="elo-chart-empty"
+                            className="pt-3 border-t border-[#d4a74a]/20 text-[11px] text-[#a6957a] text-center py-2"
+                          >
+                            L&apos;andamento ELO apparirà dopo la prima partita classificata.
+                          </div>
+                        );
+                      }
+                      const activeIdx =
+                        selectedChartIdx !== null && selectedChartIdx < chartModel.nodes.length
+                          ? selectedChartIdx
+                          : chartModel.nodes.length - 1;
+                      const activeNode = chartModel.nodes[activeIdx];
+                      return (
+                        <div
+                          data-testid="elo-chart-panel"
+                          className="pt-3 border-t border-[#d4a74a]/20 space-y-2"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                            <span className="text-[#a6957a]">
+                              <strong className="font-mono-num text-[#e6dac3]">
+                                {chartModel.matchCount}
+                              </strong>{' '}
+                              {chartModel.matchCount === 1 ? 'partita' : 'partite'}
+                              {chartModel.hasEstimatedHistory && (
+                                <span className="text-[#8f7e64]"> · storico stimato</span>
+                              )}
+                            </span>
+                            <span className="font-mono-num text-[#e6dac3] flex items-center gap-1.5">
+                              <strong className="text-[#f5d078]">{activeNode.elo} ELO</strong>
+                              {!activeNode.isBaseline && !activeNode.isEstimated && (
+                                <span
+                                  className={
+                                    activeNode.delta > 0
+                                      ? 'text-[#6ee7b7]'
+                                      : activeNode.delta < 0
+                                        ? 'text-[#fca5a5]'
+                                        : 'text-[#cbbba0]'
+                                  }
+                                >
+                                  {activeNode.delta > 0
+                                    ? `+${activeNode.delta}`
+                                    : String(activeNode.delta)}
+                                </span>
+                              )}
+                              {!activeNode.isBaseline && !activeNode.isEstimated && activeNode.recordedAt > 0 && (
+                                <span className="text-[#9e8d73]">
+                                  · {formatItalianDate(activeNode.recordedAt)}
+                                </span>
+                              )}
+                              {activeNode.isBaseline && (
+                                <span className="text-[#9e8d73]">· Inizio</span>
+                              )}
+                              {!activeNode.isBaseline && activeNode.isEstimated && (
+                                <span className="text-[#9e8d73]">· Stima storica</span>
+                              )}
+                            </span>
+                          </div>
+                          <svg
+                            viewBox="0 0 320 112"
+                            className="w-full h-28 select-none overflow-visible"
+                            role="img"
+                            aria-label="Grafico andamento ELO"
+                          >
+                            <defs>
+                              <linearGradient id="elo-chart-fill" x1="0" y1="0" x2="0" y2="1">
+                                <stop offset="0%" stopColor="#f5d078" stopOpacity="0.28" />
+                                <stop offset="100%" stopColor="#f5d078" stopOpacity="0.01" />
+                              </linearGradient>
+                            </defs>
+                            {/* Subtle top/bottom reference gridlines */}
+                            <line
+                              x1="34"
+                              y1="12"
+                              x2="310"
+                              y2="12"
+                              stroke="rgba(255,255,255,0.08)"
+                              strokeWidth="1"
+                            />
+                            <line
+                              x1="34"
+                              y1="100"
+                              x2="310"
+                              y2="100"
+                              stroke="rgba(255,255,255,0.08)"
+                              strokeWidth="1"
+                            />
+                            <text
+                              x="29"
+                              y="15"
+                              textAnchor="end"
+                              fill="#9e8d73"
+                              fontSize="9"
+                              className="font-mono-num"
+                            >
+                              {chartModel.maxY}
+                            </text>
+                            <text
+                              x="29"
+                              y="103"
+                              textAnchor="end"
+                              fill="#9e8d73"
+                              fontSize="9"
+                              className="font-mono-num"
+                            >
+                              {chartModel.minY}
+                            </text>
+                            {chartModel.peakLineY !== null && (
+                              <>
+                                <line
+                                  x1="34"
+                                  y1={chartModel.peakLineY}
+                                  x2="310"
+                                  y2={chartModel.peakLineY}
+                                  stroke="rgba(245,208,120,0.4)"
+                                  strokeWidth="1"
+                                  strokeDasharray="3 3"
+                                />
+                                <text
+                                  x="308"
+                                  y={Math.max(9, chartModel.peakLineY - 3)}
+                                  textAnchor="end"
+                                  fill="#d4a74a"
+                                  fontSize="8.5"
+                                  className="font-mono-num"
+                                >
+                                  Peak {chartModel.peakElo}
+                                </text>
+                              </>
+                            )}
+                            {chartModel.areaPath && (
+                              <path d={chartModel.areaPath} fill="url(#elo-chart-fill)" />
+                            )}
+                            {chartModel.estimatedLinePath && (
+                              <path
+                                d={chartModel.estimatedLinePath}
+                                fill="none"
+                                stroke="#d4a74a"
+                                strokeOpacity="0.68"
+                                strokeWidth="1.8"
+                                strokeDasharray="3.5 2.5"
+                                strokeLinecap="round"
+                                strokeLinejoin="round"
+                              />
+                            )}
+                            {chartModel.realLinePath && (
+                              <path
+                                d={chartModel.realLinePath}
+                                fill="none"
+                                stroke="#f5d078"
+                                strokeWidth="2.2"
+                                strokeLinecap="round"
+                                strokeLinejoin="round"
+                              />
+                            )}
+                            {chartModel.nodes.map((node, idx) => {
+                              const isSelected = idx === activeIdx;
+                              const isEndpoint = idx === 0 || idx === chartModel.nodes.length - 1;
+                              const showVisibleDot =
+                                isSelected || !node.isEstimated || isEndpoint || node.elo === chartModel.peakElo;
+                              return (
+                                <g
+                                  key={`${node.recordedAt}-${idx}`}
+                                  onClick={() => setSelectedChartIdx(idx)}
+                                  onMouseEnter={() => setSelectedChartIdx(idx)}
+                                  className="cursor-pointer"
+                                >
+                                  <circle cx={node.x} cy={node.y} r="8" fill="transparent" />
+                                  {showVisibleDot && (
+                                    <circle
+                                      cx={node.x}
+                                      cy={node.y}
+                                      r={isSelected ? 4 : node.isEstimated ? 1.8 : 2.3}
+                                      fill={
+                                        isSelected
+                                          ? '#fef08a'
+                                          : node.isEstimated
+                                            ? '#b78b36'
+                                            : '#d4a74a'
+                                      }
+                                      stroke="#19120d"
+                                      strokeWidth="1.2"
+                                    />
+                                  )}
+                                </g>
+                              );
+                            })}
+                          </svg>
+                        </div>
+                      );
+                    })()}
                   </div>
 
                   {/* Online Stats */}

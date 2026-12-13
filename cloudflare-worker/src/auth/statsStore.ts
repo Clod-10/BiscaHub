@@ -454,6 +454,37 @@ export async function recordRankedOnlineMatch(
       throw err;
     }
   }
+
+  // Best-effort ELO history recording for collapsible profile chart (migration 0004)
+  const historyStmts: D1PreparedStatement[] = [];
+  for (const h of payload.humans) {
+    if (!aliveUserIds.has(h.accountUserId)) continue;
+    const rec = recordedEloUpdates[h.accountUserId];
+    if (!rec) continue;
+    historyStmts.push(
+      db
+        .prepare(
+          `INSERT OR IGNORE INTO user_elo_history (id, user_id, game_type, elo, delta, recorded_at)
+           VALUES (?, ?, ?, ?, ?, ?)`
+        )
+        .bind(
+          `${payload.matchKey}:${h.accountUserId}`,
+          h.accountUserId,
+          payload.gameType,
+          rec.newElo,
+          rec.delta,
+          nowMs
+        )
+    );
+  }
+  if (historyStmts.length > 0) {
+    try {
+      await db.batch(historyStmts);
+    } catch {
+      // Ignore if migration 0004 has not been applied yet
+    }
+  }
+
   return { recorded: true, eloUpdatesByAccount: recordedEloUpdates };
 }
 

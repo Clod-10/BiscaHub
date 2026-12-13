@@ -1,5 +1,5 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { BookOpen, Bot, ChevronRight, Globe, RotateCcw, Smartphone, Trophy, User, X } from 'lucide-react';
+import { BookOpen, Bot, ChevronRight, Globe, RotateCcw, Smartphone, Trophy, User, Users, X } from 'lucide-react';
 import {
   BOT_CREW_ROSTER,
   buildRandomizedBotRoster,
@@ -15,8 +15,13 @@ import {
   type BiscaRules,
 } from './games/bisca/biscaEngine';
 import { buildBiscaMatchPlayerStats, type PirateTitleCode } from './games/elo';
-import type { AbandonVerdict, CreatorPublicIdentity } from './services/accountProtocol';
+import type {
+  AbandonVerdict,
+  CreatorPublicIdentity,
+  FriendsListResponse,
+} from './services/accountProtocol';
 import {
+  fetchFriendsList,
   registerAccountPushToken,
   submitOfflineMatchStats,
   unregisterAccountPushToken,
@@ -63,7 +68,6 @@ import { installMobileKeyboardAutoScroll } from './utils/mobileKeyboard';
 import {
   hasInAppBackTarget,
   installMobileBackNavigationController,
-  isMobileBackEnvironment,
   type MobileBackNavigationController,
   type TableBackResult,
 } from './utils/androidBackButton';
@@ -226,6 +230,9 @@ const loadBiscaTable = () => import('./games/bisca/BiscaTable');
 const BiscaTable = lazy(loadBiscaTable);
 const AccountProfileModal = lazy(() => import('./components/AccountProfileModal'));
 const LeaderboardModal = lazy(() => import('./components/LeaderboardModal'));
+const FriendsModal = lazy(() =>
+  import('./components/FriendsModal').then((m) => ({ default: m.FriendsModal }))
+);
 
 export default function App() {
   const [screen, setScreen] = useState<ScreenMode>('TITLE');
@@ -257,10 +264,37 @@ export default function App() {
   const [leaderboardOpen, setLeaderboardOpen] = useState(false);
   const [leaderboardInitialGame, setLeaderboardInitialGame] = useState<GameType>('bisca');
   const [profileModalUserId, setProfileModalUserId] = useState<string | null>(null);
+  const [friendsOpen, setFriendsOpen] = useState(false);
+  const [friendsData, setFriendsData] = useState<FriendsListResponse>({
+    friends: [],
+    incomingRequests: [],
+    outgoingRequests: [],
+  });
   const [confirmLeaveLobbyOpen, setConfirmLeaveLobbyOpen] = useState(false);
   const [downloadModalOpen, setDownloadModalOpen] = useState(false);
   const [downloadModalCloseSignal, setDownloadModalCloseSignal] = useState(0);
   const accountAuth = useAccountAuth();
+
+  const refreshFriendsList = useCallback(() => {
+    if (!accountAuth.isLoggedIn) {
+      setFriendsData({ friends: [], incomingRequests: [], outgoingRequests: [] });
+      return;
+    }
+    void fetchFriendsList()
+      .then((res) => setFriendsData(res))
+      .catch(() => {
+        // Keep last cached list on transient network error
+      });
+  }, [accountAuth.isLoggedIn]);
+
+  useEffect(() => {
+    if (!accountAuth.isLoggedIn) {
+      setFriendsData({ friends: [], incomingRequests: [], outgoingRequests: [] });
+      setFriendsOpen(false);
+      return;
+    }
+    refreshFriendsList();
+  }, [accountAuth.isLoggedIn, accountAuth.user?.id, refreshFriendsList]);
   const prevVerifiedNicknameRef = useRef<string | null>(null);
   const offlineMatchIdRef = useRef<number>(0);
   const reportedOfflineMatchIdRef = useRef<number>(0);
@@ -333,8 +367,11 @@ export default function App() {
   privacyOpenRef.current = privacyOpen;
   const profileModalUserIdRef = useRef(profileModalUserId);
   profileModalUserIdRef.current = profileModalUserId;
+  const friendsOpenRef = useRef(friendsOpen);
+  friendsOpenRef.current = friendsOpen;
   const leaderboardOpenRef = useRef(leaderboardOpen);
   leaderboardOpenRef.current = leaderboardOpen;
+  const activeMatchPhaseRef = useRef<BiscaMatchState['phase'] | null>(null);
   const signInOpenRef = useRef(accountAuth.webSignInModalOpen);
   signInOpenRef.current = accountAuth.webSignInModalOpen;
   const nicknameOnboardingOpenRef = useRef(Boolean(accountAuth.user?.needsNickname));
@@ -564,6 +601,7 @@ export default function App() {
         rulesOpen: rulesOpenRef.current,
         privacyOpen: privacyOpenRef.current,
         profileOpen: Boolean(profileModalUserIdRef.current),
+        friendsOpen: friendsOpenRef.current,
         leaderboardOpen: leaderboardOpenRef.current,
         signInOpen: signInOpenRef.current,
         nicknameOnboardingOpen: nicknameOnboardingOpenRef.current,
@@ -577,6 +615,7 @@ export default function App() {
       onCloseRules: () => setRulesOpen(false),
       onClosePrivacy: () => setPrivacyOpen(false),
       onCloseProfile: () => setProfileModalUserId(null),
+      onCloseFriends: () => setFriendsOpen(false),
       onCloseLeaderboard: () => setLeaderboardOpen(false),
       onCloseSignIn: accountAuth.closeWebSignInModal,
       onCloseChat: handleCloseChat,
@@ -597,6 +636,7 @@ export default function App() {
     rulesOpen,
     privacyOpen,
     profileOpen: Boolean(profileModalUserId),
+    friendsOpen,
     leaderboardOpen,
     signInOpen: accountAuth.webSignInModalOpen,
     nicknameOnboardingOpen: Boolean(accountAuth.user?.needsNickname),
@@ -606,7 +646,7 @@ export default function App() {
     mobileBackControllerRef.current?.syncHistoryGuard(hasActiveMobileBackTarget);
   }, [hasActiveMobileBackTarget]);
 
-  // Silent PC keyboard shortcut: Spacebar toggles homepage/lobby music except while typing
+  // Silent PC keyboard shortcut: Spacebar toggles homepage/lobby/gameover music except while typing
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -620,9 +660,22 @@ export default function App() {
             typeof target.closest === 'function' &&
             target.closest('[contenteditable="true"], [role="textbox"], [role="searchbox"]'))
       );
+      const isMobileDevice =
+        typeof window !== 'undefined' &&
+        (Boolean(
+          (
+            window as unknown as {
+              Capacitor?: { isNativePlatform?: () => boolean };
+            }
+          ).Capacitor?.isNativePlatform?.()
+        ) ||
+          /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(
+            navigator.userAgent ?? ''
+          ));
       if (
         !shouldToggleMusicOnKeydown({
           screen: screenRef.current,
+          matchPhase: activeMatchPhaseRef.current,
           key: e.key,
           code: e.code,
           repeat: e.repeat,
@@ -632,7 +685,7 @@ export default function App() {
           targetTagName: target?.tagName,
           targetRole,
           isContentEditable: isEditable,
-          isMobile: typeof window !== 'undefined' ? isMobileBackEnvironment(window) : false,
+          isMobile: isMobileDevice,
         })
       ) {
         return;
@@ -640,8 +693,8 @@ export default function App() {
       e.preventDefault();
       soundFx.toggleHomepageMusic();
     };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
   }, []);
 
   // Subscribe to active Cloudflare Durable Object room via single WebSocket (game + presence + chat)
@@ -1204,6 +1257,7 @@ export default function App() {
   }, [screen, activeMatch?.phase]);
 
   // Loop Pirates theme across homepage, lobby, and final standings (GAME_OVER), stopping when active play resumes
+  activeMatchPhaseRef.current = activeMatch?.phase ?? null;
   useEffect(() => {
     soundFx.setHomepageActive(
       shouldPlayHomepageThemeMusic({ screen, matchPhase: activeMatch?.phase })
@@ -1777,20 +1831,42 @@ export default function App() {
                 Regole
               </button>
               {accountAuth.isLoggedIn && accountAuth.user ? (
-                <button
-                  type="button"
-                  data-testid="homepage-account-btn"
-                  onClick={() => setProfileModalUserId(accountAuth.user!.id)}
-                  aria-label="Apri il tuo profilo"
-                  title={
-                    accountAuth.user.nickname
-                      ? `Profilo di ${accountAuth.user.nickname}`
-                      : 'Apri il tuo profilo'
-                  }
-                  className="inline-flex items-center justify-center w-8 h-8 sm:w-9 sm:h-9 rounded-lg border border-[#d4a74a]/60 bg-[#231910] text-[#f5d078] hover:bg-[#2d2115] hover:border-[#f5d078]/85 transition-colors cursor-pointer shrink-0"
-                >
-                  <User className="w-4 h-4 sm:w-[18px] sm:h-[18px]" />
-                </button>
+                <>
+                  <button
+                    type="button"
+                    data-testid="homepage-friends-btn"
+                    onClick={() => setFriendsOpen(true)}
+                    aria-label={
+                      friendsData.incomingRequests.length > 0
+                        ? `Lista amici (${friendsData.incomingRequests.length} richieste in attesa)`
+                        : 'Lista amici'
+                    }
+                    title="Lista amici"
+                    className="relative inline-flex items-center justify-center w-8 h-8 sm:w-9 sm:h-9 rounded-lg border border-white/15 bg-[#18110c]/85 text-[#d6cbb8] hover:text-[#f5d078] hover:border-[#d4a74a]/60 hover:bg-[#231910] transition-colors cursor-pointer shrink-0"
+                  >
+                    <Users className="w-4 h-4 sm:w-[18px] sm:h-[18px]" />
+                    {friendsData.incomingRequests.length > 0 && (
+                      <span
+                        data-testid="homepage-friends-badge"
+                        className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-[#f5d078] ring-2 ring-[#0f0b08]"
+                      />
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="homepage-account-btn"
+                    onClick={() => setProfileModalUserId(accountAuth.user!.id)}
+                    aria-label="Apri il tuo profilo"
+                    title={
+                      accountAuth.user.nickname
+                        ? `Profilo di ${accountAuth.user.nickname}`
+                        : 'Apri il tuo profilo'
+                    }
+                    className="inline-flex items-center justify-center w-8 h-8 sm:w-9 sm:h-9 rounded-lg border border-[#d4a74a]/60 bg-[#231910] text-[#f5d078] hover:bg-[#2d2115] hover:border-[#f5d078]/85 transition-colors cursor-pointer shrink-0"
+                  >
+                    <User className="w-4 h-4 sm:w-[18px] sm:h-[18px]" />
+                  </button>
+                </>
               ) : accountAuth.authConfig?.enabled !== false ? (
                 <button
                   type="button"
@@ -2160,6 +2236,9 @@ export default function App() {
           onStartMatch={handleStartFromLobby}
           onOpenRules={() => setRulesOpen(true)}
           onLeave={() => setConfirmLeaveLobbyOpen(true)}
+          isViewerLoggedIn={accountAuth.isLoggedIn}
+          friendsList={friendsData.friends}
+          onRefreshFriends={refreshFriendsList}
         />
       )}
 
@@ -2284,6 +2363,7 @@ export default function App() {
             userId={profileModalUserId}
             isSelfFallback={Boolean(accountAuth.user && profileModalUserId === accountAuth.user.id)}
             isInOnlineRoom={isOnline}
+            isViewerLoggedIn={accountAuth.isLoggedIn}
             viewerGuestName={
               accountAuth.isLoggedIn
                 ? null
@@ -2298,6 +2378,21 @@ export default function App() {
             onSaveNickname={accountAuth.saveNickname}
             onLogout={accountAuth.logout}
             onDeleteAccount={accountAuth.deleteAccount}
+            onFriendsChanged={refreshFriendsList}
+          />
+        </Suspense>
+      )}
+
+      {friendsOpen && accountAuth.isLoggedIn && (
+        <Suspense fallback={null}>
+          <FriendsModal
+            isOpen={friendsOpen}
+            onClose={() => setFriendsOpen(false)}
+            onSelectPlayer={(uid) => {
+              setFriendsOpen(false);
+              setProfileModalUserId(uid);
+            }}
+            onFriendsUpdated={setFriendsData}
           />
         </Suspense>
       )}

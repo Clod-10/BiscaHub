@@ -19,6 +19,10 @@ import {
   type BriscolaStatsDetails,
   type CreatorBeerLedgerResponse,
   type CreatorPublicIdentity,
+  type EloHistoryPoint,
+  type FriendEntry,
+  type FriendsListResponse,
+  type FriendshipStatus,
   type GameOfflineDifficultyStats,
   type GameOnlineStatsSummary,
   type LeaderboardEntry,
@@ -765,8 +769,21 @@ export async function setUserNickname(
 }
 
 export async function deleteUserAccount(db: D1Database, userId: string): Promise<boolean> {
-  // Best-effort cleanup of push tokens (table added in migration 0002)
+  // Best-effort cleanup of push tokens (migration 0002), ELO history (0004), and friendships (0005)
   await unregisterUserPushToken(db, userId);
+  try {
+    await db.prepare('DELETE FROM user_elo_history WHERE user_id = ?').bind(userId).run();
+  } catch {
+    // Ignore when table is not yet migrated
+  }
+  try {
+    await db
+      .prepare('DELETE FROM user_friendships WHERE user_low_id = ? OR user_high_id = ?')
+      .bind(userId, userId)
+      .run();
+  } catch {
+    // Ignore when table is not yet migrated
+  }
   // Explicitly remove child rows too in case PRAGMA foreign_keys is off on a connection
   await db.batch([
     db.prepare('DELETE FROM auth_sessions WHERE user_id = ?').bind(userId),
@@ -810,7 +827,7 @@ export async function getPlayerProfile(
   if (!userRow || !userRow.nickname) return null;
 
   const isSelf = viewerUserId === userRow.id;
-  const [onlineRes, offlineRes, badgesRes] = await Promise.all([
+  const [onlineRes, offlineRes, badgesRes, eloHistoryRows] = await Promise.all([
     db
       .prepare('SELECT * FROM user_game_stats WHERE user_id = ?')
       .bind(targetUserId)
@@ -823,7 +840,40 @@ export async function getPlayerProfile(
       .prepare('SELECT * FROM user_badges WHERE user_id = ?')
       .bind(targetUserId)
       .all<BadgeRow>(),
+    (async () => {
+      try {
+        const res = await db
+          .prepare(
+            `SELECT game_type, elo, delta, recorded_at
+             FROM user_elo_history
+             WHERE user_id = ?
+             ORDER BY recorded_at DESC, id DESC
+             LIMIT 90`
+          )
+          .bind(targetUserId)
+          .all<{ game_type: string; elo: number; delta: number; recorded_at: number }>();
+        return res.results ?? [];
+      } catch {
+        return [] as Array<{ game_type: string; elo: number; delta: number; recorded_at: number }>;
+      }
+    })(),
   ]);
+
+  const eloHistoryByGame = new Map<string, EloHistoryPoint[]>();
+  for (const row of eloHistoryRows) {
+    const arr = eloHistoryByGame.get(row.game_type) ?? [];
+    if (arr.length < 30) {
+      arr.push({
+        elo: Math.round(Number(row.elo) || INITIAL_ELO),
+        delta: Math.round(Number(row.delta) || 0),
+        recordedAt: Number(row.recorded_at) || 0,
+      });
+      eloHistoryByGame.set(row.game_type, arr);
+    }
+  }
+  for (const [gt, arr] of eloHistoryByGame.entries()) {
+    eloHistoryByGame.set(gt, arr.reverse());
+  }
 
   const onlineByGame = new Map<string, GameStatsRow>();
   for (const row of onlineRes.results ?? []) {
@@ -884,10 +934,12 @@ export async function getPlayerProfile(
     const peakElo = resolveEffectivePeakElo(onlineRow);
     const gameTitle = getLifetimePirateTitle(peakElo);
 
+    const gameHistory = eloHistoryByGame.get(gameType) ?? [];
     const online: GameOnlineStatsSummary = {
       gameType,
       elo,
       peakElo,
+      ...(gameHistory.length > 0 ? { eloHistory: gameHistory } : {}),
       ...(gameTitle ? { titleCode: gameTitle.code } : {}),
       rank,
       leaderboardEligible: eligible,
@@ -931,10 +983,12 @@ export async function getPlayerProfile(
     ALL_GAME_TYPES.map((gt) => games[gt]?.online.peakElo)
   );
 
-  const { specialRules: fetchedRules, isCreator } = await getProfileFlagsForGoogleSub(
-    db,
-    userRow.google_sub
-  );
+  const [{ specialRules: fetchedRules, isCreator }, friendshipStatus] = await Promise.all([
+    getProfileFlagsForGoogleSub(db, userRow.google_sub),
+    viewerUserId && !isSelf
+      ? getFriendshipStatus(db, viewerUserId, userRow.id)
+      : Promise.resolve<FriendshipStatus | undefined>(undefined),
+  ]);
   const specialRules = isSelf ? fetchedRules : undefined;
 
   return {
@@ -946,6 +1000,7 @@ export async function getPlayerProfile(
       ...(highestTitleCode ? { titleCode: highestTitleCode } : {}),
     },
     isSelf,
+    ...(friendshipStatus ? { friendshipStatus } : {}),
     ...(isSelf
       ? {
           nicknameChangedAt: userRow.nickname_changed_at,
@@ -1166,3 +1221,336 @@ export async function getLeaderboard(
     selfEntry,
   };
 }
+
+interface FriendshipRow {
+  user_low_id: string;
+  user_high_id: string;
+  requester_id: string;
+  status: string;
+  created_at: number;
+  updated_at: number;
+}
+
+const MAX_FRIENDS_PER_USER = 100;
+const MAX_PENDING_OUTGOING_REQUESTS = 30;
+
+function canonicalFriendPair(a: string, b: string): [string, string] {
+  return a < b ? [a, b] : [b, a];
+}
+
+export async function getFriendshipStatus(
+  db: D1Database,
+  viewerUserId: string,
+  targetUserId: string
+): Promise<FriendshipStatus> {
+  if (!viewerUserId || !targetUserId || viewerUserId === targetUserId) return 'none';
+  const [lowId, highId] = canonicalFriendPair(viewerUserId, targetUserId);
+  try {
+    const row = await db
+      .prepare(
+        'SELECT requester_id, status FROM user_friendships WHERE user_low_id = ? AND user_high_id = ?'
+      )
+      .bind(lowId, highId)
+      .first<{ requester_id: string; status: string }>();
+    if (!row) return 'none';
+    if (row.status === 'accepted') return 'accepted';
+    if (row.status === 'pending') {
+      return row.requester_id === viewerUserId ? 'pending_outgoing' : 'pending_incoming';
+    }
+    return 'none';
+  } catch {
+    return 'none';
+  }
+}
+
+export async function areUsersFriends(
+  db: D1Database,
+  userIdA: string,
+  userIdB: string
+): Promise<boolean> {
+  return (await getFriendshipStatus(db, userIdA, userIdB)) === 'accepted';
+}
+
+export async function getUserFriendsList(
+  db: D1Database,
+  userId: string
+): Promise<FriendsListResponse> {
+  let rows: FriendshipRow[] = [];
+  try {
+    const res = await db
+      .prepare(
+        `SELECT user_low_id, user_high_id, requester_id, status, created_at, updated_at
+         FROM user_friendships
+         WHERE user_low_id = ? OR user_high_id = ?
+         ORDER BY updated_at DESC`
+      )
+      .bind(userId, userId)
+      .all<FriendshipRow>();
+    rows = res.results ?? [];
+  } catch {
+    return { friends: [], incomingRequests: [], outgoingRequests: [] };
+  }
+
+  if (rows.length === 0) {
+    return { friends: [], incomingRequests: [], outgoingRequests: [] };
+  }
+
+  const peerIds = Array.from(
+    new Set(rows.map((r) => (r.user_low_id === userId ? r.user_high_id : r.user_low_id)))
+  );
+
+  const placeholders = peerIds.map(() => '?').join(', ');
+  const [usersRes, creatorIds, statsRes] = await Promise.all([
+    db
+      .prepare(`SELECT id, nickname FROM users WHERE id IN (${placeholders}) AND nickname IS NOT NULL`)
+      .bind(...peerIds)
+      .all<{ id: string; nickname: string }>(),
+    getCreatorUserIds(db, peerIds),
+    db
+      .prepare(`SELECT user_id, elo, peak_elo FROM user_game_stats WHERE user_id IN (${placeholders})`)
+      .bind(...peerIds)
+      .all<{ user_id: string; elo: number; peak_elo?: number | null }>(),
+  ]);
+
+  const nicknameById = new Map<string, string>();
+  for (const u of usersRes.results ?? []) {
+    if (u.nickname) nicknameById.set(u.id, u.nickname);
+  }
+
+  const peaksByUser = new Map<string, number[]>();
+  for (const s of statsRes.results ?? []) {
+    const list = peaksByUser.get(s.user_id) ?? [];
+    list.push(resolveEffectivePeakElo({ elo: s.elo, peak_elo: s.peak_elo }));
+    peaksByUser.set(s.user_id, list);
+  }
+
+  const friends: FriendEntry[] = [];
+  const incomingRequests: FriendEntry[] = [];
+  const outgoingRequests: FriendEntry[] = [];
+
+  for (const row of rows) {
+    const peerId = row.user_low_id === userId ? row.user_high_id : row.user_low_id;
+    const nickname = nicknameById.get(peerId);
+    if (!nickname) continue;
+    const titleCode = getHighestPirateTitleCode(peaksByUser.get(peerId) ?? []);
+    const entry: FriendEntry = {
+      userId: peerId,
+      nickname,
+      ...(creatorIds.has(peerId) ? { isCreator: true } : {}),
+      ...(titleCode ? { titleCode } : {}),
+      sinceAt: Number(row.updated_at) || Number(row.created_at) || 0,
+    };
+    if (row.status === 'accepted') {
+      friends.push(entry);
+    } else if (row.status === 'pending') {
+      if (row.requester_id === userId) {
+        outgoingRequests.push(entry);
+      } else {
+        incomingRequests.push(entry);
+      }
+    }
+  }
+
+  friends.sort((a, b) => a.nickname.localeCompare(b.nickname, 'it', { sensitivity: 'base' }));
+
+  return { friends, incomingRequests, outgoingRequests };
+}
+
+export type SendFriendRequestResult =
+  | {
+      ok: true;
+      friendshipStatus: FriendshipStatus;
+      createdNewPending: boolean;
+      autoAccepted: boolean;
+    }
+  | {
+      ok: false;
+      code: 'SELF_REQUEST' | 'NOT_FOUND' | 'LIMIT_REACHED';
+      message: string;
+      httpStatus: number;
+    };
+
+export async function sendFriendRequest(
+  db: D1Database,
+  requesterId: string,
+  targetUserId: string,
+  nowMs: number = Date.now()
+): Promise<SendFriendRequestResult> {
+  if (!requesterId || !targetUserId || requesterId === targetUserId) {
+    return {
+      ok: false,
+      code: 'SELF_REQUEST',
+      message: 'Non puoi inviare una richiesta di amicizia a te stesso.',
+      httpStatus: 400,
+    };
+  }
+
+  const targetUser = await db
+    .prepare('SELECT id, nickname FROM users WHERE id = ?')
+    .bind(targetUserId)
+    .first<{ id: string; nickname: string | null }>();
+  if (!targetUser || !targetUser.nickname) {
+    return {
+      ok: false,
+      code: 'NOT_FOUND',
+      message: 'Giocatore non trovato.',
+      httpStatus: 404,
+    };
+  }
+
+  const [lowId, highId] = canonicalFriendPair(requesterId, targetUserId);
+  const existing = await db
+    .prepare(
+      'SELECT requester_id, status FROM user_friendships WHERE user_low_id = ? AND user_high_id = ?'
+    )
+    .bind(lowId, highId)
+    .first<{ requester_id: string; status: string }>();
+
+  if (existing) {
+    if (existing.status === 'accepted') {
+      return {
+        ok: true,
+        friendshipStatus: 'accepted',
+        createdNewPending: false,
+        autoAccepted: false,
+      };
+    }
+    if (existing.status === 'pending') {
+      if (existing.requester_id === requesterId) {
+        return {
+          ok: true,
+          friendshipStatus: 'pending_outgoing',
+          createdNewPending: false,
+          autoAccepted: false,
+        };
+      }
+      // Reciprocal pending request -> accept immediately!
+      await db
+        .prepare(
+          'UPDATE user_friendships SET status = ?, updated_at = ? WHERE user_low_id = ? AND user_high_id = ?'
+        )
+        .bind('accepted', nowMs, lowId, highId)
+        .run();
+      return {
+        ok: true,
+        friendshipStatus: 'accepted',
+        createdNewPending: false,
+        autoAccepted: true,
+      };
+    }
+  }
+
+  const [acceptedCountRow, outgoingCountRow] = await Promise.all([
+    db
+      .prepare(
+        `SELECT COUNT(*) AS cnt FROM user_friendships
+         WHERE (user_low_id = ? OR user_high_id = ?) AND status = 'accepted'`
+      )
+      .bind(requesterId, requesterId)
+      .first<{ cnt: number }>(),
+    db
+      .prepare(
+        `SELECT COUNT(*) AS cnt FROM user_friendships
+         WHERE requester_id = ? AND status = 'pending'`
+      )
+      .bind(requesterId)
+      .first<{ cnt: number }>(),
+  ]);
+
+  if (Number(acceptedCountRow?.cnt ?? 0) >= MAX_FRIENDS_PER_USER) {
+    return {
+      ok: false,
+      code: 'LIMIT_REACHED',
+      message: `Hai raggiunto il limite massimo di ${MAX_FRIENDS_PER_USER} amici.`,
+      httpStatus: 409,
+    };
+  }
+  if (Number(outgoingCountRow?.cnt ?? 0) >= MAX_PENDING_OUTGOING_REQUESTS) {
+    return {
+      ok: false,
+      code: 'LIMIT_REACHED',
+      message: 'Hai troppe richieste di amicizia in sospeso.',
+      httpStatus: 429,
+    };
+  }
+
+  await db
+    .prepare(
+      `INSERT INTO user_friendships (user_low_id, user_high_id, requester_id, status, created_at, updated_at)
+       VALUES (?, ?, ?, 'pending', ?, ?)`
+    )
+    .bind(lowId, highId, requesterId, nowMs, nowMs)
+    .run();
+
+  return {
+    ok: true,
+    friendshipStatus: 'pending_outgoing',
+    createdNewPending: true,
+    autoAccepted: false,
+  };
+}
+
+export async function respondToFriendRequest(
+  db: D1Database,
+  responderId: string,
+  requesterId: string,
+  action: 'accept' | 'decline',
+  nowMs: number = Date.now()
+): Promise<
+  | { ok: true; friendshipStatus: FriendshipStatus }
+  | { ok: false; code: 'NOT_FOUND'; message: string; httpStatus: number }
+> {
+  if (!responderId || !requesterId || responderId === requesterId) {
+    return { ok: false, code: 'NOT_FOUND', message: 'Richiesta non trovata.', httpStatus: 404 };
+  }
+  const [lowId, highId] = canonicalFriendPair(responderId, requesterId);
+  const existing = await db
+    .prepare(
+      'SELECT requester_id, status FROM user_friendships WHERE user_low_id = ? AND user_high_id = ?'
+    )
+    .bind(lowId, highId)
+    .first<{ requester_id: string; status: string }>();
+
+  if (!existing || existing.status !== 'pending' || existing.requester_id !== requesterId) {
+    if (existing?.status === 'accepted' && action === 'accept') {
+      return { ok: true, friendshipStatus: 'accepted' };
+    }
+    return {
+      ok: false,
+      code: 'NOT_FOUND',
+      message: 'Richiesta di amicizia non più disponibile.',
+      httpStatus: 404,
+    };
+  }
+
+  if (action === 'accept') {
+    await db
+      .prepare(
+        'UPDATE user_friendships SET status = ?, updated_at = ? WHERE user_low_id = ? AND user_high_id = ?'
+      )
+      .bind('accepted', nowMs, lowId, highId)
+      .run();
+    return { ok: true, friendshipStatus: 'accepted' };
+  }
+
+  await db
+    .prepare('DELETE FROM user_friendships WHERE user_low_id = ? AND user_high_id = ?')
+    .bind(lowId, highId)
+    .run();
+  return { ok: true, friendshipStatus: 'none' };
+}
+
+export async function removeFriendship(
+  db: D1Database,
+  userId: string,
+  targetUserId: string
+): Promise<FriendshipStatus> {
+  if (!userId || !targetUserId || userId === targetUserId) return 'none';
+  const [lowId, highId] = canonicalFriendPair(userId, targetUserId);
+  await db
+    .prepare('DELETE FROM user_friendships WHERE user_low_id = ? AND user_high_id = ?')
+    .bind(lowId, highId)
+    .run();
+  return 'none';
+}
+

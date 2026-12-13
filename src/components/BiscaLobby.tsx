@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { AtSign, Bell, BellOff, BookOpen, Check, Copy, Info, LogOut, MessageSquare, Play, Share2, Trash2, Trophy, UserPlus } from 'lucide-react';
+import { AtSign, Bell, BellOff, BookOpen, Check, Copy, Info, LogOut, MessageSquare, Play, Send, Share2, Trash2, Trophy, UserPlus, Users, X } from 'lucide-react';
 import { BOT_CREW_ROSTER } from '../data/deck';
 import {
   getEffectiveInitialCards,
@@ -22,6 +22,8 @@ import { LobbyGameSelector } from './LobbyGameSelector';
 import { RoomLiveChat } from './RoomLiveChat';
 import { PlayerIdentityBadge } from './VerifiedAccountBadge';
 import type { PirateTitleCode } from '../games/elo';
+import type { FriendEntry } from '../services/accountProtocol';
+import { inviteFriendToRoom } from '../services/accountService';
 
 export type { LobbyPlayer } from '../services/realtimeProtocol';
 import type { LobbyPlayer } from '../services/realtimeProtocol';
@@ -58,6 +60,9 @@ interface BiscaLobbyProps {
   onStartMatch: () => void;
   onOpenRules: () => void;
   onLeave: () => void;
+  isViewerLoggedIn?: boolean;
+  friendsList?: readonly FriendEntry[];
+  onRefreshFriends?: () => void;
 }
 
 const TIMER_OPTIONS: { value: number; label: string }[] = [
@@ -105,8 +110,16 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
   onStartMatch,
   onOpenRules,
   onLeave,
+  isViewerLoggedIn = false,
+  friendsList = [],
+  onRefreshFriends,
 }) => {
   const [inviteFeedback, setInviteFeedback] = useState<'code' | 'shared' | 'link' | null>(null);
+  const [inviteFriendsOpen, setInviteFriendsOpen] = useState(false);
+  const [inviteBusyUid, setInviteBusyUid] = useState<string | null>(null);
+  const [invitedFriendState, setInvitedFriendState] = useState<
+    Record<string, 'sent' | 'no_push' | 'cooldown'>
+  >({});
   const feedbackTimerRef = useRef<number | null>(null);
   const [glowingCreatorIds, setGlowingCreatorIds] = useState<string[]>([]);
   const seenCreatorIdsRef = useRef<Set<string>>(new Set());
@@ -599,6 +612,20 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
                         ? 'Link copiato'
                         : 'Condividi link'}
                   </button>
+                  {isViewerLoggedIn && players.length < 8 && (
+                    <button
+                      type="button"
+                      data-testid="lobby-invite-friends-btn"
+                      onClick={() => {
+                        setInviteFriendsOpen(true);
+                        onRefreshFriends?.();
+                      }}
+                      className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-[#231910] border border-[#d4a74a]/50 text-xs font-semibold text-[#f5d078] hover:bg-[#2f2216] hover:border-[#f5d078]/80 cursor-pointer whitespace-nowrap"
+                    >
+                      <Users className="w-3.5 h-3.5" />
+                      Invita amici
+                    </button>
+                  )}
                 </div>
               </div>
             </div>
@@ -766,8 +793,8 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
             {/* Opzione: +1 vita nel round alla cieca */}
             {(() => {
               const isOneLifeMode = rules.initialLives === 1;
-              const isTwoPlayerLobby = players.length <= 2;
-              const isBonusDisabled = isOneLifeMode || isTwoPlayerLobby;
+              const isUnderFourPlayers = players.length < 4;
+              const isBonusDisabled = isOneLifeMode || isUnderFourPlayers;
               const bonusActive = !isBonusDisabled && Boolean(rules.bonusLifeOnBlindWin);
               const canToggleBonus = canEdit && !isBonusDisabled;
               return (
@@ -783,9 +810,9 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
                     <p className="text-[11px] text-[#9e8d73] leading-snug mt-0.5">
                       {isOneLifeMode
                         ? 'Non disponibile con una sola vita iniziale.'
-                        : isTwoPlayerLobby
-                          ? 'Non disponibile con meno di tre giocatori.'
-                          : 'Nel round alla cieca da una carta, chi dichiara 1 e vince recupera una vita (non oltre le vite iniziali, né in 1vs1).'}
+                        : isUnderFourPlayers
+                          ? 'Non disponibile con meno di 4 giocatori.'
+                          : 'Nel round alla cieca da una carta, con almeno 4 giocatori ancora in gioco, chi dichiara 1 e vince recupera una vita.'}
                     </p>
                   </div>
                   <button
@@ -916,6 +943,114 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
           onClose={onCloseChat}
         />
       )}
+
+      {inviteFriendsOpen && isOnline && isViewerLoggedIn && (() => {
+        const seatedAccountIds = new Set<string>();
+        for (const p of players) {
+          const accId = verifiedAccountsByUid?.[p.id] ?? p.accountUserId;
+          if (accId) seatedAccountIds.add(accId);
+        }
+        const invitableFriends = friendsList.filter((f) => !seatedAccountIds.has(f.userId));
+        const handleSendInvite = async (friendUserId: string) => {
+          setInviteBusyUid(friendUserId);
+          try {
+            const res = await inviteFriendToRoom(friendUserId, roomCode);
+            setInvitedFriendState((prev) => ({
+              ...prev,
+              [friendUserId]: res.cooldown ? 'cooldown' : res.notified ? 'sent' : 'no_push',
+            }));
+          } catch {
+            // Leave retryable on error
+          } finally {
+            setInviteBusyUid(null);
+          }
+        };
+        return (
+          <div
+            className="fixed inset-0 z-[64] flex items-center justify-center bg-black/75 p-3 sm:p-4"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Invita amici nella stanza"
+            data-testid="lobby-invite-friends-modal"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setInviteFriendsOpen(false);
+            }}
+          >
+            <div className="w-full max-w-sm max-h-[80dvh] flex flex-col rounded-xl bg-[#19120d] border border-[#d4a74a]/45 text-[#f5ecd8] shadow-2xl overflow-hidden">
+              <div className="flex items-center justify-between gap-2 px-4 py-3 border-b border-white/10 bg-[#140e0a]">
+                <div className="flex items-center gap-2 min-w-0">
+                  <Users className="w-4 h-4 text-[#f5d078] shrink-0" />
+                  <h2 className="font-display text-base font-bold text-[#fdf8ec] truncate">
+                    Invita amici · {roomCode}
+                  </h2>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setInviteFriendsOpen(false)}
+                  aria-label="Chiudi invita amici"
+                  className="p-1 rounded-lg text-[#cbbba0] hover:text-white hover:bg-white/10 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <div className="flex-1 overflow-y-auto p-4 space-y-2">
+                {invitableFriends.length === 0 ? (
+                  <p className="text-xs text-[#9e8d73] text-center py-4 leading-relaxed">
+                    {friendsList.length === 0
+                      ? 'Non hai ancora amici in lista. Aggiungili aprendo il loro profilo dalla classifica o dal tavolo.'
+                      : 'Tutti i tuoi amici sono già al tavolo!'}
+                  </p>
+                ) : (
+                  invitableFriends.map((friend) => {
+                    const st = invitedFriendState[friend.userId];
+                    const isBusy = inviteBusyUid === friend.userId;
+                    return (
+                      <div
+                        key={friend.userId}
+                        className="rounded-lg bg-[#110c09] border border-white/10 px-3 py-2 flex items-center justify-between gap-2"
+                      >
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <span className="text-xs font-semibold text-[#fdf8ec] truncate">
+                            {friend.nickname}
+                          </span>
+                          <PlayerIdentityBadge
+                            isCreator={friend.isCreator}
+                            titleCode={friend.titleCode}
+                            verified
+                            size="xs"
+                          />
+                        </div>
+                        <button
+                          type="button"
+                          disabled={isBusy || Boolean(st)}
+                          onClick={() => void handleSendInvite(friend.userId)}
+                          className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-semibold transition-colors shrink-0 ${
+                            st
+                              ? 'bg-[#0f291c] border border-[#34d399]/45 text-[#6ee7b7] cursor-default'
+                              : 'bg-[#d4a74a] text-[#140e09] hover:bg-[#e5b95f] disabled:opacity-50 cursor-pointer'
+                          }`}
+                        >
+                          {st ? (
+                            <>
+                              <Check className="w-3 h-3" />
+                              {st === 'no_push' ? 'Inviato' : 'Invitato'}
+                            </>
+                          ) : (
+                            <>
+                              <Send className="w-3 h-3" />
+                              Invita
+                            </>
+                          )}
+                        </button>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 };

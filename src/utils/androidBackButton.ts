@@ -6,6 +6,7 @@ export type AndroidBackAction =
   | 'close_rules'
   | 'close_privacy'
   | 'close_profile'
+  | 'close_friends'
   | 'close_leaderboard'
   | 'close_signin'
   | 'close_chat'
@@ -29,6 +30,7 @@ export interface AndroidBackState {
   rulesOpen?: boolean;
   privacyOpen?: boolean;
   profileOpen?: boolean;
+  friendsOpen?: boolean;
   leaderboardOpen?: boolean;
   signInOpen?: boolean;
   nicknameOnboardingOpen?: boolean;
@@ -132,6 +134,9 @@ export function resolveAndroidBackAction(state: AndroidBackState): AndroidBackAc
   if (state.profileOpen) {
     return 'close_profile';
   }
+  if (state.friendsOpen) {
+    return 'close_friends';
+  }
   if (state.leaderboardOpen) {
     return 'close_leaderboard';
   }
@@ -168,6 +173,7 @@ export function hasInAppBackTarget(
       state.rulesOpen ||
       state.privacyOpen ||
       state.profileOpen ||
+      state.friendsOpen ||
       state.leaderboardOpen ||
       state.signInOpen ||
       state.nicknameOnboardingOpen ||
@@ -192,6 +198,8 @@ export function willStillHaveBackTargetAfterAction(
       return hasInAppBackTarget({ ...state, privacyOpen: false });
     case 'close_profile':
       return hasInAppBackTarget({ ...state, profileOpen: false });
+    case 'close_friends':
+      return hasInAppBackTarget({ ...state, friendsOpen: false });
     case 'close_leaderboard':
       return hasInAppBackTarget({ ...state, leaderboardOpen: false });
     case 'close_signin':
@@ -278,6 +286,7 @@ export interface MobileBackNavigationOptions {
   onCloseRules?: () => void;
   onClosePrivacy?: () => void;
   onCloseProfile?: () => void;
+  onCloseFriends?: () => void;
   onCloseLeaderboard?: () => void;
   onCloseSignIn?: () => void;
   onHandleTableBack?: () => TableBackResult;
@@ -440,6 +449,9 @@ export function installMobileBackNavigationController(
         break;
       case 'close_profile':
         options.onCloseProfile?.();
+        break;
+      case 'close_friends':
+        options.onCloseFriends?.();
         break;
       case 'close_leaderboard':
         options.onCloseLeaderboard?.();

@@ -87,6 +87,21 @@ function createMockD1() {
       last_at: number;
     }
   >();
+  const eloHistory = new Map<
+    string,
+    { id: string; user_id: string; game_type: string; elo: number; delta: number; recorded_at: number }
+  >();
+  const friendships = new Map<
+    string,
+    {
+      user_low_id: string;
+      user_high_id: string;
+      requester_id: string;
+      status: string;
+      created_at: number;
+      updated_at: number;
+    }
+  >();
 
   function runSingle(sql: string, args: unknown[]): { results: unknown[] } {
     const q = sql.replace(/\s+/g, ' ').trim();
@@ -111,6 +126,17 @@ function createMockD1() {
       const matched = Array.from(users.values())
         .filter((u) => wanted.has(u.id))
         .map((u) => ({ id: u.id }));
+      return { results: matched };
+    }
+    if (q.startsWith('SELECT id, nickname FROM users WHERE id = ?')) {
+      const u = users.get(String(args[0]));
+      return { results: u ? [{ id: u.id, nickname: u.nickname }] : [] };
+    }
+    if (q.startsWith('SELECT id, nickname FROM users WHERE id IN (')) {
+      const wanted = new Set(args.map(String));
+      const matched = Array.from(users.values())
+        .filter((u) => wanted.has(u.id) && u.nickname !== null)
+        .map((u) => ({ id: u.id, nickname: u.nickname }));
       return { results: matched };
     }
     if (q.startsWith('INSERT INTO users (')) {
@@ -294,6 +320,99 @@ function createMockD1() {
           };
         });
       return { results: rows };
+    }
+    if (q.startsWith('INSERT OR IGNORE INTO user_elo_history')) {
+      const id = String(args[0]);
+      if (!eloHistory.has(id)) {
+        eloHistory.set(id, {
+          id,
+          user_id: String(args[1]),
+          game_type: String(args[2]),
+          elo: Number(args[3]),
+          delta: Number(args[4]),
+          recorded_at: Number(args[5]),
+        });
+      }
+      return { results: [] };
+    }
+    if (q.startsWith('SELECT game_type, elo, delta, recorded_at FROM user_elo_history WHERE user_id = ?')) {
+      const uid = String(args[0]);
+      const matched = Array.from(eloHistory.values())
+        .filter((r) => r.user_id === uid)
+        .sort((a, b) => (b.recorded_at !== a.recorded_at ? b.recorded_at - a.recorded_at : b.id.localeCompare(a.id)))
+        .slice(0, 90);
+      return { results: matched };
+    }
+    if (q.startsWith('DELETE FROM user_elo_history WHERE user_id = ?')) {
+      const uid = String(args[0]);
+      for (const [k, v] of eloHistory.entries()) {
+        if (v.user_id === uid) eloHistory.delete(k);
+      }
+      return { results: [] };
+    }
+    if (q.startsWith('SELECT requester_id, status FROM user_friendships WHERE user_low_id = ? AND user_high_id = ?')) {
+      const row = friendships.get(`${String(args[0])}:${String(args[1])}`);
+      return { results: row ? [{ requester_id: row.requester_id, status: row.status }] : [] };
+    }
+    if (q.startsWith('SELECT user_low_id, user_high_id, requester_id, status, created_at, updated_at FROM user_friendships')) {
+      const uid = String(args[0]);
+      const matched = Array.from(friendships.values())
+        .filter((r) => r.user_low_id === uid || r.user_high_id === uid)
+        .sort((a, b) => b.updated_at - a.updated_at);
+      return { results: matched };
+    }
+    if (q.startsWith('SELECT COUNT(*) AS cnt FROM user_friendships WHERE (user_low_id = ? OR user_high_id = ?) AND status = \'accepted\'')) {
+      const uid = String(args[0]);
+      const cnt = Array.from(friendships.values()).filter(
+        (r) => (r.user_low_id === uid || r.user_high_id === uid) && r.status === 'accepted'
+      ).length;
+      return { results: [{ cnt }] };
+    }
+    if (q.startsWith('SELECT COUNT(*) AS cnt FROM user_friendships WHERE requester_id = ? AND status = \'pending\'')) {
+      const uid = String(args[0]);
+      const cnt = Array.from(friendships.values()).filter(
+        (r) => r.requester_id === uid && r.status === 'pending'
+      ).length;
+      return { results: [{ cnt }] };
+    }
+    if (q.startsWith('INSERT INTO user_friendships')) {
+      const low = String(args[0]);
+      const high = String(args[1]);
+      friendships.set(`${low}:${high}`, {
+        user_low_id: low,
+        user_high_id: high,
+        requester_id: String(args[2]),
+        status: 'pending',
+        created_at: Number(args[3]),
+        updated_at: Number(args[4]),
+      });
+      return { results: [] };
+    }
+    if (q.startsWith('UPDATE user_friendships SET status = ?, updated_at = ? WHERE user_low_id = ? AND user_high_id = ?')) {
+      const row = friendships.get(`${String(args[2])}:${String(args[3])}`);
+      if (row) {
+        row.status = String(args[0]);
+        row.updated_at = Number(args[1]);
+      }
+      return { results: [] };
+    }
+    if (q.startsWith('DELETE FROM user_friendships WHERE user_low_id = ? AND user_high_id = ?')) {
+      friendships.delete(`${String(args[0])}:${String(args[1])}`);
+      return { results: [] };
+    }
+    if (q.startsWith('DELETE FROM user_friendships WHERE user_low_id = ? OR user_high_id = ?')) {
+      const uid = String(args[0]);
+      for (const [k, v] of friendships.entries()) {
+        if (v.user_low_id === uid || v.user_high_id === uid) friendships.delete(k);
+      }
+      return { results: [] };
+    }
+    if (q.startsWith('SELECT user_id, elo, peak_elo FROM user_game_stats WHERE user_id IN (')) {
+      const wanted = new Set(args.map(String));
+      const matched = Array.from(stats.values())
+        .filter((s) => wanted.has(s.user_id))
+        .map((s) => ({ user_id: s.user_id, elo: s.elo, peak_elo: s.peak_elo ?? s.elo }));
+      return { results: matched };
     }
     if (q.startsWith('DELETE FROM user_game_stats WHERE user_id = ?')) {
       const uid = String(args[0]);
@@ -925,6 +1044,9 @@ describe('D1 account, stats, ranking parity, and HTTP rate-limit regressions', (
     const profile = await getPlayerProfile(db, zoro.id, zoro.id);
     assert.equal(profile?.user.titleCode, 'F7');
     assert.ok((profile?.games.bisca.online.peakElo ?? 0) >= 1800);
+    assert.equal(profile?.games.bisca.online.eloHistory?.length, 1);
+    assert.equal(profile?.games.bisca.online.eloHistory?.[0]?.elo, zoroDelta.newElo);
+    assert.equal(profile?.games.bisca.online.eloHistory?.[0]?.delta, zoroDelta.delta);
 
     // Climbing back over 1800 later does NOT re-trigger F7 unlock
     zoroRow.elo = 1795;
@@ -1113,6 +1235,22 @@ describe('D1 account, stats, ranking parity, and HTTP rate-limit regressions', (
     );
     assert.equal(anonVisit?.status, 200);
 
+    // Anonymous visitor WITHOUT a username is ignored (no push, no ledger entry)
+    const unnamedAnonVisit = await handleAccountHttpRequest(
+      new Request(`https://biscahub-realtime.claudiomuzi1999.workers.dev/api/profile/${creator.id}/creator-beer`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'CF-Connecting-IP': '203.0.113.99',
+        },
+        body: JSON.stringify({}),
+      }),
+      new URL(`https://biscahub-realtime.claudiomuzi1999.workers.dev/api/profile/${creator.id}/creator-beer`),
+      env,
+      {}
+    );
+    assert.equal(unnamedAnonVisit?.status, 200);
+
     // Beer ledger endpoint is strictly Creator-only (401 unauth, 403 non-Creator, 200 Creator)
     const unauthLedger = await handleAccountHttpRequest(
       new Request(`https://biscahub-realtime.claudiomuzi1999.workers.dev/api/profile/${creator.id}/beer-ledger`, {
@@ -1161,6 +1299,162 @@ describe('D1 account, stats, ranking parity, and HTTP rate-limit regressions', (
         { displayName: 'PirataAnon', count: 1, isRegistered: false },
       ]
     );
+
+    resetAccountHttpRateLimitsForTest();
+  });
+
+  it('supports lightweight friends requests, reciprocal auto-accept, profile status, and direct room invites with cooldown', async () => {
+    resetAccountHttpRateLimitsForTest();
+    const { db } = createMockD1();
+    const now = Date.now();
+    const luffy = await upsertUserByGoogleSub(db, 'sub_friend_luffy', now);
+    const nami = await upsertUserByGoogleSub(db, 'sub_friend_nami', now);
+    await setUserNickname(db, luffy.id, 'MonkeyD', now);
+    await setUserNickname(db, nami.id, 'NamiSwan', now);
+
+    const luffySession = await createSession(db, luffy.id, now);
+    const namiSession = await createSession(db, nami.id, now);
+    const env = { DB: db } as unknown as WorkerEnv;
+    const base = 'https://biscahub-realtime.claudiomuzi1999.workers.dev';
+
+    // 1. Unauthenticated /api/friends returns 401
+    const unauth = await handleAccountHttpRequest(
+      new Request(`${base}/api/friends`, { method: 'GET' }),
+      new URL(`${base}/api/friends`),
+      env,
+      {}
+    );
+    assert.equal(unauth?.status, 401);
+
+    // 2. Luffy sends friend request to Nami
+    const reqRes = await handleAccountHttpRequest(
+      new Request(`${base}/api/friends/request`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${luffySession}`,
+        },
+        body: JSON.stringify({ targetUserId: nami.id }),
+      }),
+      new URL(`${base}/api/friends/request`),
+      env,
+      {}
+    );
+    assert.equal(reqRes?.status, 200);
+    assert.deepEqual(await reqRes!.json(), { ok: true, friendshipStatus: 'pending_outgoing' });
+
+    // 3. Profile reflects directional pending status for both users
+    const namiAsLuffy = await getPlayerProfile(db, nami.id, luffy.id);
+    const luffyAsNami = await getPlayerProfile(db, luffy.id, nami.id);
+    assert.equal(namiAsLuffy?.friendshipStatus, 'pending_outgoing');
+    assert.equal(luffyAsNami?.friendshipStatus, 'pending_incoming');
+
+    // 4. Room invite rejected while request is still pending (403 NOT_FRIENDS)
+    const pendingInvite = await handleAccountHttpRequest(
+      new Request(`${base}/api/friends/invite`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${luffySession}`,
+        },
+        body: JSON.stringify({ targetUserId: nami.id, roomCode: 'ABCD' }),
+      }),
+      new URL(`${base}/api/friends/invite`),
+      env,
+      {}
+    );
+    assert.equal(pendingInvite?.status, 403);
+
+    // 5. Nami sends reciprocal friend request -> auto-accepted immediately!
+    const recipRes = await handleAccountHttpRequest(
+      new Request(`${base}/api/friends/request`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${namiSession}`,
+        },
+        body: JSON.stringify({ targetUserId: luffy.id }),
+      }),
+      new URL(`${base}/api/friends/request`),
+      env,
+      {}
+    );
+    assert.equal(recipRes?.status, 200);
+    assert.deepEqual(await recipRes!.json(), { ok: true, friendshipStatus: 'accepted' });
+
+    // 6. GET /api/friends lists accepted friend cleanly
+    const luffyListRes = await handleAccountHttpRequest(
+      new Request(`${base}/api/friends`, {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${luffySession}` },
+      }),
+      new URL(`${base}/api/friends`),
+      env,
+      {}
+    );
+    assert.equal(luffyListRes?.status, 200);
+    const luffyList = (await luffyListRes!.json()) as {
+      friends: Array<{ userId: string; nickname: string }>;
+      incomingRequests: unknown[];
+      outgoingRequests: unknown[];
+    };
+    assert.equal(luffyList.friends.length, 1);
+    assert.equal(luffyList.friends[0].userId, nami.id);
+    assert.equal(luffyList.friends[0].nickname, 'NamiSwan');
+    assert.equal(luffyList.incomingRequests.length, 0);
+    assert.equal(luffyList.outgoingRequests.length, 0);
+
+    // 7. Room invite succeeds for accepted friend and triggers 60s anti-spam cooldown on immediate retry
+    const firstInvite = await handleAccountHttpRequest(
+      new Request(`${base}/api/friends/invite`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${luffySession}`,
+        },
+        body: JSON.stringify({ targetUserId: nami.id, roomCode: 'ABCD' }),
+      }),
+      new URL(`${base}/api/friends/invite`),
+      env,
+      {}
+    );
+    assert.equal(firstInvite?.status, 200);
+    const firstInviteBody = (await firstInvite!.json()) as { ok: boolean; cooldown?: boolean };
+    assert.equal(firstInviteBody.ok, true);
+    assert.equal(firstInviteBody.cooldown, undefined);
+
+    const secondInvite = await handleAccountHttpRequest(
+      new Request(`${base}/api/friends/invite`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${luffySession}`,
+        },
+        body: JSON.stringify({ targetUserId: nami.id, roomCode: 'ABCD' }),
+      }),
+      new URL(`${base}/api/friends/invite`),
+      env,
+      {}
+    );
+    assert.equal(secondInvite?.status, 200);
+    const secondInviteBody = (await secondInvite!.json()) as { ok: boolean; cooldown?: boolean };
+    assert.equal(secondInviteBody.cooldown, true);
+
+    // 8. DELETE /api/friends/:id removes friendship cleanly
+    const delRes = await handleAccountHttpRequest(
+      new Request(`${base}/api/friends/${nami.id}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${luffySession}` },
+      }),
+      new URL(`${base}/api/friends/${nami.id}`),
+      env,
+      {}
+    );
+    assert.equal(delRes?.status, 200);
+    assert.deepEqual(await delRes!.json(), { ok: true, friendshipStatus: 'none' });
+
+    const afterDelProfile = await getPlayerProfile(db, nami.id, luffy.id);
+    assert.equal(afterDelProfile?.friendshipStatus, 'none');
 
     resetAccountHttpRateLimitsForTest();
   });

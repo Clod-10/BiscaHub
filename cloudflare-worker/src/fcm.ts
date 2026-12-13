@@ -20,7 +20,9 @@ export interface FcmPushMessage {
     | 'turn_play'
     | 'turn_nudge'
     | 'chat_mention'
-    | 'creator_beer';
+    | 'creator_beer'
+    | 'friend_request'
+    | 'room_invite';
   roomCode: string;
   eventKey?: string;
 }

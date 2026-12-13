@@ -215,8 +215,12 @@ test('BID_BALANCE_BANNER_DURATION_MS is 5 seconds, suppressed in 1-card blind ha
     true
   );
   assert.equal(
-    shouldToggleMusicOnKeydown({ screen: 'PLAYING', key: ' ', code: 'Space', targetTagName: 'BODY' }),
+    shouldToggleMusicOnKeydown({ screen: 'PLAYING', matchPhase: 'PLAYING', key: ' ', code: 'Space', targetTagName: 'BODY' }),
     false
+  );
+  assert.equal(
+    shouldToggleMusicOnKeydown({ screen: 'PLAYING', matchPhase: 'GAME_OVER', key: ' ', code: 'Space', targetTagName: 'BODY' }),
+    true
   );
   assert.equal(
     shouldToggleMusicOnKeydown({ screen: 'TITLE', key: ' ', code: 'Space', targetTagName: 'INPUT' }),

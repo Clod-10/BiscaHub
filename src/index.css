@@ -604,6 +604,34 @@
   animation: showcase-foil-flash 520ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
+@keyframes showcase-foil-periodic {
+  0% {
+    opacity: 0;
+    transform: translate3d(-75%, 0, 0);
+  }
+  7% {
+    opacity: 0.72;
+  }
+  15% {
+    opacity: 0;
+    transform: translate3d(75%, 0, 0);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(75%, 0, 0);
+  }
+}
+
+.showcase-foil-glint-auto {
+  opacity: 0;
+}
+
+@media (hover: none), (pointer: coarse) {
+  .showcase-foil-glint-auto {
+    animation: showcase-foil-periodic 5s ease-in-out infinite;
+  }
+}
+
 @keyframes milestone-confetti-fall {
   0% {
     opacity: 0;

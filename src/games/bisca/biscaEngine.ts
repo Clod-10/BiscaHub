@@ -962,7 +962,7 @@ export function advanceAfterTrick(state: BiscaMatchState): BiscaMatchState {
     isBlind &&
     Boolean(state.rules.bonusLifeOnBlindWin) &&
     state.rules.initialLives > 1 &&
-    alivePlayersBeforeScoring > 2;
+    alivePlayersBeforeScoring >= 4;
 
   const provisional = state.players.map((p) => {
     if (p.eliminated) {

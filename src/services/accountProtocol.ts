@@ -138,10 +138,17 @@ export interface BriscolaStatsDetails {
   soloWins: number;
 }
 
+export interface EloHistoryPoint {
+  elo: number;
+  delta: number;
+  recordedAt: number;
+}
+
 export interface GameOnlineStatsSummary {
   gameType: GameType;
   elo: number;
   peakElo?: number;
+  eloHistory?: EloHistoryPoint[];
   titleCode?: PirateTitleCode | null;
   rank: number | null;
   leaderboardEligible: boolean;
@@ -174,6 +181,37 @@ export interface PlayerGameProfileSection {
   offlineBadges: Record<string, number>;
 }
 
+export type FriendshipStatus =
+  | 'none'
+  | 'pending_outgoing'
+  | 'pending_incoming'
+  | 'accepted';
+
+export interface FriendEntry {
+  userId: string;
+  nickname: string;
+  isCreator?: boolean;
+  titleCode?: PirateTitleCode | null;
+  sinceAt: number;
+}
+
+export interface FriendsListResponse {
+  friends: FriendEntry[];
+  incomingRequests: FriendEntry[];
+  outgoingRequests: FriendEntry[];
+}
+
+export interface FriendActionResponse {
+  ok: true;
+  friendshipStatus: FriendshipStatus;
+}
+
+export interface RoomInviteFriendResponse {
+  ok: true;
+  notified: boolean;
+  cooldown?: boolean;
+}
+
 export interface PlayerProfileResponse {
   user: {
     id: string;
@@ -183,6 +221,7 @@ export interface PlayerProfileResponse {
     titleCode?: PirateTitleCode | null;
   };
   isSelf: boolean;
+  friendshipStatus?: FriendshipStatus;
   nicknameChangedAt?: number | null;
   nextNicknameChangeAt?: number | null;
   specialRules?: SpecialRuleId[];
