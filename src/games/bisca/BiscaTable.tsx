@@ -2996,7 +2996,7 @@ export const GameTable: React.FC<GameTableProps> = ({
                           ) : (
                             <>
                               <EyeOff className="w-3 h-3 shrink-0" />
-                              Attiva Vista Fantasma
+                              Vista Fantasma
                             </>
                           )}
                         </button>
