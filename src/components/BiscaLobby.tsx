@@ -823,8 +823,10 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
                     } ${!canTogglePersonalities ? 'cursor-not-allowed' : 'cursor-pointer'}`}
                   >
                     <span
-                      className={`inline-block h-4 w-4 rounded-full bg-[#f5ecd8] shadow transition-transform ${
-                        personalitiesActive ? 'translate-x-5' : 'translate-x-1'
+                      className={`inline-block h-4 w-4 transform rounded-full transition-transform ${
+                        personalitiesActive
+                          ? 'translate-x-5.5 bg-[#140e09]'
+                          : 'translate-x-1 bg-[#cbbba0]'
                       }`}
                     />
                   </button>

@@ -7,15 +7,15 @@ import {
 } from './eloChart';
 
 test('buildEloChartModel returns null when history is empty and no games played', () => {
-  assert.equal(buildEloChartModel({ history: [], currentElo: 1200, peakElo: 1200, gamesPlayed: 0 }), null);
-  assert.equal(buildEloChartModel({ history: undefined, currentElo: 1200, peakElo: 1200 }), null);
+  assert.equal(buildEloChartModel({ history: [], currentElo: 1000, peakElo: 1000, gamesPlayed: 0 }), null);
+  assert.equal(buildEloChartModel({ history: undefined, currentElo: 1000, peakElo: 1000 }), null);
 });
 
-test('buildEloChartModel prepends baseline point so a single match forms a clean 2-point line', () => {
+test('buildEloChartModel prepends 1000 baseline point for new accounts so a single match forms a clean 2-point line', () => {
   const model = buildEloChartModel({
-    history: [{ elo: 1224, delta: 24, recordedAt: 1_750_000_000_000 }],
-    currentElo: 1224,
-    peakElo: 1224,
+    history: [{ elo: 1024, delta: 24, recordedAt: 1_750_000_000_000 }],
+    currentElo: 1024,
+    peakElo: 1024,
     gamesPlayed: 1,
   });
   assert.ok(model);
@@ -25,10 +25,10 @@ test('buildEloChartModel prepends baseline point so a single match forms a clean
   assert.equal(model.nodes.length, 2);
   assert.equal(model.nodes[0].isBaseline, true);
   assert.equal(model.nodes[0].isEstimated, false);
-  assert.equal(model.nodes[0].elo, 1200);
+  assert.equal(model.nodes[0].elo, 1000);
   assert.equal(model.nodes[1].isBaseline, false);
   assert.equal(model.nodes[1].isEstimated, false);
-  assert.equal(model.nodes[1].elo, 1224);
+  assert.equal(model.nodes[1].elo, 1024);
   assert.equal(model.nodes[1].delta, 24);
   assert.ok(model.nodes[1].y < model.nodes[0].y);
   assert.ok(model.realLinePath.startsWith('M '));
@@ -37,7 +37,41 @@ test('buildEloChartModel prepends baseline point so a single match forms a clean
   assert.ok(typeof model.peakLineY === 'number');
 });
 
-test('buildEloChartModel deterministically reconstructs plausible curve for existing ranked players with no recorded history yet', () => {
+test('buildEloChartModel reconstructs legacy 1200-start full-history profiles backward to 1000 while keeping real matches intact', () => {
+  const input = {
+    seedKey: 'user_legacy_1200:bisca',
+    history: [
+      { elo: 1228, delta: 28, recordedAt: 1_750_000_001_000 },
+      { elo: 1212, delta: -16, recordedAt: 1_750_000_002_000 },
+      { elo: 1245, delta: 33, recordedAt: 1_750_000_003_000 },
+    ],
+    currentElo: 1245,
+    peakElo: 1245,
+    gamesPlayed: 3,
+    wins: 2,
+  };
+  const modelA = buildEloChartModel(input);
+  const modelB = buildEloChartModel(input);
+  assert.ok(modelA && modelB);
+  assert.deepEqual(modelA.nodes, modelB.nodes);
+  assert.equal(modelA.matchCount, 3);
+  assert.equal(modelA.realMatchCount, 3);
+  assert.equal(modelA.hasEstimatedHistory, true);
+  assert.equal(modelA.nodes[0].elo, 1000);
+  assert.equal(modelA.nodes[0].isBaseline, true);
+  assert.equal(modelA.nodes[0].isEstimated, true);
+  const estNodes = modelA.nodes.filter((n) => n.isEstimated);
+  const realNodes = modelA.nodes.filter((n) => !n.isEstimated);
+  assert.equal(estNodes[estNodes.length - 1].elo, 1200);
+  assert.equal(realNodes.length, 3);
+  assert.equal(realNodes[0].elo, 1228);
+  assert.equal(realNodes[0].delta, 28);
+  assert.equal(realNodes[2].elo, 1245);
+  assert.ok(modelA.estimatedLinePath.startsWith('M '));
+  assert.ok(modelA.realLinePath.startsWith('M '));
+});
+
+test('buildEloChartModel deterministically reconstructs plausible curve from 1000 for existing ranked players with no recorded history yet', () => {
   const input = {
     seedKey: 'user_ranked_1:bisca',
     history: [] as const,
@@ -53,7 +87,7 @@ test('buildEloChartModel deterministically reconstructs plausible curve for exis
   assert.equal(modelA.hasEstimatedHistory, true);
   assert.equal(modelA.realMatchCount, 0);
   assert.equal(modelA.matchCount, 22);
-  assert.equal(modelA.nodes[0].elo, 1200);
+  assert.equal(modelA.nodes[0].elo, 1000);
   assert.equal(modelA.nodes[0].isBaseline, true);
   assert.equal(modelA.nodes[modelA.nodes.length - 1].elo, 1580);
   assert.ok(modelA.nodes.some((n) => n.elo === 1690), 'reconstructed curve should pass through historical peakElo');
@@ -62,7 +96,7 @@ test('buildEloChartModel deterministically reconstructs plausible curve for exis
   assert.equal(modelA.realLinePath, '');
 });
 
-test('buildEloChartModel stitches reconstructed prior games seamlessly into real recorded matches', () => {
+test('buildEloChartModel stitches reconstructed prior games from 1000 seamlessly into real recorded matches', () => {
   const model = buildEloChartModel({
     seedKey: 'user_hybrid_2:bisca',
     history: [
@@ -84,7 +118,7 @@ test('buildEloChartModel stitches reconstructed prior games seamlessly into real
   assert.equal(realNodes[1].elo, 1510);
   // Last estimated node must match pre-first-real-match ELO (1525 - 25 = 1500)
   const estNodes = model.nodes.filter((n) => n.isEstimated);
-  assert.equal(estNodes[0].elo, 1200);
+  assert.equal(estNodes[0].elo, 1000);
   assert.equal(estNodes[estNodes.length - 1].elo, 1500);
   assert.ok(model.estimatedLinePath.startsWith('M '));
   assert.ok(model.realLinePath.startsWith('M '));
@@ -104,11 +138,11 @@ test('buildEloChartModel stitches reconstructed prior games seamlessly into real
 test('buildEloChartModel handles flat series and distant historical peak without NaN', () => {
   const model = buildEloChartModel({
     history: [
-      { elo: 1500, delta: 0, recordedAt: 1_750_000_001_000 },
-      { elo: 1500, delta: 0, recordedAt: 1_750_000_002_000 },
+      { elo: 1000, delta: 0, recordedAt: 1_750_000_001_000 },
+      { elo: 1000, delta: 0, recordedAt: 1_750_000_002_000 },
     ],
-    currentElo: 1500,
-    peakElo: 1950,
+    currentElo: 1000,
+    peakElo: 1450,
     gamesPlayed: 2,
   });
   assert.ok(model);
@@ -117,7 +151,7 @@ test('buildEloChartModel handles flat series and distant historical peak without
     assert.ok(Number.isFinite(n.x) && Number.isFinite(n.y));
   }
   assert.equal(model.peakLineY, null);
-  assert.equal(model.peakElo, 1950);
+  assert.equal(model.peakElo, 1450);
 });
 
 

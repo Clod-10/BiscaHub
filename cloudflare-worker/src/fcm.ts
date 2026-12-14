@@ -221,6 +221,19 @@ async function getFcmAccessToken(
   return promise;
 }
 
+export function resolveFcmAndroidTtl(eventType: FcmPushMessage['eventType']): string {
+  switch (eventType) {
+    case 'friend_request':
+      return '604800s'; // 7 days so offline/Doze recipients always receive incoming friend requests
+    case 'creator_beer':
+      return '86400s'; // 24 hours
+    case 'room_invite':
+      return '600s'; // 10 minutes
+    default:
+      return '120s'; // Real-time turn & match alerts
+  }
+}
+
 export async function sendFcmDataPush(
   serviceAccountJson: string | undefined,
   msg: FcmPushMessage
@@ -234,7 +247,7 @@ export async function sendFcmDataPush(
       token: msg.token,
       android: {
         priority: 'HIGH',
-        ttl: '120s',
+        ttl: resolveFcmAndroidTtl(msg.eventType),
       },
       data: {
         title: msg.title,

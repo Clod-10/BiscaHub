@@ -7,6 +7,7 @@ import {
   Edit3,
   Globe,
   LogOut,
+  Minus,
   RefreshCw,
   ScrollText,
   Trash2,
@@ -41,6 +42,7 @@ import {
 } from '../services/accountProtocol';
 import {
   AccountApiError,
+  decrementCreatorBeerLedger,
   fetchCreatorBeerLedger,
   fetchPlayerProfile,
   removeFriend,
@@ -130,6 +132,7 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
   const [ledgerLoading, setLedgerLoading] = useState(false);
   const [ledgerError, setLedgerError] = useState<string | null>(null);
   const [ledgerData, setLedgerData] = useState<CreatorBeerLedgerResponse | null>(null);
+  const [ledgerDecrementingKey, setLedgerDecrementingKey] = useState<string | null>(null);
 
   // Collapsible ELO trend chart state (hidden by default to keep profile uncluttered)
   const [eloChartOpen, setEloChartOpen] = useState(false);
@@ -189,6 +192,32 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
     }
   }, []);
 
+  const handleDecrementBeerLedger = useCallback(
+    async (creatorUserId: string, actorKey: string) => {
+      if (!actorKey || ledgerDecrementingKey !== null) return;
+      const seq = ++ledgerRequestSeqRef.current;
+      setLedgerDecrementingKey(actorKey);
+      setLedgerError(null);
+      try {
+        const updated = await decrementCreatorBeerLedger(creatorUserId, actorKey);
+        if (ledgerRequestSeqRef.current !== seq) return;
+        setLedgerData(updated);
+      } catch (err) {
+        if (ledgerRequestSeqRef.current !== seq) return;
+        setLedgerError(
+          err instanceof AccountApiError
+            ? err.message
+            : 'Impossibile aggiornare il registro delle birre.'
+        );
+      } finally {
+        if (ledgerRequestSeqRef.current === seq) {
+          setLedgerDecrementingKey(null);
+        }
+      }
+    },
+    [ledgerDecrementingKey]
+  );
+
   useEffect(() => {
     openVisitSeqRef.current += 1;
     if (!userId) {
@@ -208,6 +237,7 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
       setLedgerLoading(false);
       setLedgerError(null);
       setLedgerData(null);
+      setLedgerDecrementingKey(null);
       setEloChartOpen(false);
       setSelectedChartIdx(null);
       setFriendBusy(false);
@@ -226,6 +256,7 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
     setLedgerLoading(false);
     setLedgerError(null);
     setLedgerData(null);
+    setLedgerDecrementingKey(null);
     setEloChartOpen(false);
     setSelectedChartIdx(null);
     setFriendBusy(false);
@@ -1320,24 +1351,46 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
                 </div>
               ) : ledgerData ? (
                 <ol className="space-y-1.5" data-testid="creator-beer-ledger-list">
-                  {ledgerData.entries.map((entry, idx) => (
-                    <li
-                      key={`${entry.displayName}-${entry.firstAt}-${idx}`}
-                      className="flex items-center justify-between gap-3 rounded-lg bg-[#120d09] border border-[#d4a74a]/20 px-3 py-2 text-xs"
-                    >
-                      <div className="flex items-center gap-2 min-w-0">
-                        <span className="font-mono-num text-[11px] text-[#9e8d73] w-5 shrink-0">
-                          {idx + 1}.
-                        </span>
-                        <span className="font-semibold text-[#fdf8ec] truncate">
-                          {entry.displayName}
-                        </span>
-                      </div>
-                      <span className="font-mono-num font-bold text-[#f5d078] bg-[#24190e] border border-[#d4a74a]/35 rounded px-2 py-0.5 shrink-0">
-                        {entry.count}
-                      </span>
-                    </li>
-                  ))}
+                  {ledgerData.entries.map((entry, idx) => {
+                    const isBusy = ledgerDecrementingKey === entry.actorKey;
+                    return (
+                      <li
+                        key={entry.actorKey || `${entry.displayName}-${entry.firstAt}-${idx}`}
+                        className="flex items-center justify-between gap-2 rounded-lg bg-[#120d09] border border-[#d4a74a]/20 px-3 py-2 text-xs"
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span className="font-mono-num text-[11px] text-[#9e8d73] w-5 shrink-0">
+                            {idx + 1}.
+                          </span>
+                          <span className="font-semibold text-[#fdf8ec] truncate">
+                            {entry.displayName}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <span className="font-mono-num font-bold text-[#f5d078] bg-[#24190e] border border-[#d4a74a]/35 rounded px-2 py-0.5">
+                            {entry.count}
+                          </span>
+                          <button
+                            type="button"
+                            disabled={ledgerDecrementingKey !== null}
+                            onClick={() =>
+                              void handleDecrementBeerLedger(profile.user.id, entry.actorKey)
+                            }
+                            aria-label={`Rimuovi 1 birra a ${entry.displayName}`}
+                            title="Scala 1 birra"
+                            data-testid={`beer-ledger-decrement-${idx}`}
+                            className={`inline-flex items-center justify-center w-7 h-7 rounded-md border border-[#d4a74a]/35 bg-[#24190e] text-[#f5d078] hover:bg-[#332312] hover:border-[#f5d078]/60 transition-colors ${
+                              ledgerDecrementingKey !== null
+                                ? 'opacity-50 cursor-not-allowed'
+                                : 'cursor-pointer'
+                            } ${isBusy ? 'animate-pulse' : ''}`}
+                          >
+                            <Minus className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </li>
+                    );
+                  })}
                 </ol>
               ) : null}
             </div>

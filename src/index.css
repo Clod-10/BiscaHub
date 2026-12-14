@@ -635,22 +635,22 @@
 @keyframes milestone-confetti-fall {
   0% {
     opacity: 0;
-    transform: translate3d(0, -16px, 0) rotate(0deg);
+    transform: translate3d(0, -18px, 0) rotate(0deg);
   }
-  12% {
+  8% {
     opacity: 1;
   }
-  85% {
-    opacity: 0.92;
+  88% {
+    opacity: 0.94;
   }
   100% {
     opacity: 0;
-    transform: translate3d(var(--confetti-drift, 18px), 420px, 0) rotate(var(--confetti-rot, 420deg));
+    transform: translate3d(var(--confetti-drift, 24px), 105vh, 0) rotate(var(--confetti-rot, 540deg));
   }
 }
 
 .animate-milestone-confetti {
-  animation: milestone-confetti-fall var(--confetti-dur, 3.1s) var(--confetti-delay, 0s) cubic-bezier(0.22, 0.61, 0.36, 1) forwards;
+  animation: milestone-confetti-fall var(--confetti-dur, 6s) var(--confetti-delay, 0s) cubic-bezier(0.22, 0.61, 0.36, 1) forwards;
   will-change: transform, opacity;
 }
 

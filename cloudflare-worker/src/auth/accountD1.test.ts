@@ -14,6 +14,7 @@ import {
 } from './accountStore';
 import { recordRankedOnlineMatch } from './statsStore';
 import { handleAccountHttpRequest, resetAccountHttpRateLimitsForTest } from './authRouter';
+import { resolveFcmAndroidTtl } from '../fcm';
 import type { WorkerEnv } from '../BiscaRoomDO';
 
 interface MockUserRow {
@@ -308,10 +309,12 @@ function createMockD1() {
     }
     if (q.includes('FROM creator_beer_ledger l')) {
       const rows = Array.from(creatorBeerLedger.values())
+        .filter((row) => row.beer_count > 0)
         .sort((a, b) => (a.first_at !== b.first_at ? a.first_at - b.first_at : a.id.localeCompare(b.id)))
         .map((row) => {
           const u = row.user_id ? users.get(row.user_id) : undefined;
           return {
+            actor_key: row.actor_key,
             user_id: row.user_id,
             display_name: u?.nickname ?? row.display_name,
             beer_count: row.beer_count,
@@ -320,6 +323,24 @@ function createMockD1() {
           };
         });
       return { results: rows };
+    }
+    if (q.startsWith('SELECT beer_count FROM creator_beer_ledger WHERE actor_key = ?')) {
+      const actorKey = String(args[0]);
+      const existing = creatorBeerLedger.get(actorKey);
+      return { results: existing ? [{ beer_count: existing.beer_count }] : [] };
+    }
+    if (q.startsWith('UPDATE creator_beer_ledger SET beer_count = beer_count - 1 WHERE actor_key = ?')) {
+      const actorKey = String(args[0]);
+      const existing = creatorBeerLedger.get(actorKey);
+      if (existing) {
+        existing.beer_count = Math.max(0, existing.beer_count - 1);
+      }
+      return { results: [] };
+    }
+    if (q.startsWith('DELETE FROM creator_beer_ledger WHERE actor_key = ?')) {
+      const actorKey = String(args[0]);
+      creatorBeerLedger.delete(actorKey);
+      return { results: [] };
     }
     if (q.startsWith('INSERT OR IGNORE INTO user_elo_history')) {
       const id = String(args[0]);
@@ -527,7 +548,7 @@ function createMockD1() {
           user_id: userId,
           game_type: gameType,
           elo: nextElo,
-          peak_elo: Math.max(1200, nextElo, nextPeakElo),
+          peak_elo: Math.max(1000, nextElo, nextPeakElo),
           games_played: 1,
           wins: Number(args[3 + offset]),
           current_win_streak: Number(args[4 + offset]),
@@ -549,7 +570,7 @@ function createMockD1() {
         });
       } else {
         prev.elo = nextElo;
-        prev.peak_elo = Math.max(1200, prev.peak_elo ?? prev.elo, nextElo, nextPeakElo);
+        prev.peak_elo = Math.max(1000, prev.peak_elo ?? prev.elo, nextElo, nextPeakElo);
         prev.games_played += 1;
         prev.wins += Number(args[3 + offset]);
         prev.current_win_streak = Number(args[4 + offset]);
@@ -716,12 +737,12 @@ describe('D1 account, stats, ranking parity, and HTTP rate-limit regressions', (
     assert.ok(aliceStats);
     assert.equal(aliceStats.games_played, 1);
     assert.equal(aliceStats.wins, 1);
-    assert.ok(aliceStats.elo > 1200, 'Alice must gain ELO cleanly without FK rollback');
+    assert.ok(aliceStats.elo > 1000, 'Alice must gain ELO cleanly without FK rollback');
     assert.equal(stats.get(`${bob.id}:bisca`), undefined);
     assert.ok(res.eloUpdatesByAccount?.[alice.id], 'Must return ELO delta for surviving Alice');
-    assert.equal(res.eloUpdatesByAccount[alice.id].oldElo, 1200);
+    assert.equal(res.eloUpdatesByAccount[alice.id].oldElo, 1000);
     assert.equal(res.eloUpdatesByAccount[alice.id].newElo, aliceStats.elo);
-    assert.equal(res.eloUpdatesByAccount[alice.id].delta, aliceStats.elo - 1200);
+    assert.equal(res.eloUpdatesByAccount[alice.id].delta, aliceStats.elo - 1000);
     assert.equal(res.eloUpdatesByAccount[bob.id], undefined, 'Deleted account must not receive ELO delta');
 
     // Duplicate idempotent matchKey returns recorded=false and no deltas
@@ -1284,7 +1305,7 @@ describe('D1 account, stats, ranking parity, and HTTP rate-limit regressions', (
     );
     assert.equal(creatorLedgerRes?.status, 200);
     const ledgerBody = (await creatorLedgerRes!.json()) as {
-      entries: Array<{ displayName: string; count: number; isRegistered: boolean }>;
+      entries: Array<{ actorKey: string; displayName: string; count: number; isRegistered: boolean }>;
       totalBeers: number;
     };
     assert.equal(ledgerBody.totalBeers, 4);
@@ -1300,7 +1321,128 @@ describe('D1 account, stats, ranking parity, and HTTP rate-limit regressions', (
       ]
     );
 
+    // Decrement endpoint is strictly Creator-only (401 unauth, 403 non-Creator)
+    const guestActorKey = ledgerBody.entries[0].actorKey;
+    const anonActorKey = ledgerBody.entries[1].actorKey;
+
+    const unauthDec = await handleAccountHttpRequest(
+      new Request(`https://biscahub-realtime.claudiomuzi1999.workers.dev/api/profile/${creator.id}/beer-ledger/decrement`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ actorKey: guestActorKey }),
+      }),
+      new URL(`https://biscahub-realtime.claudiomuzi1999.workers.dev/api/profile/${creator.id}/beer-ledger/decrement`),
+      env,
+      {}
+    );
+    assert.equal(unauthDec?.status, 401);
+
+    const nonCreatorDec = await handleAccountHttpRequest(
+      new Request(`https://biscahub-realtime.claudiomuzi1999.workers.dev/api/profile/${creator.id}/beer-ledger/decrement`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${guestSession}`,
+        },
+        body: JSON.stringify({ actorKey: guestActorKey }),
+      }),
+      new URL(`https://biscahub-realtime.claudiomuzi1999.workers.dev/api/profile/${creator.id}/beer-ledger/decrement`),
+      env,
+      {}
+    );
+    assert.equal(nonCreatorDec?.status, 403);
+
+    // Creator decrements OspiteUno from 3 -> 2
+    const decGuestRes = await handleAccountHttpRequest(
+      new Request(`https://biscahub-realtime.claudiomuzi1999.workers.dev/api/profile/${creator.id}/beer-ledger/decrement`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${creatorSession}`,
+        },
+        body: JSON.stringify({ actorKey: guestActorKey }),
+      }),
+      new URL(`https://biscahub-realtime.claudiomuzi1999.workers.dev/api/profile/${creator.id}/beer-ledger/decrement`),
+      env,
+      {}
+    );
+    assert.equal(decGuestRes?.status, 200);
+    const afterDecGuest = (await decGuestRes!.json()) as {
+      entries: Array<{ actorKey: string; displayName: string; count: number }>;
+      totalBeers: number;
+    };
+    assert.equal(afterDecGuest.totalBeers, 3);
+    assert.equal(afterDecGuest.entries[0].count, 2);
+
+    // Creator decrements PirataAnon from 1 -> 0 -> removed completely from ledger
+    const decAnonRes = await handleAccountHttpRequest(
+      new Request(`https://biscahub-realtime.claudiomuzi1999.workers.dev/api/profile/${creator.id}/beer-ledger/decrement`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${creatorSession}`,
+        },
+        body: JSON.stringify({ actorKey: anonActorKey }),
+      }),
+      new URL(`https://biscahub-realtime.claudiomuzi1999.workers.dev/api/profile/${creator.id}/beer-ledger/decrement`),
+      env,
+      {}
+    );
+    assert.equal(decAnonRes?.status, 200);
+    const afterDecAnon = (await decAnonRes!.json()) as {
+      entries: Array<{ actorKey: string; displayName: string; count: number }>;
+      totalBeers: number;
+    };
+    assert.equal(afterDecAnon.totalBeers, 2);
+    assert.equal(afterDecAnon.entries.length, 1);
+    assert.equal(afterDecAnon.entries[0].displayName, 'OspiteUno');
+
+    // New popup triggered later by PirataAnon cleanly re-adds them with count = 1
+    const anonRevisit = await handleAccountHttpRequest(
+      new Request(`https://biscahub-realtime.claudiomuzi1999.workers.dev/api/profile/${creator.id}/creator-beer`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'CF-Connecting-IP': '203.0.113.42',
+        },
+        body: JSON.stringify({ guestName: 'PirataAnon' }),
+      }),
+      new URL(`https://biscahub-realtime.claudiomuzi1999.workers.dev/api/profile/${creator.id}/creator-beer`),
+      env,
+      {}
+    );
+    assert.equal(anonRevisit?.status, 200);
+    const reloadedLedgerRes = await handleAccountHttpRequest(
+      new Request(`https://biscahub-realtime.claudiomuzi1999.workers.dev/api/profile/${creator.id}/beer-ledger`, {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${creatorSession}` },
+      }),
+      new URL(`https://biscahub-realtime.claudiomuzi1999.workers.dev/api/profile/${creator.id}/beer-ledger`),
+      env,
+      {}
+    );
+    const reloadedLedger = (await reloadedLedgerRes!.json()) as {
+      entries: Array<{ displayName: string; count: number }>;
+      totalBeers: number;
+    };
+    assert.equal(reloadedLedger.totalBeers, 3);
+    assert.deepEqual(
+      reloadedLedger.entries.map((e) => ({ displayName: e.displayName, count: e.count })),
+      [
+        { displayName: 'OspiteUno', count: 2 },
+        { displayName: 'PirataAnon', count: 1 },
+      ]
+    );
+
     resetAccountHttpRateLimitsForTest();
+  });
+
+  it('uses long FCM Android TTL for friend requests and creator beers while keeping short TTL for turn alerts', () => {
+    assert.equal(resolveFcmAndroidTtl('friend_request'), '604800s');
+    assert.equal(resolveFcmAndroidTtl('creator_beer'), '86400s');
+    assert.equal(resolveFcmAndroidTtl('room_invite'), '600s');
+    assert.equal(resolveFcmAndroidTtl('turn_play'), '120s');
+    assert.equal(resolveFcmAndroidTtl('turn_bid'), '120s');
   });
 
   it('supports lightweight friends requests, reciprocal auto-accept, profile status, and direct room invites with cooldown', async () => {

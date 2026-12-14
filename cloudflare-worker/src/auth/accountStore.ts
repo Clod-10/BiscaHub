@@ -498,6 +498,7 @@ export async function getCreatorBeerLedger(
     const res = await db
       .prepare(
         `SELECT
+           l.actor_key AS actor_key,
            l.user_id AS user_id,
            COALESCE(u.nickname, l.display_name) AS display_name,
            l.beer_count AS beer_count,
@@ -505,9 +506,11 @@ export async function getCreatorBeerLedger(
            l.last_at AS last_at
          FROM creator_beer_ledger l
          LEFT JOIN users u ON l.user_id = u.id
+         WHERE l.beer_count > 0
          ORDER BY l.first_at ASC, l.id ASC`
       )
       .all<{
+        actor_key: string;
         user_id: string | null;
         display_name: string;
         beer_count: number;
@@ -515,6 +518,7 @@ export async function getCreatorBeerLedger(
         last_at: number;
       }>();
     const entries = (res.results ?? []).map((row) => ({
+      actorKey: row.actor_key,
       displayName: row.display_name,
       count: Math.max(1, Number(row.beer_count) || 1),
       isRegistered: Boolean(row.user_id),
@@ -526,6 +530,40 @@ export async function getCreatorBeerLedger(
   } catch {
     return { entries: [], totalBeers: 0 };
   }
+}
+
+export async function decrementCreatorBeerLedgerEntry(
+  db: D1Database,
+  actorKey: string
+): Promise<CreatorBeerLedgerResponse> {
+  const cleanKey = actorKey.trim();
+  if (cleanKey.length > 0 && cleanKey.length <= 128) {
+    try {
+      const existing = await db
+        .prepare('SELECT beer_count FROM creator_beer_ledger WHERE actor_key = ?')
+        .bind(cleanKey)
+        .first<{ beer_count: number }>();
+      if (existing) {
+        const currentCount = Number(existing.beer_count) || 0;
+        if (currentCount <= 1) {
+          await db
+            .prepare('DELETE FROM creator_beer_ledger WHERE actor_key = ?')
+            .bind(cleanKey)
+            .run();
+        } else {
+          await db
+            .prepare(
+              'UPDATE creator_beer_ledger SET beer_count = beer_count - 1 WHERE actor_key = ?'
+            )
+            .bind(cleanKey)
+            .run();
+        }
+      }
+    } catch {
+      // Ignore if migration 0003 has not been applied yet
+    }
+  }
+  return getCreatorBeerLedger(db);
 }
 
 export async function upsertUserByGoogleSub(

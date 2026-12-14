@@ -18,9 +18,11 @@ import {
   ELO_PLACEMENT_MAX_LOSS,
   ELO_VARIANCE_FLOOR,
   evaluateEloMilestoneCelebration,
+  formatEloMilestoneMessage,
   getEloTier,
   getHighestPirateTitleCode,
   getLifetimePirateTitle,
+  getPirateTitleByCode,
   GOD_BOT_THEORETICAL_ELO,
   INITIAL_ELO,
   PIRATE_TITLES,
@@ -34,7 +36,7 @@ import {
 } from './bisca/biscaEngine';
 
 test('ELO scale constants align with 3000 theoretical ceiling and calibrated bot anchors', () => {
-  assert.equal(INITIAL_ELO, 1200);
+  assert.equal(INITIAL_ELO, 1000);
   assert.equal(BOT_DIFFICULTY_ELO.principiante, 1000);
   assert.equal(BOT_DIFFICULTY_ELO.intermedio, 1500);
   assert.equal(BOT_DIFFICULTY_ELO.difficile, 2000);
@@ -58,8 +60,8 @@ test('computePairwiseEloUpdates: 2-player established equal ELO win/loss is zero
   ]);
   assert.equal(winLoss.u1.delta, 16);
   assert.equal(winLoss.u2.delta, -16);
-  assert.equal(winLoss.u1.newElo, 1216);
-  assert.equal(winLoss.u2.newElo, 1184);
+  assert.equal(winLoss.u1.newElo, 1016);
+  assert.equal(winLoss.u2.newElo, 984);
 
   const tie = computePairwiseEloUpdates([
     { id: 'u1', elo: INITIAL_ELO, rank: 1, isBot: false, gamesPlayed: 20 },
@@ -207,31 +209,59 @@ test('computePairwiseEloUpdates: multi-player with Avanzato bots (2000) rewards 
   assert.equal(soloVsBotsBadBids.u1.delta, soloVsBotsGoodBids.u1.delta);
 });
 
-test('getEloTier maps all One Piece pirate ELO brackets cleanly up to 3000', () => {
+test('getEloTier maps all One Piece pirate ELO brackets cleanly (<1200 / 1200 / 1500 / 1800 / 2200 / 2600 / 3000+)', () => {
   assert.equal(getEloTier(750).label, 'Mozzo');
-  assert.equal(getEloTier(999).label, 'Mozzo');
-  assert.equal(getEloTier(1000).label, 'Bucaniere');
-  assert.equal(getEloTier(1399).label, 'Bucaniere');
-  assert.equal(getEloTier(1400).label, 'Supernova');
+  assert.equal(getEloTier(1000).label, 'Mozzo');
+  assert.equal(getEloTier(1199).label, 'Mozzo');
+  assert.equal(getEloTier(1200).label, 'Bucaniere');
+  assert.equal(getEloTier(1499).label, 'Bucaniere');
+  assert.equal(getEloTier(1500).label, 'Supernova');
   assert.equal(getEloTier(1799).label, 'Supernova');
   assert.equal(getEloTier(1800).label, 'Flotta dei 7');
-  assert.equal(getEloTier(2100).label, 'Ammiraglio');
-  assert.equal(getEloTier(2400).label, 'Imperatore');
-  assert.equal(getEloTier(2700).label, 'Re dei Pirati');
+  assert.equal(getEloTier(2199).label, 'Flotta dei 7');
+  assert.equal(getEloTier(2200).label, 'Ammiraglio');
+  assert.equal(getEloTier(2599).label, 'Ammiraglio');
+  assert.equal(getEloTier(2600).label, 'Imperatore');
+  assert.equal(getEloTier(2999).label, 'Imperatore');
   assert.equal(getEloTier(3000).label, 'Re dei Pirati');
+  assert.equal(getEloTier(3450).label, 'Re dei Pirati');
   assert.equal(PIRATE_TITLES.length, 4);
 });
 
 test('lifetime pirate titles & milestone celebration only trigger on first-time peak breakthroughs', () => {
   assert.equal(getLifetimePirateTitle(1799), null);
   assert.equal(getLifetimePirateTitle(1800)?.code, 'F7');
-  assert.equal(getLifetimePirateTitle(2100)?.code, 'AMM');
-  assert.equal(getLifetimePirateTitle(2400)?.code, 'IMP');
-  assert.equal(getLifetimePirateTitle(2700)?.code, 'GDR');
+  assert.equal(getLifetimePirateTitle(2199)?.code, 'F7');
+  assert.equal(getLifetimePirateTitle(2200)?.code, 'AMM');
+  assert.equal(getLifetimePirateTitle(2599)?.code, 'AMM');
+  assert.equal(getLifetimePirateTitle(2600)?.code, 'IMP');
+  assert.equal(getLifetimePirateTitle(2999)?.code, 'IMP');
+  assert.equal(getLifetimePirateTitle(3000)?.code, 'GDR');
+  assert.equal(getLifetimePirateTitle(3500)?.code, 'GDR');
   assert.equal(getHighestPirateTitleCode([1350, 1790]), null);
-  assert.equal(getHighestPirateTitleCode([1350, 2120, 1850]), 'AMM');
+  assert.equal(getHighestPirateTitleCode([1350, 2220, 1850]), 'AMM');
 
-  // Crossing 1300 for the first time triggers a +100 milestone (no title yet)
+  // Crossing 1100 from 1000 triggers a plain +100 milestone (still Mozzo)
+  const m1100 = evaluateEloMilestoneCelebration({
+    oldElo: 1085,
+    newElo: 1108,
+    previousPeakElo: 1090,
+  });
+  assert.ok(m1100);
+  assert.equal(m1100.milestoneElo, 1100);
+  assert.equal(m1100.title, null);
+
+  // Crossing 1200 triggers Bucaniere base rank promotion
+  const m1200 = evaluateEloMilestoneCelebration({
+    oldElo: 1188,
+    newElo: 1206,
+    previousPeakElo: 1192,
+  });
+  assert.ok(m1200);
+  assert.equal(m1200.milestoneElo, 1200);
+  assert.equal(m1200.title, null);
+
+  // Crossing 1300 for the first time triggers a plain +100 milestone (still Bucaniere)
   const m1300 = evaluateEloMilestoneCelebration({
     oldElo: 1285,
     newElo: 1304,
@@ -240,6 +270,16 @@ test('lifetime pirate titles & milestone celebration only trigger on first-time 
   assert.ok(m1300);
   assert.equal(m1300.milestoneElo, 1300);
   assert.equal(m1300.title, null);
+
+  // Crossing 1500 triggers Supernova base rank promotion
+  const m1500 = evaluateEloMilestoneCelebration({
+    oldElo: 1488,
+    newElo: 1506,
+    previousPeakElo: 1492,
+  });
+  assert.ok(m1500);
+  assert.equal(m1500.milestoneElo, 1500);
+  assert.equal(m1500.title, null);
 
   // Re-crossing 1300 after dropping from a previous peak of 1340 must NOT re-trigger
   const repeat1300 = evaluateEloMilestoneCelebration({
@@ -259,6 +299,42 @@ test('lifetime pirate titles & milestone celebration only trigger on first-time 
   assert.equal(unlockF7.milestoneElo, 1800);
   assert.equal(unlockF7.title?.code, 'F7');
 
+  // Crossing 2200 unlocks AMM, 2600 unlocks IMP, 3000 unlocks GDR
+  const unlockAmm = evaluateEloMilestoneCelebration({
+    oldElo: 2190,
+    newElo: 2208,
+    previousPeakElo: 2195,
+  });
+  assert.equal(unlockAmm?.title?.code, 'AMM');
+  assert.equal(unlockAmm?.milestoneElo, 2200);
+
+  const unlockImp = evaluateEloMilestoneCelebration({
+    oldElo: 2592,
+    newElo: 2604,
+    previousPeakElo: 2596,
+  });
+  assert.equal(unlockImp?.title?.code, 'IMP');
+  assert.equal(unlockImp?.milestoneElo, 2600);
+
+  const unlockGdr = evaluateEloMilestoneCelebration({
+    oldElo: 2990,
+    newElo: 3006,
+    previousPeakElo: 2995,
+  });
+  assert.equal(unlockGdr?.title?.code, 'GDR');
+  assert.equal(unlockGdr?.milestoneElo, 3000);
+
+  // Above 3000, no extra title exists; crossing 3100 triggers a plain +100 milestone
+  const over3000 = evaluateEloMilestoneCelebration({
+    oldElo: 3092,
+    newElo: 3105,
+    previousPeakElo: 3096,
+  });
+  assert.ok(over3000);
+  assert.equal(over3000.kind, 'milestone');
+  assert.equal(over3000.milestoneElo, 3100);
+  assert.equal(over3000.title, null);
+
   // Crossing 1800 again after already unlocking F7 (peak 1850) must NOT re-trigger
   const repeatF7 = evaluateEloMilestoneCelebration({
     oldElo: 1788,
@@ -268,7 +344,44 @@ test('lifetime pirate titles & milestone celebration only trigger on first-time 
   assert.equal(repeatF7, null);
 });
 
-test('computePairwiseEloUpdates: single remaining human with 0 opponents yields delta 0 and respects floor', () => {
+test('formatEloMilestoneMessage adapts Italian articles for titles, new base tiers, and intermediate +100 milestones', () => {
+  assert.equal(
+    formatEloMilestoneMessage({ title: getPirateTitleByCode('F7'), newElo: 1805 }),
+    'Congratulazioni! Hai raggiunto quota 1800 ELO per la prima volta, hai sbloccato il titolo di membro della Flotta dei 7!'
+  );
+  assert.equal(
+    formatEloMilestoneMessage({ title: getPirateTitleByCode('AMM'), newElo: 2210 }),
+    'Congratulazioni! Hai raggiunto quota 2200 ELO per la prima volta, hai sbloccato il titolo di Ammiraglio!'
+  );
+  assert.equal(
+    formatEloMilestoneMessage({ title: getPirateTitleByCode('IMP'), newElo: 2604 }),
+    'Congratulazioni! Hai raggiunto quota 2600 ELO per la prima volta, hai sbloccato il titolo di Imperatore!'
+  );
+  assert.equal(
+    formatEloMilestoneMessage({ title: getPirateTitleByCode('GDR'), newElo: 3008 }),
+    'Congratulazioni! Hai raggiunto quota 3000 ELO per la prima volta, hai sbloccato il titolo di Re dei Pirati!'
+  );
+
+  // Exact tier-entry milestones announce the newly achieved base pirate rank
+  assert.equal(
+    formatEloMilestoneMessage({ reachedMilestoneElo: 1200, newElo: 1208 }),
+    'Congratulazioni! Hai raggiunto quota 1200 ELO per la prima volta, sei diventato un Bucaniere!'
+  );
+  assert.equal(
+    formatEloMilestoneMessage({ reachedMilestoneElo: 1500, newElo: 1506 }),
+    'Congratulazioni! Hai raggiunto quota 1500 ELO per la prima volta, sei diventato una Supernova!'
+  );
+
+  // Intermediate +100 milestones inside an already-held rank do NOT repeat "sei diventato ..."
+  for (const milestone of [1100, 1300, 1400, 1600, 1700, 1900, 2000, 2100, 2300, 2400, 2500, 2700, 2800, 2900, 3100]) {
+    assert.equal(
+      formatEloMilestoneMessage({ reachedMilestoneElo: milestone, newElo: milestone + 5 }),
+      `Congratulazioni! Hai raggiunto quota ${milestone} ELO per la prima volta!`
+    );
+  }
+});
+
+test('computePairwiseEloUpdates: single remaining human yields delta 0, respects floor, and has no upper cap above 3000', () => {
   const solo = computePairwiseEloUpdates([
     { id: 'u1', elo: 1250, rank: 1, isBot: false, gamesPlayed: 15 },
   ]);
@@ -281,12 +394,20 @@ test('computePairwiseEloUpdates: single remaining human with 0 opponents yields 
   ]);
   assert.equal(floored.u1.newElo, 100);
 
-  const capped = computePairwiseEloUpdates([
+  // No upper ceiling: winning at 3000 (even vs 1200 or future 3200+ bots) rises freely past 3000
+  const uncappedVs1200 = computePairwiseEloUpdates([
     { id: 'g', elo: GOD_BOT_THEORETICAL_ELO, rank: 1, isBot: false, gamesPlayed: 100 },
     { id: 'o', elo: 1200, rank: 2, isBot: false, gamesPlayed: 100 },
   ]);
-  assert.equal(capped.g.newElo, GOD_BOT_THEORETICAL_ELO);
-  assert.equal(capped.g.delta, 0);
+  assert.ok(uncappedVs1200.g.newElo > GOD_BOT_THEORETICAL_ELO);
+  assert.ok(uncappedVs1200.g.delta >= 1);
+
+  const uncappedVsBossBot = computePairwiseEloUpdates([
+    { id: 'g', elo: 3000, rank: 1, isBot: false, gamesPlayed: 100 },
+    { id: 'boss', elo: 3200, rank: 2, isBot: true },
+  ]);
+  assert.ok(uncappedVsBossBot.g.newElo >= 3008);
+  assert.equal(getEloTier(uncappedVsBossBot.g.newElo).label, 'Re dei Pirati');
 });
 
 test('anti-bad-luck ELO: favorite softening, exact-bid skill shield, loss cap, and rank monotonicity', () => {

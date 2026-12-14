@@ -325,7 +325,7 @@ export async function recordRankedOnlineMatch(
                ) VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                ON CONFLICT(user_id, game_type) DO UPDATE SET
                  elo = excluded.elo,
-                 peak_elo = MAX(COALESCE(peak_elo, elo, 1200), excluded.peak_elo),
+                 peak_elo = MAX(COALESCE(peak_elo, elo, 1000), excluded.peak_elo),
                  games_played = games_played + 1,
                  wins = wins + excluded.wins,
                  current_win_streak = excluded.current_win_streak,

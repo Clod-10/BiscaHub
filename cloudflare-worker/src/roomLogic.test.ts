@@ -2387,11 +2387,11 @@ describe('Server game adapter & registry', () => {
     // Upgrading from F7 to AMM updates room title immediately
     applyRecordedMatchEloUpdates(state, {
       usr_law: {
-        oldElo: 2095,
-        newElo: 2110,
+        oldElo: 2195,
+        newElo: 2210,
         delta: 15,
         unlockedTitleCode: 'AMM',
-        reachedMilestoneElo: 2100,
+        reachedMilestoneElo: 2200,
       },
     });
     const upgradedSnap = buildClientRoomSnapshot(state, 'pirate_p2_0002', connected, t0 + 50);

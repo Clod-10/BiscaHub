@@ -1074,11 +1074,20 @@ export default function App() {
     const onNotifPrefChanged = () => {
       void syncAccountFcmToken();
     };
+    const onVisibilityOrOnline = () => {
+      if (document.visibilityState === 'visible') {
+        void syncAccountFcmToken();
+      }
+    };
     window.addEventListener(NOTIFICATIONS_CHANGED_EVENT, onNotifPrefChanged);
+    window.addEventListener('online', onNotifPrefChanged);
+    document.addEventListener('visibilitychange', onVisibilityOrOnline);
     return () => {
       cancelled = true;
       unsubRefresh();
       window.removeEventListener(NOTIFICATIONS_CHANGED_EVENT, onNotifPrefChanged);
+      window.removeEventListener('online', onNotifPrefChanged);
+      document.removeEventListener('visibilitychange', onVisibilityOrOnline);
     };
   }, [accountAuth.user?.id]);
 

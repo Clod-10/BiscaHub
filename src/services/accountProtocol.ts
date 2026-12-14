@@ -20,7 +20,7 @@ export const NICKNAME_CHANGE_COOLDOWN_DAYS = 7;
 export const NICKNAME_CHANGE_COOLDOWN_MS = NICKNAME_CHANGE_COOLDOWN_DAYS * 24 * 60 * 60 * 1000;
 export const LEADERBOARD_MIN_GAMES = 10;
 export const RANKED_SOLO_MIN_BOTS = 3;
-export const INITIAL_ELO = 1200;
+export const INITIAL_ELO = 1000;
 export const ADVANCED_BOT_ELO = 2000;
 export const GOD_BOT_THEORETICAL_ELO = 3000;
 export const BOT_DIFFICULTY_ELO: Readonly<Record<BotDifficulty, number>> = {
@@ -236,6 +236,7 @@ export interface CreatorBeerTriggerResponse {
 }
 
 export interface CreatorBeerLedgerEntry {
+  actorKey: string;
   displayName: string;
   count: number;
   isRegistered: boolean;

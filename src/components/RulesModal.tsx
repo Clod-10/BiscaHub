@@ -22,9 +22,9 @@ import {
 } from './VerifiedAccountBadge';
 
 const RULES_BASE_RANKS: ReadonlyArray<{ label: string; range: string }> = [
-  { label: 'Mozzo', range: '< 1000 ELO' },
-  { label: 'Bucaniere', range: '1000 – 1399 ELO' },
-  { label: 'Supernova', range: '1400 – 1799 ELO' },
+  { label: 'Mozzo', range: '< 1200 ELO' },
+  { label: 'Bucaniere', range: '1200 – 1499 ELO' },
+  { label: 'Supernova', range: '1500 – 1799 ELO' },
 ];
 
 const RULES_LIFETIME_TITLES: ReadonlyArray<{
@@ -33,9 +33,9 @@ const RULES_LIFETIME_TITLES: ReadonlyArray<{
   range: string;
 }> = [
   { code: 'F7', label: 'Flotta dei 7', range: '1800+ ELO' },
-  { code: 'AMM', label: 'Ammiraglio', range: '2100+ ELO' },
-  { code: 'IMP', label: 'Imperatore', range: '2400+ ELO' },
-  { code: 'GDR', label: 'Re dei Pirati', range: '2700+ ELO' },
+  { code: 'AMM', label: 'Ammiraglio', range: '2200+ ELO' },
+  { code: 'IMP', label: 'Imperatore', range: '2600+ ELO' },
+  { code: 'GDR', label: 'Re dei Pirati', range: '3000+ ELO' },
 ];
 
 const SUITS_ORDER = ['denari', 'coppe', 'spade', 'bastoni'] as const;
@@ -516,8 +516,10 @@ export const RulesModal: React.FC<RulesModalProps> = ({
                   <span className="font-semibold text-[#f5d078]">titoli permanenti a vita</span>,
                   calcolati sul tuo <span className="font-semibold text-[#f5d078]">picco ELO</span>{' '}
                   massimo mai raggiunto: una volta conquistato, un titolo resta tuo per sempre anche
-                  se il rating attuale dovesse scendere. In lobby, al tavolo, in chat e in classifica
-                  la sigla del titolo sostituisce la spunta gialla:
+                  se il rating attuale dovesse scendere. Non esiste un tetto massimo all’ELO: puoi
+                  continuare a salire oltre i 3000 mantenendo il grado supremo di Re dei Pirati. In
+                  lobby, al tavolo, in chat e in classifica la sigla del titolo sostituisce la
+                  spunta gialla:
                 </p>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">

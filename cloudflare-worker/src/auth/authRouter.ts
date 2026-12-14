@@ -14,6 +14,7 @@ import {
   consumeExchangeCode,
   createExchangeCode,
   createSession,
+  decrementCreatorBeerLedgerEntry,
   deleteUserAccount,
   getCreatorBeerLedger,
   getCreatorUserIds,
@@ -632,6 +633,42 @@ export async function handleAccountHttpRequest(
       return jsonError('FORBIDDEN', 'Registro riservato esclusivamente al Creator.', 403, corsHeaders);
     }
     const ledger = await getCreatorBeerLedger(env.DB);
+    return jsonResponse(ledger, 200, corsHeaders);
+  }
+
+  // 15b. Creator-only decrement of a player's owed beers by 1 (removes entry automatically when reaching 0)
+  const creatorLedgerDecrementMatch =
+    /^\/api\/profile\/([A-Za-z0-9_-]{6,64})\/beer-ledger\/decrement$/.exec(path);
+  if (method === 'POST' && creatorLedgerDecrementMatch) {
+    if (!checkAccountHttpRateLimit(request, 'profile_write', 60, nowMs)) {
+      return jsonError('RATE_LIMITED', 'Troppe richieste. Riprova tra un minuto.', 429, corsHeaders);
+    }
+    if (!env.DB) {
+      return jsonError('AUTH_DISABLED', 'Database account non disponibile.', 503, corsHeaders);
+    }
+    const token = extractAccountBearerOrHeaderToken(request);
+    if (!token) {
+      return jsonError('UNAUTHORIZED', 'Accesso richiesto.', 401, corsHeaders);
+    }
+    const viewer = await resolveSessionUser(env.DB, token, nowMs);
+    if (!viewer) {
+      return jsonError('UNAUTHORIZED', 'Sessione scaduta o non valida.', 401, corsHeaders);
+    }
+    const targetUserId = creatorLedgerDecrementMatch[1];
+    const creatorIds = await getCreatorUserIds(env.DB, [targetUserId]);
+    if (viewer.id !== targetUserId || !creatorIds.has(targetUserId)) {
+      return jsonError('FORBIDDEN', 'Registro riservato esclusivamente al Creator.', 403, corsHeaders);
+    }
+    const parsed = await readJsonObjectBody(request);
+    if (!parsed.ok) {
+      return jsonError(parsed.code, parsed.message, parsed.status, corsHeaders);
+    }
+    const actorKey =
+      typeof parsed.body.actorKey === 'string' ? parsed.body.actorKey.trim() : '';
+    if (!actorKey || actorKey.length > 128) {
+      return jsonError('INVALID_BODY', 'Giocatore non valido.', 400, corsHeaders);
+    }
+    const ledger = await decrementCreatorBeerLedgerEntry(env.DB, actorKey);
     return jsonResponse(ledger, 200, corsHeaders);
   }
 

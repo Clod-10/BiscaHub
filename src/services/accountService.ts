@@ -409,6 +409,25 @@ export async function fetchCreatorBeerLedger(
   );
 }
 
+export async function decrementCreatorBeerLedger(
+  creatorUserId: string,
+  actorKey: string
+): Promise<CreatorBeerLedgerResponse> {
+  const token = getStoredAccountToken();
+  if (!token) {
+    throw new AccountApiError('UNAUTHORIZED', 'Accesso richiesto.', 401);
+  }
+  return accountFetchJson<CreatorBeerLedgerResponse>(
+    `/api/profile/${encodeURIComponent(creatorUserId)}/beer-ledger/decrement`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ actorKey }),
+    },
+    { token, timeoutMs: 8_000 }
+  );
+}
+
 export async function logoutAccount(): Promise<void> {
   const token = getStoredAccountToken();
   if (token) {

@@ -73,6 +73,8 @@ function generateEloBridge(params: {
   const values: number[] = [];
   let cur = startElo;
   const clampedWinRate = Math.max(0.15, Math.min(0.85, winRate));
+  const avgNeeded = Math.abs(endElo - startElo) / Math.max(1, steps);
+  const maxStepCap = Math.max(34, Math.ceil(avgNeeded * 1.45) + 12);
 
   for (let i = 1; i < steps; i++) {
     const remaining = steps - i + 1;
@@ -86,7 +88,6 @@ function generateEloBridge(params: {
     let next = Math.round(cur + neededPerStep + noise * 0.65);
 
     // Ensure target remains comfortably reachable in the remaining steps
-    const maxStepCap = 34;
     const maxReachable = endElo + (remaining - 1) * maxStepCap;
     const minReachable = endElo - (remaining - 1) * maxStepCap;
     next = Math.max(floorElo, Math.min(ceilingElo, next));
@@ -129,7 +130,14 @@ function buildReconstructedPriorSeries(params: {
     peakReachedInRealHistory,
   } = params;
 
-  const steps = Math.max(1, Math.min(MAX_SYNTHETIC_STEPS, Math.round(priorGames)));
+  const minStepsForGap =
+    Math.abs(anchorEndElo - INITIAL_ELO) > Math.max(1, priorGames) * 60
+      ? Math.max(2, Math.min(8, Math.round(Math.abs(anchorEndElo - INITIAL_ELO) / 34)))
+      : 1;
+  const steps = Math.max(
+    minStepsForGap,
+    Math.min(MAX_SYNTHETIC_STEPS, Math.round(priorGames))
+  );
   const rng = createSeededRng(seedKey);
   const winRate = totalGames > 0 ? wins / totalGames : 0.5;
   const floorElo = Math.max(600, Math.min(INITIAL_ELO, anchorEndElo) - 55);
@@ -201,8 +209,10 @@ function buildReconstructedPriorSeries(params: {
 /**
  * Builds deterministic SVG chart geometry for a player's ELO progression.
  * - For players with pre-existing ranked games before history tracking began, deterministically
- *   reconstructs a plausible historical trajectory from 1200 (hitting Peak ELO when applicable)
- *   up to the start of real recorded matches, then continues seamlessly with real match points.
+ *   reconstructs a plausible historical trajectory from INITIAL_ELO (1000, hitting Peak ELO when
+ *   applicable) up to the start of real recorded matches, then continues seamlessly with real match points.
+ * - For existing profiles whose recorded history started under the legacy 1200 baseline,
+ *   reconstructs a smooth estimated backward lead-in from INITIAL_ELO (1000) into their recorded matches.
  * - Returns null only when no ranked matches have been played yet.
  */
 export function buildEloChartModel(params: {
@@ -271,22 +281,51 @@ export function buildEloChartModel(params: {
   } else {
     const first = history[0];
     const baselineElo = Math.round(first.elo - first.delta);
-    rawSeries = [
-      {
-        elo: baselineElo,
-        delta: 0,
-        recordedAt: first.recordedAt,
-        isBaseline: true,
-        isEstimated: false,
-      },
-      ...history.map((pt) => ({
-        elo: Math.round(pt.elo),
-        delta: Math.round(pt.delta),
-        recordedAt: pt.recordedAt,
-        isBaseline: false,
-        isEstimated: false,
-      })),
-    ];
+    if (baselineElo !== INITIAL_ELO) {
+      const leadSteps = Math.max(
+        3,
+        Math.min(10, Math.round(Math.abs(baselineElo - INITIAL_ELO) / 28))
+      );
+      const seedKey = `${
+        params.seedKey || `elo:${gamesPlayed}:${params.wins ?? 0}:${currentElo}:${peakElo}`
+      }:legacy_start`;
+      const leadSeries = buildReconstructedPriorSeries({
+        seedKey,
+        priorGames: leadSteps,
+        wins: Math.max(0, Math.round(params.wins ?? Math.round(gamesPlayed * 0.5))),
+        totalGames: Math.max(1, gamesPlayed),
+        anchorEndElo: baselineElo,
+        peakElo: Math.max(INITIAL_ELO, baselineElo),
+        peakReachedInRealHistory: true,
+      });
+      rawSeries = [
+        ...leadSeries,
+        ...history.map((pt) => ({
+          elo: Math.round(pt.elo),
+          delta: Math.round(pt.delta),
+          recordedAt: pt.recordedAt,
+          isBaseline: false,
+          isEstimated: false,
+        })),
+      ];
+    } else {
+      rawSeries = [
+        {
+          elo: baselineElo,
+          delta: 0,
+          recordedAt: first.recordedAt,
+          isBaseline: true,
+          isEstimated: false,
+        },
+        ...history.map((pt) => ({
+          elo: Math.round(pt.elo),
+          delta: Math.round(pt.delta),
+          recordedAt: pt.recordedAt,
+          isBaseline: false,
+          isEstimated: false,
+        })),
+      ];
+    }
   }
 
   let minObservedElo = rawSeries[0].elo;
@@ -382,7 +421,7 @@ export function buildEloChartModel(params: {
 
 /**
  * Returns the concise suffix tag for the currently selected ELO chart node:
- * - 'Inizio' for the 1200 starting baseline node
+ * - 'Inizio' for the 1000 starting baseline node
  * - 'Stima' only when an estimated historical node is selected
  * - null for real recorded match nodes (so no estimate label is shown)
  */

@@ -88,19 +88,19 @@ export interface PirateTitleDef {
 }
 
 export const PIRATE_TITLES: readonly PirateTitleDef[] = [
-  { id: 're_dei_pirati', code: 'GDR', label: 'Re dei Pirati', minElo: 2700 },
-  { id: 'imperatore', code: 'IMP', label: 'Imperatore', minElo: 2400 },
-  { id: 'ammiraglio', code: 'AMM', label: 'Ammiraglio', minElo: 2100 },
+  { id: 're_dei_pirati', code: 'GDR', label: 'Re dei Pirati', minElo: 3000 },
+  { id: 'imperatore', code: 'IMP', label: 'Imperatore', minElo: 2600 },
+  { id: 'ammiraglio', code: 'AMM', label: 'Ammiraglio', minElo: 2200 },
   { id: 'flotta_dei_7', code: 'F7', label: 'Flotta dei 7', minElo: 1800 },
 ];
 
 export const ELO_TIERS: readonly EloTier[] = [
-  { id: 're_dei_pirati', label: 'Re dei Pirati', minElo: 2700 },
-  { id: 'imperatore', label: 'Imperatore', minElo: 2400 },
-  { id: 'ammiraglio', label: 'Ammiraglio', minElo: 2100 },
+  { id: 're_dei_pirati', label: 'Re dei Pirati', minElo: 3000 },
+  { id: 'imperatore', label: 'Imperatore', minElo: 2600 },
+  { id: 'ammiraglio', label: 'Ammiraglio', minElo: 2200 },
   { id: 'flotta_dei_7', label: 'Flotta dei 7', minElo: 1800 },
-  { id: 'supernova', label: 'Supernova', minElo: 1400 },
-  { id: 'bucaniere', label: 'Bucaniere', minElo: 1000 },
+  { id: 'supernova', label: 'Supernova', minElo: 1500 },
+  { id: 'bucaniere', label: 'Bucaniere', minElo: 1200 },
   { id: 'mozzo', label: 'Mozzo', minElo: 0 },
 ];
 
@@ -152,6 +152,48 @@ export function getEloTier(elo: number): EloTier {
   return ELO_TIERS[ELO_TIERS.length - 1];
 }
 
+const TITLE_UNLOCK_PHRASES: Readonly<Record<PirateTitleCode, string>> = {
+  F7: 'membro della Flotta dei 7',
+  AMM: 'Ammiraglio',
+  IMP: 'Imperatore',
+  GDR: 'Re dei Pirati',
+};
+
+const TIER_BECOME_PHRASES: Readonly<Record<string, string>> = {
+  mozzo: 'un Mozzo',
+  bucaniere: 'un Bucaniere',
+  supernova: 'una Supernova',
+  flotta_dei_7: 'un membro della Flotta dei 7',
+  ammiraglio: 'un Ammiraglio',
+  imperatore: 'un Imperatore',
+  re_dei_pirati: 'il Re dei Pirati',
+};
+
+/**
+ * Formats the Italian congratulation body copy for an ELO milestone or pirate title unlock popup,
+ * adapting articles and prepositions to each pirate rank.
+ */
+export function formatEloMilestoneMessage(params: {
+  title?: PirateTitleDef | null;
+  reachedMilestoneElo?: number | null;
+  newElo: number;
+}): string {
+  if (params.title) {
+    const rolePhrase = TITLE_UNLOCK_PHRASES[params.title.code] ?? params.title.label;
+    return `Congratulazioni! Hai raggiunto quota ${params.title.minElo} ELO per la prima volta, hai sbloccato il titolo di ${rolePhrase}!`;
+  }
+  const targetElo =
+    typeof params.reachedMilestoneElo === 'number' && Number.isFinite(params.reachedMilestoneElo)
+      ? Math.round(params.reachedMilestoneElo)
+      : Math.round(params.newElo);
+  const tier = getEloTier(targetElo);
+  if (tier.minElo > 0 && targetElo === tier.minElo) {
+    const becomePhrase = TIER_BECOME_PHRASES[tier.id] ?? `un ${tier.label}`;
+    return `Congratulazioni! Hai raggiunto quota ${targetElo} ELO per la prima volta, sei diventato ${becomePhrase}!`;
+  }
+  return `Congratulazioni! Hai raggiunto quota ${targetElo} ELO per la prima volta!`;
+}
+
 export interface EloMilestoneCelebration {
   kind: 'title' | 'milestone';
   reachedElo: number;
@@ -162,8 +204,9 @@ export interface EloMilestoneCelebration {
 /**
  * Evaluates whether crossing from `previousPeakElo` to `newElo` triggers a first-time
  * Chess.com-style congratulation popup:
- * - Crossing a lifetime title threshold (1800 F7, 2100 AMM, 2400 IMP, 2700 GDR) -> `kind: 'title'`
- * - Otherwise crossing a new 100-ELO step (1300, 1400, 1500, ...) -> `kind: 'milestone'`
+ * - Crossing a lifetime title threshold (1800 F7, 2200 AMM, 2600 IMP, 3000 GDR) -> `kind: 'title'`
+ * - Crossing a base pirate rank threshold (1200 Bucaniere, 1500 Supernova) -> `kind: 'milestone'`
+ * - Otherwise crossing a new 100-ELO step (1100, 1300, 1400, 1600, 1700, 1900, ..., 3100, ...) -> `kind: 'milestone'`
  * Never re-triggers if `newElo <= previousPeakElo`.
  */
 export function evaluateEloMilestoneCelebration(params: {
@@ -191,6 +234,17 @@ export function evaluateEloMilestoneCelebration(params: {
       reachedElo: safeNew,
       milestoneElo: nextTitle.minElo,
       title: nextTitle,
+    };
+  }
+
+  const prevTier = getEloTier(prevPeak);
+  const nextTier = getEloTier(safeNew);
+  if (nextTier.minElo > prevTier.minElo) {
+    return {
+      kind: 'milestone',
+      reachedElo: safeNew,
+      milestoneElo: nextTier.minElo,
+      title: null,
     };
   }
 
@@ -415,18 +469,15 @@ export function computePairwiseEloUpdates(
         const luckRatio = Math.min(1, -perfDiff / ELO_PERF_DIFF_FULL_RANGE);
         rawDelta *= 1 - luckRatio * ELO_MAX_LUCK_BRAKE * humanShare;
       }
-      if (avgActual === 1 && oldElo < GOD_BOT_THEORETICAL_ELO && rawDelta < 1) {
-        // Sole 1st place always earns at least +1 below the 3000 theoretical ceiling.
+      if (avgActual === 1 && rawDelta < 1) {
+        // Sole 1st place always earns at least +1 (no upper ELO ceiling).
         rawDelta = 1;
       }
-    } else if (avgActual === 1 && oldElo < GOD_BOT_THEORETICAL_ELO) {
+    } else if (avgActual === 1) {
       rawDelta = 1;
     }
 
-    const newElo = Math.max(
-      minElo,
-      Math.min(GOD_BOT_THEORETICAL_ELO, Math.round(oldElo + rawDelta))
-    );
+    const newElo = Math.max(minElo, Math.round(oldElo + rawDelta));
     const delta = newElo - oldElo;
     results[p.id] = {
       oldElo,

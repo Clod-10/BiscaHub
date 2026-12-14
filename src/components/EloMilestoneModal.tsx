@@ -1,6 +1,10 @@
 import React, { useEffect } from 'react';
 import { Trophy, X } from 'lucide-react';
-import { getEloTier, getPirateTitleByCode, type PirateTitleCode } from '../games/elo';
+import {
+  formatEloMilestoneMessage,
+  getPirateTitleByCode,
+  type PirateTitleCode,
+} from '../games/elo';
 
 export interface EloMilestoneModalProps {
   isOpen: boolean;
@@ -23,16 +27,20 @@ interface ConfettiPiece {
 
 const CONFETTI_COLORS = ['#f5d078', '#d4a74a', '#fdf8ec', '#b8832c', '#6ee7b7'] as const;
 
-const CONFETTI_PIECES: readonly ConfettiPiece[] = Array.from({ length: 30 }, (_, idx) => ({
-  leftPct: 3 + ((idx * 37) % 94),
-  delaySec: ((idx * 13) % 14) * 0.08,
-  durationSec: 2.3 + ((idx * 7) % 10) * 0.16,
-  driftPx: ((idx % 2 === 0 ? 1 : -1) * (12 + ((idx * 19) % 34))),
-  rotDeg: (idx % 2 === 0 ? 1 : -1) * (240 + ((idx * 53) % 320)),
-  widthPx: idx % 3 === 0 ? 8 : 6,
-  heightPx: idx % 3 === 0 ? 4 : 10,
-  color: CONFETTI_COLORS[idx % CONFETTI_COLORS.length],
-}));
+const CONFETTI_PIECES: readonly ConfettiPiece[] = Array.from({ length: 48 }, (_, idx) => {
+  const wave = Math.floor(idx / 16); // 3 staggered waves (0, 1, 2)
+  const localIdx = idx % 16;
+  return {
+    leftPct: 3 + ((idx * 37) % 94),
+    delaySec: wave * 1.85 + ((localIdx * 7) % 16) * 0.11,
+    durationSec: 4.8 + ((idx * 5) % 9) * 0.32,
+    driftPx: (idx % 2 === 0 ? 1 : -1) * (16 + ((idx * 19) % 44)),
+    rotDeg: (idx % 2 === 0 ? 1 : -1) * (360 + ((idx * 53) % 420)),
+    widthPx: idx % 3 === 0 ? 8 : 6,
+    heightPx: idx % 3 === 0 ? 4 : 10,
+    color: CONFETTI_COLORS[idx % CONFETTI_COLORS.length],
+  };
+});
 
 export const EloMilestoneModal: React.FC<EloMilestoneModalProps> = ({
   isOpen,
@@ -55,7 +63,11 @@ export const EloMilestoneModal: React.FC<EloMilestoneModalProps> = ({
   }
 
   const titleDef = unlockedTitleCode ? getPirateTitleByCode(unlockedTitleCode) : null;
-  const currentTier = getEloTier(newElo);
+  const milestoneMessage = formatEloMilestoneMessage({
+    title: titleDef,
+    reachedMilestoneElo,
+    newElo,
+  });
 
   return (
     <div
@@ -129,10 +141,8 @@ export const EloMilestoneModal: React.FC<EloMilestoneModalProps> = ({
             {titleDef ? titleDef.label : `${reachedMilestoneElo} ELO!`}
           </h2>
 
-          <p className="mt-3 text-xs sm:text-sm text-[#cbbba0] leading-relaxed max-w-[30ch]">
-            {titleDef
-              ? `Congratulazioni! Hai sbloccato per sempre il titolo ${titleDef.label} (${titleDef.code}). La tua sigla brillerà accanto al tuo nome in lobby, partita e classifica.`
-              : `Congratulazioni! Hai toccato quota ${reachedMilestoneElo} ELO per la prima volta come ${currentTier.label}.`}
+          <p className="mt-3 text-xs sm:text-sm text-[#cbbba0] leading-relaxed max-w-[32ch]">
+            {milestoneMessage}
           </p>
 
           <div className="mt-4 inline-flex items-center gap-2 px-3.5 py-1.5 rounded-lg bg-[#110c09] border border-[#d4a74a]/35">
