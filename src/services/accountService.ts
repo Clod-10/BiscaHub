@@ -1,6 +1,7 @@
 import { getRealtimeBaseUrl, isRealtimeConfigured } from '../config/realtime';
 import { isPirateTitleCode } from '../games/elo';
 import type { GameType } from '../games/gameTypes';
+import { getNativeFcmPushToken } from '../utils/notifications';
 import {
   isSpecialRuleId,
   type AuthConfigResponse,
@@ -432,7 +433,10 @@ export async function logoutAccount(): Promise<void> {
   const token = getStoredAccountToken();
   if (token) {
     try {
-      await unregisterAccountPushToken();
+      const deviceToken = await getNativeFcmPushToken();
+      if (deviceToken) {
+        await unregisterAccountPushToken(deviceToken);
+      }
     } catch {
       // Ignore push cleanup error
     }

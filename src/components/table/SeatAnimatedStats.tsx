@@ -80,16 +80,19 @@ export const AnimatedTricksDeclaration: React.FC<AnimatedTricksDeclarationProps>
       if (prevDeclRef.current !== declaration) {
         const becameDeclared = prevDeclRef.current === null && declaration !== null;
         prevDeclRef.current = declaration;
-        if (becameDeclared) {
+        if (declaration === null) {
+          setDeclNonce(0);
+        } else if (becameDeclared) {
           setDeclNonce((n) => n + 1);
         }
       }
     }, [declaration]);
 
+    const showDeclaredStyle = declaration !== null && declNonce > 0;
     const declEl = (
       <span
-        key={declNonce > 0 ? `decl-${declNonce}` : 'decl-init'}
-        className={declNonce > 0 ? 'inline-block animate-stat-pop text-[#f5d078] font-bold' : undefined}
+        key={showDeclaredStyle ? `decl-${declNonce}` : 'decl-init'}
+        className={showDeclaredStyle ? 'inline-block animate-stat-pop text-[#f5d078] font-bold' : undefined}
       >
         {declaration ?? '—'}
       </span>

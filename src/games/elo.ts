@@ -44,7 +44,7 @@ export interface EloTier {
  * - Logistic scale 800 (instead of chess's 400) prevents card luck from collapsing
  *   ratings into a narrow band and lets skill stretch naturally from ~800 up to the
  *   3000 theoretical "perfect bot" ceiling.
- * - Dynamic K-factor: 64 during placement (< 10 games), 32 standard, 24 at >=2200, 16 at >=2600.
+ * - Dynamic K-factor: 64 during placement (< 20 games), 32 standard, 24 at >=2200, 16 at >=2600.
  * - Luck-adjusted match weight scales K in [0.60, 1.25] based on match depth (lives & cards).
  */
 export const ELO_LOGISTIC_SCALE = 800;
@@ -398,7 +398,7 @@ export function computePairwiseEloUpdates(
     const p = participants[i];
     if (p.isBot) continue;
 
-    const oldElo = Math.round(p.elo);
+    const oldElo = Number.isFinite(p.elo) ? Math.round(p.elo) : INITIAL_ELO;
     if (n <= 1) {
       results[p.id] = { oldElo, newElo: oldElo, delta: 0 };
       continue;
@@ -412,13 +412,14 @@ export function computePairwiseEloUpdates(
     for (let j = 0; j < n; j++) {
       if (i === j) continue;
       const opp = participants[j];
+      const oppElo = Number.isFinite(opp.elo) ? opp.elo : INITIAL_ELO;
       if (!opp.isBot) humanOpponents++;
       if (typeof opp.performanceScore === 'number' && Number.isFinite(opp.performanceScore)) {
         otherPerfSum += Math.max(0, Math.min(1, opp.performanceScore));
         otherPerfCount++;
       }
       actualSum += p.rank < opp.rank ? 1 : p.rank > opp.rank ? 0 : 0.5;
-      expectedSum += computeExpectedPairwiseScore(oldElo, opp.elo, logisticScale, varianceFloor);
+      expectedSum += computeExpectedPairwiseScore(oldElo, oppElo, logisticScale, varianceFloor);
     }
 
     const avgActual = actualSum / (n - 1);
@@ -459,13 +460,18 @@ export function computePairwiseEloUpdates(
         rawDelta *= 1 - shieldRatio * ELO_MAX_SKILL_SHIELD * humanShare;
       }
 
-      // 3. Anti-bad-luck single-match loss cap (tapers smoothly across the first 20 ranked games).
-      const maxLoss = resolvePlayerMaxSingleMatchLoss(p.gamesPlayed);
-      rawDelta = Math.max(-maxLoss, rawDelta);
+      // 3. Anti-bad-luck single-match loss cap on human tables only (scaled by luckWeight when > 1
+      //    so deep matches stay symmetric, and disabled on pure-bot tables to prevent upward ELO drift).
+      if (humanShare > 0) {
+        const maxLoss =
+          resolvePlayerMaxSingleMatchLoss(p.gamesPlayed) * Math.max(1, luckWeight);
+        rawDelta = Math.max(-maxLoss, rawDelta);
+      }
     } else if (rawDelta > 0) {
-      // 2b. Symmetric table-relative luck brake on human tables: winning/gaining ELO despite much
-      //     lower exact-bid accuracy than the rest of the table trims the gain by up to 25%.
-      if (hasPerf && perfDiff < 0) {
+      // 2b. Symmetric table-relative luck brake on human tables (only when opponents reported accuracy
+      //     so winners in short/abandoned rooms are never penalized against a synthetic fallback):
+      //     winning/gaining ELO despite much lower exact-bid accuracy trims the gain by up to 25%.
+      if (hasPerf && otherPerfCount > 0 && perfDiff < 0) {
         const luckRatio = Math.min(1, -perfDiff / ELO_PERF_DIFF_FULL_RANGE);
         rawDelta *= 1 - luckRatio * ELO_MAX_LUCK_BRAKE * humanShare;
       }

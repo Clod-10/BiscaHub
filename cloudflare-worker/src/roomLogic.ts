@@ -601,6 +601,23 @@ export function joinOrRejoinRoom(params: {
     };
   }
 
+  if (verifiedAccountId) {
+    const duplicateAccountUid = Object.entries(state.verifiedAccountsByUid ?? {}).find(
+      ([memberUid, accId]) =>
+        memberUid !== uid &&
+        accId === verifiedAccountId &&
+        state.memberUids.includes(memberUid)
+    );
+    if (duplicateAccountUid) {
+      return {
+        ok: false,
+        code: 'DUPLICATE_NAME',
+        message: 'Il tuo account è già presente in questa stanza su un altro dispositivo o scheda.',
+        httpStatus: 409,
+      };
+    }
+  }
+
   if (hasDuplicateName(state.lobbyPlayers, cleanName, uid)) {
     return {
       ok: false,
@@ -1271,8 +1288,33 @@ export function applyClientAction(params: {
           message: 'Solo il capitano può affidare un posto al bot.',
         };
       }
+      if (adapter.isGameOver(match)) {
+        return {
+          ok: false,
+          code: 'INVALID_ACTION',
+          message: 'La partita è già terminata.',
+        };
+      }
       if (msg.targetPlayerId === state.hostUid) {
         return { ok: false, code: 'INVALID_ACTION', message: 'Non puoi sostituire il capitano.' };
+      }
+      const targetSeat = adapter.getPlayers(match).find((p) => p.id === msg.targetPlayerId);
+      if (!targetSeat || targetSeat.isBot || targetSeat.eliminated) {
+        return {
+          ok: false,
+          code: 'INVALID_ACTION',
+          message: 'Puoi affidare al bot solo un giocatore umano ancora in partita.',
+        };
+      }
+      const isTargetOffline =
+        state.offlineUids.includes(msg.targetPlayerId) ||
+        !connectedUids.has(msg.targetPlayerId);
+      if (!isTargetOffline) {
+        return {
+          ok: false,
+          code: 'INVALID_ACTION',
+          message: 'Puoi affidare al bot solo un giocatore offline.',
+        };
       }
       const targetParticipant = state.matchParticipants?.[msg.targetPlayerId];
       const requiresAbandonVerdict = Boolean(
@@ -2003,6 +2045,7 @@ export function buildOnlineMatchScoringPayload(
   const humans: RankedHumanScoreInput[] = [];
   const bots: RankedBotOpponentInput[] = [];
 
+  const seenAccountIds = new Set<string>();
   for (const s of summaries) {
     const info = participants[s.playerId];
     if (!info) continue;
@@ -2021,12 +2064,18 @@ export function buildOnlineMatchScoringPayload(
       continue;
     }
 
+    if (seenAccountIds.has(info.accountUserId)) {
+      // Defensive guard against duplicate account seats corrupting ELO
+      continue;
+    }
+
     const verdict = abandonVerdicts[s.playerId];
     if (verdict === 'ignore') {
       // Host marked abandon as "Non conta": excluded from ELO & stats
       continue;
     }
 
+    seenAccountIds.add(info.accountUserId);
     const isForcedLoss = verdict === 'loss';
     humans.push({
       accountUserId: info.accountUserId,
@@ -2044,7 +2093,13 @@ export function buildOnlineMatchScoringPayload(
     });
   }
 
-  if (humans.length === 0 || humans.length + bots.length < 2) {
+  // Re-enforce ranked eligibility after excluding any 'ignore'-verdict abandons
+  // so 2 humans + 1 Avanzato bot cannot collapse into a ranked 1v1 vs 1 bot.
+  if (
+    humans.length === 0 ||
+    humans.length + bots.length < 2 ||
+    (humans.length < 2 && bots.length < RANKED_SOLO_MIN_BOTS)
+  ) {
     return null;
   }
 
@@ -2156,7 +2211,7 @@ export function buildUnrankedOnlineOfflineStatsPayload(
   }
 
   const summaries = adapter.extractMatchScoreSummary(state.match);
-  const seatById = new Map(state.match.players.map((p) => [p.id, p]));
+  const seatById = new Map(adapter.getPlayers(state.match).map((p) => [p.id, p]));
   const normalizedGameType = normalizeGameType(state.gameType);
   const botDifficulty = state.rules.botDifficulty;
   const entries: UnrankedOnlineOfflineEntry[] = [];

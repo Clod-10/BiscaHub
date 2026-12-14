@@ -273,6 +273,15 @@ function createMockD1() {
       }
       return { results: [] };
     }
+    if (q.startsWith('DELETE FROM creator_beer_clicks WHERE actor_key = ?')) {
+      const actorKey = String(args[0]);
+      for (let i = creatorBeerClicks.length - 1; i >= 0; i--) {
+        if (creatorBeerClicks[i].actor_key === actorKey) {
+          creatorBeerClicks.splice(i, 1);
+        }
+      }
+      return { results: [] };
+    }
     if (q.startsWith('INSERT INTO creator_beer_clicks')) {
       creatorBeerClicks.push({
         id: String(args[0]),
@@ -316,6 +325,7 @@ function createMockD1() {
           return {
             actor_key: row.actor_key,
             user_id: row.user_id,
+            live_user_id: u?.id ?? null,
             display_name: u?.nickname ?? row.display_name,
             beer_count: row.beer_count,
             first_at: row.first_at,
@@ -337,6 +347,24 @@ function createMockD1() {
       }
       return { results: [] };
     }
+    if (q.startsWith('DELETE FROM creator_beer_ledger WHERE user_id = ? OR actor_key = ?')) {
+      const uid = String(args[0]);
+      const actorKey = String(args[1]);
+      for (const [k, v] of creatorBeerLedger.entries()) {
+        if (v.user_id === uid || v.actor_key === actorKey) {
+          creatorBeerLedger.delete(k);
+        }
+      }
+      return { results: [] };
+    }
+    if (q.startsWith('DELETE FROM creator_beer_ledger WHERE actor_key = ? AND beer_count <= 0')) {
+      const actorKey = String(args[0]);
+      const existing = creatorBeerLedger.get(actorKey);
+      if (existing && existing.beer_count <= 0) {
+        creatorBeerLedger.delete(actorKey);
+      }
+      return { results: [] };
+    }
     if (q.startsWith('DELETE FROM creator_beer_ledger WHERE actor_key = ?')) {
       const actorKey = String(args[0]);
       creatorBeerLedger.delete(actorKey);
@@ -355,6 +383,15 @@ function createMockD1() {
         });
       }
       return { results: [] };
+    }
+    if (q.startsWith('SELECT game_type, elo, delta, recorded_at FROM user_elo_history WHERE user_id = ? AND game_type = ?')) {
+      const uid = String(args[0]);
+      const gameType = String(args[1]);
+      const matched = Array.from(eloHistory.values())
+        .filter((r) => r.user_id === uid && r.game_type === gameType)
+        .sort((a, b) => (b.recorded_at !== a.recorded_at ? b.recorded_at - a.recorded_at : b.id.localeCompare(a.id)))
+        .slice(0, 30);
+      return { results: matched };
     }
     if (q.startsWith('SELECT game_type, elo, delta, recorded_at FROM user_elo_history WHERE user_id = ?')) {
       const uid = String(args[0]);
@@ -475,10 +512,10 @@ function createMockD1() {
     }
     if (q.startsWith('SELECT DISTINCT u.id AS user_id FROM users u JOIN profile_special_rules r')) {
       const ruleId = String(args[0]);
-      const wanted = new Set(args.slice(1).map(String));
+      const wanted = args.length > 1 ? new Set(args.slice(1).map(String)) : null;
       const matched: Array<{ user_id: string }> = [];
       for (const u of users.values()) {
-        if (!wanted.has(u.id)) continue;
+        if (wanted && !wanted.has(u.id)) continue;
         if (profileRules.some((r) => r.google_sub === u.google_sub && r.rule_id === ruleId && r.enabled === 1)) {
           matched.push({ user_id: u.id });
         }
@@ -1597,6 +1634,216 @@ describe('D1 account, stats, ranking parity, and HTTP rate-limit regressions', (
 
     const afterDelProfile = await getPlayerProfile(db, nami.id, luffy.id);
     assert.equal(afterDelProfile?.friendshipStatus, 'none');
+
+    resetAccountHttpRateLimitsForTest();
+  });
+
+  it('hardens multi-game ELO history isolation, onboarding creator-beer null nickname, atomic deletion cleanup, and room-invite anti-spam/verification', async () => {
+    resetAccountHttpRateLimitsForTest();
+    const { db, profileRules } = createMockD1();
+    const now = Date.now() - 10_000;
+
+    const creator = await upsertUserByGoogleSub(db, 'sub_creator_hardened', now);
+    await setUserNickname(db, creator.id, 'Clod', now + 1);
+    profileRules.push({ google_sub: 'sub_creator_hardened', rule_id: CREATOR_RULE_ID, enabled: 1 });
+
+    // Authenticated user still in onboarding (nickname === null)
+    const onboard = await upsertUserByGoogleSub(db, 'sub_onboard_null', now + 2);
+    const onboardSession = await createSession(db, onboard.id, now + 3);
+
+    // Regular friend user
+    const friend = await upsertUserByGoogleSub(db, 'sub_friend_hardened', now + 4);
+    await setUserNickname(db, friend.id, 'Zoro', now + 5);
+    const creatorSession = await createSession(db, creator.id, now + 6);
+    const friendSession = await createSession(db, friend.id, now + 7);
+
+    // 1. Multi-game ELO history: 1 Tressette match + 40 Bisca matches -> Tressette history is preserved!
+    await recordRankedOnlineMatch(db, {
+      matchKey: 'm_tres_1',
+      gameType: 'tressette_perdere',
+      recordedAt: now + 10,
+      humans: [
+        { accountUserId: creator.id, rank: 1, isWinner: true, badges: {} },
+        { accountUserId: friend.id, rank: 2, isWinner: false, badges: {} },
+      ],
+      bots: [],
+    });
+    for (let i = 0; i < 40; i++) {
+      await recordRankedOnlineMatch(db, {
+        matchKey: `m_bisca_${i}`,
+        gameType: 'bisca',
+        recordedAt: now + 100 + i * 10,
+        humans: [
+          { accountUserId: creator.id, rank: 1, isWinner: true, badges: {} },
+          { accountUserId: friend.id, rank: 2, isWinner: false, badges: {} },
+        ],
+        bots: [],
+      });
+    }
+    const multiProfile = await getPlayerProfile(db, creator.id, creator.id);
+    assert.equal(multiProfile?.games.bisca.online.eloHistory.length, 30);
+    assert.equal(multiProfile?.games.tressette_perdere.online.eloHistory.length, 1);
+
+    // 2. Onboarding user with nickname === null hitting /creator-beer returns 200 ignored (no HTTP 500)
+    const base = 'https://biscahub-realtime.claudiomuzi1999.workers.dev';
+    const env = {
+      DB: db,
+      AUTH_SESSION_SECRET: 'test-secret-0123456789abcdef0123456789abcdef',
+    } as Parameters<typeof handleAccountHttpRequest>[2];
+    const nullNickBeer = await handleAccountHttpRequest(
+      new Request(`${base}/api/profile/${creator.id}/creator-beer`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${onboardSession}`,
+          'CF-Connecting-IP': '198.51.100.88',
+        },
+      }),
+      new URL(`${base}/api/profile/${creator.id}/creator-beer`),
+      env,
+      {}
+    );
+    assert.equal(nullNickBeer?.status, 200);
+    const nullNickBeerBody = (await nullNickBeer!.json()) as {
+      ok: boolean;
+      notified: boolean;
+      remainingToday: number;
+    };
+    assert.equal(nullNickBeerBody.ok, true);
+    assert.equal(nullNickBeerBody.notified, false);
+    assert.equal(nullNickBeerBody.remainingToday, 3);
+
+    // 3. Account deletion removes creator_beer_ledger & creator_beer_clicks rows atomically
+    const friendBeer = await handleAccountHttpRequest(
+      new Request(`${base}/api/profile/${creator.id}/creator-beer`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${friendSession}`,
+          'CF-Connecting-IP': '198.51.100.89',
+        },
+      }),
+      new URL(`${base}/api/profile/${creator.id}/creator-beer`),
+      env,
+      {}
+    );
+    assert.equal(friendBeer?.status, 200);
+    const ledgerBeforeDelete = await handleAccountHttpRequest(
+      new Request(`${base}/api/profile/${creator.id}/beer-ledger`, {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${creatorSession}` },
+      }),
+      new URL(`${base}/api/profile/${creator.id}/beer-ledger`),
+      env,
+      {}
+    );
+    const ledgerBeforeBody = (await ledgerBeforeDelete!.json()) as { totalBeers: number; entries: unknown[] };
+    assert.equal(ledgerBeforeBody.totalBeers, 1);
+
+    // 4. Friend invite enforces per-pair cooldown across DIFFERENT room codes AND rejects unverified rooms when DO binding is present
+    await handleAccountHttpRequest(
+      new Request(`${base}/api/friends/request`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${creatorSession}` },
+        body: JSON.stringify({ targetUserId: friend.id }),
+      }),
+      new URL(`${base}/api/friends/request`),
+      env,
+      {}
+    );
+    const respondRes = await handleAccountHttpRequest(
+      new Request(`${base}/api/friends/respond`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${friendSession}` },
+        body: JSON.stringify({ requesterId: creator.id, action: 'accept' }),
+      }),
+      new URL(`${base}/api/friends/respond`),
+      env,
+      {}
+    );
+    assert.equal(respondRes?.status, 200);
+
+    const mockDoNamespace = {
+      idFromName: (name: string) => name,
+      get: (roomName: string) => ({
+        fetch: async (url: string) => {
+          const parsed = new URL(url);
+          if (parsed.pathname === '/internal/verify-invite' && roomName === 'VALID1') {
+            return new Response(JSON.stringify({ ok: true }), { status: 200 });
+          }
+          return new Response(JSON.stringify({ ok: false, error: 'ROOM_NOT_INVITABLE' }), { status: 404 });
+        },
+      }),
+    };
+    const envWithRooms = {
+      ...env,
+      BISCA_ROOMS: mockDoNamespace as unknown as Parameters<typeof handleAccountHttpRequest>[2]['BISCA_ROOMS'],
+    };
+
+    // Fake/non-existent room code rejected with DO status (404)
+    const fakeRoomInvite = await handleAccountHttpRequest(
+      new Request(`${base}/api/friends/invite`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${creatorSession}` },
+        body: JSON.stringify({ targetUserId: friend.id, roomCode: 'FAKE99' }),
+      }),
+      new URL(`${base}/api/friends/invite`),
+      envWithRooms,
+      {}
+    );
+    assert.equal(fakeRoomInvite?.status, 404);
+
+    // Valid room succeeds, then rotating to ANOTHER room code within 30s still hits per-pair cooldown!
+    const validInvite = await handleAccountHttpRequest(
+      new Request(`${base}/api/friends/invite`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${creatorSession}` },
+        body: JSON.stringify({ targetUserId: friend.id, roomCode: 'VALID1' }),
+      }),
+      new URL(`${base}/api/friends/invite`),
+      envWithRooms,
+      {}
+    );
+    assert.equal(validInvite?.status, 200);
+    const validBody = (await validInvite!.json()) as { ok: boolean; cooldown?: boolean };
+    assert.equal(validBody.cooldown, undefined);
+
+    const rotatedInvite = await handleAccountHttpRequest(
+      new Request(`${base}/api/friends/invite`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${creatorSession}` },
+        body: JSON.stringify({ targetUserId: friend.id, roomCode: 'OTHER2' }),
+      }),
+      new URL(`${base}/api/friends/invite`),
+      env,
+      {}
+    );
+    assert.equal(rotatedInvite?.status, 200);
+    const rotatedBody = (await rotatedInvite!.json()) as { ok: boolean; cooldown?: boolean };
+    assert.equal(rotatedBody.cooldown, true);
+
+    // Deleting friend account removes their creator_beer_ledger entry cleanly
+    const deleteFriendRes = await handleAccountHttpRequest(
+      new Request(`${base}/api/me`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${friendSession}` },
+      }),
+      new URL(`${base}/api/me`),
+      env,
+      {}
+    );
+    assert.equal(deleteFriendRes?.status, 200);
+
+    const ledgerAfterDelete = await handleAccountHttpRequest(
+      new Request(`${base}/api/profile/${creator.id}/beer-ledger`, {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${creatorSession}` },
+      }),
+      new URL(`${base}/api/profile/${creator.id}/beer-ledger`),
+      env,
+      {}
+    );
+    const ledgerAfterBody = (await ledgerAfterDelete!.json()) as { totalBeers: number; entries: unknown[] };
+    assert.equal(ledgerAfterBody.totalBeers, 0);
+    assert.equal(ledgerAfterBody.entries.length, 0);
 
     resetAccountHttpRateLimitsForTest();
   });

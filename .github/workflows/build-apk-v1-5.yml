@@ -117,39 +117,39 @@ jobs:
               const normalized = file.replace(/\\/g, '/');
               const base = path.basename(file).toLowerCase();
               const ext = path.extname(file).toLowerCase();
-              if (!['.png', '.jpg', '.jpeg'].includes(ext)) continue;
+              if (!['.webp', '.png', '.jpg', '.jpeg'].includes(ext)) continue;
 
               const before = fs.statSync(file).size;
               let pipeline = null;
 
-              if (normalized.includes('/assets/suits/') && ext === '.png') {
+              if (normalized.includes('/assets/suits/') && ext === '.webp') {
                 pipeline = sharp(file)
                   .resize(220, 220, { fit: 'inside', withoutEnlargement: true, kernel: sharp.kernel.lanczos3 })
-                  .png({ palette: true, compressionLevel: 9, effort: 8 });
+                  .webp({ quality: 84, effort: 5 });
               } else if (
                 (base.startsWith('emblem_retro_potc') ||
                   base.startsWith('eight_pieces_movie') ||
                   base.startsWith('kraken_emblem')) &&
-                (ext === '.jpg' || ext === '.jpeg')
+                ext === '.webp'
               ) {
                 pipeline = sharp(file)
                   .resize(256, 256, { fit: 'inside', withoutEnlargement: true, kernel: sharp.kernel.lanczos3 })
-                  .jpeg({ quality: 82, mozjpeg: true });
-              } else if (base.startsWith('cotton_parrot_flying') && ext === '.png') {
+                  .webp({ quality: 82, effort: 5 });
+              } else if (base.startsWith('cotton_parrot_flying') && ext === '.webp') {
                 pipeline = sharp(file)
                   .resize(380, 380, { fit: 'inside', withoutEnlargement: true, kernel: sharp.kernel.lanczos3 })
-                  .png({ palette: true, compressionLevel: 9, effort: 8 });
-              } else if (base.startsWith('up_is_down_map_real') && (ext === '.jpg' || ext === '.jpeg')) {
+                  .webp({ quality: 84, effort: 5 });
+              } else if (base.startsWith('up_is_down_map_real') && ext === '.webp') {
                 pipeline = sharp(file)
                   .resize(960, 960, { fit: 'inside', withoutEnlargement: true, kernel: sharp.kernel.lanczos3 })
-                  .jpeg({ quality: 82, mozjpeg: true });
+                  .webp({ quality: 82, effort: 5 });
               } else if (
                 (normalized.startsWith('dist/assets/') || normalized.startsWith('dist/src/assets/')) &&
-                (ext === '.jpg' || ext === '.jpeg')
+                ext === '.webp'
               ) {
                 pipeline = sharp(file)
                   .resize(640, 640, { fit: 'inside', withoutEnlargement: true, kernel: sharp.kernel.lanczos3 })
-                  .jpeg({ quality: 82, mozjpeg: true });
+                  .webp({ quality: 82, effort: 5 });
               }
 
               if (!pipeline) continue;
@@ -166,7 +166,7 @@ jobs:
       - name: Generate native launcher icons and Android 12+ splash assets
         run: |
           mkdir -p assets
-          ICON_SRC="src/assets/images/00_icona_app_biscahub.jpg"
+          ICON_SRC="src/assets/images/00_icona_app_biscahub.webp"
           if [ ! -f "$ICON_SRC" ]; then
             ICON_SRC="public/pwa-maskable-512x512.png"
           fi
@@ -1342,7 +1342,7 @@ jobs:
               '            ensureNotificationChannelStatic(context);',
               '            String cleanInviteCode = inviteRoomCode != null ? inviteRoomCode.trim().toUpperCase(Locale.ROOT) : "";',
               '            Intent launchIntent;',
-              '            if (!cleanInviteCode.isEmpty() && cleanInviteCode.matches("[A-Z0-9]{4,8}")) {',
+              '            if (!cleanInviteCode.isEmpty() && cleanInviteCode.matches("[A-Z0-9]{4,12}")) {',
               '                launchIntent = new Intent(Intent.ACTION_VIEW, Uri.parse("biscahub://join?room=" + Uri.encode(cleanInviteCode)), context, MainActivity.class);',
               '            } else {',
               '                launchIntent = new Intent(context, MainActivity.class);',

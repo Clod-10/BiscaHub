@@ -271,30 +271,72 @@ export default function App() {
     outgoingRequests: [],
   });
   const [confirmLeaveLobbyOpen, setConfirmLeaveLobbyOpen] = useState(false);
+  const [lobbyInviteOpen, setLobbyInviteOpen] = useState(false);
+  const [lobbyInviteCloseSignal, setLobbyInviteCloseSignal] = useState(0);
   const [downloadModalOpen, setDownloadModalOpen] = useState(false);
   const [downloadModalCloseSignal, setDownloadModalCloseSignal] = useState(0);
   const accountAuth = useAccountAuth();
+  const friendsRequestSeqRef = useRef(0);
+  const lastFriendsFetchAtRef = useRef(0);
+  const lastSyncedAccountFcmRef = useRef<{
+    accountId: string;
+    token: string;
+    enabled: boolean;
+  } | null>(null);
 
   const refreshFriendsList = useCallback(() => {
-    if (!accountAuth.isLoggedIn) {
+    const seq = ++friendsRequestSeqRef.current;
+    const expectedUserId = accountAuth.user?.id ?? null;
+    if (!accountAuth.isLoggedIn || !expectedUserId || accountAuth.user?.needsNickname) {
       setFriendsData({ friends: [], incomingRequests: [], outgoingRequests: [] });
       return;
     }
+    lastFriendsFetchAtRef.current = Date.now();
     void fetchFriendsList()
-      .then((res) => setFriendsData(res))
+      .then((res) => {
+        if (friendsRequestSeqRef.current !== seq) return;
+        setFriendsData(res);
+      })
       .catch(() => {
         // Keep last cached list on transient network error
       });
-  }, [accountAuth.isLoggedIn]);
+  }, [accountAuth.isLoggedIn, accountAuth.user?.id, accountAuth.user?.needsNickname]);
 
   useEffect(() => {
-    if (!accountAuth.isLoggedIn) {
+    if (!accountAuth.isLoggedIn || !accountAuth.user?.id || accountAuth.user.needsNickname) {
+      friendsRequestSeqRef.current += 1;
       setFriendsData({ friends: [], incomingRequests: [], outgoingRequests: [] });
       setFriendsOpen(false);
       return;
     }
     refreshFriendsList();
-  }, [accountAuth.isLoggedIn, accountAuth.user?.id, refreshFriendsList]);
+  }, [accountAuth.isLoggedIn, accountAuth.user?.id, accountAuth.user?.needsNickname, refreshFriendsList]);
+
+  // Keep the homepage friends notification badge fresh when returning to TITLE or resuming the app
+  useEffect(() => {
+    if (!accountAuth.isLoggedIn || !accountAuth.user?.id || accountAuth.user.needsNickname) return;
+    const maybeRefresh = () => {
+      if (Date.now() - lastFriendsFetchAtRef.current >= 30_000) {
+        refreshFriendsList();
+      }
+    };
+    if (screen === 'TITLE') {
+      maybeRefresh();
+    }
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') {
+        maybeRefresh();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => document.removeEventListener('visibilitychange', onVisible);
+  }, [
+    screen,
+    accountAuth.isLoggedIn,
+    accountAuth.user?.id,
+    accountAuth.user?.needsNickname,
+    refreshFriendsList,
+  ]);
   const prevVerifiedNicknameRef = useRef<string | null>(null);
   const offlineMatchIdRef = useRef<number>(0);
   const reportedOfflineMatchIdRef = useRef<number>(0);
@@ -378,6 +420,8 @@ export default function App() {
   nicknameOnboardingOpenRef.current = Boolean(accountAuth.user?.needsNickname);
   const confirmLeaveLobbyOpenRef = useRef(confirmLeaveLobbyOpen);
   confirmLeaveLobbyOpenRef.current = confirmLeaveLobbyOpen;
+  const lobbyInviteOpenRef = useRef(lobbyInviteOpen);
+  lobbyInviteOpenRef.current = lobbyInviteOpen;
   const downloadModalOpenRef = useRef(downloadModalOpen);
   downloadModalOpenRef.current = downloadModalOpen;
   const tableBackHandlerRef = useRef<(() => TableBackResult) | null>(null);
@@ -575,12 +619,13 @@ export default function App() {
     setChatOpenUnreadCount(0);
   }, []);
 
-  // Reset Lobby leave confirmation modal whenever leaving the LOBBY screen
+  // Reset Lobby overlays whenever leaving the LOBBY screen
   useEffect(() => {
-    if (screen !== 'LOBBY' && confirmLeaveLobbyOpen) {
-      setConfirmLeaveLobbyOpen(false);
+    if (screen !== 'LOBBY') {
+      if (confirmLeaveLobbyOpen) setConfirmLeaveLobbyOpen(false);
+      if (lobbyInviteOpen) setLobbyInviteOpen(false);
     }
-  }, [screen, confirmLeaveLobbyOpen]);
+  }, [screen, confirmLeaveLobbyOpen, lobbyInviteOpen]);
 
   const handleRegisterTableBackHandler = useCallback(
     (handler: (() => TableBackResult) | null) => {
@@ -597,6 +642,7 @@ export default function App() {
         chatOpen: Boolean(onlineRoomCodeRef.current) && chatOpenRef.current,
         confirmLeaveLobbyOpen:
           screenRef.current === 'LOBBY' && confirmLeaveLobbyOpenRef.current,
+        lobbyInviteOpen: screenRef.current === 'LOBBY' && lobbyInviteOpenRef.current,
         downloadModalOpen: downloadModalOpenRef.current,
         rulesOpen: rulesOpenRef.current,
         privacyOpen: privacyOpenRef.current,
@@ -610,6 +656,7 @@ export default function App() {
           document.documentElement.dataset.apkDownloading === '1',
       }),
       onCloseConfirmLeaveLobby: () => setConfirmLeaveLobbyOpen(false),
+      onCloseLobbyInvite: () => setLobbyInviteCloseSignal((n) => n + 1),
       onOpenConfirmLeaveLobby: () => setConfirmLeaveLobbyOpen(true),
       onCloseDownloadModal: () => setDownloadModalCloseSignal((n) => n + 1),
       onCloseRules: () => setRulesOpen(false),
@@ -632,6 +679,7 @@ export default function App() {
     screen,
     chatOpen: Boolean(onlineRoomCode) && chatOpen,
     confirmLeaveLobbyOpen: screen === 'LOBBY' && confirmLeaveLobbyOpen,
+    lobbyInviteOpen: screen === 'LOBBY' && lobbyInviteOpen,
     downloadModalOpen,
     rulesOpen,
     privacyOpen,
@@ -672,6 +720,20 @@ export default function App() {
           /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(
             navigator.userAgent ?? ''
           ));
+      const hasOpenDialog = Boolean(
+        rulesOpenRef.current ||
+          privacyOpenRef.current ||
+          profileModalUserIdRef.current ||
+          friendsOpenRef.current ||
+          leaderboardOpenRef.current ||
+          signInOpenRef.current ||
+          nicknameOnboardingOpenRef.current ||
+          confirmLeaveLobbyOpenRef.current ||
+          lobbyInviteOpenRef.current ||
+          downloadModalOpenRef.current ||
+          (Boolean(onlineRoomCodeRef.current) && chatOpenRef.current) ||
+          (target && typeof target.closest === 'function' && target.closest('[role="dialog"]'))
+      );
       if (
         !shouldToggleMusicOnKeydown({
           screen: screenRef.current,
@@ -686,6 +748,7 @@ export default function App() {
           targetRole,
           isContentEditable: isEditable,
           isMobile: isMobileDevice,
+          hasOpenDialog,
         })
       ) {
         return;
@@ -1052,23 +1115,37 @@ export default function App() {
   // work WhatsApp-style even when the app is completely closed and the user is not in a room.
   useEffect(() => {
     const accountId = accountAuth.user?.id;
-    if (!accountId) return;
+    if (!accountId) {
+      lastSyncedAccountFcmRef.current = null;
+      return;
+    }
     let cancelled = false;
 
-    const syncAccountFcmToken = async () => {
-      const token = await getNativeFcmPushToken();
+    const syncAccountFcmToken = async (tokenOverride?: string) => {
+      const token = (tokenOverride ?? (await getNativeFcmPushToken()))?.trim() || null;
       if (cancelled || !token) return;
-      if (!getSavedNotificationsEnabled()) {
-        await unregisterAccountPushToken(token);
+      const enabled = getSavedNotificationsEnabled();
+      const prev = lastSyncedAccountFcmRef.current;
+      if (prev && prev.accountId === accountId && prev.token === token && prev.enabled === enabled) {
         return;
       }
-      await registerAccountPushToken(token);
+      if (!enabled) {
+        await unregisterAccountPushToken(token);
+        if (!cancelled) {
+          lastSyncedAccountFcmRef.current = { accountId, token, enabled: false };
+        }
+        return;
+      }
+      const ok = await registerAccountPushToken(token);
+      if (ok && !cancelled) {
+        lastSyncedAccountFcmRef.current = { accountId, token, enabled: true };
+      }
     };
 
     void syncAccountFcmToken();
     const unsubRefresh = subscribeNativeFcmPushToken((token) => {
-      if (!cancelled && getSavedNotificationsEnabled()) {
-        void registerAccountPushToken(token);
+      if (!cancelled) {
+        void syncAccountFcmToken(token);
       }
     });
     const onNotifPrefChanged = () => {
@@ -1180,16 +1257,16 @@ export default function App() {
     if (accountAuth.authConfig?.perpetualIvan?.nickname) {
       return accountAuth.authConfig.perpetualIvan.nickname;
     }
-    if (match?.specialRulesByPlayer) {
-      for (const [playerId, rulesList] of Object.entries(match.specialRulesByPlayer)) {
+    if (activeMatch?.specialRulesByPlayer) {
+      for (const [playerId, rulesList] of Object.entries(activeMatch.specialRulesByPlayer)) {
         if (rulesList.includes('legge_ivan_perpetua')) {
-          const player = match.players.find((p) => p.id === playerId && !p.isBot);
+          const player = activeMatch.players.find((p) => p.id === playerId && !p.isBot);
           if (player?.name) return player.name;
         }
       }
     }
     return null;
-  }, [accountAuth.authConfig?.perpetualIvan?.nickname, accountAuth.user, match]);
+  }, [accountAuth.authConfig?.perpetualIvan?.nickname, accountAuth.user, activeMatch]);
 
   // Report completed offline Bisca matches to server stats when logged in (once per match; silent offline)
   useEffect(() => {
@@ -1844,7 +1921,7 @@ export default function App() {
                 <BookOpen className="w-4 h-4" />
                 <span className="hidden sm:inline">Regole</span>
               </button>
-              {accountAuth.isLoggedIn && accountAuth.user ? (
+              {accountAuth.isLoggedIn && accountAuth.user && !accountAuth.user.needsNickname ? (
                 <>
                   <button
                     type="button"
@@ -2250,9 +2327,11 @@ export default function App() {
           onStartMatch={handleStartFromLobby}
           onOpenRules={() => setRulesOpen(true)}
           onLeave={() => setConfirmLeaveLobbyOpen(true)}
-          isViewerLoggedIn={accountAuth.isLoggedIn}
+          isViewerLoggedIn={accountAuth.isLoggedIn && !accountAuth.user?.needsNickname}
           friendsList={friendsData.friends}
           onRefreshFriends={refreshFriendsList}
+          onInviteFriendsOpenChange={setLobbyInviteOpen}
+          inviteFriendsCloseSignal={lobbyInviteCloseSignal}
         />
       )}
 

@@ -2,6 +2,7 @@ export type AndroidBackScreen = 'TITLE' | 'LOBBY' | 'PLAYING';
 
 export type AndroidBackAction =
   | 'close_confirm_leave_lobby'
+  | 'close_lobby_invite'
   | 'close_download_modal'
   | 'close_rules'
   | 'close_privacy'
@@ -26,6 +27,7 @@ export interface AndroidBackState {
   chatOpen: boolean;
   isSoftKeyboardOpen: boolean;
   confirmLeaveLobbyOpen?: boolean;
+  lobbyInviteOpen?: boolean;
   downloadModalOpen?: boolean;
   rulesOpen?: boolean;
   privacyOpen?: boolean;
@@ -122,6 +124,9 @@ export function resolveAndroidBackAction(state: AndroidBackState): AndroidBackAc
   if (state.confirmLeaveLobbyOpen) {
     return 'close_confirm_leave_lobby';
   }
+  if (state.lobbyInviteOpen) {
+    return 'close_lobby_invite';
+  }
   if (state.downloadModalOpen) {
     return 'close_download_modal';
   }
@@ -169,6 +174,7 @@ export function hasInAppBackTarget(
   }
   return Boolean(
     state.confirmLeaveLobbyOpen ||
+      state.lobbyInviteOpen ||
       state.downloadModalOpen ||
       state.rulesOpen ||
       state.privacyOpen ||
@@ -190,6 +196,8 @@ export function willStillHaveBackTargetAfterAction(
   switch (action) {
     case 'close_confirm_leave_lobby':
       return hasInAppBackTarget({ ...state, confirmLeaveLobbyOpen: false });
+    case 'close_lobby_invite':
+      return hasInAppBackTarget({ ...state, lobbyInviteOpen: false });
     case 'close_download_modal':
       return hasInAppBackTarget({ ...state, downloadModalOpen: false });
     case 'close_rules':
@@ -281,6 +289,7 @@ export interface MobileBackNavigationOptions {
   getState: () => Omit<AndroidBackState, 'isSoftKeyboardOpen'>;
   onCloseChat: () => void;
   onCloseConfirmLeaveLobby?: () => void;
+  onCloseLobbyInvite?: () => void;
   onOpenConfirmLeaveLobby?: () => void;
   onCloseDownloadModal?: () => void;
   onCloseRules?: () => void;
@@ -437,6 +446,9 @@ export function installMobileBackNavigationController(
     switch (action) {
       case 'close_confirm_leave_lobby':
         options.onCloseConfirmLeaveLobby?.();
+        break;
+      case 'close_lobby_invite':
+        options.onCloseLobbyInvite?.();
         break;
       case 'close_download_modal':
         options.onCloseDownloadModal?.();

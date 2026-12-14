@@ -730,7 +730,9 @@ describe('Anti-cheat projection & full server-authoritative match flow', () => {
     });
     assert.equal(started.ok, true);
 
-    // Host converts Guest2 to a bot during match
+    // Guest2 disconnects, then host converts Guest2 to a bot during match
+    connected.delete('pirate_guest_0002');
+    handleMemberDisconnected(state, 'pirate_guest_0002', connected, t0 + 150);
     const converted = applyClientAction({
       state,
       uid: 'pirate_host_0001',
@@ -1050,7 +1052,19 @@ describe('Anti-cheat projection & full server-authoritative match flow', () => {
     assert.equal(premoveRes.ok, true);
     assert.equal(state.turnDeadlineAt, deadlineBeforePremove);
 
-    // Convert guest to bot -> push token deleted, hand hidden from converted uid, and actions rejected
+    // Trying to convert an ONLINE guest to bot must be rejected
+    const rejectOnlineConv = applyClientAction({
+      state,
+      uid: 'pirate_host_0001',
+      msg: { type: 'convert_to_bot', targetPlayerId: 'pirate_guest_0002' },
+      connectedUids: connected,
+      nowMs: playStartMs + 3_500,
+    });
+    assert.equal(rejectOnlineConv.ok, false);
+
+    // Once guest goes offline, convert guest to bot -> push token deleted, hand hidden from converted uid, and actions rejected
+    connected.delete('pirate_guest_0002');
+    handleMemberDisconnected(state, 'pirate_guest_0002', connected, playStartMs + 3_800);
     const convRes = applyClientAction({
       state,
       uid: 'pirate_host_0001',
@@ -1766,6 +1780,12 @@ describe('Server game adapter & registry', () => {
     assert.equal(state.matchRanked, true);
     assert.equal(buildClientRoomSnapshot(state, 'pirate_host_0001', connected, t0 + 550).isRankedMatch, true);
 
+    // Mark anonymous & guest offline before host can replace them with bots
+    connected.delete('pirate_anon_0003');
+    handleMemberDisconnected(state, 'pirate_anon_0003', connected, t0 + 560);
+    connected.delete('pirate_guest_0002');
+    handleMemberDisconnected(state, 'pirate_guest_0002', connected, t0 + 570);
+
     // Converting anonymous player needs NO abandonVerdict
     const convAnon = applyClientAction({
       state,
@@ -1822,13 +1842,11 @@ describe('Server game adapter & registry', () => {
     assert.equal(ivanScore.badges, undefined, 'abandoned loss must not inherit replacement bot badges');
     assert.ok(ivanScore.rank > claudioScore.rank, 'abandoned loss must rank strictly below finishing players');
 
-    // If verdict were 'ignore', Ivan is completely excluded while Claudio vs initial Avanzato bot still scores
+    // If verdict were 'ignore', Ivan is excluded leaving only 1 human vs 1 initial bot (< RANKED_SOLO_MIN_BOTS=3),
+    // so ranked scoring is cleanly skipped to prevent 1v1-bot ELO loopholes.
     state.matchAbandonVerdicts = { pirate_guest_0002: 'ignore' };
     const ignorePayload = buildOnlineMatchScoringPayload(state);
-    assert.ok(ignorePayload);
-    assert.equal(ignorePayload.humans.length, 1);
-    assert.equal(ignorePayload.humans[0].accountUserId, 'usr_claudio');
-    assert.equal(ignorePayload.bots.length, 1);
+    assert.equal(ignorePayload, null);
   });
 
   it('ranks solo human vs >= 3 Avanzato bots (online only) and routes < 3 or non-Avanzato bot rooms to offline stats', () => {
@@ -2068,7 +2086,9 @@ describe('Server game adapter & registry', () => {
     assert.equal(rejoinRes.ok, true);
     assert.deepEqual(state.memberSpecialRulesByUid?.pirate_ivan_0002, ['legge_ivan_perpetua']);
 
-    // Converting Ivan to bot strips his special rule from the active match
+    // Ivan disconnects, then converting Ivan to bot strips his special rule from the active match
+    connected.delete('pirate_ivan_0002');
+    handleMemberDisconnected(state, 'pirate_ivan_0002', connected, t0 + 450);
     const convRes = applyClientAction({
       state,
       uid: 'pirate_host_0001',
@@ -2281,7 +2301,9 @@ describe('Server game adapter & registry', () => {
     assert.equal(state.matchRanked, true);
     assert.ok(state.match);
 
-    // Mark Luca as abandoned with verdict 'ignore' -> must be excluded from matchEloUpdates
+    // Mark Luca offline then abandoned with verdict 'ignore' -> must be excluded from matchEloUpdates
+    connected.delete('pirate_p3_0003');
+    handleMemberDisconnected(state, 'pirate_p3_0003', connected, t0 + 55);
     applyClientAction({
       state,
       uid: 'pirate_host_0001',
@@ -2396,5 +2418,103 @@ describe('Server game adapter & registry', () => {
     });
     const upgradedSnap = buildClientRoomSnapshot(state, 'pirate_p2_0002', connected, t0 + 50);
     assert.equal(upgradedSnap.playerTitlesByUid?.['pirate_p2_0002'], 'AMM');
+  });
+
+  it('rejects duplicate Google account seats, blocks convert_to_bot on eliminated/GAME_OVER targets, and enforces solo-bot minimum after ignore verdicts', () => {
+    const t0 = 1_700_000_000_000;
+    const { state } = createInitialRoomState({
+      roomCode: 'GUARD1',
+      hostUid: 'pirate_host_0001',
+      hostName: 'Claudio',
+      accountUserId: 'usr_claudio',
+      rules: { initialLives: 2, initialCards: 3, turnTimerSeconds: 20, botDifficulty: 'difficile', bonusLifeOnBlindWin: true },
+      nowMs: t0,
+    });
+
+    // 1. Same Google accountUserId trying to occupy a second seat is rejected with 409
+    const dupAccountJoin = joinOrRejoinRoom({
+      state,
+      uid: 'pirate_alt_device_9999',
+      playerName: 'ClaudioAlt',
+      accountUserId: 'usr_claudio',
+      nowMs: t0 + 10,
+    });
+    assert.equal(dupAccountJoin.ok, false);
+    if (!dupAccountJoin.ok) {
+      assert.equal(dupAccountJoin.httpStatus, 409);
+    }
+
+    // 2. 2 verified humans + 1 Avanzato bot starts ranked, but if 2nd human is converted with 'ignore',
+    //    only 1 human + 1 initial bot remains (< RANKED_SOLO_MIN_BOTS=3), so ranked scoring MUST return null!
+    const p2Join = joinOrRejoinRoom({
+      state,
+      uid: 'pirate_p2_0002',
+      playerName: 'Marco',
+      accountUserId: 'usr_marco',
+      nowMs: t0 + 20,
+    });
+    assert.equal(p2Join.ok, true);
+    const connected = new Set(['pirate_host_0001', 'pirate_p2_0002']);
+    applyClientAction({
+      state,
+      uid: 'pirate_host_0001',
+      msg: { type: 'add_bot', botName: 'Barbossa' },
+      connectedUids: connected,
+      nowMs: t0 + 30,
+    });
+    const started = applyClientAction({
+      state,
+      uid: 'pirate_host_0001',
+      msg: { type: 'start_match' },
+      connectedUids: connected,
+      nowMs: t0 + 40,
+    });
+    assert.equal(started.ok, true);
+    assert.equal(state.matchRanked, true);
+    assert.ok(state.match);
+    // Bonus Balu is disabled at 3 players (< 4), matching biscaEngine & lobby UI
+    assert.equal(state.match.rules.bonusLifeOnBlindWin, false);
+
+    // Eliminated offline target cannot be converted to bot
+    connected.delete('pirate_p2_0002');
+    handleMemberDisconnected(state, 'pirate_p2_0002', connected, t0 + 50);
+    const p2Seat = state.match.players.find((p) => p.id === 'pirate_p2_0002')!;
+    p2Seat.eliminated = true;
+    const convEliminated = applyClientAction({
+      state,
+      uid: 'pirate_host_0001',
+      msg: { type: 'convert_to_bot', targetPlayerId: 'pirate_p2_0002', abandonVerdict: 'ignore' },
+      connectedUids: connected,
+      nowMs: t0 + 55,
+    });
+    assert.equal(convEliminated.ok, false);
+
+    // GAME_OVER match rejects convert_to_bot even on alive offline seat
+    p2Seat.eliminated = false;
+    state.match.phase = 'GAME_OVER';
+    const convGameOver = applyClientAction({
+      state,
+      uid: 'pirate_host_0001',
+      msg: { type: 'convert_to_bot', targetPlayerId: 'pirate_p2_0002', abandonVerdict: 'ignore' },
+      connectedUids: connected,
+      nowMs: t0 + 58,
+    });
+    assert.equal(convGameOver.ok, false);
+
+    // Restoring PLAYING lets host convert offline alive Marco with 'ignore'
+    state.match.phase = 'PLAYING';
+    const convOk = applyClientAction({
+      state,
+      uid: 'pirate_host_0001',
+      msg: { type: 'convert_to_bot', targetPlayerId: 'pirate_p2_0002', abandonVerdict: 'ignore' },
+      connectedUids: connected,
+      nowMs: t0 + 60,
+    });
+    assert.equal(convOk.ok, true);
+
+    // When match ends, 1 human vs 1 initial bot is NOT eligible for ranked scoring
+    state.match.phase = 'GAME_OVER';
+    state.match.winnerIds = ['pirate_host_0001'];
+    assert.equal(buildOnlineMatchScoringPayload(state), null);
   });
 });

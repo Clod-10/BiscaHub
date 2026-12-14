@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Award,
@@ -141,6 +141,9 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
   // Compact header friend action state
   const [friendBusy, setFriendBusy] = useState(false);
   const [friendStatusOverride, setFriendStatusOverride] = useState<FriendshipStatus | null>(null);
+  const [confirmUnfriend, setConfirmUnfriend] = useState(false);
+  const [friendError, setFriendError] = useState<string | null>(null);
+  const eloChartFillId = useId();
 
   const profileRequestSeqRef = useRef(0);
   const ledgerRequestSeqRef = useRef(0);
@@ -242,6 +245,8 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
       setSelectedChartIdx(null);
       setFriendBusy(false);
       setFriendStatusOverride(null);
+      setConfirmUnfriend(false);
+      setFriendError(null);
       return;
     }
     setProfile(null);
@@ -261,6 +266,8 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
     setSelectedChartIdx(null);
     setFriendBusy(false);
     setFriendStatusOverride(null);
+    setConfirmUnfriend(false);
+    setFriendError(null);
     void loadProfile(userId);
     return () => {
       profileRequestSeqRef.current += 1;
@@ -318,6 +325,10 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
           setConfirmDeleteOpen(false);
           return;
         }
+        if (confirmUnfriend) {
+          setConfirmUnfriend(false);
+          return;
+        }
         if (editingNick) {
           setEditingNick(false);
           return;
@@ -327,14 +338,28 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [userId, busy, ledgerOpen, beerPopupOpen, confirmDeleteOpen, editingNick, onClose]);
+  }, [userId, busy, ledgerOpen, beerPopupOpen, confirmDeleteOpen, confirmUnfriend, editingNick, onClose]);
 
   const activeGameMeta = GAME_CATALOG[selectedGame];
   const isActiveGamePlayable = isPlayableGameType(selectedGame);
+  const gameSection = profile?.games?.[selectedGame] ?? null;
+
+  const chartModel = useMemo(() => {
+    if (!eloChartOpen || !profile || !gameSection) return null;
+    return buildEloChartModel({
+      seedKey: `${profile.user.id}:${selectedGame}`,
+      history: gameSection.online.eloHistory,
+      currentElo: gameSection.online.elo,
+      peakElo: gameSection.online.peakElo,
+      gamesPlayed: gameSection.online.gamesPlayed,
+      wins: gameSection.online.wins,
+      width: 320,
+      height: 112,
+    });
+  }, [eloChartOpen, profile, selectedGame, gameSection]);
 
   if (!userId) return null;
 
-  const gameSection = profile?.games?.[selectedGame] ?? null;
   const nextNickChangeAt = profile?.nextNicknameChangeAt ?? null;
   const nickCooldownActive = Boolean(nextNickChangeAt && nextNickChangeAt > Date.now());
 
@@ -381,7 +406,13 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
 
   const handleFriendHeaderAction = async () => {
     if (!profile || profile.isSelf || !isViewerLoggedIn || friendBusy) return;
+    if (effectiveFriendStatus === 'accepted' && !confirmUnfriend) {
+      setConfirmUnfriend(true);
+      setFriendError(null);
+      return;
+    }
     setFriendBusy(true);
+    setFriendError(null);
     try {
       if (effectiveFriendStatus === 'none') {
         const res = await sendFriendRequest(profile.user.id);
@@ -395,10 +426,15 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
       } else if (effectiveFriendStatus === 'accepted') {
         const res = await removeFriend(profile.user.id);
         setFriendStatusOverride(res.friendshipStatus);
+        setConfirmUnfriend(false);
       }
       onFriendsChanged?.();
-    } catch {
-      // Keep previous state on transient network failure
+    } catch (err) {
+      setFriendError(
+        err instanceof AccountApiError
+          ? err.message
+          : 'Operazione amicizia non riuscita. Riprova.'
+      );
     } finally {
       setFriendBusy(false);
     }
@@ -462,61 +498,84 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
           </div>
           <div className="flex items-center gap-1.5 shrink-0">
             {isViewerLoggedIn && profile && !profile.isSelf && !isSelfFallback && (
-              <button
-                type="button"
-                data-testid="profile-friend-action-btn"
-                disabled={friendBusy}
-                onClick={() => void handleFriendHeaderAction()}
-                title={
-                  effectiveFriendStatus === 'accepted'
-                    ? 'Amici (clicca per rimuovere)'
-                    : effectiveFriendStatus === 'pending_outgoing'
-                      ? 'Richiesta inviata (clicca per annullare)'
-                      : effectiveFriendStatus === 'pending_incoming'
-                        ? 'Accetta richiesta di amicizia'
-                        : 'Aggiungi agli amici'
-                }
-                aria-label={
-                  effectiveFriendStatus === 'accepted'
-                    ? 'Amici'
-                    : effectiveFriendStatus === 'pending_outgoing'
-                      ? 'Richiesta in attesa'
-                      : effectiveFriendStatus === 'pending_incoming'
-                        ? 'Accetta richiesta di amicizia'
-                        : 'Aggiungi agli amici'
-                }
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-semibold transition-colors disabled:opacity-50 cursor-pointer shrink-0 ${
-                  effectiveFriendStatus === 'accepted'
-                    ? 'bg-[#0f291c] border-[#34d399]/50 text-[#6ee7b7] hover:bg-[#173626]'
-                    : effectiveFriendStatus === 'pending_incoming'
-                      ? 'bg-[#d4a74a] border-[#f5d078] text-[#140e09] hover:bg-[#e5b95f]'
+              effectiveFriendStatus === 'accepted' && confirmUnfriend ? (
+                <div className="inline-flex items-center gap-1 shrink-0">
+                  <button
+                    type="button"
+                    data-testid="profile-friend-confirm-remove-btn"
+                    disabled={friendBusy}
+                    onClick={() => void handleFriendHeaderAction()}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[#f87171]/60 bg-[#3a1414] text-[#fecaca] hover:bg-[#4c1a1a] text-xs font-semibold transition-colors disabled:opacity-50 cursor-pointer shrink-0"
+                  >
+                    Rimuovi?
+                  </button>
+                  <button
+                    type="button"
+                    disabled={friendBusy}
+                    onClick={() => setConfirmUnfriend(false)}
+                    aria-label="Annulla rimozione amico"
+                    className="p-1.5 rounded-lg border border-white/15 bg-[#1b140e] text-[#cbbba0] hover:text-white hover:bg-white/10 transition-colors cursor-pointer shrink-0"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  data-testid="profile-friend-action-btn"
+                  disabled={friendBusy}
+                  onClick={() => void handleFriendHeaderAction()}
+                  title={
+                    effectiveFriendStatus === 'accepted'
+                      ? 'Amici (clicca per rimuovere)'
                       : effectiveFriendStatus === 'pending_outgoing'
-                        ? 'bg-[#231910] border-white/15 text-[#cbbba0] hover:text-white hover:border-white/30'
-                        : 'bg-[#2a1d0d] border-[#d4a74a]/55 text-[#f5d078] hover:bg-[#382610] hover:border-[#f5d078]'
-                }`}
-              >
-                {effectiveFriendStatus === 'accepted' ? (
-                  <>
-                    <Users className="w-3.5 h-3.5" />
-                    <span className="hidden sm:inline">Amici</span>
-                  </>
-                ) : effectiveFriendStatus === 'pending_incoming' ? (
-                  <>
-                    <UserCheck className="w-3.5 h-3.5" />
-                    <span>Accetta</span>
-                  </>
-                ) : effectiveFriendStatus === 'pending_outgoing' ? (
-                  <>
-                    <Clock className="w-3.5 h-3.5" />
-                    <span className="hidden sm:inline">In attesa</span>
-                  </>
-                ) : (
-                  <>
-                    <UserPlus className="w-3.5 h-3.5" />
-                    <span className="hidden sm:inline">Aggiungi</span>
-                  </>
-                )}
-              </button>
+                        ? 'Richiesta inviata (clicca per annullare)'
+                        : effectiveFriendStatus === 'pending_incoming'
+                          ? 'Accetta richiesta di amicizia'
+                          : 'Aggiungi agli amici'
+                  }
+                  aria-label={
+                    effectiveFriendStatus === 'accepted'
+                      ? 'Amici'
+                      : effectiveFriendStatus === 'pending_outgoing'
+                        ? 'Richiesta in attesa'
+                        : effectiveFriendStatus === 'pending_incoming'
+                          ? 'Accetta richiesta di amicizia'
+                          : 'Aggiungi agli amici'
+                  }
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-semibold transition-colors disabled:opacity-50 cursor-pointer shrink-0 ${
+                    effectiveFriendStatus === 'accepted'
+                      ? 'bg-[#0f291c] border-[#34d399]/50 text-[#6ee7b7] hover:bg-[#173626]'
+                      : effectiveFriendStatus === 'pending_incoming'
+                        ? 'bg-[#d4a74a] border-[#f5d078] text-[#140e09] hover:bg-[#e5b95f]'
+                        : effectiveFriendStatus === 'pending_outgoing'
+                          ? 'bg-[#231910] border-white/15 text-[#cbbba0] hover:text-white hover:border-white/30'
+                          : 'bg-[#2a1d0d] border-[#d4a74a]/55 text-[#f5d078] hover:bg-[#382610] hover:border-[#f5d078]'
+                  }`}
+                >
+                  {effectiveFriendStatus === 'accepted' ? (
+                    <>
+                      <Users className="w-3.5 h-3.5" />
+                      <span className="hidden sm:inline">Amici</span>
+                    </>
+                  ) : effectiveFriendStatus === 'pending_incoming' ? (
+                    <>
+                      <UserCheck className="w-3.5 h-3.5" />
+                      <span>Accetta</span>
+                    </>
+                  ) : effectiveFriendStatus === 'pending_outgoing' ? (
+                    <>
+                      <Clock className="w-3.5 h-3.5" />
+                      <span className="hidden sm:inline">In attesa</span>
+                    </>
+                  ) : (
+                    <>
+                      <UserPlus className="w-3.5 h-3.5" />
+                      <span className="hidden sm:inline">Aggiungi</span>
+                    </>
+                  )}
+                </button>
+              )
             )}
             {profile?.user.isCreator && profile.isSelf && (
               <button
@@ -544,6 +603,22 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
 
         {/* Scrollable Body */}
         <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-4 sm:py-5 space-y-5">
+          {friendError && (
+            <div
+              role="alert"
+              className="rounded-lg bg-[#2a1212] border border-[#f87171]/45 px-3 py-2 text-xs text-[#fca5a5] flex items-center justify-between gap-2"
+            >
+              <span>{friendError}</span>
+              <button
+                type="button"
+                onClick={() => setFriendError(null)}
+                aria-label="Chiudi errore amicizia"
+                className="p-0.5 text-[#fca5a5]/80 hover:text-white cursor-pointer shrink-0"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
           {loading && !profile && (
             <div
               className="space-y-4 py-1"
@@ -738,16 +813,6 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
                     </div>
 
                     {eloChartOpen && (() => {
-                      const chartModel = buildEloChartModel({
-                        seedKey: `${profile.user.id}:${selectedGame}`,
-                        history: gameSection.online.eloHistory,
-                        currentElo: gameSection.online.elo,
-                        peakElo: gameSection.online.peakElo,
-                        gamesPlayed: gameSection.online.gamesPlayed,
-                        wins: gameSection.online.wins,
-                        width: 320,
-                        height: 112,
-                      });
                       if (!chartModel) {
                         return (
                           <div
@@ -768,9 +833,19 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
                         clientX: number,
                         svgEl: SVGSVGElement
                       ) => {
-                        const rect = svgEl.getBoundingClientRect();
-                        if (rect.width <= 0) return;
-                        const svgX = ((clientX - rect.left) / rect.width) * 320;
+                        let svgX: number;
+                        const ctm =
+                          typeof svgEl.getScreenCTM === 'function' ? svgEl.getScreenCTM() : null;
+                        if (ctm && typeof svgEl.createSVGPoint === 'function') {
+                          const pt = svgEl.createSVGPoint();
+                          pt.x = clientX;
+                          pt.y = 0;
+                          svgX = pt.matrixTransform(ctm.inverse()).x;
+                        } else {
+                          const rect = svgEl.getBoundingClientRect();
+                          if (rect.width <= 0) return;
+                          svgX = ((clientX - rect.left) / rect.width) * 320;
+                        }
                         const nearest = findNearestEloChartNodeIndex(chartModel.nodes, svgX);
                         setSelectedChartIdx(nearest);
                       };
@@ -839,7 +914,7 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
                             }}
                           >
                             <defs>
-                              <linearGradient id="elo-chart-fill" x1="0" y1="0" x2="0" y2="1">
+                              <linearGradient id={eloChartFillId} x1="0" y1="0" x2="0" y2="1">
                                 <stop offset="0%" stopColor="#f5d078" stopOpacity="0.28" />
                                 <stop offset="100%" stopColor="#f5d078" stopOpacity="0.01" />
                               </linearGradient>
@@ -905,17 +980,44 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
                               </>
                             )}
                             {chartModel.areaPath && (
-                              <path d={chartModel.areaPath} fill="url(#elo-chart-fill)" />
+                              <path d={chartModel.areaPath} fill={`url(#${eloChartFillId})`} />
                             )}
-                            {chartModel.linePath && (
-                              <path
-                                d={chartModel.linePath}
-                                fill="none"
-                                stroke="#f5d078"
-                                strokeWidth="2.1"
-                                strokeLinecap="round"
-                                strokeLinejoin="round"
-                              />
+                            {chartModel.hasEstimatedHistory ? (
+                              <>
+                                {chartModel.estimatedLinePath && (
+                                  <path
+                                    d={chartModel.estimatedLinePath}
+                                    fill="none"
+                                    stroke="#cbbba0"
+                                    strokeWidth="1.75"
+                                    strokeDasharray="3 3"
+                                    strokeOpacity="0.7"
+                                    strokeLinecap="round"
+                                    strokeLinejoin="round"
+                                  />
+                                )}
+                                {chartModel.realLinePath && (
+                                  <path
+                                    d={chartModel.realLinePath}
+                                    fill="none"
+                                    stroke="#f5d078"
+                                    strokeWidth="2.1"
+                                    strokeLinecap="round"
+                                    strokeLinejoin="round"
+                                  />
+                                )}
+                              </>
+                            ) : (
+                              chartModel.linePath && (
+                                <path
+                                  d={chartModel.linePath}
+                                  fill="none"
+                                  stroke="#f5d078"
+                                  strokeWidth="2.1"
+                                  strokeLinecap="round"
+                                  strokeLinejoin="round"
+                                />
+                              )
                             )}
                             {/* Chess.com-style vertical guide + single active marker on the continuous curve */}
                             <line
@@ -1297,7 +1399,8 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
               id="creator-beer-modal-title"
               className="font-display text-xl font-bold text-[#f5d078] leading-snug"
             >
-              Congratulazioni! Hai ricevuto ufficialmente l&apos;onore di offrire una birra a Clod!
+              Congratulazioni! Hai ricevuto ufficialmente l&apos;onore di offrire una birra a{' '}
+              {profile?.user.nickname ?? 'Clod'}!
             </h3>
             <p
               data-testid="creator-beer-status"

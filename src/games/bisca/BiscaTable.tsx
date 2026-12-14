@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowUpDown,
   Award,
@@ -50,7 +50,7 @@ import { TableFeltBackground } from '../../components/TableFeltBackground';
 import { RoomLiveChat } from '../../components/RoomLiveChat';
 import { EloMilestoneModal } from '../../components/EloMilestoneModal';
 import { PlayerIdentityBadge } from '../../components/VerifiedAccountBadge';
-import type { PirateTitleCode } from '../elo';
+import { INITIAL_ELO, type PirateTitleCode } from '../elo';
 import type { AbandonVerdict } from '../../services/accountProtocol';
 import type { RealtimePlayerEloDelta } from '../../services/realtimeProtocol';
 import type { TableBackResult } from '../../utils/androidBackButton';
@@ -101,7 +101,9 @@ import {
   shouldTriggerPiccionatoParrotFlight,
   sortHandCards,
   triggerMobileVibration,
+  type BoxRectLike,
   type HandSortMode,
+  type Point2D,
 } from '../../utils/handHelpers';
 import {
   resolveOnlinePlayerStatus,
@@ -385,7 +387,10 @@ export const GameTable: React.FC<GameTableProps> = ({
   turnKeyRef.current = turnKey;
   const [expiredTurnKey, setExpiredTurnKey] = useState<string | null>(null);
   const seatRefs = useRef<Map<string, HTMLDivElement | null>>(new Map());
+  const seatRectsCacheRef = useRef<Map<string, BoxRectLike>>(new Map());
   const trickCenterRef = useRef<HTMLDivElement | null>(null);
+  const trickCenterRectCacheRef = useRef<BoxRectLike | null>(null);
+  const [trickCollectVector, setTrickCollectVector] = useState<Point2D | null>(null);
   const [cardDragState, setCardDragState] = useState<{
     dragging: boolean;
     readyToPlay: boolean;
@@ -543,6 +548,14 @@ export const GameTable: React.FC<GameTableProps> = ({
     }
     return new Set(getLegalCardsForPlay(humanPlayer.hand).map((c) => c.id));
   }, [canHumanPlayNow, humanPlayer.hand]);
+
+  useEffect(() => {
+    if (!canHumanPlayNow && !canHumanPremoveNow) {
+      setCardDragState((prev) =>
+        prev.dragging || prev.readyToPlay ? { dragging: false, readyToPlay: false } : prev
+      );
+    }
+  }, [canHumanPlayNow, canHumanPremoveNow]);
 
   const matchRef = useRef(match);
   matchRef.current = match;
@@ -833,6 +846,10 @@ export const GameTable: React.FC<GameTableProps> = ({
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        if (activeMilestone) {
+          setActiveMilestone(null);
+          return;
+        }
         if (pendingAbandonTarget) return;
         setSelectedCardId(null);
         if (!isActiveHumanSingleAceChoice) {
@@ -850,10 +867,14 @@ export const GameTable: React.FC<GameTableProps> = ({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isActiveHumanSingleAceChoice, pendingAbandonTarget]);
+  }, [activeMilestone, isActiveHumanSingleAceChoice, pendingAbandonTarget]);
 
   const tableBackActionRef = useRef<() => TableBackResult>(() => 'opened_confirm');
   tableBackActionRef.current = () => {
+    if (activeMilestone) {
+      setActiveMilestone(null);
+      return 'closed_overlay';
+    }
     if (confirmLeaveOpen) {
       setConfirmLeaveOpen(false);
       return 'closed_overlay';
@@ -1162,6 +1183,23 @@ export const GameTable: React.FC<GameTableProps> = ({
   // Universal automatic bid phrases for BOTH bots and human players (does NOT consume manual phrase cooldown):
   // 0 -> Tarallo, 1 -> Mezzo Soldato, 2 -> Soldato Desmond, 3 -> Famiglia Desmond
   useEffect(() => {
+    // Use a deterministic PRNG seeded from the room/round/declaration snapshot so all
+    // online clients agree on personality chatter rolls (e.g. Cotton staying silent).
+    const seedText = `${roomCode ?? 'offline'}|${match.roundIndex}|${match.players
+      .map((p) => `${p.id}=${p.declaration ?? '-'}`)
+      .join(',')}`;
+    let state = 2166136261;
+    for (let i = 0; i < seedText.length; i++) {
+      state ^= seedText.charCodeAt(i);
+      state = Math.imul(state, 16777619);
+    }
+    const seededRng = () => {
+      state = (state + 0x6d2b79f5) | 0;
+      let t = Math.imul(state ^ (state >>> 15), 1 | state);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+
     const { events, nextDeclarations, nextRoundIndex } = collectAutoBidReactions({
       phase: match.phase,
       roundIndex: match.roundIndex,
@@ -1170,6 +1208,7 @@ export const GameTable: React.FC<GameTableProps> = ({
       prevRoundIndex: prevBidRoundRef.current,
       spokenBidKeys: spokenBidKeysRef.current,
       botPersonalities: Boolean(match.rules.botPersonalities),
+      rng: seededRng,
     });
     prevBidDeclsRef.current = nextDeclarations;
     prevBidRoundRef.current = nextRoundIndex;
@@ -1177,7 +1216,7 @@ export const GameTable: React.FC<GameTableProps> = ({
     events.forEach((ev, idx) => {
       scheduleLocalBidReaction(ev.playerId, ev.reaction.emoji, ev.reaction.text, 160 + idx * 320);
     });
-  }, [match.phase, match.roundIndex, match.players, match.rules.botPersonalities]);
+  }, [match.phase, match.roundIndex, match.players, match.rules.botPersonalities, roomCode]);
 
   // Bot impatient reactions ("JAMOOOO", "Lo zì...") when a human player takes a long time on their turn (offline only; server handles online)
   useEffect(() => {
@@ -2118,19 +2157,49 @@ export const GameTable: React.FC<GameTableProps> = ({
     match.phase === 'ROUND_SUMMARY' ? match.history[match.history.length - 1] : undefined;
   const isRoundSummaryIvan = Boolean(latestSummaryEntry?.leggeIvanTriggered);
   const isRoundSummaryBlindBonus = Boolean(latestSummaryEntry?.blindBonusTriggered);
-  const trickCollectVector = useMemo(() => {
-    if (match.phase !== 'TRICK_COMPLETE' || !trickCollecting || !resolvedTrickWinnerId) {
-      return null;
-    }
-    const winnerEl = seatRefs.current.get(resolvedTrickWinnerId);
+
+  useLayoutEffect(() => {
     const trickEl = trickCenterRef.current;
-    return computeTrickCollectionVector(
-      winnerEl?.getBoundingClientRect(),
-      trickEl?.getBoundingClientRect(),
-      resolvedTrickWinnerId === humanPlayer.id,
-      viewportWidth < 640
-    );
-  }, [match.phase, trickCollecting, resolvedTrickWinnerId, humanPlayer.id, viewportWidth]);
+    const rawTrickRect = trickEl ? trickEl.getBoundingClientRect() : null;
+    trickCenterRectCacheRef.current = rawTrickRect
+      ? {
+          left: rawTrickRect.left,
+          top: rawTrickRect.top,
+          width: rawTrickRect.width,
+          height: rawTrickRect.height,
+        }
+      : null;
+
+    const nextSeats = new Map<string, BoxRectLike>();
+    seatRefs.current.forEach((el, id) => {
+      if (!el) return;
+      const r = el.getBoundingClientRect();
+      nextSeats.set(id, { left: r.left, top: r.top, width: r.width, height: r.height });
+    });
+    seatRectsCacheRef.current = nextSeats;
+
+    if (match.phase === 'TRICK_COMPLETE' && trickCollecting && resolvedTrickWinnerId) {
+      const nextVec = computeTrickCollectionVector(
+        nextSeats.get(resolvedTrickWinnerId),
+        trickCenterRectCacheRef.current,
+        resolvedTrickWinnerId === humanPlayer.id,
+        viewportWidth < 640
+      );
+      setTrickCollectVector((prev) =>
+        prev && prev.x === nextVec.x && prev.y === nextVec.y ? prev : nextVec
+      );
+    } else {
+      setTrickCollectVector((prev) => (prev === null ? prev : null));
+    }
+  }, [
+    match.phase,
+    match.players.length,
+    match.tableTrick.length,
+    trickCollecting,
+    resolvedTrickWinnerId,
+    humanPlayer.id,
+    viewportWidth,
+  ]);
 
   return (
     <div
@@ -2238,7 +2307,13 @@ export const GameTable: React.FC<GameTableProps> = ({
                 const isGhostPeekingOpp = canHumanGhostPeek && ghostViewEnabled && !isBlindRound;
                 const oppVisibleHand = getOpponentVisibleHand(opp.hand, isGhostPeekingOpp);
                 const canManageOppBot = Boolean(
-                  isOnline && isHost && !opp.isBot && !opp.eliminated && onConvertPlayerToBot
+                  isOnline &&
+                    isHost &&
+                    !opp.isBot &&
+                    !opp.eliminated &&
+                    !isOppOnline &&
+                    match.phase !== 'GAME_OVER' &&
+                    onConvertPlayerToBot
                 );
                 const isBotMenuVisible =
                   canManageOppBot && (confirmBotId === opp.id || botMenuOppId === opp.id);
@@ -2246,7 +2321,11 @@ export const GameTable: React.FC<GameTableProps> = ({
                   <div
                     key={opp.id}
                     ref={(el) => {
-                      seatRefs.current.set(opp.id, el);
+                      if (el) {
+                        seatRefs.current.set(opp.id, el);
+                      } else {
+                        seatRefs.current.delete(opp.id);
+                      }
                     }}
                     data-opponent-slot={oppIdx}
                     className={`relative flex flex-col items-center gap-1 sm:gap-2 min-w-0 ${slot.gridClass}`}
@@ -2687,8 +2766,8 @@ export const GameTable: React.FC<GameTableProps> = ({
                         : 'MIN'
                       : undefined;
                     const flightOrigin = getCardFlightOrigin(
-                      seatRefs.current.get(play.playerId)?.getBoundingClientRect(),
-                      trickCenterRef.current?.getBoundingClientRect(),
+                      seatRectsCacheRef.current.get(play.playerId),
+                      trickCenterRectCacheRef.current,
                       play.playerId === humanPlayer.id,
                       viewportWidth < 640
                     );
@@ -2912,7 +2991,11 @@ export const GameTable: React.FC<GameTableProps> = ({
               <div className="flex items-center gap-1.5 sm:gap-2 w-full min-w-0 xl:w-auto justify-between xl:justify-start">
               <div
                 ref={(el) => {
-                  seatRefs.current.set(humanPlayer.id, el);
+                  if (el) {
+                    seatRefs.current.set(humanPlayer.id, el);
+                  } else {
+                    seatRefs.current.delete(humanPlayer.id);
+                  }
                 }}
                 data-testid="human-player-info-box"
                 className={getHumanInfoBoxClass({
@@ -3174,7 +3257,7 @@ export const GameTable: React.FC<GameTableProps> = ({
                           disabled={!isInteractive}
                           onClick={isInteractive ? () => handleCardTap(card.id) : undefined}
                           onSwipePlay={isInteractive ? () => handleCardSwipe(card.id) : undefined}
-                          onDragStateChange={isInteractive ? handleCardDragStateChange : undefined}
+                          onDragStateChange={handleCardDragStateChange}
                         />
                       </div>
                     </div>
@@ -3230,7 +3313,7 @@ export const GameTable: React.FC<GameTableProps> = ({
                           disabled={!isInteractive}
                           onClick={isInteractive ? () => handleCardTap(card.id) : undefined}
                           onSwipePlay={isInteractive ? () => handleCardSwipe(card.id) : undefined}
-                          onDragStateChange={isInteractive ? handleCardDragStateChange : undefined}
+                          onDragStateChange={handleCardDragStateChange}
                         />
                       </div>
                     </div>
@@ -4016,7 +4099,7 @@ export const GameTable: React.FC<GameTableProps> = ({
 
       <EloMilestoneModal
         isOpen={Boolean(activeMilestone)}
-        newElo={activeMilestone?.newElo ?? 1200}
+        newElo={activeMilestone?.newElo ?? INITIAL_ELO}
         reachedMilestoneElo={activeMilestone?.reachedMilestoneElo ?? null}
         unlockedTitleCode={activeMilestone?.unlockedTitleCode ?? null}
         onClose={() => setActiveMilestone(null)}

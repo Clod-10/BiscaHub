@@ -576,3 +576,45 @@ test('buildBiscaMatchPlayerStats extracts exact bids, lives lost, ranks, and bad
   assert.equal(p2.livesLost, 3);
   assert.equal(p2.badges.attonnato, 2);
 });
+
+test('ELO guards: no asymmetric loss-cap inflation in pure solo-bot games, no synthetic 0.55 luck brake, and finite ELO fallback', () => {
+  // 1. Pure solo-bot match (humanShare === 0): losing at high ELO vs 1200 bots is NOT artificially capped at -18,
+  //    preventing asymmetric upward ELO farming inflation over repeated bot games.
+  const highVsBotsLoss = computePairwiseEloUpdates([
+    { id: 'hero', elo: 2100, rank: 4, isBot: false, gamesPlayed: 40 },
+    { id: 'b1', elo: 1200, rank: 1, isBot: true },
+    { id: 'b2', elo: 1200, rank: 2, isBot: true },
+    { id: 'b3', elo: 1200, rank: 3, isBot: true },
+  ]);
+  const highVsHumansLoss = computePairwiseEloUpdates([
+    { id: 'hero', elo: 2100, rank: 4, isBot: false, gamesPlayed: 40 },
+    { id: 'h1', elo: 1200, rank: 1, isBot: false, gamesPlayed: 40 },
+    { id: 'h2', elo: 1200, rank: 2, isBot: false, gamesPlayed: 40 },
+    { id: 'h3', elo: 1200, rank: 3, isBot: false, gamesPlayed: 40 },
+  ]);
+  // Against humans, loss cap (-18) still protects the favorite
+  assert.ok(highVsHumansLoss.hero.delta >= -18);
+  // Against bots only, loss reflects real Elo risk (stricter than human-table cap)
+  assert.ok(highVsBotsLoss.hero.delta < -18);
+
+  // 2. Luck brake must NOT penalize a winner when no opponent reported a performanceScore (otherPerfCount === 0)
+  const winWithNoOppPerf = computePairwiseEloUpdates([
+    { id: 'a', elo: 1200, rank: 1, isBot: false, gamesPlayed: 30, performanceScore: 0.2 },
+    { id: 'b', elo: 1200, rank: 2, isBot: false, gamesPlayed: 30 },
+  ]);
+  const winWithoutAnyPerf = computePairwiseEloUpdates([
+    { id: 'a', elo: 1200, rank: 1, isBot: false, gamesPlayed: 30 },
+    { id: 'b', elo: 1200, rank: 2, isBot: false, gamesPlayed: 30 },
+  ]);
+  assert.equal(winWithNoOppPerf.a.delta, winWithoutAnyPerf.a.delta);
+
+  // 3. Non-finite ELO inputs gracefully fall back to INITIAL_ELO without producing NaN
+  const nanSafe = computePairwiseEloUpdates([
+    { id: 'a', elo: Number.NaN, rank: 1, isBot: false, gamesPlayed: 10 },
+    { id: 'b', elo: Number.POSITIVE_INFINITY, rank: 2, isBot: false, gamesPlayed: 10 },
+  ]);
+  assert.equal(Number.isFinite(nanSafe.a.newElo), true);
+  assert.equal(Number.isFinite(nanSafe.b.newElo), true);
+  assert.equal(nanSafe.a.oldElo, 1000);
+  assert.equal(nanSafe.b.oldElo, 1000);
+});

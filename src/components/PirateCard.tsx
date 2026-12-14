@@ -413,6 +413,8 @@ export const PirateCard: React.FC<PirateCardProps> = React.memo(({
     dragging: false,
     readyToPlay: false,
   });
+  const onDragStateChangeRef = useRef(onDragStateChange);
+  onDragStateChangeRef.current = onDragStateChange;
 
   const reportDragState = (dragging: boolean, readyToPlay: boolean) => {
     if (
@@ -422,7 +424,7 @@ export const PirateCard: React.FC<PirateCardProps> = React.memo(({
       return;
     }
     lastDragReportRef.current = { dragging, readyToPlay };
-    onDragStateChange?.({ dragging, readyToPlay });
+    onDragStateChangeRef.current?.({ dragging, readyToPlay });
   };
 
   useEffect(() => {

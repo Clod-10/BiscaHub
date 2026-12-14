@@ -58,7 +58,16 @@ export default defineConfig(() => {
           skipWaiting: true,
           navigateFallbackDenylist: [/^\/\.well-known\//],
           maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
-          globPatterns: ['**/*.{js,css,html,ico,png,webp,svg,woff,woff2}'],
+          dontCacheBustURLsMatching: /^assets\/[^/]+-[A-Za-z0-9_-]{8}\./,
+          globPatterns: ['**/*.{js,css,html,ico,png,webp,svg,woff2}'],
+          globIgnores: [
+            'pwa-*.png',
+            'favicon.ico',
+            'favicon.png',
+            'apple-touch-icon.png',
+            'src/assets/images/00_icona_app_biscahub.webp',
+            'src/assets/images/up_is_down_map_real.webp',
+          ],
           runtimeCaching: [
             {
               urlPattern: /\/(?:src\/assets\/images|assets\/suits|assets\/pokemon)\//i,

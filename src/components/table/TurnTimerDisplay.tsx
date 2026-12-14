@@ -36,7 +36,10 @@ export const TurnTimerDisplay: React.FC<TurnTimerDisplayProps> = React.memo(
     serverClockOffsetMs,
     onExpiredTurnKeyChange,
   }) => {
-    const [remaining, setRemaining] = useState<number>(turnTimerSeconds);
+    const [timerState, setTimerState] = useState<{ key: string; remaining: number }>({
+      key: turnKey,
+      remaining: turnTimerSeconds,
+    });
     const lastCountdownTickRef = useRef<{ key: string; second: number | null }>({
       key: '',
       second: null,
@@ -67,7 +70,7 @@ export const TurnTimerDisplay: React.FC<TurnTimerDisplayProps> = React.memo(
         ? turnTimerSeconds
         : Math.max(0, Math.min(turnTimerSeconds, Math.ceil((deadlineMs - Date.now()) / 1000)));
 
-      setRemaining(initialRemaining);
+      setTimerState({ key: turnKey, remaining: initialRemaining });
       reportExpired(!isPausedOrDisabled && initialRemaining === 0 ? turnKey : null);
 
       if (isPausedOrDisabled) {
@@ -79,7 +82,11 @@ export const TurnTimerDisplay: React.FC<TurnTimerDisplayProps> = React.memo(
           0,
           Math.min(turnTimerSeconds, Math.ceil((deadlineMs - Date.now()) / 1000))
         );
-        setRemaining((prev) => (prev === nextRemaining ? prev : nextRemaining));
+        setTimerState((prev) =>
+          prev.key === turnKey && prev.remaining === nextRemaining
+            ? prev
+            : { key: turnKey, remaining: nextRemaining }
+        );
         if (nextRemaining === 0) {
           reportExpired(turnKey);
         }
@@ -102,10 +109,15 @@ export const TurnTimerDisplay: React.FC<TurnTimerDisplayProps> = React.memo(
       if (lastCountdownTickRef.current.key !== turnKey) {
         lastCountdownTickRef.current = { key: turnKey, second: null };
       }
+      // Wait for the timer sync effect to settle for the new turnKey so stale
+      // remaining seconds from the previous turn never trigger a spurious tick.
+      if (timerState.key !== turnKey) {
+        return;
+      }
       if (
         shouldPlayCountdownTick({
           turnTimerSeconds,
-          remainingSeconds: remaining,
+          remainingSeconds: timerState.remaining,
           lastTickedSecond: lastCountdownTickRef.current.second,
           isMyTurn,
           isBidPauseActive,
@@ -114,12 +126,13 @@ export const TurnTimerDisplay: React.FC<TurnTimerDisplayProps> = React.memo(
           phase,
         })
       ) {
-        lastCountdownTickRef.current = { key: turnKey, second: remaining };
+        lastCountdownTickRef.current = { key: turnKey, second: timerState.remaining };
         soundFx.playTimerTick();
       }
     }, [
       turnKey,
-      remaining,
+      timerState.key,
+      timerState.remaining,
       turnTimerSeconds,
       phase,
       isMyTurn,
@@ -128,9 +141,12 @@ export const TurnTimerDisplay: React.FC<TurnTimerDisplayProps> = React.memo(
       isBidSubmitting,
     ]);
 
+    const displayRemaining =
+      timerState.key === turnKey ? timerState.remaining : turnTimerSeconds;
+
     return (
       <span className="text-[#b4a489]">
-        {turnTimerSeconds === 0 ? '∞' : `${remaining}s`}
+        {turnTimerSeconds === 0 ? '∞' : `${displayRemaining}s`}
       </span>
     );
   }

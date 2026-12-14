@@ -405,7 +405,7 @@ export const biscaServerAdapter: ServerGameAdapter<BiscaRules, BiscaMatchState> 
   },
 
   resolveRulesForMatchStart(rules: BiscaRules, lobbyPlayerCount: number): BiscaRules {
-    return lobbyPlayerCount <= 2 ? { ...rules, bonusLifeOnBlindWin: false } : rules;
+    return lobbyPlayerCount < 4 ? { ...rules, bonusLifeOnBlindWin: false } : rules;
   },
 
   isBotDifficultyRanked(rules: BiscaRules): boolean {

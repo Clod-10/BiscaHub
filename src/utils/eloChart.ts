@@ -1,3 +1,4 @@
+import { MIN_ELO_FLOOR } from '../games/elo';
 import { INITIAL_ELO, type EloHistoryPoint } from '../services/accountProtocol';
 
 export interface EloChartNode {
@@ -140,7 +141,7 @@ function buildReconstructedPriorSeries(params: {
   );
   const rng = createSeededRng(seedKey);
   const winRate = totalGames > 0 ? wins / totalGames : 0.5;
-  const floorElo = Math.max(600, Math.min(INITIAL_ELO, anchorEndElo) - 55);
+  const floorElo = Math.max(MIN_ELO_FLOOR, Math.min(INITIAL_ELO, anchorEndElo) - 55);
   const ceilingElo = Math.max(INITIAL_ELO, anchorEndElo, peakElo);
 
   let eloValues: number[];

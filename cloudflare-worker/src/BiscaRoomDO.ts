@@ -1,4 +1,6 @@
 import { DurableObject } from 'cloudflare:workers';
+import { isGameType, type GameType } from '../../src/games/gameTypes';
+import { getServerGameAdapter, isServerGameRegistered } from './games/registry';
 import {
   REALTIME_WS_SUBPROTOCOL,
   type ClientWsMessage,
@@ -359,6 +361,7 @@ export class BiscaRoomDO extends DurableObject<WorkerEnv> {
         roomCode?: string;
         hostUid?: string;
         hostName?: string;
+        gameType?: GameType;
         rules?: Partial<RoomRules>;
         reclaimSecret?: string;
         accountUserId?: string;
@@ -369,6 +372,12 @@ export class BiscaRoomDO extends DurableObject<WorkerEnv> {
       const roomCode = typeof body.roomCode === 'string' ? body.roomCode : '';
       const hostUid = typeof body.hostUid === 'string' ? body.hostUid : '';
       const hostName = typeof body.hostName === 'string' ? body.hostName : '';
+      const gameType =
+        typeof body.gameType === 'string' &&
+        isGameType(body.gameType) &&
+        isServerGameRegistered(body.gameType)
+          ? body.gameType
+          : undefined;
       const reclaimSecret = typeof body.reclaimSecret === 'string' ? body.reclaimSecret : null;
       const accountUserId = typeof body.accountUserId === 'string' ? body.accountUserId : null;
       const specialRules = Array.isArray(body.specialRules) ? body.specialRules : null;
@@ -381,6 +390,7 @@ export class BiscaRoomDO extends DurableObject<WorkerEnv> {
         roomCode,
         hostUid,
         hostName,
+        ...(gameType ? { gameType } : {}),
         rules: body.rules,
         reclaimSecret,
         accountUserId,
@@ -542,6 +552,44 @@ export class BiscaRoomDO extends DurableObject<WorkerEnv> {
         headers.set('Sec-WebSocket-Protocol', acceptedProtocol);
       }
       return new Response(null, { status: 101, webSocket: client, headers });
+    }
+
+    if (request.method === 'GET' && url.pathname === '/internal/verify-invite') {
+      const accountUserId = url.searchParams.get('accountUserId') ?? '';
+      if (!accountUserId) {
+        return this.jsonResponse({ code: 'INVALID_REQUEST', message: 'Account mancante.' }, 400);
+      }
+      const state = await this.loadState();
+      if (!state) {
+        return this.jsonResponse(
+          { code: 'ROOM_NOT_FOUND', message: 'La stanza non esiste più o è scaduta.' },
+          404
+        );
+      }
+      if (state.status !== 'LOBBY') {
+        return this.jsonResponse(
+          { code: 'ALREADY_STARTED', message: 'La partita è già iniziata: non puoi più inviare inviti.' },
+          409
+        );
+      }
+      const adapter = getServerGameAdapter(state.gameType);
+      if (state.lobbyPlayers.length >= adapter.maxPlayers) {
+        return this.jsonResponse(
+          { code: 'ROOM_FULL', message: 'La stanza è già al completo.' },
+          409
+        );
+      }
+      const inviterInRoom = Object.entries(state.verifiedAccountsByUid ?? {}).some(
+        ([memberUid, accId]) =>
+          accId === accountUserId && state.memberUids.includes(memberUid)
+      );
+      if (!inviterInRoom) {
+        return this.jsonResponse(
+          { code: 'FORBIDDEN', message: 'Puoi invitare amici solo dalla stanza in cui ti trovi.' },
+          403
+        );
+      }
+      return this.jsonResponse({ ok: true }, 200);
     }
 
     return this.jsonResponse({ code: 'NOT_FOUND', message: 'Endpoint non trovato.' }, 404);

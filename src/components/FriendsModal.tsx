@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Check,
   Clock,
@@ -34,31 +34,41 @@ export const FriendsModal: React.FC<FriendsModalProps> = ({
   const [error, setError] = useState<string | null>(null);
   const [busyUserId, setBusyUserId] = useState<string | null>(null);
   const [confirmRemoveId, setConfirmRemoveId] = useState<string | null>(null);
+  const loadSeqRef = useRef(0);
 
   const loadFriends = useCallback(async () => {
+    const seq = ++loadSeqRef.current;
     setLoading(true);
     setError(null);
     try {
       const res = await fetchFriendsList();
+      if (loadSeqRef.current !== seq) return;
       setData(res);
       onFriendsUpdated?.(res);
     } catch (err) {
+      if (loadSeqRef.current !== seq) return;
       setError(
         err instanceof AccountApiError
           ? err.message
           : 'Impossibile caricare la lista amici.'
       );
     } finally {
-      setLoading(false);
+      if (loadSeqRef.current === seq) {
+        setLoading(false);
+      }
     }
   }, [onFriendsUpdated]);
 
   useEffect(() => {
     if (!isOpen) {
+      loadSeqRef.current += 1;
       setConfirmRemoveId(null);
       return;
     }
     void loadFriends();
+    return () => {
+      loadSeqRef.current += 1;
+    };
   }, [isOpen, loadFriends]);
 
   useEffect(() => {

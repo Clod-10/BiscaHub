@@ -2031,17 +2031,31 @@ export function chooseSmartBotDeclaration(
       runBidBatch(finalists, stage2Rollouts);
     }
 
-    let bestBid = finalists[0].bid;
-    let bestCombined = -Infinity;
     const rlWeight = 0.03;
-    const baseBestBid = finalists[0].bid;
-    for (const cand of finalists) {
+    const scoredFinalists = finalists.map((cand) => {
       const avgRollout = getBidRolloutAvg(cand.bid);
-      const baseCombined = (1 - rlWeight) * (avgRollout / 15) + rlWeight * cand.rlScore;
-      const combined = baseCombined + computeBidStyleAdjustment(cand.bid, baseBestBid, simRng);
+      return {
+        bid: cand.bid,
+        baseCombined: (1 - rlWeight) * (avgRollout / 15) + rlWeight * cand.rlScore,
+      };
+    });
+    // Anchor personality & table-pressure nudges to the post-Stage-2 leader (not stale Stage-1 order)
+    let baseBestBid = scoredFinalists[0].bid;
+    let bestBaseScore = scoredFinalists[0].baseCombined;
+    for (let i = 1; i < scoredFinalists.length; i++) {
+      if (scoredFinalists[i].baseCombined > bestBaseScore) {
+        bestBaseScore = scoredFinalists[i].baseCombined;
+        baseBestBid = scoredFinalists[i].bid;
+      }
+    }
+    let bestBid = baseBestBid;
+    let bestCombined = -Infinity;
+    for (const item of scoredFinalists) {
+      const combined =
+        item.baseCombined + computeBidStyleAdjustment(item.bid, baseBestBid, simRng);
       if (combined > bestCombined) {
         bestCombined = combined;
-        bestBid = cand.bid;
+        bestBid = item.bid;
       }
     }
     return bestBid;
@@ -2802,8 +2816,15 @@ export function chooseSmartBotPlay(
       }
     }
 
-    // Hold Asso di Denari for endgame when safe (non-Ace cards available and not forced to win every remaining trick)
-    const pool = ace && nonAce.length > 0 && !mustWinAll ? nonAce : legal;
+    // Hold Asso di Denari for endgame when safe, except when ducking with no lower non-Ace card
+    const hasSafeDuckNonAce =
+      !needsTricks &&
+      state.tableTrick.length > 0 &&
+      nonAce.some((c) => cardScore(c, 'max') < currentBestScore);
+    const mustDuckWithAce =
+      Boolean(ace) && !needsTricks && state.tableTrick.length > 0 && !hasSafeDuckNonAce;
+    const pool =
+      ace && nonAce.length > 0 && !mustWinAll && !mustDuckWithAce ? nonAce : legal;
     const sortedPool = [...pool].sort((a, b) => cardScore(a, 'max') - cardScore(b, 'max'));
 
     let chosenCard = sortedPool[0];
@@ -3289,59 +3310,6 @@ export function chooseSmartBotPlay(
         }
       }
     }
-  } else {
-    // Intermedio (~1500 ELO): lightweight 1-ply Monte Carlo without 2-ply search, DMC Q-Net, or Bayesian likelihood
-    const baseRollouts = legal.length <= 3 ? 6 : 5;
-    const workerPlayWork = Math.max(1, candidates.length * legal.length * activeAliveCount);
-    const rollouts = isCloudflareWorkerRuntime
-      ? Math.max(3, Math.min(baseRollouts, Math.floor(420 / workerPlayWork)))
-      : baseRollouts;
-    const conditioning = 0.2;
-
-    const totals = new Array<number>(candidates.length).fill(0);
-    let totalWorldWeight = 0;
-
-    for (let w = 0; w < rollouts; w++) {
-      const hands = sampleOpponentHands(state, botIdx, unseenSorted, simRng, conditioning);
-      const decls = knownDecls ?? estimateImplicitDeclarationsFast(state, hands, unseenSorted, winProbTable);
-      if (!knownDecls) {
-        decls[botIdx] = declared;
-      }
-
-      totalWorldWeight += 1;
-
-      for (let cIdx = 0; cIdx < candidates.length; cIdx++) {
-        const cand = candidates[cIdx];
-        const outcome = simulateRestOfRound(
-          state,
-          botIdx,
-          botIdx,
-          hands,
-          decls,
-          cand,
-          false,
-          false,
-          simBaseCtx
-        );
-        totals[cIdx] += scoreRoundOutcome(
-          outcome.botWon,
-          outcome.botDecl,
-          bot.lives,
-          ivanUnavailable,
-          outcome.oppLossSum * 0.4
-        );
-      }
-    }
-
-    const denom = Math.max(1e-6, totalWorldWeight);
-    for (let i = 0; i < candidates.length; i++) {
-      const avgRollout = totals[i] / denom;
-      const baseScore = avgRollout;
-      avgRollouts[i] = avgRollout;
-      baseScores[i] = baseScore;
-      if (avgRollout > maxRollout) maxRollout = avgRollout;
-      if (baseScore > maxBaseScore) maxBaseScore = baseScore;
-    }
   }
 
   const personalitiesOn = Boolean(state.rules.botPersonalities);
@@ -3423,10 +3391,8 @@ export function chooseSmartBotPlay(
       // Optional personality card-play tempo & style biases (bounded to close plays so bots stay sharp)
       if (personality && rolloutGap <= 1.1 && baseGap <= 1.3) {
         const isEarlyInRound = tricksLeft >= 3;
-        if (isEarlyInRound && personality.earlyLeadTempoBias !== 0) {
-          if (needsTricks || state.tableTrick.length === 0) {
-            tie += score * personality.earlyLeadTempoBias;
-          }
+        if (isEarlyInRound && personality.earlyLeadTempoBias !== 0 && needsTricks) {
+          tie += score * personality.earlyLeadTempoBias;
         }
         if (isEarlyInRound && personality.proactiveMidPlayBias !== 0) {
           const isMidCard = score >= 205 && score <= 406;
@@ -3446,10 +3412,7 @@ export function chooseSmartBotPlay(
       }
     }
 
-    // Human-club-player play softness for Intermedio on normal tricks (disabled on clear Asso di Denari endgame traps)
-    const intermedioPlaySoftness =
-      hasAdvancedFeatures || Math.abs(trapBonus) >= 2.0 ? 0 : (simRng() - 0.5) * 11.5;
-    const totalScore = baseScores[i] + trapBonus + tie + intermedioPlaySoftness;
+    const totalScore = baseScores[i] + trapBonus + tie;
     if (totalScore > bestCombined) {
       bestCombined = totalScore;
       bestCandidate = cand;

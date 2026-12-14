@@ -141,14 +141,14 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
 
       {showDownloadModal && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 animate-modal-backdrop"
           role="dialog"
           aria-modal="true"
           data-testid="apk-download-modal"
           onClick={closeModal}
         >
           <div
-            className="w-full max-w-sm rounded-xl bg-[#19120d] border border-[#d4a74a]/50 p-5 space-y-4 text-center shadow-2xl"
+            className="w-full max-w-sm rounded-xl bg-[#19120d] border border-[#d4a74a]/50 p-5 space-y-4 text-center shadow-2xl animate-modal-panel"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="mx-auto w-11 h-11 rounded-full bg-[#241a12] border border-[#d4a74a]/45 flex items-center justify-center text-[#f5d078]">

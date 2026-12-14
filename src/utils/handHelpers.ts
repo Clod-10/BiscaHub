@@ -434,6 +434,7 @@ export function shouldToggleMusicOnKeydown(params: {
   targetRole?: string | null;
   isContentEditable?: boolean;
   isMobile?: boolean;
+  hasOpenDialog?: boolean;
 }): boolean {
   const {
     screen,
@@ -448,9 +449,11 @@ export function shouldToggleMusicOnKeydown(params: {
     targetRole,
     isContentEditable = false,
     isMobile = false,
+    hasOpenDialog = false,
   } = params;
 
   if (isMobile) return false;
+  if (hasOpenDialog) return false;
   if (!shouldPlayHomepageThemeMusic({ screen, matchPhase })) return false;
   if (repeat || metaKey || ctrlKey || altKey) return false;
   const isSpace = code === 'Space' || key === ' ';
@@ -458,11 +461,28 @@ export function shouldToggleMusicOnKeydown(params: {
   if (isContentEditable) return false;
 
   const upperTag = (targetTagName ?? '').toUpperCase();
-  if (upperTag === 'INPUT' || upperTag === 'TEXTAREA' || upperTag === 'SELECT') {
+  if (
+    upperTag === 'INPUT' ||
+    upperTag === 'TEXTAREA' ||
+    upperTag === 'SELECT' ||
+    upperTag === 'BUTTON' ||
+    upperTag === 'A'
+  ) {
     return false;
   }
   const lowerRole = (targetRole ?? '').toLowerCase();
-  if (lowerRole === 'textbox' || lowerRole === 'searchbox' || lowerRole === 'combobox') {
+  if (
+    lowerRole === 'textbox' ||
+    lowerRole === 'searchbox' ||
+    lowerRole === 'combobox' ||
+    lowerRole === 'button' ||
+    lowerRole === 'switch' ||
+    lowerRole === 'tab' ||
+    lowerRole === 'menuitem' ||
+    lowerRole === 'checkbox' ||
+    lowerRole === 'radio' ||
+    lowerRole === 'link'
+  ) {
     return false;
   }
 

@@ -16,6 +16,7 @@ import { shouldShowRoomLiveChat } from '../utils/liveChat';
 import { evaluateLobbyRankedStatus } from '../utils/lobbyRankedStatus';
 import {
   DEFAULT_GAME_TYPE,
+  GAME_CATALOG,
   type GameType,
 } from '../games/gameTypes';
 import { LobbyGameSelector } from './LobbyGameSelector';
@@ -23,7 +24,7 @@ import { RoomLiveChat } from './RoomLiveChat';
 import { PlayerIdentityBadge } from './VerifiedAccountBadge';
 import type { PirateTitleCode } from '../games/elo';
 import type { FriendEntry } from '../services/accountProtocol';
-import { inviteFriendToRoom } from '../services/accountService';
+import { AccountApiError, inviteFriendToRoom } from '../services/accountService';
 
 export type { LobbyPlayer } from '../services/realtimeProtocol';
 import type { LobbyPlayer } from '../services/realtimeProtocol';
@@ -63,6 +64,8 @@ interface BiscaLobbyProps {
   isViewerLoggedIn?: boolean;
   friendsList?: readonly FriendEntry[];
   onRefreshFriends?: () => void;
+  onInviteFriendsOpenChange?: (open: boolean) => void;
+  inviteFriendsCloseSignal?: number;
 }
 
 const TIMER_OPTIONS: { value: number; label: string }[] = [
@@ -113,13 +116,17 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
   isViewerLoggedIn = false,
   friendsList = [],
   onRefreshFriends,
+  onInviteFriendsOpenChange,
+  inviteFriendsCloseSignal = 0,
 }) => {
   const [inviteFeedback, setInviteFeedback] = useState<'code' | 'shared' | 'link' | null>(null);
   const [inviteFriendsOpen, setInviteFriendsOpen] = useState(false);
   const [inviteBusyUid, setInviteBusyUid] = useState<string | null>(null);
+  const [inviteError, setInviteError] = useState<string | null>(null);
   const [invitedFriendState, setInvitedFriendState] = useState<
     Record<string, 'sent' | 'no_push' | 'cooldown'>
   >({});
+  const prevInviteCloseSignalRef = useRef(inviteFriendsCloseSignal);
   const feedbackTimerRef = useRef<number | null>(null);
   const [glowingCreatorIds, setGlowingCreatorIds] = useState<string[]>([]);
   const seenCreatorIdsRef = useRef<Set<string>>(new Set());
@@ -185,7 +192,35 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
     }, 1800);
   };
 
-  const canStart = players.length >= 2 && players.length <= 8;
+  useEffect(() => {
+    onInviteFriendsOpenChange?.(inviteFriendsOpen);
+  }, [inviteFriendsOpen, onInviteFriendsOpenChange]);
+
+  useEffect(() => {
+    if (inviteFriendsCloseSignal !== prevInviteCloseSignalRef.current) {
+      prevInviteCloseSignalRef.current = inviteFriendsCloseSignal;
+      if (inviteFriendsOpen) {
+        setInviteFriendsOpen(false);
+      }
+    }
+  }, [inviteFriendsCloseSignal, inviteFriendsOpen]);
+
+  useEffect(() => {
+    if (!inviteFriendsOpen) {
+      setInviteError(null);
+      return;
+    }
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setInviteFriendsOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [inviteFriendsOpen]);
+
+  const gameMeta = GAME_CATALOG[gameType] ?? GAME_CATALOG[DEFAULT_GAME_TYPE];
+  const canStart = players.length >= gameMeta.minPlayers && players.length <= gameMeta.maxPlayers;
   const maxForCrew = getMaxCardsForCrew(players.length);
   const cardOptions = getLobbyCardOptions(players.length);
   const effectiveStart = getEffectiveInitialCards(rules.initialCards, players.length);
@@ -193,12 +228,13 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
     () =>
       evaluateLobbyRankedStatus({
         isOnline,
+        gameType,
         players,
         verifiedAccountsByUid,
         botDifficulty: rules.botDifficulty,
         currentUserId,
       }),
-    [isOnline, players, verifiedAccountsByUid, rules.botDifficulty, currentUserId]
+    [isOnline, gameType, players, verifiedAccountsByUid, rules.botDifficulty, currentUserId]
   );
 
   const copyCode = () => {
@@ -997,21 +1033,26 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
         const invitableFriends = friendsList.filter((f) => !seatedAccountIds.has(f.userId));
         const handleSendInvite = async (friendUserId: string) => {
           setInviteBusyUid(friendUserId);
+          setInviteError(null);
           try {
             const res = await inviteFriendToRoom(friendUserId, roomCode);
             setInvitedFriendState((prev) => ({
               ...prev,
               [friendUserId]: res.cooldown ? 'cooldown' : res.notified ? 'sent' : 'no_push',
             }));
-          } catch {
-            // Leave retryable on error
+          } catch (err) {
+            setInviteError(
+              err instanceof AccountApiError
+                ? err.message
+                : 'Impossibile inviare l’invito in questo momento. Riprova.'
+            );
           } finally {
             setInviteBusyUid(null);
           }
         };
         return (
           <div
-            className="fixed inset-0 z-[64] flex items-center justify-center bg-black/75 p-3 sm:p-4"
+            className="fixed inset-0 z-[64] flex items-center justify-center bg-black/75 p-3 sm:p-4 animate-modal-backdrop"
             role="dialog"
             aria-modal="true"
             aria-label="Invita amici nella stanza"
@@ -1020,7 +1061,7 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
               if (e.target === e.currentTarget) setInviteFriendsOpen(false);
             }}
           >
-            <div className="w-full max-w-sm max-h-[80dvh] flex flex-col rounded-xl bg-[#19120d] border border-[#d4a74a]/45 text-[#f5ecd8] shadow-2xl overflow-hidden">
+            <div className="w-full max-w-sm max-h-[80dvh] flex flex-col rounded-xl bg-[#19120d] border border-[#d4a74a]/45 text-[#f5ecd8] shadow-2xl overflow-hidden animate-modal-panel">
               <div className="flex items-center justify-between gap-2 px-4 py-3 border-b border-white/10 bg-[#140e0a]">
                 <div className="flex items-center gap-2 min-w-0">
                   <Users className="w-4 h-4 text-[#f5d078] shrink-0" />
@@ -1038,6 +1079,14 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
                 </button>
               </div>
               <div className="flex-1 overflow-y-auto p-4 space-y-2">
+                {inviteError && (
+                  <div
+                    role="alert"
+                    className="rounded-lg bg-[#2a1212] border border-[#f87171]/45 px-3 py-2 text-[11px] text-[#fca5a5]"
+                  >
+                    {inviteError}
+                  </div>
+                )}
                 {invitableFriends.length === 0 ? (
                   <p className="text-xs text-[#9e8d73] text-center py-4 leading-relaxed">
                     {friendsList.length === 0
@@ -1068,16 +1117,35 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
                           type="button"
                           disabled={isBusy || Boolean(st)}
                           onClick={() => void handleSendInvite(friend.userId)}
+                          title={
+                            st === 'no_push'
+                              ? 'Questo amico non ha le notifiche push attive su app'
+                              : st === 'cooldown'
+                                ? 'Invito già inviato di recente'
+                                : undefined
+                          }
                           className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-semibold transition-colors shrink-0 ${
-                            st
-                              ? 'bg-[#0f291c] border border-[#34d399]/45 text-[#6ee7b7] cursor-default'
-                              : 'bg-[#d4a74a] text-[#140e09] hover:bg-[#e5b95f] disabled:opacity-50 cursor-pointer'
+                            st === 'no_push'
+                              ? 'bg-[#2a2010] border border-[#f59e0b]/45 text-[#fcd34d] cursor-default'
+                              : st
+                                ? 'bg-[#0f291c] border border-[#34d399]/45 text-[#6ee7b7] cursor-default'
+                                : 'bg-[#d4a74a] text-[#140e09] hover:bg-[#e5b95f] disabled:opacity-50 cursor-pointer'
                           }`}
                         >
-                          {st ? (
+                          {st === 'no_push' ? (
+                            <>
+                              <BellOff className="w-3 h-3" />
+                              Senza push
+                            </>
+                          ) : st === 'cooldown' ? (
                             <>
                               <Check className="w-3 h-3" />
-                              {st === 'no_push' ? 'Inviato' : 'Invitato'}
+                              Già invitato
+                            </>
+                          ) : st === 'sent' ? (
+                            <>
+                              <Check className="w-3 h-3" />
+                              Invitato
                             </>
                           ) : (
                             <>

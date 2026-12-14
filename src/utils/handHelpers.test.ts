@@ -217,8 +217,37 @@ test('BID_BALANCE_BANNER_DURATION_MS is 5 seconds, suppressed in 1-card blind ha
     true
   );
   assert.equal(
-    shouldToggleMusicOnKeydown({ screen: 'LOBBY', key: ' ', code: 'Space', targetTagName: 'BUTTON' }),
+    shouldToggleMusicOnKeydown({ screen: 'LOBBY', key: ' ', code: 'Space', targetTagName: 'BODY' }),
     true
+  );
+  // Focused interactive controls or open modals must keep native Spacebar activation
+  assert.equal(
+    shouldToggleMusicOnKeydown({ screen: 'LOBBY', key: ' ', code: 'Space', targetTagName: 'BUTTON' }),
+    false
+  );
+  assert.equal(
+    shouldToggleMusicOnKeydown({ screen: 'TITLE', key: ' ', code: 'Space', targetTagName: 'A' }),
+    false
+  );
+  assert.equal(
+    shouldToggleMusicOnKeydown({
+      screen: 'LOBBY',
+      key: ' ',
+      code: 'Space',
+      targetTagName: 'DIV',
+      targetRole: 'switch',
+    }),
+    false
+  );
+  assert.equal(
+    shouldToggleMusicOnKeydown({
+      screen: 'TITLE',
+      key: ' ',
+      code: 'Space',
+      targetTagName: 'BODY',
+      hasOpenDialog: true,
+    }),
+    false
   );
   assert.equal(
     shouldToggleMusicOnKeydown({ screen: 'PLAYING', matchPhase: 'PLAYING', key: ' ', code: 'Space', targetTagName: 'BODY' }),

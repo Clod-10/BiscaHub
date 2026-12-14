@@ -155,10 +155,11 @@ function writeCachedNativePermission(
   win: NotificationCapableWindow | undefined = getDefaultWin()
 ): void {
   try {
+    const prev = readCachedNativePermission(win);
     if (perm === 'granted' || perm === 'denied' || perm === 'default') {
       win?.localStorage?.setItem(NATIVE_NOTIF_PERM_CACHE_KEY, perm);
     }
-    if (typeof Event !== 'undefined') {
+    if (prev !== perm && typeof Event !== 'undefined') {
       win?.dispatchEvent?.(new Event(NOTIFICATIONS_CHANGED_EVENT));
     }
   } catch {

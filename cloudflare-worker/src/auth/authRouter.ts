@@ -8,7 +8,7 @@ import type {
 } from '../../../src/services/accountProtocol';
 import { sendFcmDataPush } from '../fcm';
 import { isValidFcmToken } from '../roomLogic';
-import { isOriginAllowed, MAX_HTTP_BODY_BYTES } from '../security';
+import { isOriginAllowed, isValidRoomCode, MAX_HTTP_BODY_BYTES } from '../security';
 import {
   areUsersFriends,
   consumeExchangeCode,
@@ -538,8 +538,10 @@ export async function handleAccountHttpRequest(
       // Ignore malformed optional body; treat as unnamed guest
     }
 
-    // Ignore anonymous visitors without a chosen username (no push notification, no ledger entry)
-    if (!viewer?.id && !cleanGuestName) {
+    // Ignore anonymous visitors without a chosen username, or freshly signed-in users
+    // who haven't completed nickname onboarding yet (prevents null displayName crash)
+    const resolvedDisplayName = viewer?.nickname ? viewer.nickname : cleanGuestName;
+    if (!resolvedDisplayName) {
       const ignoredPayload: CreatorBeerTriggerResponse = {
         ok: true,
         notified: false,
@@ -549,12 +551,15 @@ export async function handleAccountHttpRequest(
       return jsonResponse(ignoredPayload, 200, corsHeaders);
     }
 
-    const ipHash = viewer?.id ? null : await sha256Hex(getClientIp(request));
+    const ipSalt = env.AUTH_SESSION_SECRET?.trim() ?? '';
+    const ipHash = viewer?.id
+      ? null
+      : await sha256Hex(`${ipSalt}:${getClientIp(request)}`);
     const rateLimitKey = viewer?.id ? `user:${viewer.id}` : `ip:${ipHash}`;
-    const displayName = viewer?.nickname ? viewer.nickname : cleanGuestName!;
+    const displayName = resolvedDisplayName;
     const ledgerActorKey = viewer?.id
       ? `user:${viewer.id}`
-      : `guest:${cleanGuestName!.toLowerCase()}`;
+      : `guest:${resolvedDisplayName.toLowerCase()}`;
 
     const clickResult = await recordCreatorBeerClick(env.DB, {
       actorKey: rateLimitKey,
@@ -577,22 +582,26 @@ export async function handleAccountHttpRequest(
     if (env.FCM_SERVICE_ACCOUNT_JSON) {
       const creatorTokens = await getUserPushTokens(env.DB, targetUserId);
       if (creatorTokens.length > 0) {
-        const senderLabel = displayName;
-        const safeSenderLabel = senderLabel.replace(/\./g, '.\u200B');
+        const safeSenderLabel = displayName.replace(/\./g, '.\u200B');
         const invalidTokens: string[] = [];
-        for (const fcmToken of creatorTokens) {
-          const pushRes = await sendFcmDataPush(env.FCM_SERVICE_ACCOUNT_JSON, {
-            token: fcmToken,
-            title: 'Birra in arrivo!',
-            body: `${safeSenderLabel} ha aperto il tuo profilo: ora ti deve ufficialmente una birra!`,
-            eventType: 'creator_beer',
-            roomCode: '',
-            eventKey: `creator_beer:${rateLimitKey}:${nowMs}`,
-          });
-          if (pushRes.ok) {
+        const pushResults = await Promise.all(
+          creatorTokens.map(async (fcmToken) => ({
+            fcmToken,
+            res: await sendFcmDataPush(env.FCM_SERVICE_ACCOUNT_JSON!, {
+              token: fcmToken,
+              title: 'Birra in arrivo!',
+              body: `${safeSenderLabel} ha aperto il tuo profilo: ora ti deve ufficialmente una birra!`,
+              eventType: 'creator_beer',
+              roomCode: '',
+              eventKey: `creator_beer:${rateLimitKey}:${nowMs}`,
+            }),
+          }))
+        );
+        for (const item of pushResults) {
+          if (item.res.ok) {
             notified = true;
-          } else if (pushRes.invalidToken) {
-            invalidTokens.push(fcmToken);
+          } else if (item.res.invalidToken) {
+            invalidTokens.push(item.fcmToken);
           }
         }
         if (invalidTokens.length > 0) {
@@ -727,19 +736,24 @@ export async function handleAccountHttpRequest(
       if (targetTokens.length > 0) {
         const safeSender = user.nickname.replace(/\./g, '.\u200B');
         const invalidTokens: string[] = [];
-        for (const fcmToken of targetTokens) {
-          const pushRes = await sendFcmDataPush(env.FCM_SERVICE_ACCOUNT_JSON, {
-            token: fcmToken,
-            title: result.autoAccepted ? 'Nuovo amico a bordo!' : 'Richiesta di amicizia',
-            body: result.autoAccepted
-              ? `${safeSender} ha accettato la tua richiesta di amicizia.`
-              : `${safeSender} vuole aggiungerti alla lista amici.`,
-            eventType: 'friend_request',
-            roomCode: '',
-            eventKey: `friend_req:${user.id}:${targetUserId}:${nowMs}`,
-          });
-          if (!pushRes.ok && pushRes.invalidToken) {
-            invalidTokens.push(fcmToken);
+        const pushResults = await Promise.all(
+          targetTokens.map(async (fcmToken) => ({
+            fcmToken,
+            res: await sendFcmDataPush(env.FCM_SERVICE_ACCOUNT_JSON!, {
+              token: fcmToken,
+              title: result.autoAccepted ? 'Nuovo amico a bordo!' : 'Richiesta di amicizia',
+              body: result.autoAccepted
+                ? `${safeSender} ha accettato la tua richiesta di amicizia.`
+                : `${safeSender} vuole aggiungerti alla lista amici.`,
+              eventType: 'friend_request',
+              roomCode: '',
+              eventKey: `friend_req:${user.id}:${targetUserId}:${nowMs}`,
+            }),
+          }))
+        );
+        for (const item of pushResults) {
+          if (!item.res.ok && item.res.invalidToken) {
+            invalidTokens.push(item.fcmToken);
           }
         }
         if (invalidTokens.length > 0) {
@@ -819,7 +833,7 @@ export async function handleAccountHttpRequest(
       typeof parsed.body.targetUserId === 'string' ? parsed.body.targetUserId.trim() : '';
     const roomCode =
       typeof parsed.body.roomCode === 'string' ? parsed.body.roomCode.trim().toUpperCase() : '';
-    if (!/^[A-Za-z0-9_-]{6,64}$/.test(targetUserId) || !/^[A-Z0-9]{4,8}$/.test(roomCode)) {
+    if (!/^[A-Za-z0-9_-]{6,64}$/.test(targetUserId) || !isValidRoomCode(roomCode)) {
       return jsonError('INVALID_BODY', 'Parametri invito non validi.', 400, corsHeaders);
     }
     const isFriend = await areUsersFriends(env.DB, user.id, targetUserId);
@@ -832,7 +846,37 @@ export async function handleAccountHttpRequest(
       );
     }
 
-    const cooldownKey = `${user.id}:${targetUserId}:${roomCode}`;
+    // Verify room exists in LOBBY, has free seats, and actually contains the inviter
+    if (env.BISCA_ROOMS) {
+      try {
+        const stub = env.BISCA_ROOMS.get(env.BISCA_ROOMS.idFromName(roomCode));
+        const verifyRes = await stub.fetch(
+          `https://room.internal/internal/verify-invite?accountUserId=${encodeURIComponent(user.id)}`
+        );
+        if (!verifyRes.ok) {
+          const errBody = (await verifyRes.json().catch(() => null)) as {
+            code?: string;
+            message?: string;
+          } | null;
+          return jsonError(
+            errBody?.code || 'INVALID_ROOM',
+            errBody?.message || 'Puoi invitare amici solo da una sala d’attesa attiva in cui sei presente.',
+            verifyRes.status >= 400 && verifyRes.status < 500 ? verifyRes.status : 409,
+            corsHeaders
+          );
+        }
+      } catch {
+        return jsonError(
+          'ROOM_VERIFY_FAILED',
+          'Impossibile verificare la stanza in questo momento. Riprova.',
+          503,
+          corsHeaders
+        );
+      }
+    }
+
+    // Cooldown per (inviter, target) regardless of roomCode so varying fake codes cannot spam push
+    const cooldownKey = `${user.id}:${targetUserId}`;
     const lastSentAt = roomInviteCooldowns.get(cooldownKey) ?? 0;
     if (nowMs - lastSentAt < ROOM_INVITE_COOLDOWN_MS) {
       const cooldownPayload: RoomInviteFriendResponse = {
@@ -855,19 +899,24 @@ export async function handleAccountHttpRequest(
       if (targetTokens.length > 0) {
         const safeSender = user.nickname.replace(/\./g, '.\u200B');
         const invalidTokens: string[] = [];
-        for (const fcmToken of targetTokens) {
-          const pushRes = await sendFcmDataPush(env.FCM_SERVICE_ACCOUNT_JSON, {
-            token: fcmToken,
-            title: 'Invito al tavolo',
-            body: `${safeSender} ti invita a giocare con lui!`,
-            eventType: 'room_invite',
-            roomCode,
-            eventKey: `room_invite:${roomCode}:${user.id}:${nowMs}`,
-          });
-          if (pushRes.ok) {
+        const pushResults = await Promise.all(
+          targetTokens.map(async (fcmToken) => ({
+            fcmToken,
+            res: await sendFcmDataPush(env.FCM_SERVICE_ACCOUNT_JSON!, {
+              token: fcmToken,
+              title: 'Invito al tavolo',
+              body: `${safeSender} ti invita a giocare con lui!`,
+              eventType: 'room_invite',
+              roomCode,
+              eventKey: `room_invite:${roomCode}:${user.id}:${nowMs}`,
+            }),
+          }))
+        );
+        for (const item of pushResults) {
+          if (item.res.ok) {
             notified = true;
-          } else if (pushRes.invalidToken) {
-            invalidTokens.push(fcmToken);
+          } else if (item.res.invalidToken) {
+            invalidTokens.push(item.fcmToken);
           }
         }
         if (invalidTokens.length > 0) {

@@ -407,6 +407,45 @@ export const RulesModal: React.FC<RulesModalProps> = ({
                   fino al termine della partita.
                 </p>
               </section>
+
+              <hr className="border-white/10" />
+
+              <section>
+                <h3 className="font-display text-base font-semibold text-[#e7c97f] mb-1.5">
+                  2.5 Personalità dei Bot
+                </h3>
+                <p className="text-[#cbbba0] mb-2.5">
+                  Quando attiva nelle opzioni della stanza, ogni pirata della ciurma AI gioca con
+                  uno stile riconoscibile sia nelle dichiarazioni sia nella scelta delle carte (senza
+                  modificare le regole del gioco):
+                </p>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+                  <div className="rounded-lg bg-[#110c09] border border-white/10 px-3 py-2">
+                    <span className="font-semibold text-[#f5d078]">Jack Sparrow · Imprevedibile:</span>{' '}
+                    <span className="text-[#cbbba0]">ama gli 0 coraggiosi, varia le chiamate al limite e prepara trappole.</span>
+                  </div>
+                  <div className="rounded-lg bg-[#110c09] border border-white/10 px-3 py-2">
+                    <span className="font-semibold text-[#f5d078]">Davy Jones · Aggressivo:</span>{' '}
+                    <span className="text-[#cbbba0]">spinge verso chiamate alte e attacca presto per prendere il controllo.</span>
+                  </div>
+                  <div className="rounded-lg bg-[#110c09] border border-white/10 px-3 py-2">
+                    <span className="font-semibold text-[#f5d078]">Barbossa · Spietato:</span>{' '}
+                    <span className="text-[#cbbba0]">cerca attivamente di sabotare le dichiarazioni altrui e attonnare gli avversari.</span>
+                  </div>
+                  <div className="rounded-lg bg-[#110c09] border border-white/10 px-3 py-2">
+                    <span className="font-semibold text-[#f5d078]">Will Turner · Impulsivo:</span>{' '}
+                    <span className="text-[#cbbba0]">evita lo 0 quando può e gioca subito carte intermedie in modo proattivo.</span>
+                  </div>
+                  <div className="rounded-lg bg-[#110c09] border border-white/10 px-3 py-2">
+                    <span className="font-semibold text-[#f5d078]">Pintel &amp; Ragetti · Guardingo:</span>{' '}
+                    <span className="text-[#cbbba0]">chiamate prudenti, prediligono lo 0 sicuro e attendono prima di esporsi.</span>
+                  </div>
+                  <div className="rounded-lg bg-[#110c09] border border-white/10 px-3 py-2">
+                    <span className="font-semibold text-[#f5d078]">Cotton · Opportunista:</span>{' '}
+                    <span className="text-[#cbbba0]">legge molto il tavolo adattandosi alle chiamate altrui e parla di rado.</span>
+                  </div>
+                </div>
+              </section>
             </>
           )}
 
@@ -430,9 +469,15 @@ export const RulesModal: React.FC<RulesModalProps> = ({
                   <span className="font-semibold text-[#f5d078]">
                     Avanzato (valutati {ADVANCED_BOT_ELO} ELO)
                   </span>
-                  ; le partite online con bot non Avanzati o con meno di {RANKED_SOLO_MIN_BOTS} bot
-                  Avanzati in solitaria non incidono sull’ELO e vengono registrate nelle statistiche
-                  offline.
+                  ; le partite online con bot non Avanzati, con un solo giocatore loggato contro
+                  soli ospiti anonimi oppure con meno di {RANKED_SOLO_MIN_BOTS} bot Avanzati in
+                  solitaria non incidono sull’ELO e vengono registrate nelle statistiche offline. Se
+                  un giocatore loggato si disconnette durante una partita classificata e l’host lo
+                  affida a un bot, l’host sceglie il verdetto:{' '}
+                  <span className="font-semibold text-[#f5d078]">Sconfitta</span> (ultimo posto ai
+                  fini ELO senza ereditare i badge del bot) oppure{' '}
+                  <span className="font-semibold text-[#f5d078]">Non conta</span> (escluso dal
+                  calcolo ELO della partita).
                 </p>
               </section>
 

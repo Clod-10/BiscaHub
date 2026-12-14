@@ -1,3 +1,5 @@
+import { isGameType } from '../../src/games/gameTypes';
+import { isServerGameRegistered } from './games/registry';
 import { BiscaRoomDO, type WorkerEnv } from './BiscaRoomDO';
 import { handleAccountHttpRequest } from './auth/authRouter';
 import { isNicknameReservedByAccount, resolveSessionUser } from './auth/accountStore';
@@ -137,9 +139,17 @@ export default {
         }
       }
 
+      const requestedGameType =
+        typeof body.gameType === 'string' &&
+        isGameType(body.gameType) &&
+        isServerGameRegistered(body.gameType)
+          ? body.gameType
+          : undefined;
+
       const allowlistedPayload = {
         hostUid: body.hostUid,
         hostName: resolvedHostName,
+        ...(requestedGameType ? { gameType: requestedGameType } : {}),
         rules: body.rules,
         ...(typeof body.reclaimSecret === 'string' ? { reclaimSecret: body.reclaimSecret } : {}),
         ...(verifiedAccountUserId ? { accountUserId: verifiedAccountUserId } : {}),

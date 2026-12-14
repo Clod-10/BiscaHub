@@ -207,21 +207,28 @@ export async function getCreatorUserIds(
   db: D1Database,
   userIds: readonly string[]
 ): Promise<Set<string>> {
-  const uniqueIds = Array.from(
-    new Set(userIds.filter((id) => typeof id === 'string' && id.trim().length > 0))
+  const allowedSet = new Set(
+    userIds.filter((id) => typeof id === 'string' && id.trim().length > 0)
   );
-  if (uniqueIds.length === 0) return new Set();
-  const placeholders = uniqueIds.map(() => '?').join(', ');
+  if (allowedSet.size === 0) return new Set();
+  // Query all enabled creator IDs directly (1 bind param) and intersect in JS so
+  // large leaderboards/friend lists never hit Cloudflare D1's 100-variable SQL limit.
   const result = await db
     .prepare(
       `SELECT DISTINCT u.id AS user_id
        FROM users u
        JOIN profile_special_rules r ON r.google_sub = u.google_sub
-       WHERE r.enabled = 1 AND r.rule_id = ? AND u.id IN (${placeholders})`
+       WHERE r.enabled = 1 AND r.rule_id = ?`
     )
-    .bind(CREATOR_RULE_ID, ...uniqueIds)
+    .bind(CREATOR_RULE_ID)
     .all<{ user_id: string }>();
-  return new Set((result.results ?? []).map((row) => row.user_id));
+  const matched = new Set<string>();
+  for (const row of result.results ?? []) {
+    if (allowedSet.has(row.user_id)) {
+      matched.add(row.user_id);
+    }
+  }
+  return matched;
 }
 
 async function getPublicIdentityByRuleId(
@@ -500,6 +507,7 @@ export async function getCreatorBeerLedger(
         `SELECT
            l.actor_key AS actor_key,
            l.user_id AS user_id,
+           u.id AS live_user_id,
            COALESCE(u.nickname, l.display_name) AS display_name,
            l.beer_count AS beer_count,
            l.first_at AS first_at,
@@ -512,6 +520,7 @@ export async function getCreatorBeerLedger(
       .all<{
         actor_key: string;
         user_id: string | null;
+        live_user_id?: string | null;
         display_name: string;
         beer_count: number;
         first_at: number;
@@ -521,7 +530,7 @@ export async function getCreatorBeerLedger(
       actorKey: row.actor_key,
       displayName: row.display_name,
       count: Math.max(1, Number(row.beer_count) || 1),
-      isRegistered: Boolean(row.user_id),
+      isRegistered: Boolean(row.live_user_id !== undefined ? row.live_user_id : row.user_id),
       firstAt: Number(row.first_at) || 0,
       lastAt: Number(row.last_at) || 0,
     }));
@@ -539,26 +548,18 @@ export async function decrementCreatorBeerLedgerEntry(
   const cleanKey = actorKey.trim();
   if (cleanKey.length > 0 && cleanKey.length <= 128) {
     try {
-      const existing = await db
-        .prepare('SELECT beer_count FROM creator_beer_ledger WHERE actor_key = ?')
-        .bind(cleanKey)
-        .first<{ beer_count: number }>();
-      if (existing) {
-        const currentCount = Number(existing.beer_count) || 0;
-        if (currentCount <= 1) {
-          await db
-            .prepare('DELETE FROM creator_beer_ledger WHERE actor_key = ?')
-            .bind(cleanKey)
-            .run();
-        } else {
-          await db
-            .prepare(
-              'UPDATE creator_beer_ledger SET beer_count = beer_count - 1 WHERE actor_key = ?'
-            )
-            .bind(cleanKey)
-            .run();
-        }
-      }
+      await db.batch([
+        db
+          .prepare(
+            'UPDATE creator_beer_ledger SET beer_count = beer_count - 1 WHERE actor_key = ?'
+          )
+          .bind(cleanKey),
+        db
+          .prepare(
+            'DELETE FROM creator_beer_ledger WHERE actor_key = ? AND beer_count <= 0'
+          )
+          .bind(cleanKey),
+      ]);
     } catch {
       // Ignore if migration 0003 has not been applied yet
     }
@@ -807,30 +808,38 @@ export async function setUserNickname(
 }
 
 export async function deleteUserAccount(db: D1Database, userId: string): Promise<boolean> {
-  // Best-effort cleanup of push tokens (migration 0002), ELO history (0004), and friendships (0005)
-  await unregisterUserPushToken(db, userId);
+  const userActorKey = `user:${userId}`;
+  // Atomic single-batch removal across all tables (migrations 0001..0005), including
+  // creator beer ledger/clicks so zero residual nickname or user_id PII remains after deletion.
   try {
-    await db.prepare('DELETE FROM user_elo_history WHERE user_id = ?').bind(userId).run();
+    await db.batch([
+      db.prepare('DELETE FROM user_push_tokens WHERE user_id = ?').bind(userId),
+      db.prepare('DELETE FROM user_elo_history WHERE user_id = ?').bind(userId),
+      db
+        .prepare('DELETE FROM user_friendships WHERE user_low_id = ? OR user_high_id = ?')
+        .bind(userId, userId),
+      db.prepare('DELETE FROM creator_beer_clicks WHERE actor_key = ?').bind(userActorKey),
+      db
+        .prepare('DELETE FROM creator_beer_ledger WHERE user_id = ? OR actor_key = ?')
+        .bind(userId, userActorKey),
+      db.prepare('DELETE FROM auth_sessions WHERE user_id = ?').bind(userId),
+      db.prepare('DELETE FROM auth_exchange_codes WHERE user_id = ?').bind(userId),
+      db.prepare('DELETE FROM user_game_stats WHERE user_id = ?').bind(userId),
+      db.prepare('DELETE FROM user_offline_stats WHERE user_id = ?').bind(userId),
+      db.prepare('DELETE FROM user_badges WHERE user_id = ?').bind(userId),
+      db.prepare('DELETE FROM users WHERE id = ?').bind(userId),
+    ]);
   } catch {
-    // Ignore when table is not yet migrated
+    // Fallback for test/legacy databases missing newer optional tables
+    await db.batch([
+      db.prepare('DELETE FROM auth_sessions WHERE user_id = ?').bind(userId),
+      db.prepare('DELETE FROM auth_exchange_codes WHERE user_id = ?').bind(userId),
+      db.prepare('DELETE FROM user_game_stats WHERE user_id = ?').bind(userId),
+      db.prepare('DELETE FROM user_offline_stats WHERE user_id = ?').bind(userId),
+      db.prepare('DELETE FROM user_badges WHERE user_id = ?').bind(userId),
+      db.prepare('DELETE FROM users WHERE id = ?').bind(userId),
+    ]);
   }
-  try {
-    await db
-      .prepare('DELETE FROM user_friendships WHERE user_low_id = ? OR user_high_id = ?')
-      .bind(userId, userId)
-      .run();
-  } catch {
-    // Ignore when table is not yet migrated
-  }
-  // Explicitly remove child rows too in case PRAGMA foreign_keys is off on a connection
-  await db.batch([
-    db.prepare('DELETE FROM auth_sessions WHERE user_id = ?').bind(userId),
-    db.prepare('DELETE FROM auth_exchange_codes WHERE user_id = ?').bind(userId),
-    db.prepare('DELETE FROM user_game_stats WHERE user_id = ?').bind(userId),
-    db.prepare('DELETE FROM user_offline_stats WHERE user_id = ?').bind(userId),
-    db.prepare('DELETE FROM user_badges WHERE user_id = ?').bind(userId),
-    db.prepare('DELETE FROM users WHERE id = ?').bind(userId),
-  ]);
   return true;
 }
 
@@ -878,23 +887,25 @@ export async function getPlayerProfile(
       .prepare('SELECT * FROM user_badges WHERE user_id = ?')
       .bind(targetUserId)
       .all<BadgeRow>(),
-    (async () => {
-      try {
-        const res = await db
-          .prepare(
-            `SELECT game_type, elo, delta, recorded_at
-             FROM user_elo_history
-             WHERE user_id = ?
-             ORDER BY recorded_at DESC, id DESC
-             LIMIT 90`
-          )
-          .bind(targetUserId)
-          .all<{ game_type: string; elo: number; delta: number; recorded_at: number }>();
-        return res.results ?? [];
-      } catch {
-        return [] as Array<{ game_type: string; elo: number; delta: number; recorded_at: number }>;
-      }
-    })(),
+    Promise.all(
+      ALL_GAME_TYPES.map(async (gt) => {
+        try {
+          const res = await db
+            .prepare(
+              `SELECT game_type, elo, delta, recorded_at
+               FROM user_elo_history
+               WHERE user_id = ? AND game_type = ?
+               ORDER BY recorded_at DESC, id DESC
+               LIMIT 30`
+            )
+            .bind(targetUserId, gt)
+            .all<{ game_type: string; elo: number; delta: number; recorded_at: number }>();
+          return res.results ?? [];
+        } catch {
+          return [] as Array<{ game_type: string; elo: number; delta: number; recorded_at: number }>;
+        }
+      })
+    ).then((perGameLists) => perGameLists.flat()),
   ]);
 
   const eloHistoryByGame = new Map<string, EloHistoryPoint[]>();
@@ -1337,26 +1348,48 @@ export async function getUserFriendsList(
     new Set(rows.map((r) => (r.user_low_id === userId ? r.user_high_id : r.user_low_id)))
   );
 
-  const placeholders = peerIds.map(() => '?').join(', ');
-  const [usersRes, creatorIds, statsRes] = await Promise.all([
-    db
-      .prepare(`SELECT id, nickname FROM users WHERE id IN (${placeholders}) AND nickname IS NOT NULL`)
-      .bind(...peerIds)
-      .all<{ id: string; nickname: string }>(),
+  // Chunk IN(...) lookups to stay safely below Cloudflare D1's 100-variable SQL limit
+  const CHUNK_SIZE = 80;
+  const peerChunks: string[][] = [];
+  for (let i = 0; i < peerIds.length; i += CHUNK_SIZE) {
+    peerChunks.push(peerIds.slice(i, i + CHUNK_SIZE));
+  }
+
+  const [userRowsNested, creatorIds, statsRowsNested] = await Promise.all([
+    Promise.all(
+      peerChunks.map(async (chunk) => {
+        const placeholders = chunk.map(() => '?').join(', ');
+        const res = await db
+          .prepare(
+            `SELECT id, nickname FROM users WHERE id IN (${placeholders}) AND nickname IS NOT NULL`
+          )
+          .bind(...chunk)
+          .all<{ id: string; nickname: string }>();
+        return res.results ?? [];
+      })
+    ),
     getCreatorUserIds(db, peerIds),
-    db
-      .prepare(`SELECT user_id, elo, peak_elo FROM user_game_stats WHERE user_id IN (${placeholders})`)
-      .bind(...peerIds)
-      .all<{ user_id: string; elo: number; peak_elo?: number | null }>(),
+    Promise.all(
+      peerChunks.map(async (chunk) => {
+        const placeholders = chunk.map(() => '?').join(', ');
+        const res = await db
+          .prepare(
+            `SELECT user_id, elo, peak_elo FROM user_game_stats WHERE user_id IN (${placeholders})`
+          )
+          .bind(...chunk)
+          .all<{ user_id: string; elo: number; peak_elo?: number | null }>();
+        return res.results ?? [];
+      })
+    ),
   ]);
 
   const nicknameById = new Map<string, string>();
-  for (const u of usersRes.results ?? []) {
+  for (const u of userRowsNested.flat()) {
     if (u.nickname) nicknameById.set(u.id, u.nickname);
   }
 
   const peaksByUser = new Map<string, number[]>();
-  for (const s of statsRes.results ?? []) {
+  for (const s of statsRowsNested.flat()) {
     const list = peaksByUser.get(s.user_id) ?? [];
     list.push(resolveEffectivePeakElo({ elo: s.elo, peak_elo: s.peak_elo }));
     peaksByUser.set(s.user_id, list);
@@ -1462,6 +1495,39 @@ export async function sendFriendRequest(
           autoAccepted: false,
         };
       }
+      // Reciprocal pending request -> enforce MAX_FRIENDS_PER_USER before accepting
+      const [requesterCountRow, targetCountRow] = await Promise.all([
+        db
+          .prepare(
+            `SELECT COUNT(*) AS cnt FROM user_friendships
+             WHERE (user_low_id = ? OR user_high_id = ?) AND status = 'accepted'`
+          )
+          .bind(requesterId, requesterId)
+          .first<{ cnt: number }>(),
+        db
+          .prepare(
+            `SELECT COUNT(*) AS cnt FROM user_friendships
+             WHERE (user_low_id = ? OR user_high_id = ?) AND status = 'accepted'`
+          )
+          .bind(targetUserId, targetUserId)
+          .first<{ cnt: number }>(),
+      ]);
+      if (Number(requesterCountRow?.cnt ?? 0) >= MAX_FRIENDS_PER_USER) {
+        return {
+          ok: false,
+          code: 'LIMIT_REACHED',
+          message: `Hai raggiunto il limite massimo di ${MAX_FRIENDS_PER_USER} amici.`,
+          httpStatus: 409,
+        };
+      }
+      if (Number(targetCountRow?.cnt ?? 0) >= MAX_FRIENDS_PER_USER) {
+        return {
+          ok: false,
+          code: 'LIMIT_REACHED',
+          message: `Questo giocatore ha già raggiunto il limite massimo di ${MAX_FRIENDS_PER_USER} amici.`,
+          httpStatus: 409,
+        };
+      }
       // Reciprocal pending request -> accept immediately!
       await db
         .prepare(
@@ -1536,7 +1602,7 @@ export async function respondToFriendRequest(
   nowMs: number = Date.now()
 ): Promise<
   | { ok: true; friendshipStatus: FriendshipStatus }
-  | { ok: false; code: 'NOT_FOUND'; message: string; httpStatus: number }
+  | { ok: false; code: 'NOT_FOUND' | 'LIMIT_REACHED'; message: string; httpStatus: number }
 > {
   if (!responderId || !requesterId || responderId === requesterId) {
     return { ok: false, code: 'NOT_FOUND', message: 'Richiesta non trovata.', httpStatus: 404 };
@@ -1562,6 +1628,38 @@ export async function respondToFriendRequest(
   }
 
   if (action === 'accept') {
+    const [responderCountRow, requesterCountRow] = await Promise.all([
+      db
+        .prepare(
+          `SELECT COUNT(*) AS cnt FROM user_friendships
+           WHERE (user_low_id = ? OR user_high_id = ?) AND status = 'accepted'`
+        )
+        .bind(responderId, responderId)
+        .first<{ cnt: number }>(),
+      db
+        .prepare(
+          `SELECT COUNT(*) AS cnt FROM user_friendships
+           WHERE (user_low_id = ? OR user_high_id = ?) AND status = 'accepted'`
+        )
+        .bind(requesterId, requesterId)
+        .first<{ cnt: number }>(),
+    ]);
+    if (Number(responderCountRow?.cnt ?? 0) >= MAX_FRIENDS_PER_USER) {
+      return {
+        ok: false,
+        code: 'LIMIT_REACHED',
+        message: `Hai raggiunto il limite massimo di ${MAX_FRIENDS_PER_USER} amici.`,
+        httpStatus: 409,
+      };
+    }
+    if (Number(requesterCountRow?.cnt ?? 0) >= MAX_FRIENDS_PER_USER) {
+      return {
+        ok: false,
+        code: 'LIMIT_REACHED',
+        message: `Questo giocatore ha già raggiunto il limite massimo di ${MAX_FRIENDS_PER_USER} amici.`,
+        httpStatus: 409,
+      };
+    }
     await db
       .prepare(
         'UPDATE user_friendships SET status = ?, updated_at = ? WHERE user_low_id = ? AND user_high_id = ?'

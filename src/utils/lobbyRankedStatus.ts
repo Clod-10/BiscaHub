@@ -1,9 +1,11 @@
 import type { BotDifficulty } from '../games/bisca/biscaEngine';
+import { DEFAULT_GAME_TYPE, GAME_CATALOG, type GameType } from '../games/gameTypes';
 import { RANKED_SOLO_MIN_BOTS } from '../services/accountProtocol';
 import type { LobbyPlayer } from '../services/realtimeProtocol';
 
 export interface LobbyRankedStatusInput {
   isOnline: boolean;
+  gameType?: GameType;
   players: readonly Pick<LobbyPlayer, 'id' | 'isBot' | 'accountUserId'>[];
   verifiedAccountsByUid?: Record<string, string>;
   botDifficulty: BotDifficulty;
@@ -25,7 +27,14 @@ export interface LobbyRankedStatus {
  *   3. At least 2 logged-in humans are seated, OR 1 logged-in human vs >= RANKED_SOLO_MIN_BOTS (3) Avanzato bots.
  */
 export function evaluateLobbyRankedStatus(input: LobbyRankedStatusInput): LobbyRankedStatus {
-  const { isOnline, players, verifiedAccountsByUid, botDifficulty, currentUserId } = input;
+  const {
+    isOnline,
+    gameType = DEFAULT_GAME_TYPE,
+    players,
+    verifiedAccountsByUid,
+    botDifficulty,
+    currentUserId,
+  } = input;
 
   if (!isOnline) {
     return {
@@ -55,7 +64,9 @@ export function evaluateLobbyRankedStatus(input: LobbyRankedStatusInput): LobbyR
 
   const hasBots = botCount > 0;
   const botsAreAdvanced = !hasBots || botDifficulty === 'difficile';
-  const enoughPlayers = players.length >= 2 && players.length <= 8;
+  const gameMeta = GAME_CATALOG[gameType] ?? GAME_CATALOG[DEFAULT_GAME_TYPE];
+  const enoughPlayers =
+    players.length >= gameMeta.minPlayers && players.length <= gameMeta.maxPlayers;
   const isRanked =
     enoughPlayers &&
     botsAreAdvanced &&
