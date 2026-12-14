@@ -75,13 +75,18 @@ export function getMobileFanMetrics(
 
   if (count <= 3) {
     const overlapPx = count * cardWidth <= maxWidthPx ? 0 : requiredOverlap;
+    const subtleAngle = count === 2 ? 1.8 : 2.4;
+    const center = (count - 1) / 2;
     return {
       overlapPx,
-      items: Array.from({ length: count }, (_, idx) => ({
-        overlapPx: idx === 0 ? 0 : overlapPx,
-        rotateDeg: 0,
-        archPx: 0,
-      })),
+      items: Array.from({ length: count }, (_, idx) => {
+        const norm = center === 0 ? 0 : (idx - center) / center;
+        return {
+          overlapPx: idx === 0 ? 0 : overlapPx,
+          rotateDeg: Number((norm * subtleAngle).toFixed(2)),
+          archPx: Math.round(norm * norm * 3),
+        };
+      }),
     };
   }
 
@@ -825,7 +830,117 @@ export function getDesktopHandContainerClass(cardCount: number): string {
   if (cardCount === 6) {
     return 'hidden sm:grid sm:grid-cols-3 gap-2 pt-3 justify-items-center';
   }
-  return 'hidden sm:flex sm:flex-wrap items-center justify-center xl:justify-end gap-2 pt-3';
+  return 'hidden sm:flex sm:flex-nowrap items-end justify-center xl:justify-end pt-4 pb-2';
+}
+
+export interface DesktopFanItemStyle {
+  rotateDeg: number;
+  archPx: number;
+  marginLeftPx: number;
+}
+
+/**
+ * Returns subtle curved-fan rotation, vertical arch, and horizontal spacing/overlap
+ * for desktop single-row hands (2-5 cards) so 5 cards always fit in one clean arc.
+ * Hands of 1 card or 6+ cards (which use a 2-row grid) remain completely flat.
+ */
+export function getDesktopFanMetrics(count: number): DesktopFanItemStyle[] {
+  if (count <= 1 || count >= 6) {
+    return Array.from({ length: Math.max(0, count) }, () => ({
+      rotateDeg: 0,
+      archPx: 0,
+      marginLeftPx: 0,
+    }));
+  }
+  const maxAngle = count === 2 ? 2.0 : count === 3 ? 3.0 : count === 4 ? 3.8 : 4.4;
+  const maxArch = count === 2 ? 2 : count === 3 ? 4 : count === 4 ? 6 : 8;
+  const marginBetween = count === 5 ? -18 : count === 4 ? -6 : count === 3 ? 6 : 8;
+  const center = (count - 1) / 2;
+  return Array.from({ length: count }, (_, idx) => {
+    const norm = center === 0 ? 0 : (idx - center) / center; // -1..1
+    return {
+      rotateDeg: Number((norm * maxAngle).toFixed(2)),
+      archPx: Math.round(norm * norm * maxArch),
+      marginLeftPx: idx === 0 ? 0 : marginBetween,
+    };
+  });
+}
+
+export interface Point2D {
+  x: number;
+  y: number;
+}
+
+export interface BoxRectLike {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
+/**
+ * Computes a smooth, viewport-clamped (x, y) translation vector from the center trick box
+ * toward the winning player's seat so collected tricks glide directly to the winner on any screen.
+ */
+export function computeTrickCollectionVector(
+  winnerRect: BoxRectLike | null | undefined,
+  trickRect: BoxRectLike | null | undefined,
+  isHumanFallback: boolean,
+  isCompactViewport: boolean = false
+): Point2D {
+  if (!winnerRect || !trickRect) {
+    return { x: 0, y: isHumanFallback ? 68 : -64 };
+  }
+  const trickCx = trickRect.left + trickRect.width / 2;
+  const trickCy = trickRect.top + trickRect.height / 2;
+  const winnerCx = winnerRect.left + winnerRect.width / 2;
+  const winnerCy = winnerRect.top + winnerRect.height / 2;
+
+  const maxX = isCompactViewport ? 140 : 280;
+  const maxUpY = isCompactViewport ? 115 : 185;
+  const maxDownY = isCompactViewport ? 105 : 155;
+
+  const rawDx = (winnerCx - trickCx) * 0.72;
+  const rawDy = (winnerCy - trickCy) * 0.72;
+
+  const x = Math.round(Math.max(-maxX, Math.min(maxX, rawDx)));
+  const y = Math.round(Math.max(-maxUpY, Math.min(maxDownY, rawDy)));
+
+  // Guarantee noticeable vertical/radial travel even if centers are close
+  if (Math.abs(x) < 12 && Math.abs(y) < 18) {
+    return { x, y: isHumanFallback ? 64 : -60 };
+  }
+  return { x, y };
+}
+
+/**
+ * Computes a crisp starting offset (fromX, fromY) so each played card glides into the center trick
+ * from the direction of the player's seat (bottom for human, top/flank for opponents).
+ */
+export function getCardFlightOrigin(
+  seatRect: BoxRectLike | null | undefined,
+  trickRect: BoxRectLike | null | undefined,
+  isHumanFallback: boolean,
+  isCompactViewport: boolean = false
+): Point2D {
+  if (!seatRect || !trickRect) {
+    return { x: 0, y: isHumanFallback ? 42 : -36 };
+  }
+  const trickCx = trickRect.left + trickRect.width / 2;
+  const trickCy = trickRect.top + trickRect.height / 2;
+  const seatCx = seatRect.left + seatRect.width / 2;
+  const seatCy = seatRect.top + seatRect.height / 2;
+
+  const maxX = isCompactViewport ? 68 : 120;
+  const maxY = isCompactViewport ? 52 : 82;
+
+  const x = Math.round(Math.max(-maxX, Math.min(maxX, (seatCx - trickCx) * 0.34)));
+  const y = Math.round(Math.max(-maxY, Math.min(maxY, (seatCy - trickCy) * 0.34)));
+
+  if (Math.abs(x) < 8 && Math.abs(y) < 12) {
+    return { x, y: isHumanFallback ? 36 : -32 };
+  }
+  return { x, y };
 }
 
 

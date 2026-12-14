@@ -58,7 +58,7 @@ export default defineConfig(() => {
           skipWaiting: true,
           navigateFallbackDenylist: [/^\/\.well-known\//],
           maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
-          globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
+          globPatterns: ['**/*.{js,css,html,ico,png,webp,svg,woff,woff2}'],
           runtimeCaching: [
             {
               urlPattern: /\/(?:src\/assets\/images|assets\/suits|assets\/pokemon)\//i,

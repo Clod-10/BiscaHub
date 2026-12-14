@@ -110,14 +110,14 @@ export const RulesModal: React.FC<RulesModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-3 sm:p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-3 sm:p-4 animate-modal-backdrop"
       role="dialog"
       aria-modal="true"
       aria-labelledby="rules-modal-title"
       onClick={onClose}
     >
       <div
-        className="w-full max-w-3xl max-h-[88vh] flex flex-col rounded-xl bg-[#19120d] border border-[#d4a74a]/30 shadow-2xl p-4 sm:p-6 text-[#f5ecd8]"
+        className="w-full max-w-3xl max-h-[88vh] flex flex-col rounded-xl bg-[#19120d] border border-[#d4a74a]/30 shadow-2xl p-4 sm:p-6 text-[#f5ecd8] animate-modal-panel"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}

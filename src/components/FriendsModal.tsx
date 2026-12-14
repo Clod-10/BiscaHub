@@ -114,7 +114,7 @@ export const FriendsModal: React.FC<FriendsModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-[64] flex items-center justify-center bg-black/80 p-3 sm:p-4"
+      className="fixed inset-0 z-[64] flex items-center justify-center bg-black/80 p-3 sm:p-4 animate-modal-backdrop"
       role="dialog"
       aria-modal="true"
       aria-labelledby="friends-modal-title"
@@ -123,7 +123,7 @@ export const FriendsModal: React.FC<FriendsModalProps> = ({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="w-full max-w-md max-h-[85dvh] flex flex-col rounded-xl bg-[#19120d] border border-[#d4a74a]/45 text-[#f5ecd8] shadow-2xl overflow-hidden">
+      <div className="w-full max-w-md max-h-[85dvh] flex flex-col rounded-xl bg-[#19120d] border border-[#d4a74a]/45 text-[#f5ecd8] shadow-2xl overflow-hidden animate-modal-panel">
         <div className="flex items-center justify-between gap-3 px-4 sm:px-5 py-3.5 border-b border-white/10 bg-[#140e0a] shrink-0">
           <div className="flex items-center gap-2 min-w-0">
             <Users className="w-4 h-4 text-[#f5d078] shrink-0" />
@@ -165,8 +165,19 @@ export const FriendsModal: React.FC<FriendsModalProps> = ({
           )}
 
           {loading && !data && (
-            <div className="py-8 text-center text-xs text-[#cbbba0]">
-              Caricamento lista amici...
+            <div className="space-y-2 py-1" role="status" aria-label="Caricamento lista amici...">
+              {Array.from({ length: 4 }).map((_, i) => (
+                <div
+                  key={i}
+                  className="rounded-lg bg-[#110c09] border border-white/8 px-3 py-2.5 flex items-center justify-between gap-2"
+                >
+                  <div
+                    className="skeleton-bar h-3.5 rounded"
+                    style={{ width: `${104 + (i % 3) * 28}px` }}
+                  />
+                  <div className="skeleton-bar h-6 w-14 rounded-md" />
+                </div>
+              ))}
             </div>
           )}
 

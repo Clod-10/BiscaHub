@@ -406,7 +406,7 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-[65] flex items-center justify-center bg-black/80 p-3 sm:p-4"
+      className="fixed inset-0 z-[65] flex items-center justify-center bg-black/80 p-3 sm:p-4 animate-modal-backdrop"
       role="dialog"
       aria-modal="true"
       aria-labelledby="account-profile-title"
@@ -416,7 +416,7 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
       }}
     >
       <div
-        className={`w-full max-w-2xl max-h-[90dvh] flex flex-col rounded-xl bg-[#19120d] text-[#f5ecd8] overflow-hidden border ${
+        className={`w-full max-w-2xl max-h-[90dvh] flex flex-col rounded-xl bg-[#19120d] text-[#f5ecd8] overflow-hidden border animate-modal-panel ${
           profile?.user.isCreator
             ? 'border-[#f5d078]/70 shadow-[0_0_40px_rgba(212,167,74,0.2)]'
             : 'border-[#d4a74a]/45 shadow-2xl'
@@ -545,8 +545,41 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
         {/* Scrollable Body */}
         <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-4 sm:py-5 space-y-5">
           {loading && !profile && (
-            <div className="py-12 text-center text-sm text-[#cbbba0]">
-              Caricamento profilo...
+            <div
+              className="space-y-4 py-1"
+              role="status"
+              aria-label="Caricamento profilo..."
+            >
+              <div className="grid grid-cols-3 gap-1.5 p-1 rounded-xl bg-[#110c09] border border-white/10">
+                <div className="skeleton-bar h-8 rounded-lg" />
+                <div className="skeleton-bar h-8 rounded-lg" />
+                <div className="skeleton-bar h-8 rounded-lg" />
+              </div>
+              <div className="rounded-xl bg-[#140e0a] border border-white/10 p-4 space-y-3">
+                <div className="flex items-center justify-between">
+                  <div className="skeleton-bar h-4 w-28 rounded" />
+                  <div className="skeleton-bar h-6 w-20 rounded" />
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                  {Array.from({ length: 4 }).map((_, i) => (
+                    <div
+                      key={i}
+                      className="rounded-lg bg-[#19120d] border border-white/8 p-3 space-y-2"
+                    >
+                      <div className="skeleton-bar h-2.5 w-14 rounded" />
+                      <div className="skeleton-bar h-5 w-12 rounded" />
+                    </div>
+                  ))}
+                </div>
+              </div>
+              <div className="rounded-xl bg-[#140e0a] border border-white/10 p-4 space-y-2.5">
+                <div className="skeleton-bar h-3.5 w-32 rounded" />
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                  {Array.from({ length: 6 }).map((_, i) => (
+                    <div key={i} className="skeleton-bar h-11 rounded-lg" />
+                  ))}
+                </div>
+              </div>
             </div>
           )}
 
@@ -1247,7 +1280,7 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
       {/* Playful Creator Beer Popup */}
       {beerPopupOpen && (
         <div
-          className="fixed inset-0 z-[80] flex items-center justify-center bg-black/75 p-4"
+          className="fixed inset-0 z-[80] flex items-center justify-center bg-black/75 p-4 animate-modal-backdrop"
           role="dialog"
           aria-modal="true"
           aria-labelledby="creator-beer-modal-title"
@@ -1256,7 +1289,7 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
             if (e.target === e.currentTarget) setBeerPopupOpen(false);
           }}
         >
-          <div className="w-full max-w-xs rounded-2xl bg-gradient-to-b from-[#251a0f] via-[#19120d] to-[#130d09] border border-[#f5d078]/65 shadow-[0_24px_60px_rgba(0,0,0,0.85),0_0_32px_rgba(245,208,120,0.22)] px-6 py-6 text-center space-y-3.5">
+          <div className="w-full max-w-xs rounded-2xl bg-gradient-to-b from-[#251a0f] via-[#19120d] to-[#130d09] border border-[#f5d078]/65 shadow-[0_24px_60px_rgba(0,0,0,0.85),0_0_32px_rgba(245,208,120,0.22)] px-6 py-6 text-center space-y-3.5 animate-modal-panel">
             <div className="text-4xl leading-none select-none" aria-hidden="true">
               🍺
             </div>
@@ -1293,7 +1326,7 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
       {/* Creator-only Parchment Beer Ledger Popup */}
       {ledgerOpen && profile?.user.isCreator && profile.isSelf && (
         <div
-          className="fixed inset-0 z-[80] flex items-center justify-center bg-black/75 p-4"
+          className="fixed inset-0 z-[80] flex items-center justify-center bg-black/75 p-4 animate-modal-backdrop"
           role="dialog"
           aria-modal="true"
           aria-labelledby="creator-beer-ledger-title"
@@ -1302,7 +1335,7 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
             if (e.target === e.currentTarget) setLedgerOpen(false);
           }}
         >
-          <div className="w-full max-w-sm max-h-[80dvh] flex flex-col rounded-2xl bg-gradient-to-b from-[#251a0f] via-[#19120d] to-[#130d09] border border-[#f5d078]/60 shadow-[0_24px_60px_rgba(0,0,0,0.85),0_0_28px_rgba(245,208,120,0.18)] overflow-hidden">
+          <div className="w-full max-w-sm max-h-[80dvh] flex flex-col rounded-2xl bg-gradient-to-b from-[#251a0f] via-[#19120d] to-[#130d09] border border-[#f5d078]/60 shadow-[0_24px_60px_rgba(0,0,0,0.85),0_0_28px_rgba(245,208,120,0.18)] overflow-hidden animate-modal-panel">
             <div className="flex items-center justify-between gap-2 px-4 py-3.5 border-b border-[#d4a74a]/25 bg-[#160f0a] shrink-0">
               <div className="flex items-center gap-2 min-w-0">
                 <ScrollText className="w-4 h-4 text-[#f5d078] shrink-0" />
@@ -1330,8 +1363,16 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
 
             <div className="flex-1 overflow-y-auto px-4 py-3 space-y-1.5">
               {ledgerLoading && !ledgerData ? (
-                <div className="py-8 text-center text-xs text-[#cbbba0]">
-                  Caricamento registro...
+                <div className="space-y-2 py-2" role="status" aria-label="Caricamento registro...">
+                  {Array.from({ length: 4 }).map((_, i) => (
+                    <div
+                      key={i}
+                      className="flex items-center justify-between gap-2 rounded-lg bg-[#140e0a] border border-white/8 px-3 py-2.5"
+                    >
+                      <div className="skeleton-bar h-3.5 w-28 rounded" />
+                      <div className="skeleton-bar h-3.5 w-10 rounded" />
+                    </div>
+                  ))}
                 </div>
               ) : ledgerError ? (
                 <div className="py-6 text-center space-y-2.5">

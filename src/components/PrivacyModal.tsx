@@ -29,7 +29,7 @@ export const PrivacyModal: React.FC<PrivacyModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 animate-modal-backdrop"
       role="dialog"
       aria-modal="true"
       aria-labelledby="privacy-modal-title"
@@ -37,7 +37,7 @@ export const PrivacyModal: React.FC<PrivacyModalProps> = ({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="w-full max-w-2xl max-h-[88vh] overflow-y-auto rounded-xl bg-[#19120d] border border-[#d4a74a]/30 shadow-2xl p-6 text-[#f5ecd8]">
+      <div className="w-full max-w-2xl max-h-[88vh] overflow-y-auto rounded-xl bg-[#19120d] border border-[#d4a74a]/30 shadow-2xl p-6 text-[#f5ecd8] animate-modal-panel">
         <div className="flex items-start justify-between gap-4 pb-4 border-b border-white/10">
           <div className="flex items-center gap-2.5">
             <ShieldCheck className="w-5 h-5 text-[#d4a74a] shrink-0" />

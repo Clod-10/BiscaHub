@@ -19,13 +19,13 @@ export const AbandonVerdictModal: React.FC<AbandonVerdictModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-[75] flex items-center justify-center bg-black/80 p-4"
+      className="fixed inset-0 z-[75] flex items-center justify-center bg-black/80 p-4 animate-modal-backdrop"
       role="dialog"
       aria-modal="true"
       aria-labelledby="abandon-verdict-title"
       data-testid="abandon-verdict-modal"
     >
-      <div className="w-full max-w-md rounded-xl bg-[#19120d] border border-[#d4a74a]/60 shadow-2xl p-5 sm:p-6 text-[#f5ecd8] space-y-4">
+      <div className="w-full max-w-md rounded-xl bg-[#19120d] border border-[#d4a74a]/60 shadow-2xl p-5 sm:p-6 text-[#f5ecd8] space-y-4 animate-modal-panel">
         <div className="flex items-start gap-3">
           <div className="w-10 h-10 rounded-xl bg-[#2c1512] border border-[#f87171]/50 flex items-center justify-center shrink-0">
             <AlertTriangle className="w-5 h-5 text-[#fca5a5]" />

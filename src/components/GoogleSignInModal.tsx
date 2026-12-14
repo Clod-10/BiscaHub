@@ -177,7 +177,7 @@ export const GoogleSignInModal: React.FC<GoogleSignInModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 animate-modal-backdrop"
       role="dialog"
       aria-modal="true"
       aria-labelledby="google-signin-modal-title"
@@ -185,7 +185,7 @@ export const GoogleSignInModal: React.FC<GoogleSignInModalProps> = ({
         if (e.target === e.currentTarget && !busy) onClose();
       }}
     >
-      <div className="w-full max-w-sm rounded-xl bg-[#19120d] border border-[#d4a74a]/45 shadow-2xl p-5 sm:p-6 text-[#f5ecd8] space-y-4">
+      <div className="w-full max-w-sm rounded-xl bg-[#19120d] border border-[#d4a74a]/45 shadow-2xl p-5 sm:p-6 text-[#f5ecd8] space-y-4 animate-modal-panel">
         <div className="flex items-start justify-between gap-3">
           <div>
             <h2

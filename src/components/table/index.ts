@@ -32,3 +32,12 @@ export {
 } from './OnlineRematchPanel';
 export { ConfirmLeaveModal, type ConfirmLeaveModalProps } from './ConfirmLeaveModal';
 export { AbandonVerdictModal, type AbandonVerdictModalProps } from './AbandonVerdictModal';
+export { TurnTimerDisplay, type TurnTimerDisplayProps } from './TurnTimerDisplay';
+export {
+  AnimatedLivesBadge,
+  AnimatedTricksDeclaration,
+  TableEventFlashOverlay,
+  type AnimatedLivesBadgeProps,
+  type AnimatedTricksDeclarationProps,
+  type TableEventFlashOverlayProps,
+} from './SeatAnimatedStats';

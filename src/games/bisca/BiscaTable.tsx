@@ -1,10 +1,9 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowUpDown,
   Award,
   Eye,
   EyeOff,
-  Heart,
   Lock,
   Megaphone,
   Minus,
@@ -58,6 +57,8 @@ import type { TableBackResult } from '../../utils/androidBackButton';
 import { formatMatchEloDelta } from '../../utils/eloDisplay';
 import {
   AbandonVerdictModal,
+  AnimatedLivesBadge,
+  AnimatedTricksDeclaration,
   ConfirmLeaveModal,
   ConvertToBotPopover,
   DealerCompassBadge,
@@ -76,13 +77,18 @@ import {
   SeatBotBadge,
   SelfReactionBubble,
   ShipBellNudgeButton,
+  TableEventFlashOverlay,
   TurnNudgeBanner,
+  TurnTimerDisplay,
 } from '../../components/table';
 import { shouldShowRoomLiveChat } from '../../utils/liveChat';
 import { soundFx } from '../../utils/sound';
 import {
   BID_BALANCE_BANNER_DURATION_MS,
+  computeTrickCollectionVector,
+  getCardFlightOrigin,
   getCounterClockwiseOpponentLayout,
+  getDesktopFanMetrics,
   getDesktopHandContainerClass,
   getMobileFanMetrics,
   getOpponentVisibleHand,
@@ -91,7 +97,6 @@ import {
   resolveGameTableKeyAction,
   resolvePremoveConfirmationTransition,
   shouldAceDenariShowParrotFled,
-  shouldPlayCountdownTick,
   shouldShowBidBalanceBanner,
   shouldTriggerPiccionatoParrotFlight,
   sortHandCards,
@@ -378,14 +383,21 @@ export const GameTable: React.FC<GameTableProps> = ({
   const turnKey = `${match.roundIndex}-${match.phase}-${match.turnIndex}-${match.tableTrick.length}`;
   const turnKeyRef = useRef(turnKey);
   turnKeyRef.current = turnKey;
-  const [timerState, setTimerState] = useState({
-    key: turnKey,
-    remaining: match.rules.turnTimerSeconds,
-  });
-  const lastCountdownTickRef = useRef<{ key: string; second: number | null }>({
-    key: '',
-    second: null,
-  });
+  const [expiredTurnKey, setExpiredTurnKey] = useState<string | null>(null);
+  const seatRefs = useRef<Map<string, HTMLDivElement | null>>(new Map());
+  const trickCenterRef = useRef<HTMLDivElement | null>(null);
+  const [cardDragState, setCardDragState] = useState<{
+    dragging: boolean;
+    readyToPlay: boolean;
+  }>({ dragging: false, readyToPlay: false });
+  const handleCardDragStateChange = useCallback(
+    (next: { dragging: boolean; readyToPlay: boolean }) => {
+      setCardDragState((prev) =>
+        prev.dragging === next.dragging && prev.readyToPlay === next.readyToPlay ? prev : next
+      );
+    },
+    []
+  );
 
   useEffect(() => {
     setPendingBid((prev) => {
@@ -1265,52 +1277,6 @@ export const GameTable: React.FC<GameTableProps> = ({
     currentTrickKey,
   ]);
 
-  // Turn timer countdown (wall-clock accurate even when mobile tabs throttle; synced to server deadline in online mode)
-  useEffect(() => {
-    const totalSeconds = match.rules.turnTimerSeconds;
-    const deadlineMs =
-      isOnline && turnDeadlineAt !== null
-        ? turnDeadlineAt - serverClockOffsetMs
-        : Date.now() + totalSeconds * 1000;
-    const initialRemaining =
-      totalSeconds <= 0 ||
-      isBidPauseActive ||
-      isAutoLastCardTurn ||
-      (match.phase !== 'BIDDING' && match.phase !== 'PLAYING')
-        ? totalSeconds
-        : Math.max(0, Math.min(totalSeconds, Math.ceil((deadlineMs - Date.now()) / 1000)));
-    setTimerState({ key: turnKey, remaining: initialRemaining });
-    if (
-      totalSeconds <= 0 ||
-      isBidPauseActive ||
-      isAutoLastCardTurn ||
-      (match.phase !== 'BIDDING' && match.phase !== 'PLAYING')
-    ) {
-      return;
-    }
-    const syncRemaining = () => {
-      const nextRemaining = Math.max(
-        0,
-        Math.min(totalSeconds, Math.ceil((deadlineMs - Date.now()) / 1000))
-      );
-      setTimerState((prev) => {
-        if (prev.key !== turnKey || prev.remaining === nextRemaining) return prev;
-        return { key: prev.key, remaining: nextRemaining };
-      });
-    };
-    const interval = setInterval(syncRemaining, 250);
-    return () => clearInterval(interval);
-  }, [
-    turnKey,
-    match.phase,
-    match.rules.turnTimerSeconds,
-    isBidPauseActive,
-    isAutoLastCardTurn,
-    isOnline,
-    turnDeadlineAt,
-    serverClockOffsetMs,
-  ]);
-
   const activePlayerHasPremove =
     match.phase === 'PLAYING' &&
     !isBlindRound &&
@@ -1320,46 +1286,13 @@ export const GameTable: React.FC<GameTableProps> = ({
   const isBidSubmitting =
     match.phase === 'BIDDING' && pendingBid !== null && pendingBid.turnKey === turnKey;
 
-  useEffect(() => {
-    if (lastCountdownTickRef.current.key !== turnKey) {
-      lastCountdownTickRef.current = { key: turnKey, second: null };
-    }
-    if (timerState.key !== turnKey) return;
-    if (
-      shouldPlayCountdownTick({
-        turnTimerSeconds: match.rules.turnTimerSeconds,
-        remainingSeconds: timerState.remaining,
-        lastTickedSecond: lastCountdownTickRef.current.second,
-        isMyTurn: activePlayerId === humanPlayer.id,
-        isBidPauseActive,
-        isAutoLastCardTurn,
-        isSubmittingBid: isBidSubmitting,
-        phase: match.phase,
-      })
-    ) {
-      lastCountdownTickRef.current = { key: turnKey, second: timerState.remaining };
-      soundFx.playTimerTick();
-    }
-  }, [
-    turnKey,
-    timerState,
-    match.rules.turnTimerSeconds,
-    match.phase,
-    activePlayerId,
-    humanPlayer.id,
-    isBidPauseActive,
-    isAutoLastCardTurn,
-    isBidSubmitting,
-  ]);
-
   const isTimerExpired =
     !isBidPauseActive &&
     !isBidSubmitting &&
     !isAutoLastCardTurn &&
     !activePlayerHasPremove &&
     match.rules.turnTimerSeconds > 0 &&
-    timerState.key === turnKey &&
-    timerState.remaining === 0;
+    expiredTurnKey === turnKey;
 
   const scheduleDriverRetry = (delayMs: number = 750) => {
     const retryTimer = setTimeout(() => {
@@ -2170,6 +2103,10 @@ export const GameTable: React.FC<GameTableProps> = ({
     () => getMobileFanMetrics(displayedHand.length, mobileFanMaxWidth),
     [displayedHand.length, mobileFanMaxWidth]
   );
+  const desktopFanMetrics = useMemo(
+    () => getDesktopFanMetrics(displayedHand.length),
+    [displayedHand.length]
+  );
   const isHumanOnline = resolveOnlinePlayerStatus({
     isOnline,
     isBot: false,
@@ -2181,6 +2118,19 @@ export const GameTable: React.FC<GameTableProps> = ({
     match.phase === 'ROUND_SUMMARY' ? match.history[match.history.length - 1] : undefined;
   const isRoundSummaryIvan = Boolean(latestSummaryEntry?.leggeIvanTriggered);
   const isRoundSummaryBlindBonus = Boolean(latestSummaryEntry?.blindBonusTriggered);
+  const trickCollectVector = useMemo(() => {
+    if (match.phase !== 'TRICK_COMPLETE' || !trickCollecting || !resolvedTrickWinnerId) {
+      return null;
+    }
+    const winnerEl = seatRefs.current.get(resolvedTrickWinnerId);
+    const trickEl = trickCenterRef.current;
+    return computeTrickCollectionVector(
+      winnerEl?.getBoundingClientRect(),
+      trickEl?.getBoundingClientRect(),
+      resolvedTrickWinnerId === humanPlayer.id,
+      viewportWidth < 640
+    );
+  }, [match.phase, trickCollecting, resolvedTrickWinnerId, humanPlayer.id, viewportWidth]);
 
   return (
     <div
@@ -2235,15 +2185,13 @@ export const GameTable: React.FC<GameTableProps> = ({
       {/* Main Felt Table */}
       <main className="flex-1 flex flex-col justify-between p-2 sm:p-6 gap-2 sm:gap-4 max-w-7xl w-full mx-auto">
         {/* Mahogany + Dynamic Felt Arena */}
-        <div
-          className={`relative flex-1 min-h-[215px] sm:min-h-[420px] rounded-[22px] sm:rounded-[36px] p-2 sm:p-3 mahogany-rim flex flex-col ${
-            isRoundSummaryBlindBonus
-              ? 'animate-blind-bonus-flash'
-              : isRoundSummaryIvan
-                ? 'animate-ivan-flash'
-                : ''
-          }`}
-        >
+        <div className="relative flex-1 min-h-[215px] sm:min-h-[420px] rounded-[22px] sm:rounded-[36px] p-2 sm:p-3 mahogany-rim flex flex-col">
+          {(isRoundSummaryBlindBonus || isRoundSummaryIvan) && (
+            <TableEventFlashOverlay
+              variant={isRoundSummaryBlindBonus ? 'balu' : 'ivan'}
+              roundedClass="rounded-[22px] sm:rounded-[36px]"
+            />
+          )}
           <div className="flex-1 rounded-[16px] sm:rounded-[26px] border border-[#d4a74a]/20 bg-[#0b1912] p-2 sm:p-6 pt-3 sm:pt-6 flex flex-col justify-between relative overflow-visible">
             {/* Isolated, memoized Felt / Up-is-Down Map / Pokemon Watermark background */}
             <TableFeltBackground
@@ -2297,6 +2245,9 @@ export const GameTable: React.FC<GameTableProps> = ({
                 return (
                   <div
                     key={opp.id}
+                    ref={(el) => {
+                      seatRefs.current.set(opp.id, el);
+                    }}
                     data-opponent-slot={oppIdx}
                     className={`relative flex flex-col items-center gap-1 sm:gap-2 min-w-0 ${slot.gridClass}`}
                   >
@@ -2406,10 +2357,10 @@ export const GameTable: React.FC<GameTableProps> = ({
                             const isIvanOne =
                               !opp.eliminated && opp.lives === 1 && ivanPlayerIds.has(opp.id);
                             return (
-                              <span
-                                className={`inline-flex items-center gap-0.5 sm:gap-1 ${
-                                  isIvanOne ? 'text-[#6ee7b7]' : 'text-[#fca5a5]'
-                                }`}
+                              <AnimatedLivesBadge
+                                lives={opp.lives}
+                                isIvanOne={isIvanOne}
+                                size="compact"
                                 title={
                                   isIvanOne
                                     ? perpetualIvanRevivedIds.get(opp.id)
@@ -2417,22 +2368,14 @@ export const GameTable: React.FC<GameTableProps> = ({
                                       : 'Rientrato con Legge Ivan'
                                     : undefined
                                 }
-                              >
-                                <Heart
-                                  className={`w-2.5 h-2.5 sm:w-3 sm:h-3 ${
-                                    isIvanOne
-                                      ? 'fill-[#34d399] text-[#34d399]'
-                                      : 'fill-[#dc2626] text-[#dc2626]'
-                                  }`}
-                                />
-                                {opp.lives}
-                              </span>
+                              />
                             );
                           })()}
-                          <span className="text-[#cbbba0] whitespace-nowrap">
-                            <span className="hidden sm:inline">Prese: </span>
-                            {opp.tricksWon}/{opp.declaration ?? '—'}
-                          </span>
+                          <AnimatedTricksDeclaration
+                            tricksWon={opp.tricksWon}
+                            declaration={opp.declaration}
+                            variant="opponent"
+                          />
                         </div>
                       </div>
 
@@ -2673,19 +2616,55 @@ export const GameTable: React.FC<GameTableProps> = ({
                 )}
               </div>
 
-              {/* Played Cards on Felt */}
+              {/* Played Cards on Felt (with directional trick collection & drag drop-zone glow) */}
               <div
-                className={`min-h-[84px] sm:min-h-[150px] flex flex-wrap items-center justify-center gap-2 sm:gap-4 px-2 sm:px-4 ${
-                  match.phase === 'TRICK_COMPLETE' && trickCollecting
-                    ? resolvedTrickWinnerId === humanPlayer.id
-                      ? 'animate-trick-collect-down'
-                      : 'animate-trick-collect-up'
+                ref={trickCenterRef}
+                data-testid="center-trick-zone"
+                style={
+                  trickCollectVector
+                    ? ({
+                        '--collect-x': `${trickCollectVector.x}px`,
+                        '--collect-y': `${trickCollectVector.y}px`,
+                      } as React.CSSProperties)
+                    : undefined
+                }
+                className={`relative min-h-[84px] sm:min-h-[150px] flex flex-wrap items-center justify-center gap-2 sm:gap-4 px-3 sm:px-5 py-1.5 rounded-2xl transition-colors duration-150 ${
+                  trickCollectVector ? 'animate-trick-collect-directional' : ''
+                } ${
+                  cardDragState.dragging && match.phase === 'PLAYING'
+                    ? cardDragState.readyToPlay
+                      ? 'bg-[#d4a74a]/16 ring-2 ring-[#f5d078]/85 shadow-[0_0_28px_rgba(245,208,120,0.32)]'
+                      : 'bg-[#d4a74a]/8 ring-1 ring-[#d4a74a]/50'
                     : ''
                 }`}
               >
+                {cardDragState.dragging && match.phase === 'PLAYING' && (
+                  <div
+                    aria-hidden="true"
+                    className={`pointer-events-none absolute -top-6 left-1/2 -translate-x-1/2 whitespace-nowrap text-[10px] sm:text-xs font-semibold tracking-wide transition-opacity duration-150 ${
+                      cardDragState.readyToPlay
+                        ? 'text-[#f5d078] opacity-100 animate-drop-zone-breathe'
+                        : 'text-[#e7c97f]/80 opacity-80'
+                    }`}
+                  >
+                    {cardDragState.readyToPlay ? 'Rilascia per giocare' : 'Trascina verso il banco'}
+                  </div>
+                )}
                 {match.tableTrick.length === 0 ? (
-                  <div className="w-20 h-20 sm:w-24 sm:h-36 rounded-xl border border-dashed border-white/25 bg-black/15 flex items-center justify-center text-center text-[10px] sm:text-[11px] text-[#fdf8ec]/80 px-2">
-                    {match.phase === 'BIDDING' ? 'Fase dichiarazioni' : 'Banco pronto'}
+                  <div
+                    className={`w-20 h-20 sm:w-24 sm:h-36 rounded-xl border border-dashed flex items-center justify-center text-center text-[10px] sm:text-[11px] px-2 transition-colors duration-150 ${
+                      cardDragState.dragging && match.phase === 'PLAYING'
+                        ? cardDragState.readyToPlay
+                          ? 'border-[#f5d078] bg-[#d4a74a]/20 text-[#fef3c7] font-semibold'
+                          : 'border-[#d4a74a]/75 bg-[#d4a74a]/10 text-[#f5ecd8]'
+                        : 'border-white/25 bg-black/15 text-[#fdf8ec]/80'
+                    }`}
+                  >
+                    {match.phase === 'BIDDING'
+                      ? 'Fase dichiarazioni'
+                      : cardDragState.readyToPlay
+                        ? 'Rilascia qui'
+                        : 'Banco pronto'}
                   </div>
                 ) : (
                   match.tableTrick.map((play) => {
@@ -2707,10 +2686,22 @@ export const GameTable: React.FC<GameTableProps> = ({
                         ? 'MAX'
                         : 'MIN'
                       : undefined;
+                    const flightOrigin = getCardFlightOrigin(
+                      seatRefs.current.get(play.playerId)?.getBoundingClientRect(),
+                      trickCenterRef.current?.getBoundingClientRect(),
+                      play.playerId === humanPlayer.id,
+                      viewportWidth < 640
+                    );
                     return (
                       <div
                         key={play.card.id}
-                        className={`animate-card-enter flex flex-col items-center gap-1 sm:gap-1.5 ${
+                        style={
+                          {
+                            '--flight-from-x': `${flightOrigin.x}px`,
+                            '--flight-from-y': `${flightOrigin.y}px`,
+                          } as React.CSSProperties
+                        }
+                        className={`animate-card-flight flex flex-col items-center gap-1 sm:gap-1.5 ${
                           isWinner ? 'animate-winner-pulse' : ''
                         }`}
                       >
@@ -2723,6 +2714,7 @@ export const GameTable: React.FC<GameTableProps> = ({
                               suit={play.card.suit}
                               rank={play.card.rank}
                               size="sm"
+                              flipOnReveal={isBlindRound}
                               parrotFled={isParrotFledOnCard}
                               highlight={isWinner ? 'winner' : 'none'}
                               badgeText={badge}
@@ -2733,6 +2725,7 @@ export const GameTable: React.FC<GameTableProps> = ({
                               suit={play.card.suit}
                               rank={play.card.rank}
                               size="md"
+                              flipOnReveal={isBlindRound}
                               parrotFled={isParrotFledOnCard}
                               highlight={isWinner ? 'winner' : 'none'}
                               badgeText={badge}
@@ -2868,7 +2861,7 @@ export const GameTable: React.FC<GameTableProps> = ({
 
           {/* Bidding Prompt Bar when it's player's turn to declare */}
           {isHumanTurnToBid && (
-            <div className="flex flex-wrap items-center justify-between gap-2 sm:gap-3 rounded-xl bg-[#1f1610] border border-[#d4a74a]/35 px-3 py-2 sm:px-4 sm:py-3">
+            <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center sm:justify-between gap-2 sm:gap-3 rounded-xl bg-[#1f1610] border border-[#d4a74a]/35 px-2.5 py-2 sm:px-4 sm:py-3">
               <div>
                 <div className="text-xs sm:text-sm font-semibold text-[#fdf8ec]">
                   Quante prese dichiari di fare?
@@ -2877,7 +2870,12 @@ export const GameTable: React.FC<GameTableProps> = ({
                   Scegli un numero esatto da 0 a {cardsCount}.
                 </div>
               </div>
-              <div className="flex flex-wrap gap-1.5 sm:gap-2">
+              <div
+                data-testid="bid-buttons-row"
+                className={`flex flex-nowrap items-center w-full sm:w-auto ${
+                  cardsCount >= 7 ? 'gap-1' : 'gap-1.5'
+                } sm:gap-2`}
+              >
                 {Array.from({ length: cardsCount + 1 }, (_, n) => {
                   const isForbidden = forbiddenBid === n;
                   const isSelectedPending = isBidSubmitting && pendingBid?.value === n;
@@ -2888,7 +2886,7 @@ export const GameTable: React.FC<GameTableProps> = ({
                       type="button"
                       disabled={isForbidden || isBidSubmitting}
                       onClick={() => submitHumanBid(n)}
-                      className={`w-9 h-9 sm:w-11 sm:h-11 rounded-lg font-mono-num font-bold text-xs sm:text-sm transition-colors ${
+                      className={`flex-1 min-w-0 max-w-[42px] sm:flex-none sm:max-w-none h-9 sm:w-11 sm:h-11 rounded-lg font-mono-num font-bold text-xs sm:text-sm flex items-center justify-center transition-colors ${
                         isForbidden
                           ? 'bg-white/5 text-[#6d5f4b] line-through cursor-not-allowed'
                           : isSelectedPending
@@ -2913,6 +2911,9 @@ export const GameTable: React.FC<GameTableProps> = ({
             <div className="flex flex-col gap-1.5 w-full min-w-0 xl:w-auto xl:shrink-0">
               <div className="flex items-center gap-1.5 sm:gap-2 w-full min-w-0 xl:w-auto justify-between xl:justify-start">
               <div
+                ref={(el) => {
+                  seatRefs.current.set(humanPlayer.id, el);
+                }}
                 data-testid="human-player-info-box"
                 className={getHumanInfoBoxClass({
                   nudgeBellFlash,
@@ -3011,10 +3012,10 @@ export const GameTable: React.FC<GameTableProps> = ({
                       humanPlayer.lives === 1 &&
                       ivanPlayerIds.has(humanPlayer.id);
                     return (
-                      <span
-                        className={`inline-flex items-center gap-1 ${
-                          isHumanIvanOne ? 'text-[#6ee7b7]' : 'text-[#fca5a5]'
-                        }`}
+                      <AnimatedLivesBadge
+                        lives={humanPlayer.lives}
+                        isIvanOne={isHumanIvanOne}
+                        size="dock"
                         title={
                           isHumanIvanOne
                             ? perpetualIvanRevivedIds.get(humanPlayer.id)
@@ -3022,27 +3023,27 @@ export const GameTable: React.FC<GameTableProps> = ({
                               : 'Rientrato con Legge Ivan'
                             : undefined
                         }
-                      >
-                        <Heart
-                          className={`w-3.5 h-3.5 ${
-                            isHumanIvanOne
-                              ? 'fill-[#34d399] text-[#34d399]'
-                              : 'fill-[#dc2626] text-[#dc2626]'
-                          }`}
-                        />
-                        {humanPlayer.lives}
-                      </span>
+                      />
                     );
                   })()}
-                  <span className="text-[#cbbba0]">
-                    <span className="hidden sm:inline">Prese: </span>
-                    <strong className="text-[#fdf8ec]">{humanPlayer.tricksWon}</strong>/{humanPlayer.declaration ?? '—'}
-                  </span>
-                  <span className="text-[#b4a489]">
-                    {match.rules.turnTimerSeconds === 0
-                      ? '∞'
-                      : `${timerState.key === turnKey ? timerState.remaining : match.rules.turnTimerSeconds}s`}
-                  </span>
+                  <AnimatedTricksDeclaration
+                    tricksWon={humanPlayer.tricksWon}
+                    declaration={humanPlayer.declaration}
+                    variant="dock"
+                  />
+                  <TurnTimerDisplay
+                    turnKey={turnKey}
+                    turnTimerSeconds={match.rules.turnTimerSeconds}
+                    phase={match.phase}
+                    isMyTurn={activePlayerId === humanPlayer.id}
+                    isBidPauseActive={isBidPauseActive}
+                    isAutoLastCardTurn={isAutoLastCardTurn}
+                    isBidSubmitting={isBidSubmitting}
+                    isOnline={isOnline}
+                    turnDeadlineAt={turnDeadlineAt}
+                    serverClockOffsetMs={serverClockOffsetMs}
+                    onExpiredTurnKeyChange={setExpiredTurnKey}
+                  />
                 </div>
               </div>
 
@@ -3143,40 +3144,45 @@ export const GameTable: React.FC<GameTableProps> = ({
                   return (
                     <div
                       key={`${match.roundIndex}-${card.id}`}
-                      className="animate-card-deal transition-transform duration-150"
+                      className="transition-transform duration-150 origin-bottom"
                       style={{
                         marginLeft: idx === 0 ? 0 : `-${fan.overlapPx}px`,
                         transform: isSelected
                           ? 'translateY(-4px) rotate(0deg)'
                           : `rotate(${fan.rotateDeg}deg) translateY(${fan.archPx}px)`,
                         zIndex: isSelected ? 40 : idx + 1,
-                        animationDelay: `${idx * 40}ms`,
                       }}
                     >
-                      <PirateCard
-                        suit={card.suit}
-                        rank={card.rank}
-                        size="md"
-                        faceDown={isBlindRound}
-                        highlight={
-                          isSelected
-                            ? 'selected'
-                            : isInteractive
-                              ? 'playable'
-                              : isDimmed
-                                ? 'dimmed'
-                                : 'none'
-                        }
-                        disabled={!isInteractive}
-                        onClick={isInteractive ? () => handleCardTap(card.id) : undefined}
-                        onSwipePlay={isInteractive ? () => handleCardSwipe(card.id) : undefined}
-                      />
+                      <div
+                        className="animate-card-deal"
+                        style={{ animationDelay: `${idx * 40}ms` }}
+                      >
+                        <PirateCard
+                          suit={card.suit}
+                          rank={card.rank}
+                          size="md"
+                          faceDown={isBlindRound}
+                          highlight={
+                            isSelected
+                              ? 'selected'
+                              : isInteractive
+                                ? 'playable'
+                                : isDimmed
+                                  ? 'dimmed'
+                                  : 'none'
+                          }
+                          disabled={!isInteractive}
+                          onClick={isInteractive ? () => handleCardTap(card.id) : undefined}
+                          onSwipePlay={isInteractive ? () => handleCardSwipe(card.id) : undefined}
+                          onDragStateChange={isInteractive ? handleCardDragStateChange : undefined}
+                        />
+                      </div>
                     </div>
                   );
                 })}
               </div>
 
-              {/* Desktop grid/row layout */}
+              {/* Desktop curved fan (2-5 cards) / clean grid (6-8 cards) layout */}
               <div
                 data-testid="desktop-hand"
                 className={getDesktopHandContainerClass(displayedHand.length)}
@@ -3187,30 +3193,46 @@ export const GameTable: React.FC<GameTableProps> = ({
                     : canHumanPremoveNow;
                   const isSelected = isInteractive && selectedCardId === card.id;
                   const isDimmed = canHumanPlayNow && !legalHumanCards.has(card.id);
+                  const fan = desktopFanMetrics[idx] ?? { rotateDeg: 0, archPx: 0, marginLeftPx: 0 };
+                  const hasFanTilt = fan.rotateDeg !== 0 || fan.archPx !== 0;
                   return (
                     <div
                       key={`${match.roundIndex}-${card.id}`}
-                      className="animate-card-deal"
-                      style={{ animationDelay: `${idx * 40}ms` }}
+                      className="transition-transform duration-150 origin-bottom hover:z-30"
+                      style={{
+                        marginLeft: fan.marginLeftPx !== 0 ? `${fan.marginLeftPx}px` : undefined,
+                        transform: hasFanTilt
+                          ? isSelected
+                            ? 'translateY(-4px) rotate(0deg)'
+                            : `rotate(${fan.rotateDeg}deg) translateY(${fan.archPx}px)`
+                          : undefined,
+                        zIndex: isSelected ? 40 : idx + 1,
+                      }}
                     >
-                      <PirateCard
-                        suit={card.suit}
-                        rank={card.rank}
-                        size="lg"
-                        faceDown={isBlindRound}
-                        highlight={
-                          isSelected
-                            ? 'selected'
-                            : isInteractive
-                              ? 'playable'
-                              : isDimmed
-                                ? 'dimmed'
-                                : 'none'
-                        }
-                        disabled={!isInteractive}
-                        onClick={isInteractive ? () => handleCardTap(card.id) : undefined}
-                        onSwipePlay={isInteractive ? () => handleCardSwipe(card.id) : undefined}
-                      />
+                      <div
+                        className="animate-card-deal"
+                        style={{ animationDelay: `${idx * 40}ms` }}
+                      >
+                        <PirateCard
+                          suit={card.suit}
+                          rank={card.rank}
+                          size="lg"
+                          faceDown={isBlindRound}
+                          highlight={
+                            isSelected
+                              ? 'selected'
+                              : isInteractive
+                                ? 'playable'
+                                : isDimmed
+                                  ? 'dimmed'
+                                  : 'none'
+                          }
+                          disabled={!isInteractive}
+                          onClick={isInteractive ? () => handleCardTap(card.id) : undefined}
+                          onSwipePlay={isInteractive ? () => handleCardSwipe(card.id) : undefined}
+                          onDragStateChange={isInteractive ? handleCardDragStateChange : undefined}
+                        />
+                      </div>
                     </div>
                   );
                 })}
@@ -3297,7 +3319,7 @@ export const GameTable: React.FC<GameTableProps> = ({
           canHumanPlayNow && match.phase === 'PLAYING' && activePlayer?.id === humanPlayer.id;
         return (
           <div
-            className={`fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 ${
+            className={`fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 animate-modal-backdrop ${
               isPendingAce ? 'bg-black/40 pb-20 sm:pb-4' : 'bg-black/75'
             }`}
             role="dialog"
@@ -3311,7 +3333,7 @@ export const GameTable: React.FC<GameTableProps> = ({
             }}
           >
             <div
-              className={`w-full rounded-xl border border-[#d4a74a]/65 bg-[#19120d] text-center shadow-2xl ${
+              className={`w-full rounded-xl border border-[#d4a74a]/65 bg-[#19120d] text-center shadow-2xl animate-modal-panel ${
                 isPendingAce
                   ? 'max-w-[316px] sm:max-w-sm p-3.5 sm:p-4 space-y-2.5 sm:space-y-3'
                   : 'max-w-sm p-4 sm:p-5 space-y-3.5'
@@ -3455,96 +3477,113 @@ export const GameTable: React.FC<GameTableProps> = ({
       {/* Round Summary Modal */}
       {match.phase === 'ROUND_SUMMARY' && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 animate-modal-backdrop"
           role="dialog"
           aria-modal="true"
         >
-          <div
-            className={`w-full max-w-xl max-h-[90vh] overflow-y-auto rounded-xl bg-[#19120d] border p-4 sm:p-6 space-y-4 ${
-              isRoundSummaryBlindBonus
-                ? 'border-[#f87171]/80 animate-blind-bonus-flash'
-                : isRoundSummaryIvan
-                  ? 'border-[#34d399]/65 animate-ivan-flash'
-                  : 'border-[#d4a74a]/40'
-            }`}
-          >
-            <div>
-              <h2 className="font-display text-2xl font-bold text-[#fdf8ec]">
-                Riepilogo vite
-              </h2>
-              <p className="text-xs text-[#cbbba0] mt-0.5">
-                Round a {cardsCount} {cardsCount === 1 ? 'carta' : 'carte'}
-              </p>
-            </div>
+          <div className="relative w-full max-w-xl rounded-xl animate-modal-panel">
+            {(isRoundSummaryBlindBonus || isRoundSummaryIvan) && (
+              <TableEventFlashOverlay
+                variant={isRoundSummaryBlindBonus ? 'balu' : 'ivan'}
+                roundedClass="rounded-xl"
+                surface="modal"
+              />
+            )}
+            <div
+              className={`relative z-10 max-h-[90vh] overflow-y-auto rounded-xl bg-[#19120d] border p-4 sm:p-6 space-y-4 ${
+                isRoundSummaryBlindBonus
+                  ? 'border-[#f87171]/85'
+                  : isRoundSummaryIvan
+                    ? 'border-[#34d399]/85'
+                    : 'border-[#d4a74a]/40'
+              }`}
+            >
+              <div>
+                <h2 className="font-display text-2xl font-bold text-[#fdf8ec]">
+                  Riepilogo vite
+                </h2>
+                <p className="text-xs text-[#cbbba0] mt-0.5">
+                  Round a {cardsCount} {cardsCount === 1 ? 'carta' : 'carte'}
+                </p>
+              </div>
 
-            {match.history[match.history.length - 1]?.leggeIvanTriggered && (() => {
-              const latestRound = match.history[match.history.length - 1];
-              const revived = latestRound.results.filter(
-                (r) => r.revivedByLeggeIvan
-              );
-              if (latestRound.leggeIvanPerpetualTriggered) {
+              {match.history[match.history.length - 1]?.leggeIvanTriggered && (() => {
+                const latestRound = match.history[match.history.length - 1];
+                const revived = latestRound.results.filter(
+                  (r) => r.revivedByLeggeIvan
+                );
+                if (latestRound.leggeIvanPerpetualTriggered) {
+                  return (
+                    <div
+                      data-testid="legge-ivan-perpetual-banner"
+                      className="relative rounded-lg bg-[#0f2419] border border-[#34d399]/75 px-3.5 py-2.5 text-xs font-semibold text-[#6ee7b7]"
+                    >
+                      <TableEventFlashOverlay variant="ivan" roundedClass="rounded-lg" surface="banner" />
+                      <span className="relative z-20 inline-flex items-center gap-1 align-baseline">
+                        <span>Legge Ivan</span>
+                        <InfinityPlusMark className="h-[0.68em] w-auto" />
+                        <span>:</span>
+                      </span>{' '}
+                      <span className="relative z-20">
+                        {revived[0]?.name ?? 'Ivan'} risorge, la Legge Ivan resta attiva!
+                      </span>
+                    </div>
+                  );
+                }
                 return (
-                  <div
-                    data-testid="legge-ivan-perpetual-banner"
-                    className="rounded-lg bg-[#0f2419] border border-[#34d399]/55 px-3.5 py-2.5 text-xs font-semibold text-[#6ee7b7]"
-                  >
-                    <span className="inline-flex items-center gap-1 align-baseline">
-                      <span>Legge Ivan</span>
-                      <InfinityPlusMark className="h-[0.68em] w-auto" />
-                      <span>:</span>
-                    </span>{' '}
-                    {revived[0]?.name ?? 'Ivan'} risorge, la Legge Ivan resta attiva!
+                  <div className="relative rounded-lg bg-[#0f2419] border border-[#34d399]/75 px-3.5 py-2.5 text-xs text-[#6ee7b7]">
+                    <TableEventFlashOverlay variant="ivan" roundedClass="rounded-lg" surface="banner" />
+                    <strong className="relative z-20">Legge Ivan attivata:</strong>{' '}
+                    <span className="relative z-20">
+                      {revived.map((r) => r.name).join(', ')}{' '}
+                      {revived.length > 1
+                        ? 'tornano in vita con una vita!'
+                        : 'torna in vita con una vita!'}
+                    </span>
                   </div>
                 );
-              }
-              return (
-                <div className="rounded-lg bg-[#0f2419] border border-[#34d399]/40 px-3.5 py-2.5 text-xs text-[#6ee7b7]">
-                  <strong>Legge Ivan attivata:</strong>{' '}
-                  {revived.map((r) => r.name).join(', ')}{' '}
-                  {revived.length > 1
-                    ? 'tornano in vita con una vita!'
-                    : 'torna in vita con una vita!'}
-                </div>
-              );
-            })()}
+              })()}
 
-            {match.history[match.history.length - 1]?.tiebreakReplayTriggered && (() => {
-              const latestRound = match.history[match.history.length - 1];
-              const survivors = latestRound.results.filter((r) => r.survivedByTiebreak);
-              const signedLives = latestRound.tiebreakSignedLives;
-              const signedLabel =
-                typeof signedLives === 'number'
-                  ? ` (${signedLives} ${Math.abs(signedLives) === 1 ? 'vita' : 'vite'})`
-                  : '';
-              return (
-                <div
-                  data-testid="tiebreak-replay-banner"
-                  className="rounded-lg bg-[#271b0d] border border-[#d4a74a]/55 px-3.5 py-2.5 text-xs text-[#f5d078]"
-                >
-                  <strong>Spareggio vite:</strong>{' '}
-                  {survivors.map((r) => r.name).join(', ')} pareggiano in testa{signedLabel} e
-                  rigiocano con 1 vita!
-                </div>
-              );
-            })()}
+              {match.history[match.history.length - 1]?.tiebreakReplayTriggered && (() => {
+                const latestRound = match.history[match.history.length - 1];
+                const survivors = latestRound.results.filter((r) => r.survivedByTiebreak);
+                const signedLives = latestRound.tiebreakSignedLives;
+                const signedLabel =
+                  typeof signedLives === 'number'
+                    ? ` (${signedLives} ${Math.abs(signedLives) === 1 ? 'vita' : 'vite'})`
+                    : '';
+                return (
+                  <div
+                    data-testid="tiebreak-replay-banner"
+                    className="rounded-lg bg-[#271b0d] border border-[#d4a74a]/55 px-3.5 py-2.5 text-xs text-[#f5d078]"
+                  >
+                    <strong>Spareggio vite:</strong>{' '}
+                    {survivors.map((r) => r.name).join(', ')} pareggiano in testa{signedLabel} e
+                    rigiocano con 1 vita!
+                  </div>
+                );
+              })()}
 
-            {match.history[match.history.length - 1]?.blindBonusTriggered && (() => {
-              const winners = match.history[match.history.length - 1].results.filter(
-                (r) => r.bonusLifeByBlindWin
-              );
-              return (
-                <div
-                  data-testid="blind-bonus-summary-banner"
-                  className="rounded-lg bg-[#3f161a] border border-[#f87171]/70 px-3.5 py-2.5 text-xs text-[#fecaca] animate-blind-bonus-flash"
-                >
-                  <strong>Bonus Balù attivato:</strong>{' '}
-                  {winners.map((r) => r.name).join(', ')}{' '}
-                  {winners.length > 1
-                    ? 'recuperano una vita!'
-                    : 'recupera una vita!'}
-                </div>
-              );
-            })()}
+              {match.history[match.history.length - 1]?.blindBonusTriggered && (() => {
+                const winners = match.history[match.history.length - 1].results.filter(
+                  (r) => r.bonusLifeByBlindWin
+                );
+                return (
+                  <div
+                    data-testid="blind-bonus-summary-banner"
+                    className="relative rounded-lg bg-[#3f161a] border border-[#f87171]/75 px-3.5 py-2.5 text-xs text-[#fecaca]"
+                  >
+                    <TableEventFlashOverlay variant="balu" roundedClass="rounded-lg" surface="banner" />
+                    <strong className="relative z-20">Bonus Balù attivato:</strong>{' '}
+                    <span className="relative z-20">
+                      {winners.map((r) => r.name).join(', ')}{' '}
+                      {winners.length > 1
+                        ? 'recuperano una vita!'
+                        : 'recupera una vita!'}
+                    </span>
+                  </div>
+                );
+              })()}
 
             {(() => {
               const summaryRows = computeRoundSummaryRows(
@@ -3714,6 +3753,7 @@ export const GameTable: React.FC<GameTableProps> = ({
                 In attesa che il capitano avvii il prossimo round...
               </div>
             )}
+            </div>
           </div>
         </div>
       )}
@@ -3721,11 +3761,11 @@ export const GameTable: React.FC<GameTableProps> = ({
       {/* Game Over Modal with Final Crew Standings & Pirate Titles */}
       {match.phase === 'GAME_OVER' && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 animate-modal-backdrop"
           role="dialog"
           aria-modal="true"
         >
-          <div className="relative z-50 w-full max-w-xl max-h-[90vh] overflow-y-auto rounded-xl bg-[#19120d] border border-[#d4a74a]/50 p-5 sm:p-6 text-center space-y-4">
+          <div className="relative z-50 w-full max-w-xl max-h-[90vh] overflow-y-auto rounded-xl bg-[#19120d] border border-[#d4a74a]/50 p-5 sm:p-6 text-center space-y-4 animate-modal-panel">
             <div>
               <div className="text-xs uppercase tracking-widest text-[#d4a74a] font-semibold">
                 Partita Conclusa

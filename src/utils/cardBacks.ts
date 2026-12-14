@@ -21,7 +21,7 @@ export const CARD_BACK_OPTIONS: CardBackOption[] = [
     label: 'BiscaHub',
     swatchColor: '#d8b979',
     containerBg: '#1d2426',
-    emblemPath: '/src/assets/images/emblem_retro_potc_1795793728722.jpg',
+    emblemPath: '/src/assets/images/emblem_retro_potc_1795793728722.webp',
   },
   {
     id: 'perla_nera',
@@ -35,7 +35,7 @@ export const CARD_BACK_OPTIONS: CardBackOption[] = [
     label: 'Kraken',
     swatchColor: '#75121f',
     containerBg: '#4b0c16',
-    emblemPath: '/src/assets/images/kraken_emblem_1796651195859.jpg',
+    emblemPath: '/src/assets/images/kraken_emblem_1796651195859.webp',
   },
   {
     id: 'un_pezzo',
@@ -56,7 +56,7 @@ export const CARD_BACK_OPTIONS: CardBackOption[] = [
     label: 'Eight Pieces',
     swatchColor: '#b47d38',
     containerBg: '#19120b',
-    emblemPath: '/src/assets/images/eight_pieces_movie_1796652719714.jpg',
+    emblemPath: '/src/assets/images/eight_pieces_movie_1796652719714.webp',
   },
 ];
 

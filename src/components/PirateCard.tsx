@@ -1,4 +1,4 @@
-import React, { useEffect, useId, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ACE_ARTWORKS,
   ACE_DENARI_NO_PARROT_ARTWORK,
@@ -103,6 +103,17 @@ const FRAME_PALETTES: Record<
   },
 };
 
+function buildDiamondPatternUrl(fillHex: string): string {
+  const encoded = encodeURIComponent(fillHex);
+  return `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='20' viewBox='0 0 20 20'%3E%3Cpath d='M10 4L14 10L10 16L6 10Z' fill='${encoded}'/%3E%3C/svg%3E")`;
+}
+
+const DIAMOND_PATTERN_URLS: Record<'biscahub' | 'kraken' | 'eight_pieces', string> = {
+  biscahub: buildDiamondPatternUrl(FRAME_PALETTES.biscahub.patternStroke),
+  kraken: buildDiamondPatternUrl(FRAME_PALETTES.kraken.patternStroke),
+  eight_pieces: buildDiamondPatternUrl(FRAME_PALETTES.eight_pieces.patternStroke),
+};
+
 export const PirateCardBack: React.FC<PirateCardBackProps> = React.memo(({
   size = 'md',
   backId,
@@ -113,7 +124,6 @@ export const PirateCardBack: React.FC<PirateCardBackProps> = React.memo(({
   const backConfig = getCardBackConfig(activeBackId);
   const [emblemErr, setEmblemErr] = useState(false);
   const [svgErr, setSvgErr] = useState(false);
-  const patternId = useId();
 
   useEffect(() => {
     setEmblemErr(false);
@@ -150,18 +160,27 @@ export const PirateCardBack: React.FC<PirateCardBackProps> = React.memo(({
     <div
       data-card-back={activeBackId}
       className={`relative select-none rounded-xl overflow-hidden shadow-md ${SIZE_CLASSES[size]} ${className}`}
+      style={{
+        backgroundColor: palette.outerGold,
+        contain: 'layout paint style',
+      }}
       aria-label={`Retro carta ${backConfig.label}`}
     >
-      {/* Base vector frame + compass rays */}
-      <svg viewBox="0 0 200 300" className="w-full h-full block" role="img" aria-label={backConfig.label}>
-        <defs>
-          <pattern id={patternId} width="20" height="20" patternUnits="userSpaceOnUse">
-            <path d="M10 4L14 10L10 16L6 10Z" fill={palette.patternStroke} />
-          </pattern>
-        </defs>
-        <rect x="0" y="0" width="200" height="300" rx="14" fill={palette.outerGold} />
-        <rect x="6" y="6" width="188" height="288" rx="10" fill={palette.innerBg} />
-        <rect x="10" y="10" width="180" height="280" rx="8" fill={`url(#${patternId})`} />
+      {/* Cached shared diamond lattice layer (avoids per-card SVG <pattern> allocation) */}
+      <div
+        aria-hidden="true"
+        className="absolute pointer-events-none"
+        style={{
+          inset: '3.2% 3%',
+          borderRadius: '8px',
+          backgroundColor: palette.innerBg,
+          backgroundImage: DIAMOND_PATTERN_URLS[frameKey],
+          backgroundSize: '10% 6.67%',
+        }}
+      />
+
+      {/* Lean vector frame + compass rays (no <defs>/<pattern>) */}
+      <svg viewBox="0 0 200 300" className="relative z-10 w-full h-full block" role="img" aria-label={backConfig.label}>
         <rect x="12" y="12" width="176" height="276" rx="7" fill="none" stroke={palette.outerGold} strokeWidth="2.2" />
         <rect x="17" y="17" width="166" height="266" rx="5" fill="none" stroke={palette.outerGold} strokeWidth="0.9" opacity="0.8" />
 
@@ -199,7 +218,7 @@ export const PirateCardBack: React.FC<PirateCardBackProps> = React.memo(({
       {/* Center Circular Medallion Emblem */}
       {!emblemErr && (
         <div
-          className={`absolute left-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full overflow-hidden pointer-events-none ${
+          className={`absolute z-20 left-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full overflow-hidden pointer-events-none ${
             palette.showHtmlBorder ? 'border border-[#d8b979]/85' : ''
           }`}
           style={{
@@ -330,11 +349,13 @@ interface PirateCardProps {
   rank: Rank;
   size?: CardSize;
   faceDown?: boolean;
+  flipOnReveal?: boolean;
   parrotFled?: boolean;
   highlight?: 'playable' | 'winner' | 'selected' | 'dimmed' | 'none';
   badgeText?: string;
   onClick?: () => void;
   onSwipePlay?: () => void;
+  onDragStateChange?: (state: { dragging: boolean; readyToPlay: boolean }) => void;
   disabled?: boolean;
   className?: string;
 }
@@ -344,11 +365,13 @@ export const PirateCard: React.FC<PirateCardProps> = React.memo(({
   rank,
   size = 'md',
   faceDown = false,
+  flipOnReveal = false,
   parrotFled = false,
   highlight = 'none',
   badgeText,
   onClick,
   onSwipePlay,
+  onDragStateChange,
   disabled = false,
   className = '',
 }) => {
@@ -360,12 +383,21 @@ export const PirateCard: React.FC<PirateCardProps> = React.memo(({
     y: 0,
     rot: 0,
   });
+  const prevFaceDownRef = useRef<boolean>(faceDown);
+  const [flipAnimNonce, setFlipAnimNonce] = useState(0);
 
   useEffect(() => {
     setImgError(false);
     setAceImgError(false);
     setSpriteError(false);
   }, [suit, rank]);
+
+  useEffect(() => {
+    if (prevFaceDownRef.current !== faceDown) {
+      prevFaceDownRef.current = faceDown;
+      setFlipAnimNonce((n) => n + 1);
+    }
+  }, [faceDown]);
   const pointerStartRef = useRef<{
     x: number;
     y: number;
@@ -377,9 +409,26 @@ export const PirateCard: React.FC<PirateCardProps> = React.memo(({
   const swipeResetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const cleanupWindowListenersRef = useRef<(() => void) | null>(null);
 
+  const lastDragReportRef = useRef<{ dragging: boolean; readyToPlay: boolean }>({
+    dragging: false,
+    readyToPlay: false,
+  });
+
+  const reportDragState = (dragging: boolean, readyToPlay: boolean) => {
+    if (
+      lastDragReportRef.current.dragging === dragging &&
+      lastDragReportRef.current.readyToPlay === readyToPlay
+    ) {
+      return;
+    }
+    lastDragReportRef.current = { dragging, readyToPlay };
+    onDragStateChange?.({ dragging, readyToPlay });
+  };
+
   useEffect(() => {
     return () => {
       cleanupWindowListenersRef.current?.();
+      reportDragState(false, false);
       if (swipeResetTimerRef.current) {
         clearTimeout(swipeResetTimerRef.current);
         swipeResetTimerRef.current = null;
@@ -392,6 +441,7 @@ export const PirateCard: React.FC<PirateCardProps> = React.memo(({
       cleanupWindowListenersRef.current?.();
       pointerStartRef.current = null;
       swipedRef.current = false;
+      reportDragState(false, false);
       if (swipeResetTimerRef.current) {
         clearTimeout(swipeResetTimerRef.current);
         swipeResetTimerRef.current = null;
@@ -430,7 +480,9 @@ export const PirateCard: React.FC<PirateCardProps> = React.memo(({
       });
       if (next.active) {
         setDragOffset({ x: next.x, y: next.y, rot: next.rot });
+        reportDragState(true, next.shouldPlay);
       } else {
+        reportDragState(false, false);
         setDragOffset((prev) =>
           prev.x === 0 && prev.y === 0 && prev.rot === 0 ? prev : { x: 0, y: 0, rot: 0 }
         );
@@ -448,6 +500,7 @@ export const PirateCard: React.FC<PirateCardProps> = React.memo(({
       if (ev.pointerId !== start.pointerId) return;
       cleanup();
       pointerStartRef.current = null;
+      reportDragState(false, false);
       setDragOffset({ x: 0, y: 0, rot: 0 });
       const dy = ev.clientY - start.y;
       const dx = ev.clientX - start.x;
@@ -471,6 +524,7 @@ export const PirateCard: React.FC<PirateCardProps> = React.memo(({
       if (ev.pointerId !== start.pointerId) return;
       cleanup();
       pointerStartRef.current = null;
+      reportDragState(false, false);
       setDragOffset({ x: 0, y: 0, rot: 0 });
     };
 
@@ -504,6 +558,9 @@ export const PirateCard: React.FC<PirateCardProps> = React.memo(({
             ? 'opacity-45 grayscale-[30%] cursor-not-allowed'
             : '';
 
+  const flipAnimClass =
+    flipOnReveal || flipAnimNonce > 0 ? 'animate-card-3d-flip' : '';
+
   if (faceDown) {
     if (onClick || onSwipePlay) {
       return (
@@ -519,7 +576,7 @@ export const PirateCard: React.FC<PirateCardProps> = React.memo(({
             touchAction: !disabled ? 'pan-x' : undefined,
             transform:
               dragOffset.y !== 0
-                ? `translate(${dragOffset.x}px, ${dragOffset.y}px) rotate(${dragOffset.rot}deg)`
+                ? `translate3d(${dragOffset.x}px, ${dragOffset.y}px, 0) rotate(${dragOffset.rot}deg)`
                 : undefined,
           }}
           className={`select-none rounded-xl focus:outline-none focus-visible:ring-2 focus-visible:ring-[#f5d078] disabled:cursor-not-allowed ${
@@ -528,12 +585,18 @@ export const PirateCard: React.FC<PirateCardProps> = React.memo(({
         >
           <PirateCardBack
             size={size}
-            className={`transition-transform duration-150 ${ringClass}`}
+            className={`transition-transform duration-150 ${ringClass} ${flipAnimClass}`}
           />
         </button>
       );
     }
-    return <PirateCardBack size={size} className={`${ringClass} ${className}`} />;
+    return (
+      <PirateCardBack
+        key={flipAnimNonce > 0 ? `flip-back-${flipAnimNonce}` : undefined}
+        size={size}
+        className={`${ringClass} ${flipAnimClass} ${className}`}
+      />
+    );
   }
 
   const def = buildCardDef(suit, rank);
@@ -579,9 +642,10 @@ export const PirateCard: React.FC<PirateCardProps> = React.memo(({
 
   const content = (
     <div
+      key={flipAnimNonce > 0 ? `flip-front-${flipAnimNonce}` : undefined}
       role={!isInteractive ? 'img' : undefined}
       aria-label={!isInteractive ? def.label : undefined}
-      className={`relative select-none rounded-xl overflow-hidden border border-[#7c5c2e]/85 shadow-[0_8px_20px_rgba(0,0,0,0.55)] transition-transform duration-150 ${SIZE_CLASSES[size]} ${ringClass} ${className}`}
+      className={`relative select-none rounded-xl overflow-hidden border border-[#7c5c2e]/85 shadow-[0_8px_20px_rgba(0,0,0,0.55)] transition-transform duration-150 ${SIZE_CLASSES[size]} ${ringClass} ${flipAnimClass} ${className}`}
       style={{
         background:
           'radial-gradient(circle at 50% 45%, #f6ebd1 0%, #ead8b3 68%, #d7c090 100%)',
@@ -625,7 +689,7 @@ export const PirateCard: React.FC<PirateCardProps> = React.memo(({
               draggable={false}
               decoding="async"
               onError={() => setImgError(true)}
-              className="w-full h-full object-cover object-top mix-blend-multiply pointer-events-none select-none"
+              className="w-full h-full object-cover object-top pointer-events-none select-none"
             />
           ) : (
             <div className="w-full h-full flex flex-col items-center justify-center p-2 text-center">
@@ -663,7 +727,7 @@ export const PirateCard: React.FC<PirateCardProps> = React.memo(({
                   draggable={false}
                   decoding="async"
                   onError={() => setAceImgError(true)}
-                  className={`w-full h-full object-cover object-center scale-[1.06] mix-blend-multiply pointer-events-none select-none ${
+                  className={`w-full h-full object-cover object-center scale-[1.06] pointer-events-none select-none ${
                     parrotFled ? 'opacity-0' : 'opacity-100'
                   }`}
                 />
@@ -675,7 +739,7 @@ export const PirateCard: React.FC<PirateCardProps> = React.memo(({
                   draggable={false}
                   decoding="async"
                   onError={() => setAceImgError(true)}
-                  className={`absolute inset-0 w-full h-full object-cover object-center scale-[1.06] mix-blend-multiply pointer-events-none select-none ${
+                  className={`absolute inset-0 w-full h-full object-cover object-center scale-[1.06] pointer-events-none select-none ${
                     parrotFled ? 'opacity-100' : 'opacity-0'
                   }`}
                 />
@@ -688,7 +752,7 @@ export const PirateCard: React.FC<PirateCardProps> = React.memo(({
                 draggable={false}
                 decoding="async"
                 onError={() => setAceImgError(true)}
-                className="w-full h-full object-cover object-center scale-[1.06] mix-blend-multiply pointer-events-none select-none"
+                className="w-full h-full object-cover object-center scale-[1.06] pointer-events-none select-none"
               />
             )
           ) : (
@@ -742,13 +806,13 @@ export const PirateCard: React.FC<PirateCardProps> = React.memo(({
         disabled={disabled}
         aria-label={def.label}
         aria-pressed={highlight === 'selected'}
-        style={{
-          touchAction: !disabled ? 'pan-x' : undefined,
-          transform:
-            dragOffset.y !== 0
-              ? `translate(${dragOffset.x}px, ${dragOffset.y}px) rotate(${dragOffset.rot}deg)`
-              : undefined,
-        }}
+          style={{
+            touchAction: !disabled ? 'pan-x' : undefined,
+            transform:
+              dragOffset.y !== 0
+                ? `translate3d(${dragOffset.x}px, ${dragOffset.y}px, 0) rotate(${dragOffset.rot}deg)`
+                : undefined,
+          }}
         className={`select-none focus:outline-none focus-visible:ring-2 focus-visible:ring-[#f5d078] rounded-xl text-left ${
           dragOffset.y !== 0 ? 'relative z-50 transition-none' : 'transition-transform duration-150'
         }`}

@@ -79,9 +79,15 @@ test('getMobileFanMetrics fits 8 cards cleanly within 328px mobile dock width an
   const narrowWidth = 96 + 7 * (96 - narrow8.overlapPx);
   assert.ok(narrowWidth <= 276, `expected <= 276px, got ${narrowWidth}`);
 
+  const m1 = getMobileFanMetrics(1);
+  assert.equal(m1.overlapPx, 0);
+  assert.equal(m1.items[0].rotateDeg, 0);
+
   const m3 = getMobileFanMetrics(3);
   assert.equal(m3.overlapPx, 0);
-  assert.equal(m3.items[0].rotateDeg, 0);
+  assert.ok(m3.items[0].rotateDeg < 0);
+  assert.equal(m3.items[1].rotateDeg, 0);
+  assert.ok(m3.items[2].rotateDeg > 0);
 });
 
 test('getSwipeTowardCenterOffset steers left cards right-up and right cards left-up toward table center', () => {
@@ -831,6 +837,80 @@ test('triggerMobileVibration prefers native Capacitor BiscaUpdater.vibrate and f
     }
   }
 });
+
+import {
+  computeTrickCollectionVector,
+  getCardFlightOrigin,
+  getDesktopFanMetrics,
+} from './handHelpers';
+
+test('getDesktopFanMetrics curves 2-5 card hands symmetrically and keeps 1-card and 6+ grid hands flat', () => {
+  const flat1 = getDesktopFanMetrics(1);
+  assert.deepEqual(flat1, [{ rotateDeg: 0, archPx: 0, marginLeftPx: 0 }]);
+
+  const flat6 = getDesktopFanMetrics(6);
+  assert.equal(flat6.length, 6);
+  assert.ok(flat6.every((item) => item.rotateDeg === 0 && item.archPx === 0 && item.marginLeftPx === 0));
+
+  const fan5 = getDesktopFanMetrics(5);
+  assert.equal(fan5.length, 5);
+  assert.ok(fan5[0].rotateDeg < 0);
+  assert.equal(fan5[2].rotateDeg, 0);
+  assert.equal(fan5[2].archPx, 0);
+  assert.equal(fan5[0].rotateDeg, -fan5[4].rotateDeg);
+  assert.equal(fan5[0].archPx, fan5[4].archPx);
+  assert.ok(fan5[0].archPx > 0);
+  assert.equal(fan5[0].marginLeftPx, 0);
+  assert.ok(fan5[1].marginLeftPx < 0);
+});
+
+test('computeTrickCollectionVector glides toward actual winning seat and clamps cleanly for desktop and mobile', () => {
+  const trickRect = { left: 500, top: 320, width: 200, height: 140 };
+  const topLeftSeat = { left: 80, top: 40, width: 120, height: 80 };
+  const bottomHumanSeat = { left: 520, top: 680, width: 200, height: 100 };
+
+  const toTopLeft = computeTrickCollectionVector(topLeftSeat, trickRect, false, false);
+  assert.ok(toTopLeft.x < -100, `expected leftward pull, got ${toTopLeft.x}`);
+  assert.ok(toTopLeft.y < -100, `expected upward pull, got ${toTopLeft.y}`);
+  assert.ok(Math.abs(toTopLeft.x) <= 280);
+  assert.ok(toTopLeft.y >= -185);
+
+  const toHuman = computeTrickCollectionVector(bottomHumanSeat, trickRect, true, false);
+  assert.ok(toHuman.y > 100, `expected downward pull to human, got ${toHuman.y}`);
+  assert.ok(toHuman.y <= 155);
+
+  // Mobile clamps tighter
+  const toTopLeftMobile = computeTrickCollectionVector(
+    { left: -400, top: -400, width: 100, height: 80 },
+    trickRect,
+    false,
+    true
+  );
+  assert.equal(toTopLeftMobile.x, -140);
+  assert.equal(toTopLeftMobile.y, -115);
+
+  // Null fallback
+  assert.deepEqual(computeTrickCollectionVector(null, null, true), { x: 0, y: 68 });
+  assert.deepEqual(computeTrickCollectionVector(null, null, false), { x: 0, y: -64 });
+});
+
+test('getCardFlightOrigin launches cards from throwing seat direction toward center trick', () => {
+  const trickRect = { left: 500, top: 320, width: 200, height: 140 };
+  const rightSeat = { left: 1020, top: 100, width: 140, height: 80 };
+  const humanSeat = { left: 520, top: 660, width: 180, height: 90 };
+
+  const fromRight = getCardFlightOrigin(rightSeat, trickRect, false, false);
+  assert.ok(fromRight.x > 0 && fromRight.x <= 120);
+  assert.ok(fromRight.y < 0 && fromRight.y >= -82);
+
+  const fromHuman = getCardFlightOrigin(humanSeat, trickRect, true, false);
+  assert.ok(fromHuman.y > 0 && fromHuman.y <= 82);
+
+  // Fallback
+  assert.deepEqual(getCardFlightOrigin(null, null, true), { x: 0, y: 42 });
+  assert.deepEqual(getCardFlightOrigin(null, null, false), { x: 0, y: -36 });
+});
+
 
 
 

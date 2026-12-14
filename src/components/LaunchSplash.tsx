@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import appIconImg from '../assets/images/00_icona_app_biscahub.jpg';
+import appIconImg from '../assets/images/00_icona_app_biscahub.webp';
 
 const SPLASH_SESSION_KEY = 'biscahub_launch_splash_seen';
 const SPLASH_HOLD_MS = 3050;

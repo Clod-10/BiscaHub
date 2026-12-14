@@ -47,6 +47,19 @@ export const TableFeltBackground: React.FC<TableFeltBackgroundProps> = React.mem
             className="w-[300px] h-[300px] sm:w-[440px] sm:h-[440px] translate-y-6 sm:translate-y-8"
           />
         )}
+        {/* Ultra-subtle felt weave texture + soft lantern rim vignette (preserves every table theme) */}
+        <div
+          aria-hidden="true"
+          className="absolute inset-0 pointer-events-none felt-micro-weave"
+        />
+        <div
+          aria-hidden="true"
+          className="absolute inset-0 pointer-events-none"
+          style={{
+            boxShadow:
+              'inset 0 0 42px rgba(0, 0, 0, 0.32), inset 0 1px 0 rgba(245, 208, 120, 0.14)',
+          }}
+        />
       </div>
     );
   }

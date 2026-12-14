@@ -50,13 +50,13 @@ export const NicknameOnboardingModal: React.FC<NicknameOnboardingModalProps> = (
 
   return (
     <div
-      className="fixed inset-0 z-[70] flex items-center justify-center bg-black/80 p-4"
+      className="fixed inset-0 z-[70] flex items-center justify-center bg-black/80 p-4 animate-modal-backdrop"
       role="dialog"
       aria-modal="true"
       aria-labelledby="nickname-onboarding-title"
       data-testid="nickname-onboarding-modal"
     >
-      <div className="w-full max-w-md rounded-xl bg-[#19120d] border border-[#d4a74a]/55 shadow-2xl p-5 sm:p-6 text-[#f5ecd8] space-y-4">
+      <div className="w-full max-w-md rounded-xl bg-[#19120d] border border-[#d4a74a]/55 shadow-2xl p-5 sm:p-6 text-[#f5ecd8] space-y-4 animate-modal-panel">
         <div className="flex items-start gap-3">
           <div className="w-10 h-10 rounded-xl bg-[#271b10] border border-[#d4a74a]/45 flex items-center justify-center shrink-0">
             <Sparkles className="w-5 h-5 text-[#f5d078]" />

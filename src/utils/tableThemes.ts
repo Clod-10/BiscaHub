@@ -14,14 +14,14 @@ export interface TableThemeOption {
   backgroundImage?: string;
 }
 
-export const UP_IS_DOWN_MAP_IMAGE = '/src/assets/images/up_is_down_map_real.jpg';
+export const UP_IS_DOWN_MAP_IMAGE = '/src/assets/images/up_is_down_map_real.webp';
 
 export const POKEMON_WATERMARK_IMAGES: Partial<Record<TableThemeId, string>> = {
-  emerald: '/assets/pokemon/rayquaza.png',
-  abyss: '/assets/pokemon/kyogre.png',
-  mahogany: '/assets/pokemon/groudon.png',
-  togepi: '/assets/pokemon/togepi.png',
-  jigglypuff: '/assets/pokemon/jigglypuff.png',
+  emerald: '/assets/pokemon/rayquaza.webp',
+  abyss: '/assets/pokemon/kyogre.webp',
+  mahogany: '/assets/pokemon/groudon.webp',
+  togepi: '/assets/pokemon/togepi.webp',
+  jigglypuff: '/assets/pokemon/jigglypuff.webp',
 };
 
 const preloadedImages: HTMLImageElement[] = [];

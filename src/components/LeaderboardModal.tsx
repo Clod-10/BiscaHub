@@ -240,7 +240,7 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-[65] flex items-center justify-center bg-black/80 p-2 sm:p-4"
+      className="fixed inset-0 z-[65] flex items-center justify-center bg-black/80 p-2 sm:p-4 animate-modal-backdrop"
       role="dialog"
       aria-modal="true"
       aria-labelledby="leaderboard-modal-title"
@@ -249,7 +249,7 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="w-full max-w-5xl max-h-[92dvh] flex flex-col rounded-xl bg-[#19120d] border border-[#d4a74a]/45 shadow-2xl text-[#f5ecd8] overflow-hidden">
+      <div className="w-full max-w-5xl max-h-[92dvh] flex flex-col rounded-xl bg-[#19120d] border border-[#d4a74a]/45 shadow-2xl text-[#f5ecd8] overflow-hidden animate-modal-panel">
         {/* Header */}
         <div className="flex items-center justify-between gap-3 px-4 sm:px-6 py-3.5 sm:py-4 border-b border-white/10 bg-[#140e0a] shrink-0">
           <div className="flex items-center gap-2.5 min-w-0">
@@ -383,8 +383,31 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
               </p>
             </div>
           ) : loading && !data ? (
-            <div className="p-10 text-center text-sm text-[#cbbba0]">
-              Caricamento classifica...
+            <div
+              className="p-4 sm:p-5 space-y-2.5"
+              role="status"
+              aria-label="Caricamento classifica..."
+            >
+              {Array.from({ length: 8 }).map((_, idx) => (
+                <div
+                  key={idx}
+                  className="flex items-center justify-between gap-3 rounded-lg bg-[#140e0a] border border-white/6 px-3 py-2.5"
+                >
+                  <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                    <div className="skeleton-bar h-3.5 w-6 rounded" />
+                    <div
+                      className="skeleton-bar h-3.5 rounded"
+                      style={{ width: `${108 + (idx % 4) * 26}px` }}
+                    />
+                  </div>
+                  <div className="flex items-center gap-3 shrink-0">
+                    <div className="skeleton-bar h-3.5 w-11 rounded" />
+                    <div className="skeleton-bar h-3.5 w-8 rounded hidden sm:block" />
+                    <div className="skeleton-bar h-3.5 w-10 rounded hidden sm:block" />
+                    <div className="skeleton-bar h-3.5 w-10 rounded hidden md:block" />
+                  </div>
+                </div>
+              ))}
             </div>
           ) : error ? (
             <div className="p-6 text-center space-y-3">

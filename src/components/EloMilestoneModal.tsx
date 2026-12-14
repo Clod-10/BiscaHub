@@ -71,7 +71,7 @@ export const EloMilestoneModal: React.FC<EloMilestoneModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-[75] flex items-center justify-center bg-black/80 p-4 overflow-hidden"
+      className="fixed inset-0 z-[75] flex items-center justify-center bg-black/80 p-4 overflow-hidden animate-modal-backdrop"
       role="dialog"
       aria-modal="true"
       aria-labelledby="elo-milestone-modal-title"
@@ -105,7 +105,7 @@ export const EloMilestoneModal: React.FC<EloMilestoneModalProps> = ({
         ))}
       </div>
 
-      <div className="relative z-10 w-full max-w-sm rounded-2xl bg-gradient-to-b from-[#231910] via-[#19120d] to-[#130d09] border border-[#f5d078]/60 shadow-[0_24px_60px_rgba(0,0,0,0.85),0_0_38px_rgba(212,167,74,0.22)] text-[#f5ecd8] overflow-hidden">
+      <div className="relative z-10 w-full max-w-sm rounded-2xl bg-gradient-to-b from-[#231910] via-[#19120d] to-[#130d09] border border-[#f5d078]/60 shadow-[0_24px_60px_rgba(0,0,0,0.85),0_0_38px_rgba(212,167,74,0.22)] text-[#f5ecd8] overflow-hidden animate-modal-panel">
         <button
           type="button"
           onClick={onClose}
