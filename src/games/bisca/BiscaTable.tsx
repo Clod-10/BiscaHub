@@ -2255,12 +2255,6 @@ export const GameTable: React.FC<GameTableProps> = ({
       <main className="flex-1 flex flex-col justify-between p-2 sm:p-6 gap-2 sm:gap-4 max-w-7xl w-full mx-auto">
         {/* Mahogany + Dynamic Felt Arena */}
         <div className="relative flex-1 min-h-[215px] sm:min-h-[420px] rounded-[22px] sm:rounded-[36px] p-2 sm:p-3 mahogany-rim flex flex-col">
-          {(isRoundSummaryBlindBonus || isRoundSummaryIvan) && (
-            <TableEventFlashOverlay
-              variant={isRoundSummaryBlindBonus ? 'balu' : 'ivan'}
-              roundedClass="rounded-[22px] sm:rounded-[36px]"
-            />
-          )}
           <div className="flex-1 rounded-[16px] sm:rounded-[26px] border border-[#d4a74a]/20 bg-[#0b1912] p-2 sm:p-6 pt-3 sm:pt-6 flex flex-col justify-between relative overflow-visible">
             {/* Isolated, memoized Felt / Up-is-Down Map / Pokemon Watermark background */}
             <TableFeltBackground
