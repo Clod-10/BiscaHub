@@ -1,4 +1,4 @@
-import type { AceDenariChoice, BiscaRules } from '../games/bisca/biscaEngine';
+import type { AceDenariChoice } from '../games/bisca/biscaEngine';
 import type { GameType } from '../games/gameTypes';
 import type { AbandonVerdict } from './accountProtocol';
 import {
@@ -14,6 +14,7 @@ import {
   type JoinRoomHttpResponse,
   type RealtimeBotReaction,
   type RealtimeChatMessage,
+  type RealtimeGameRules,
   type RealtimeRoomReaction,
   type RealtimeRoomSnapshot,
   type RejoinStatusHttpResponse,
@@ -178,7 +179,8 @@ async function fetchJsonWithTimeout<T>(
 export async function createOnlineRoom(
   hostUid: string,
   hostName: string,
-  rules: BiscaRules
+  rules: RealtimeGameRules,
+  gameType?: GameType
 ): Promise<{ roomCode: string; room: OnlineRoomDoc }> {
   const cleanName = sanitizePlayerName(hostName, 'Capitano');
   const reclaimSecret = getOrCreatePlayerReclaimSecret();
@@ -192,6 +194,7 @@ export async function createOnlineRoom(
     body: JSON.stringify({
       hostUid,
       hostName: cleanName,
+      ...(gameType ? { gameType } : {}),
       rules,
       reclaimSecret,
     }),
@@ -1005,7 +1008,7 @@ export function sendOnlineSetGameType(roomCode: string, gameType: GameType): boo
   return sendWsPayload(conn, { type: 'set_game_type', gameType });
 }
 
-export function sendOnlineUpdateRules(roomCode: string, rules: BiscaRules): boolean {
+export function sendOnlineUpdateRules(roomCode: string, rules: RealtimeGameRules): boolean {
   const conn = getActiveConnForRoom(roomCode);
   if (!conn) return false;
   return sendWsPayload(conn, { type: 'update_rules', rules });

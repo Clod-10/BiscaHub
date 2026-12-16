@@ -116,19 +116,34 @@ export function evaluateLobbyRankedStatus(input: LobbyRankedStatusInput): LobbyR
     };
   }
 
-  // verifiedHumanCount === 1 && botsAreAdvanced && botCount < RANKED_SOLO_MIN_BOTS
-  if (botCount === 0) {
+  const missingBots = RANKED_SOLO_MIN_BOTS - botCount;
+  if (verifiedHumanCount === 1 && botCount < RANKED_SOLO_MIN_BOTS) {
+    if (botCount === 0) {
+      return {
+        isRanked: false,
+        label: 'Partita non classificata',
+        detail: `Invita almeno un altro giocatore loggato oppure aggiungi almeno ${RANKED_SOLO_MIN_BOTS} bot Avanzati.`,
+      };
+    }
+
     return {
       isRanked: false,
       label: 'Partita non classificata',
-      detail: `Invita almeno un altro giocatore loggato oppure aggiungi almeno ${RANKED_SOLO_MIN_BOTS} bot Avanzati.`,
+      detail: `Da solo servono almeno ${RANKED_SOLO_MIN_BOTS} bot Avanzati (${missingBots === 1 ? 'ne manca 1' : `ne mancano ${missingBots}`}) oppure un altro giocatore loggato.`,
     };
   }
 
-  const missingBots = RANKED_SOLO_MIN_BOTS - botCount;
+  if (players.length < gameMeta.minPlayers) {
+    return {
+      isRanked: false,
+      label: 'Partita non classificata',
+      detail: `Servono almeno ${gameMeta.minPlayers} giocatori o bot Avanzati per iniziare una partita classificata di ${gameMeta.fullTitle}.`,
+    };
+  }
+
   return {
     isRanked: false,
     label: 'Partita non classificata',
-    detail: `Da solo servono almeno ${RANKED_SOLO_MIN_BOTS} bot Avanzati (${missingBots === 1 ? 'ne manca 1' : `ne mancano ${missingBots}`}) oppure un altro giocatore loggato.`,
+    detail: `Massimo ${gameMeta.maxPlayers} giocatori per ${gameMeta.fullTitle}.`,
   };
 }

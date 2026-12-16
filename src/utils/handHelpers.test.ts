@@ -940,6 +940,90 @@ test('getCardFlightOrigin launches cards from throwing seat direction toward cen
   assert.deepEqual(getCardFlightOrigin(null, null, false), { x: 0, y: -36 });
 });
 
+import { getCenterTrickDragUiState } from './handHelpers';
+
+test('getCenterTrickDragUiState avoids double borders and overlaps for empty vs occupied trick zones', () => {
+  // Inactive when not dragging
+  assert.deepEqual(
+    getCenterTrickDragUiState({
+      isDragging: false,
+      isReadyToPlay: false,
+      phase: 'PLAYING',
+      tableTrickLength: 0,
+      canPlayNow: true,
+      canPremoveNow: false,
+    }),
+    { isActive: false, promptText: null, highlightTarget: 'none' }
+  );
+
+  // Empty table while playing: highlights ONLY empty_slot
+  assert.deepEqual(
+    getCenterTrickDragUiState({
+      isDragging: true,
+      isReadyToPlay: false,
+      phase: 'PLAYING',
+      tableTrickLength: 0,
+      canPlayNow: true,
+      canPremoveNow: false,
+    }),
+    {
+      isActive: true,
+      promptText: 'Trascina verso il banco',
+      highlightTarget: 'empty_slot',
+    }
+  );
+
+  assert.deepEqual(
+    getCenterTrickDragUiState({
+      isDragging: true,
+      isReadyToPlay: true,
+      phase: 'PLAYING',
+      tableTrickLength: 0,
+      canPlayNow: true,
+      canPremoveNow: false,
+    }),
+    {
+      isActive: true,
+      promptText: 'Rilascia per giocare',
+      highlightTarget: 'empty_slot',
+    }
+  );
+
+  // Occupied table while premoving: highlights ONLY trick_zone with premove prompt
+  assert.deepEqual(
+    getCenterTrickDragUiState({
+      isDragging: true,
+      isReadyToPlay: false,
+      phase: 'PLAYING',
+      tableTrickLength: 2,
+      canPlayNow: false,
+      canPremoveNow: true,
+    }),
+    {
+      isActive: true,
+      promptText: 'Trascina per premove',
+      highlightTarget: 'trick_zone',
+    }
+  );
+
+  assert.deepEqual(
+    getCenterTrickDragUiState({
+      isDragging: true,
+      isReadyToPlay: true,
+      phase: 'TRICK_COMPLETE',
+      tableTrickLength: 4,
+      canPlayNow: false,
+      canPremoveNow: true,
+    }),
+    {
+      isActive: true,
+      promptText: 'Rilascia per premove',
+      highlightTarget: 'trick_zone',
+    }
+  );
+});
+
+
 
 
 

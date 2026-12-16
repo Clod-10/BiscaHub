@@ -27,7 +27,7 @@ import {
   chooseImpatientBotReaction,
   evaluateBotTrickReaction,
 } from '../../../src/games/bisca/botReactions';
-import { buildBiscaMatchPlayerStats } from '../../../src/games/elo';
+import { buildBiscaMatchPlayerStats, type MatchLuckContext } from '../../../src/games/elo';
 import type { ClientWsMessage, LobbyPlayer } from '../../../src/services/realtimeProtocol';
 import type {
   CreateServerMatchOptions,
@@ -410,6 +410,13 @@ export const biscaServerAdapter: ServerGameAdapter<BiscaRules, BiscaMatchState> 
 
   isBotDifficultyRanked(rules: BiscaRules): boolean {
     return rules.botDifficulty === 'difficile';
+  },
+
+  getMatchLuckContext(rules: BiscaRules): MatchLuckContext {
+    return {
+      initialLives: rules.initialLives,
+      initialCards: rules.initialCards,
+    };
   },
 
   createMatch(

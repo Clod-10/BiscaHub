@@ -62,6 +62,7 @@ import {
 
 export interface AccountProfileModalProps {
   userId: string | null;
+  initialGameType?: GameType;
   isSelfFallback?: boolean;
   isInOnlineRoom?: boolean;
   isViewerLoggedIn?: boolean;
@@ -96,6 +97,7 @@ function formatItalianDate(tsMs: number): string {
 
 export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
   userId,
+  initialGameType = 'bisca',
   isSelfFallback = false,
   isInOnlineRoom = false,
   isViewerLoggedIn = false,
@@ -110,7 +112,11 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
   const [profile, setProfile] = useState<PlayerProfileResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [selectedGame, setSelectedGame] = useState<GameType>('bisca');
+  const [selectedGame, setSelectedGame] = useState<GameType>(() =>
+    isPlayableGameType(initialGameType) ? initialGameType : 'bisca'
+  );
+  const initialGameTypeRef = useRef(initialGameType);
+  initialGameTypeRef.current = initialGameType;
   const [badgeScope, setBadgeScope] = useState<'all' | 'online' | 'offline'>('all');
 
   // Self-account management sub-states
@@ -250,6 +256,7 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
       return;
     }
     setProfile(null);
+    setSelectedGame(isPlayableGameType(initialGameTypeRef.current) ? initialGameTypeRef.current : 'bisca');
     setEditingNick(false);
     setConfirmDeleteOpen(false);
     setNickError(null);
@@ -706,13 +713,13 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
                       role="tab"
                       aria-selected={active}
                       onClick={() => setSelectedGame(gid)}
-                      className={`py-2 px-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer flex flex-col sm:flex-row items-center justify-center gap-1 ${
+                      className={`min-w-0 py-2 px-1 sm:px-2 rounded-lg text-[11px] sm:text-xs font-semibold transition-colors cursor-pointer flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1 ${
                         active
                           ? 'bg-[#d4a74a] text-[#140e09]'
                           : 'text-[#cbbba0] hover:text-white hover:bg-white/5'
                       }`}
                     >
-                      <span className="truncate">{game.label}</span>
+                      <span className="truncate max-w-full">{game.label}</span>
                       {!playable && (
                         <span
                           className={`text-[9px] uppercase tracking-wider px-1.5 py-0.2 rounded ${
@@ -1081,6 +1088,26 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
                           sub={`${gameSection.online.bisca.exactBids}/${gameSection.online.bisca.roundsPlayed} round`}
                         />
                       )}
+                      {selectedGame === 'tressette_perdere' && gameSection.online.tressette && (
+                        <>
+                          <StatTile
+                            label="Punti medi / mano"
+                            value={String(gameSection.online.tressette.avgPointsPerHand)}
+                            sub={`${gameSection.online.tressette.handsPlayed} ${
+                              gameSection.online.tressette.handsPlayed === 1 ? 'mano' : 'mani'
+                            }`}
+                          />
+                          <StatTile
+                            label="Cappotti"
+                            value={`${gameSection.online.tressette.cappottiMade} fatti`}
+                            sub={`${gameSection.online.tressette.cappottiSuffered} subiti`}
+                          />
+                          <StatTile
+                            label="Volte ultimo"
+                            value={String(gameSection.online.tressette.timesLast)}
+                          />
+                        </>
+                      )}
                     </div>
                   </section>
 
@@ -1120,6 +1147,26 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
                                   <span className="text-[#9e8d73]">Dich. esatte</span>
                                   <span className="text-[#fdf8ec]">{off.bisca.exactBidRate}%</span>
                                 </div>
+                              )}
+                              {selectedGame === 'tressette_perdere' && off.tressette && (
+                                <>
+                                  <div className="flex justify-between">
+                                    <span className="text-[#9e8d73]">Pt / mano</span>
+                                    <span className="text-[#fdf8ec]">
+                                      {off.tressette.avgPointsPerHand}
+                                    </span>
+                                  </div>
+                                  <div className="flex justify-between">
+                                    <span className="text-[#9e8d73]">Cappotti</span>
+                                    <span className="text-[#fdf8ec]">
+                                      +{off.tressette.cappottiMade} / -{off.tressette.cappottiSuffered}
+                                    </span>
+                                  </div>
+                                  <div className="flex justify-between">
+                                    <span className="text-[#9e8d73]">Volte ultimo</span>
+                                    <span className="text-[#fdf8ec]">{off.tressette.timesLast}</span>
+                                  </div>
+                                </>
                               )}
                             </div>
                           </div>

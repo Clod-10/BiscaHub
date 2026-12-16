@@ -133,3 +133,66 @@ test('online match with 0 logged-in humans is never ranked and guest in ranked r
   assert.equal(guestWithTwoLoggedHumans.isRanked, true);
   assert.match(guestWithTwoLoggedHumans.detail, /Accedi/i);
 });
+
+test('tressette_perdere ranked status enforces 4..8 seats and Avanzato bots cleanly', () => {
+  const twoHumansTooFewForTressette = evaluateLobbyRankedStatus({
+    isOnline: true,
+    gameType: 'tressette_perdere',
+    botDifficulty: 'difficile',
+    currentUserId: 'u1',
+    verifiedAccountsByUid: { u1: 'acc-1', u2: 'acc-2' },
+    players: [
+      { id: 'u1', isBot: false },
+      { id: 'u2', isBot: false },
+    ],
+  });
+  assert.equal(twoHumansTooFewForTressette.isRanked, false);
+  assert.match(twoHumansTooFewForTressette.detail, /almeno 4 giocatori/i);
+
+  const twoHumansTwoAdvancedBots = evaluateLobbyRankedStatus({
+    isOnline: true,
+    gameType: 'tressette_perdere',
+    botDifficulty: 'difficile',
+    currentUserId: 'u1',
+    verifiedAccountsByUid: { u1: 'acc-1', u2: 'acc-2' },
+    players: [
+      { id: 'u1', isBot: false },
+      { id: 'u2', isBot: false },
+      { id: 'bot-1', isBot: true },
+      { id: 'bot-2', isBot: true },
+    ],
+  });
+  assert.equal(twoHumansTwoAdvancedBots.isRanked, true);
+
+  const soloThreeAdvancedBots = evaluateLobbyRankedStatus({
+    isOnline: true,
+    gameType: 'tressette_perdere',
+    botDifficulty: 'difficile',
+    currentUserId: 'u1',
+    verifiedAccountsByUid: { u1: 'acc-1' },
+    players: [
+      { id: 'u1', isBot: false },
+      { id: 'bot-1', isBot: true },
+      { id: 'bot-2', isBot: true },
+      { id: 'bot-3', isBot: true },
+    ],
+  });
+  assert.equal(soloThreeAdvancedBots.isRanked, true);
+
+  const soloThreeIntermediateBots = evaluateLobbyRankedStatus({
+    isOnline: true,
+    gameType: 'tressette_perdere',
+    botDifficulty: 'intermedio',
+    currentUserId: 'u1',
+    verifiedAccountsByUid: { u1: 'acc-1' },
+    players: [
+      { id: 'u1', isBot: false },
+      { id: 'bot-1', isBot: true },
+      { id: 'bot-2', isBot: true },
+      { id: 'bot-3', isBot: true },
+    ],
+  });
+  assert.equal(soloThreeIntermediateBots.isRanked, false);
+  assert.match(soloThreeIntermediateBots.detail, /Avanzato/i);
+});
+

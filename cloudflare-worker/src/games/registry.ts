@@ -1,11 +1,13 @@
 import { normalizeGameType, type GameType } from '../../../src/games/gameTypes';
 import { biscaServerAdapter } from './biscaAdapter';
+import { tressetteServerAdapter } from './tressetteAdapter';
 import type { RoomMatchState, RoomRules, ServerGameAdapter } from './gameAdapter';
 
 export type RegisteredServerGameAdapter = ServerGameAdapter<RoomRules, RoomMatchState>;
 
 const REGISTERED_ADAPTERS: Partial<Record<GameType, RegisteredServerGameAdapter>> = {
-  bisca: biscaServerAdapter,
+  bisca: biscaServerAdapter as unknown as RegisteredServerGameAdapter,
+  tressette_perdere: tressetteServerAdapter as unknown as RegisteredServerGameAdapter,
 };
 
 /**
@@ -15,7 +17,7 @@ const REGISTERED_ADAPTERS: Partial<Record<GameType, RegisteredServerGameAdapter>
  */
 export function getServerGameAdapter(gameType?: GameType): RegisteredServerGameAdapter {
   const normalized = normalizeGameType(gameType);
-  return REGISTERED_ADAPTERS[normalized] ?? biscaServerAdapter;
+  return REGISTERED_ADAPTERS[normalized] ?? (biscaServerAdapter as unknown as RegisteredServerGameAdapter);
 }
 
 export function isServerGameRegistered(gameType: GameType): boolean {

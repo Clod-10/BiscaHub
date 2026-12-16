@@ -1,6 +1,6 @@
 /**
  * Supported card games in BiscaHub.
- * Only 'bisca' is playable today; the other ids are reserved for upcoming phases.
+ * Phase 3 activates 'tressette_perdere' alongside 'bisca'; 'briscola_chiamata' arrives in Phase 4.
  */
 export type GameType = 'bisca' | 'tressette_perdere' | 'briscola_chiamata';
 
@@ -13,7 +13,7 @@ export const ALL_GAME_TYPES: readonly GameType[] = [
 ];
 
 /** Games that can actually be selected and started right now. */
-export const PLAYABLE_GAME_TYPES: readonly GameType[] = ['bisca'];
+export const PLAYABLE_GAME_TYPES: readonly GameType[] = ['bisca', 'tressette_perdere'];
 
 export interface GameCatalogEntry {
   readonly id: GameType;

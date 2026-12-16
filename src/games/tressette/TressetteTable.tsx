@@ -1,0 +1,3269 @@
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import {
+  AlertTriangle,
+  ArrowUpDown,
+  Award,
+  Eye,
+  Lock,
+  Minus,
+  Skull,
+  Sparkles,
+  TrendingDown,
+  TrendingUp,
+} from 'lucide-react';
+import { buildCardDef, SUIT_LABELS } from '../../data/deck';
+import { PirateCard } from '../../components/PirateCard';
+import { SuitEmblem } from '../../components/SuitArtwork';
+import { TableFeltBackground } from '../../components/TableFeltBackground';
+import { RoomLiveChat } from '../../components/RoomLiveChat';
+import { EloMilestoneModal } from '../../components/EloMilestoneModal';
+import { PlayerIdentityBadge } from '../../components/VerifiedAccountBadge';
+import { INITIAL_ELO, type PirateTitleCode } from '../elo';
+import type { AbandonVerdict } from '../../services/accountProtocol';
+import type { RealtimePlayerEloDelta } from '../../services/realtimeProtocol';
+import type { TableBackResult } from '../../utils/androidBackButton';
+import { formatMatchEloDelta } from '../../utils/eloDisplay';
+import {
+  AbandonVerdictModal,
+  ConfirmLeaveModal,
+  ConvertToBotPopover,
+  DealerCompassBadge,
+  GameTableHeader,
+  getHumanDockClass,
+  getHumanInfoBoxClass,
+  getOpponentSeatBoxClass,
+  OnlineRematchControls,
+  OnlineStatusDot,
+  OpponentReactionBubble,
+  OpponentTurnBadge,
+  ReactionsDrawer,
+  ReactionsToggleButton,
+  SeatBotBadge,
+  SelfReactionBubble,
+  ShipBellNudgeButton,
+  TableEventFlashOverlay,
+  TurnNudgeBanner,
+  TurnTimerDisplay,
+} from '../../components/table';
+import { shouldShowRoomLiveChat } from '../../utils/liveChat';
+import { soundFx } from '../../utils/sound';
+import {
+  computeTrickCollectionVector,
+  getCardFlightOrigin,
+  getCenterTrickDragUiState,
+  getCounterClockwiseOpponentLayout,
+  triggerMobileVibration,
+  type BoxRectLike,
+  type Point2D,
+} from '../../utils/handHelpers';
+import {
+  resolveOnlinePlayerStatus,
+  type RoomBotReaction,
+  type RoomReaction,
+  type RoomTurnNudgePayload,
+} from '../../services/roomService';
+import { useTablePreferences } from '../../hooks/useTablePreferences';
+import { useTurnAlert } from '../../hooks/useTurnAlert';
+import { useShipBellNudge } from '../../hooks/useShipBellNudge';
+import { useTableReactions } from '../../hooks/useTableReactions';
+import {
+  advanceAfterTressetteTrick,
+  clearTressettePremove,
+  computeTressetteStandings,
+  getExecutableTressettePremove,
+  getLegalCardsForTressettePlay,
+  getTressetteHandReactionKey,
+  getTressetteIntegerPoints,
+  isAssoDiBastoni,
+  playTressetteCard,
+  resolveTressetteTrickWinner,
+  startNextTressetteHand,
+  type TressetteMatchState,
+  type TressettePlayedCard,
+  type TressettePremove,
+} from './tressetteEngine';
+import { chooseTressetteBotPlay } from './tressetteAi';
+import {
+  chooseTressetteAnytimeBeersBotReaction,
+  chooseTressetteImpatientBotReaction,
+  evaluateTressetteBotHandSummaryReaction,
+  evaluateTressetteBotTrickReaction,
+} from './tressetteBotReactions';
+import { TressetteHistoryDrawer } from './TressetteHistoryDrawer';
+import {
+  buildTressetteMobileHandRows,
+  computeTressetteHandSummaryRows,
+  getNextTressetteSortMode,
+  getTressetteDesktopHandLayout,
+  getTressetteOpponentDesktopOverlapClass,
+  getTressetteOpponentMobileOverlapClass,
+  getTressettePlayConstraintHint,
+  getTressetteScoreTextClass,
+  getTressetteScoreTone,
+  getTressetteSortLabel,
+  getTressetteTrickTimings,
+  resolveTressettePremoveConfirmationTransition,
+  resolveTressetteTableKeyAction,
+  sortTressetteDisplayHand,
+  type TressetteHandSortMode,
+} from './tressetteUiHelpers';
+
+export interface OnlineTressetteActions {
+  playCard: (cardId: string, roundIndex: number, turnIndex: number) => boolean;
+  setPremove: (cardId: string, roundIndex: number) => boolean;
+  clearPremove: (roundIndex: number) => boolean;
+  nextRound: (roundIndex: number) => boolean;
+}
+
+export interface TressetteTableProps {
+  match: TressetteMatchState;
+  humanId: string;
+  humanName?: string;
+  roomCode?: string;
+  isOnline: boolean;
+  isHost: boolean;
+  isLocalNetworkOnline?: boolean;
+  hostUid?: string;
+  offlineUids?: readonly string[];
+  isRankedMatch?: boolean;
+  matchEloUpdates?: Record<string, RealtimePlayerEloDelta>;
+  verifiedAccountsByUid?: Record<string, string>;
+  creatorUids?: readonly string[];
+  playerTitlesByUid?: Record<string, PirateTitleCode>;
+  onOpenPlayerProfile?: (accountUserId: string) => void;
+  serverClockOffsetMs?: number;
+  turnStartedAt?: number | null;
+  turnDeadlineAt?: number | null;
+  lastNudgeAt?: number | null;
+  reactionCountsThisHand?: Record<string, number>;
+  activeTurnNudge?: RoomTurnNudgePayload | null;
+  onNudgeTurn?: () => void;
+  rulesOpen?: boolean;
+  roomError?: string | null;
+  onDismissRoomError?: () => void;
+  reactions?: Record<string, RoomReaction>;
+  botReaction?: RoomBotReaction;
+  rematchReadyUids?: readonly string[];
+  chatOpen?: boolean;
+  chatUnreadCount?: number;
+  chatUnreadMentioned?: boolean;
+  chatOpenUnreadCount?: number;
+  onConsumeChatOpenUnread?: () => void;
+  onToggleChat?: () => void;
+  onCloseChat?: () => void;
+  onSendReaction?: (emoji: string, text: string) => void;
+  onConvertPlayerToBot?: (playerId: string, abandonVerdict?: AbandonVerdict) => void;
+  onToggleRematchReady?: (ready: boolean) => Promise<void> | void;
+  onlineActions?: OnlineTressetteActions;
+  onMatchTransition: (
+    updater: (current: TressetteMatchState) => TressetteMatchState | null
+  ) => Promise<boolean> | boolean | void;
+  onRestartMatch: () => void;
+  onOpenRules: () => void;
+  onLeave: () => void;
+  onRegisterBackHandler?: (handler: (() => TableBackResult) | null) => void;
+}
+
+export const TressetteTable: React.FC<TressetteTableProps> = ({
+  match,
+  humanId,
+  humanName,
+  roomCode,
+  isOnline,
+  isHost,
+  isLocalNetworkOnline = true,
+  hostUid,
+  offlineUids,
+  isRankedMatch = false,
+  matchEloUpdates,
+  verifiedAccountsByUid,
+  creatorUids,
+  playerTitlesByUid,
+  onOpenPlayerProfile,
+  serverClockOffsetMs = 0,
+  turnStartedAt = null,
+  turnDeadlineAt = null,
+  lastNudgeAt = null,
+  reactionCountsThisHand,
+  activeTurnNudge = null,
+  onNudgeTurn,
+  rulesOpen = false,
+  roomError = null,
+  onDismissRoomError,
+  reactions,
+  botReaction,
+  rematchReadyUids,
+  chatOpen = false,
+  chatUnreadCount = 0,
+  chatUnreadMentioned = false,
+  chatOpenUnreadCount = 0,
+  onConsumeChatOpenUnread,
+  onToggleChat,
+  onCloseChat,
+  onSendReaction,
+  onConvertPlayerToBot,
+  onToggleRematchReady,
+  onlineActions,
+  onMatchTransition,
+  onRestartMatch,
+  onOpenRules,
+  onLeave,
+  onRegisterBackHandler,
+}) => {
+  const creatorUidSet = useMemo(() => new Set(creatorUids ?? []), [creatorUids]);
+  const {
+    muted,
+    ambientEnabled,
+    vibrationEnabled,
+    tableThemeId,
+    activeTableTheme,
+    isLightTableTheme,
+    cardBackId,
+    themeMenuOpen,
+    setThemeMenuOpen,
+    audioMenuOpen,
+    setAudioMenuOpen,
+    viewportWidth,
+    toggleMute,
+    handleToggleVibration,
+    handleToggleAmbient,
+    handleSelectTheme,
+    handleSelectCardBack,
+  } = useTablePreferences({ isMatchActive: match.phase !== 'GAME_OVER' });
+
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [activeMilestone, setActiveMilestone] = useState<{
+    newElo: number;
+    reachedMilestoneElo: number | null;
+    unlockedTitleCode: PirateTitleCode | null;
+  } | null>(null);
+  const shownMilestoneKeyRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!isOnline || !isRankedMatch || match.phase !== 'GAME_OVER') {
+      setActiveMilestone(null);
+      return;
+    }
+    const delta = matchEloUpdates?.[humanId];
+    if (!delta) return;
+    const unlockedTitleCode = delta.unlockedTitleCode ?? null;
+    const reachedMilestoneElo =
+      typeof delta.reachedMilestoneElo === 'number' ? delta.reachedMilestoneElo : null;
+    if (!unlockedTitleCode && !reachedMilestoneElo) return;
+    const key = `${roomCode ?? 'online'}:${delta.newElo}:${unlockedTitleCode ?? ''}:${reachedMilestoneElo ?? ''}`;
+    if (shownMilestoneKeyRef.current === key) return;
+    shownMilestoneKeyRef.current = key;
+    setActiveMilestone({
+      newElo: delta.newElo,
+      reachedMilestoneElo,
+      unlockedTitleCode,
+    });
+  }, [isOnline, isRankedMatch, match.phase, matchEloUpdates, humanId, roomCode]);
+
+  const timeoutInFlightTurnKeyRef = useRef<string | null>(null);
+  const [pendingPremoveCardId, setPendingPremoveCardId] = useState<string | null>(null);
+  const pendingPremoveCardIdRef = useRef<string | null>(pendingPremoveCardId);
+  pendingPremoveCardIdRef.current = pendingPremoveCardId;
+  const premoveModalOpenedAtRef = useRef(0);
+  const [optimisticPremove, setOptimisticPremove] = useState<{
+    opId: number;
+    roundIndex: number;
+    action: 'set' | 'clear';
+    premove: TressettePremove | null;
+  } | null>(null);
+  const premoveOpSeqRef = useRef(0);
+  const cancelingPremoveRef = useRef(false);
+  const [driverRetryTick, setDriverRetryTick] = useState(0);
+  const [beersCycleTick, setBeersCycleTick] = useState(0);
+  const [selectedCardId, setSelectedCardId] = useState<string | null>(null);
+  const [sortMode, setSortMode] = useState<TressetteHandSortMode>('suit');
+  const [confirmBotId, setConfirmBotId] = useState<string | null>(null);
+  const [botMenuOppId, setBotMenuOppId] = useState<string | null>(null);
+  const [pendingAbandonTarget, setPendingAbandonTarget] = useState<{
+    id: string;
+    name: string;
+  } | null>(null);
+  const [confirmLeaveOpen, setConfirmLeaveOpen] = useState(false);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const [lastCompletedTrick, setLastCompletedTrick] = useState<{
+    cards: TressettePlayedCard[];
+    winnerId: string | null;
+    winnerName: string;
+    roundIndex: number;
+  } | null>(null);
+  const [showLastTrick, setShowLastTrick] = useState(false);
+  const [trickCollecting, setTrickCollecting] = useState(false);
+  const playedSummarySoundHandRef = useRef<number | null>(null);
+  const initializedFreshMatchRef = useRef<boolean>(false);
+  const lastBotImpatientTurnKeyRef = useRef<string>('');
+  const lastBotTrickReactionKeyRef = useRef<string>('');
+  const lastBotSummaryReactionHandRef = useRef<number | null>(null);
+  const lastManualRoundByBotRef = useRef<Record<string, number>>({});
+  const pendingBotTimersRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
+  const unmountedRef = useRef<boolean>(false);
+  const latestPlayersRef = useRef(match.players);
+  latestPlayersRef.current = match.players;
+  const prevMatchRef = useRef<TressetteMatchState>(match);
+  const prevTrickCompleteSigRef = useRef<string>('');
+
+  useEffect(() => {
+    unmountedRef.current = false;
+    const timers = pendingBotTimersRef.current;
+    return () => {
+      unmountedRef.current = true;
+      timers.forEach(clearTimeout);
+      timers.clear();
+    };
+  }, []);
+
+  const turnKey = `${match.roundIndex}-${match.trickIndex}-${match.phase}-${match.turnIndex}-${match.tableTrick.length}`;
+  const turnKeyRef = useRef(turnKey);
+  turnKeyRef.current = turnKey;
+  const [expiredTurnKey, setExpiredTurnKey] = useState<string | null>(null);
+  const seatRefs = useRef<Map<string, HTMLDivElement | null>>(new Map());
+  const seatRectsCacheRef = useRef<Map<string, BoxRectLike>>(new Map());
+  const trickCenterRef = useRef<HTMLDivElement | null>(null);
+  const trickCenterRectCacheRef = useRef<BoxRectLike | null>(null);
+  const [trickCollectVector, setTrickCollectVector] = useState<Point2D | null>(null);
+  const [cardDragState, setCardDragState] = useState<{
+    dragging: boolean;
+    readyToPlay: boolean;
+  }>({ dragging: false, readyToPlay: false });
+  const handleCardDragStateChange = useCallback(
+    (next: { dragging: boolean; readyToPlay: boolean }) => {
+      setCardDragState((prev) =>
+        prev.dragging === next.dragging && prev.readyToPlay === next.readyToPlay ? prev : next
+      );
+    },
+    []
+  );
+
+  const activePlayer = match.players[match.turnIndex];
+  const activePlayerId = activePlayer?.id;
+  const activePlayerIsBot = activePlayer?.isBot ?? false;
+  const humanIndex = match.players.findIndex((p) => p.id === humanId);
+  const isMissingOnlineSeat = isOnline && humanIndex === -1;
+  const resolvedHumanIndex = humanIndex >= 0 ? humanIndex : 0;
+  const humanPlayer = match.players[resolvedHumanIndex];
+
+  useEffect(() => {
+    if (isMissingOnlineSeat) {
+      onLeave();
+    }
+  }, [isMissingOnlineSeat, onLeave]);
+
+  const opponents = useMemo(() => {
+    const ordered = [];
+    for (let i = 1; i < match.players.length; i++) {
+      ordered.push(match.players[(resolvedHumanIndex + i) % match.players.length]);
+    }
+    return ordered;
+  }, [match.players, resolvedHumanIndex]);
+
+  const isActiveSingleCardHand =
+    match.phase === 'PLAYING' && Boolean(activePlayer) && activePlayer.hand.length === 1;
+  const isAutoLastCardTurn = isActiveSingleCardHand;
+
+  const serverHumanPremove = useMemo(
+    () => (match.premoves ?? []).find((pm) => pm.playerId === humanPlayer.id) ?? null,
+    [match.premoves, humanPlayer.id]
+  );
+  const serverHumanPremoveRef = useRef(serverHumanPremove);
+  serverHumanPremoveRef.current = serverHumanPremove;
+
+  const humanLockedPremove = useMemo(() => {
+    if (
+      humanPlayer.hand.length <= 1 ||
+      (match.phase !== 'PLAYING' && match.phase !== 'TRICK_COMPLETE')
+    ) {
+      return null;
+    }
+    if (optimisticPremove && optimisticPremove.roundIndex === match.roundIndex) {
+      if (optimisticPremove.action === 'clear') {
+        return null;
+      }
+      if (
+        optimisticPremove.action === 'set' &&
+        optimisticPremove.premove &&
+        humanPlayer.hand.some((c) => c.id === optimisticPremove.premove!.cardId)
+      ) {
+        return optimisticPremove.premove;
+      }
+    }
+    return serverHumanPremove;
+  }, [humanPlayer.hand, match.phase, match.roundIndex, optimisticPremove, serverHumanPremove]);
+
+  const canHumanPlayNow =
+    !isMissingOnlineSeat &&
+    match.phase === 'PLAYING' &&
+    activePlayer?.id === humanPlayer.id &&
+    !isActiveSingleCardHand;
+
+  const canHumanPremoveNow =
+    !isMissingOnlineSeat &&
+    (match.phase === 'PLAYING' || match.phase === 'TRICK_COMPLETE') &&
+    (match.phase === 'TRICK_COMPLETE' || activePlayer?.id !== humanPlayer.id) &&
+    humanPlayer.hand.length > 1 &&
+    !humanLockedPremove;
+
+  const legalHumanCards = useMemo(() => {
+    if (!canHumanPlayNow) {
+      return new Set<string>();
+    }
+    return new Set(
+      getLegalCardsForTressettePlay({
+        hand: humanPlayer.hand,
+        tableTrick: match.tableTrick,
+        trickIndex: match.trickIndex,
+      }).map((c) => c.id)
+    );
+  }, [canHumanPlayNow, humanPlayer.hand, match.tableTrick, match.trickIndex]);
+
+  // On Trick 1 while waiting for turn, Bastoni cards are never legal if the player holds any other suit.
+  const isBastoniBlockedForPremove = useMemo(() => {
+    if (!canHumanPremoveNow || match.trickIndex !== 0) return false;
+    return (
+      humanPlayer.hand.some((c) => c.suit === 'bastoni') &&
+      humanPlayer.hand.some((c) => c.suit !== 'bastoni')
+    );
+  }, [canHumanPremoveNow, match.trickIndex, humanPlayer.hand]);
+
+  const playConstraintHint = useMemo(() => {
+    if (!canHumanPlayNow) return null;
+    return getTressettePlayConstraintHint({
+      hand: humanPlayer.hand,
+      tableTrick: match.tableTrick,
+      trickIndex: match.trickIndex,
+    });
+  }, [canHumanPlayNow, humanPlayer.hand, match.tableTrick, match.trickIndex]);
+
+  useEffect(() => {
+    if (!canHumanPlayNow && !canHumanPremoveNow) {
+      setCardDragState((prev) =>
+        prev.dragging || prev.readyToPlay ? { dragging: false, readyToPlay: false } : prev
+      );
+    }
+  }, [canHumanPlayNow, canHumanPremoveNow]);
+
+  const matchRef = useRef(match);
+  matchRef.current = match;
+  const humanPlayerRef = useRef(humanPlayer);
+  humanPlayerRef.current = humanPlayer;
+  const activePlayerRef = useRef(activePlayer);
+  activePlayerRef.current = activePlayer;
+  const canHumanPlayNowRef = useRef(canHumanPlayNow);
+  canHumanPlayNowRef.current = canHumanPlayNow;
+
+  const currentTrickKey = `${match.roundIndex}-${match.trickIndex}`;
+  const currentReactionHandKey = getTressetteHandReactionKey(match);
+
+  const isWaitingOtherHumanOnline = Boolean(
+    isOnline &&
+      onNudgeTurn &&
+      match.phase === 'PLAYING' &&
+      activePlayer &&
+      !activePlayer.isBot &&
+      activePlayer.id !== humanPlayer.id
+  );
+
+  const {
+    reactionsOpen,
+    setReactionsOpen,
+    hasVisibleBubbles,
+    remainingReactionsThisHand,
+    reactionLockedThisHand,
+    maxReactionsPerHand,
+    handlePickReaction,
+    getActiveReaction,
+    scheduleReactionBubble,
+    pruneExpiredBubbles,
+    resetReactionsState,
+  } = useTableReactions({
+    isOnline,
+    humanId: humanPlayer.id,
+    handKey: currentReactionHandKey,
+    reactions,
+    botReaction,
+    reactionCountsThisHand,
+    serverClockOffsetMs,
+    onSendReaction,
+    unmountedRef,
+    pendingTimersRef: pendingBotTimersRef,
+  });
+
+  const {
+    nudgeBanner,
+    nudgeBellFlash,
+    showShipBellButton,
+    nudgeCooldownSecLeft,
+    handleRingShipBell,
+    resetNudgeState,
+  } = useShipBellNudge({
+    humanId: humanPlayer.id,
+    turnKey,
+    isWaitingOtherHumanOnline,
+    turnStartedAt,
+    lastNudgeAt,
+    serverClockOffsetMs,
+    activeTurnNudge,
+    vibrationEnabled,
+    nowMs,
+    onNudgeTurn,
+  });
+
+  useTurnAlert({
+    isMyTurn: canHumanPlayNow,
+    vibrationEnabled,
+  });
+
+  const resolvedTrickWinnerId = useMemo(() => {
+    if (match.lastTrickWinnerId) return match.lastTrickWinnerId;
+    if (match.phase === 'TRICK_COMPLETE' && match.tableTrick.length > 0) {
+      return resolveTressetteTrickWinner(match.tableTrick).playerId;
+    }
+    return null;
+  }, [match.lastTrickWinnerId, match.phase, match.tableTrick]);
+
+  const resolvedTrickMessage = useMemo(() => {
+    if (match.lastTrickMessage) return match.lastTrickMessage;
+    if (match.phase === 'TRICK_COMPLETE' && resolvedTrickWinnerId) {
+      const winner = match.players.find((p) => p.id === resolvedTrickWinnerId);
+      return winner ? `${winner.name} prende la presa` : null;
+    }
+    return null;
+  }, [match.lastTrickMessage, match.phase, resolvedTrickWinnerId, match.players]);
+
+  const isFinalTrickOfHand =
+    match.phase === 'TRICK_COMPLETE' && match.players.every((p) => p.hand.length === 0);
+
+  const trickTimings = useMemo(
+    () => getTressetteTrickTimings(match.tableTrick, isFinalTrickOfHand),
+    [match.tableTrick, isFinalTrickOfHand]
+  );
+
+  // Reset match-scoped trackers when a fresh match starts
+  const isAtFreshMatchStart =
+    match.history.length === 0 &&
+    match.roundIndex === 0 &&
+    match.trickIndex === 0 &&
+    match.tableTrick.length === 0 &&
+    match.phase === 'PLAYING';
+
+  useEffect(() => {
+    if (isAtFreshMatchStart) {
+      if (!initializedFreshMatchRef.current) {
+        initializedFreshMatchRef.current = true;
+        lastBotImpatientTurnKeyRef.current = '';
+        lastBotTrickReactionKeyRef.current = '';
+        lastBotSummaryReactionHandRef.current = null;
+        lastManualRoundByBotRef.current = {};
+        playedSummarySoundHandRef.current = null;
+        resetReactionsState();
+        resetNudgeState();
+      }
+    } else {
+      initializedFreshMatchRef.current = false;
+    }
+  }, [isAtFreshMatchStart, resetReactionsState, resetNudgeState]);
+
+  // Trigger SFX on incoming online server match deltas
+  useEffect(() => {
+    const prev = prevMatchRef.current;
+    prevMatchRef.current = match;
+    if (prev === match || !isOnline) return;
+
+    if (
+      prev.phase === 'TRICK_COMPLETE' &&
+      (match.phase === 'ROUND_SUMMARY' || match.phase === 'GAME_OVER')
+    ) {
+      const latestEntry = match.history[match.history.length - 1];
+      const humanEntry = latestEntry?.results.find((r) => r.playerId === humanPlayer.id);
+      if (latestEntry?.cappottoPlayerId === humanPlayer.id) {
+        soundFx.playLeggeIvan();
+      } else if (humanEntry && humanEntry.pointsDelta >= 11) {
+        soundFx.playLifeLost();
+      } else {
+        soundFx.playTrickWin();
+      }
+    } else if (prev.phase === 'PLAYING' && match.phase === 'TRICK_COMPLETE') {
+      const hasAsso = match.tableTrick.some((t) => isAssoDiBastoni(t.card));
+      if (hasAsso && match.lastTrickWinnerId === humanPlayer.id) {
+        soundFx.playLifeLost();
+      } else {
+        soundFx.playTrickWin();
+      }
+    } else if (
+      prev.roundIndex === match.roundIndex &&
+      match.tableTrick.length > prev.tableTrick.length
+    ) {
+      const lastPlayed = match.tableTrick[match.tableTrick.length - 1];
+      if (lastPlayed && lastPlayed.playerId !== humanPlayer.id) {
+        soundFx.playCardSnap();
+      }
+    }
+  }, [match, isOnline, humanPlayer.id]);
+
+  // Periodic clock ONLY when actually needed (reaction bubbles or online bell eligibility/cooldown)
+  useEffect(() => {
+    if (!hasVisibleBubbles && !isWaitingOtherHumanOnline) return;
+    const tickMs = hasVisibleBubbles ? 500 : 1000;
+    const interval = setInterval(() => {
+      const now = Date.now();
+      if (isWaitingOtherHumanOnline) {
+        setNowMs(now);
+      }
+      if (hasVisibleBubbles) {
+        pruneExpiredBubbles(now);
+      }
+    }, tickMs);
+    return () => clearInterval(interval);
+  }, [hasVisibleBubbles, isWaitingOtherHumanOnline, pruneExpiredBubbles]);
+
+  // Play celebration chime + haptic on Cappotto in ROUND_SUMMARY
+  useEffect(() => {
+    if (match.phase !== 'ROUND_SUMMARY') return;
+    const latest = match.history[match.history.length - 1];
+    if (!latest || playedSummarySoundHandRef.current === latest.handNumber) return;
+    if (latest.cappottoPlayerId) {
+      playedSummarySoundHandRef.current = latest.handNumber;
+      if (latest.cappottoPlayerId === humanPlayer.id) {
+        soundFx.playLeggeIvan();
+      } else {
+        soundFx.playLifeLost();
+      }
+      if (vibrationEnabled) {
+        triggerMobileVibration([55, 45, 90]);
+      }
+    }
+  }, [match.phase, match.history, humanPlayer.id, vibrationEnabled]);
+
+  useEffect(() => {
+    if (!canHumanPlayNow && !canHumanPremoveNow) {
+      setSelectedCardId(null);
+    }
+  }, [canHumanPlayNow, canHumanPremoveNow, match.roundIndex, match.turnIndex]);
+
+  // Reconcile optimistic premove with server state (also clears if turn arrived and server pruned it)
+  useEffect(() => {
+    if (!optimisticPremove) return;
+    if (
+      optimisticPremove.roundIndex !== match.roundIndex ||
+      (match.phase !== 'PLAYING' && match.phase !== 'TRICK_COMPLETE') ||
+      humanPlayer.hand.length <= 1
+    ) {
+      setOptimisticPremove(null);
+      return;
+    }
+    if (optimisticPremove.action === 'set') {
+      const target = optimisticPremove.premove;
+      if (!target || !humanPlayer.hand.some((c) => c.id === target.cardId)) {
+        setOptimisticPremove(null);
+        return;
+      }
+      // If it is already our turn and the server cleared an illegal premove, clear optimistic state immediately
+      if (match.phase === 'PLAYING' && activePlayerId === humanPlayer.id && !serverHumanPremove) {
+        setOptimisticPremove(null);
+        return;
+      }
+      if (serverHumanPremove && serverHumanPremove.cardId === target.cardId) {
+        setOptimisticPremove(null);
+      }
+      return;
+    }
+    if (optimisticPremove.action === 'clear' && !serverHumanPremove && !cancelingPremoveRef.current) {
+      setOptimisticPremove(null);
+    }
+  }, [
+    optimisticPremove,
+    serverHumanPremove,
+    match.roundIndex,
+    match.phase,
+    activePlayerId,
+    humanPlayer.id,
+    humanPlayer.hand,
+  ]);
+
+  useEffect(() => {
+    if ((!canHumanPremoveNow && !canHumanPlayNow) || humanPlayer.hand.length <= 1) {
+      pendingPremoveCardIdRef.current = null;
+      setPendingPremoveCardId(null);
+      return;
+    }
+    setPendingPremoveCardId((prev) => {
+      const next = prev && !humanPlayer.hand.some((c) => c.id === prev) ? null : prev;
+      if (!next) {
+        pendingPremoveCardIdRef.current = null;
+      }
+      return next;
+    });
+  }, [canHumanPremoveNow, canHumanPlayNow, humanPlayer.hand]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (activeMilestone) {
+          setActiveMilestone(null);
+          return;
+        }
+        if (pendingAbandonTarget) return;
+        setSelectedCardId(null);
+        setPendingPremoveCardId(null);
+        setThemeMenuOpen(false);
+        setAudioMenuOpen(false);
+        setHistoryOpen(false);
+        setShowLastTrick(false);
+        setConfirmLeaveOpen(false);
+        setConfirmBotId(null);
+        setBotMenuOppId(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [activeMilestone, pendingAbandonTarget, setAudioMenuOpen, setThemeMenuOpen]);
+
+  const tableBackActionRef = useRef<() => TableBackResult>(() => 'opened_confirm');
+  tableBackActionRef.current = () => {
+    if (activeMilestone) {
+      setActiveMilestone(null);
+      return 'closed_overlay';
+    }
+    if (confirmLeaveOpen) {
+      setConfirmLeaveOpen(false);
+      return 'closed_overlay';
+    }
+    if (pendingAbandonTarget) {
+      setPendingAbandonTarget(null);
+      return 'closed_overlay';
+    }
+    if (pendingPremoveCardId) {
+      setPendingPremoveCardId(null);
+      return 'closed_overlay';
+    }
+    if (confirmBotId || botMenuOppId) {
+      setConfirmBotId(null);
+      setBotMenuOppId(null);
+      return 'closed_overlay';
+    }
+    if (historyOpen) {
+      setHistoryOpen(false);
+      return 'closed_overlay';
+    }
+    if (showLastTrick) {
+      setShowLastTrick(false);
+      return 'closed_overlay';
+    }
+    if (themeMenuOpen) {
+      setThemeMenuOpen(false);
+      return 'closed_overlay';
+    }
+    if (audioMenuOpen) {
+      setAudioMenuOpen(false);
+      return 'closed_overlay';
+    }
+    if (reactionsOpen) {
+      setReactionsOpen(false);
+      return 'closed_overlay';
+    }
+    if (match.phase === 'GAME_OVER') {
+      onLeave();
+      return isOnline && !isHost ? 'left_to_title' : 'left_to_lobby';
+    }
+    setConfirmLeaveOpen(true);
+    return 'opened_confirm';
+  };
+
+  useEffect(() => {
+    if (!onRegisterBackHandler) return;
+    onRegisterBackHandler(() => tableBackActionRef.current());
+    return () => {
+      onRegisterBackHandler(null);
+    };
+  }, [onRegisterBackHandler]);
+
+  useEffect(() => {
+    if (!pendingAbandonTarget) return;
+    const seat = match.players.find((p) => p.id === pendingAbandonTarget.id);
+    if (!isOnline || !isHost || match.phase === 'GAME_OVER' || !seat || seat.isBot) {
+      setPendingAbandonTarget(null);
+    }
+  }, [pendingAbandonTarget, isOnline, isHost, match.phase, match.players]);
+
+  // Track last completed trick and trick collection flight animation
+  useEffect(() => {
+    if (lastCompletedTrick && lastCompletedTrick.roundIndex !== match.roundIndex) {
+      setLastCompletedTrick(null);
+      setShowLastTrick(false);
+    }
+  }, [match.roundIndex, lastCompletedTrick]);
+
+  useEffect(() => {
+    if (match.phase !== 'TRICK_COMPLETE') {
+      setTrickCollecting(false);
+      return;
+    }
+
+    const sig = `${match.roundIndex}-${match.trickIndex}-${match.tableTrick
+      .map((t) => t.card.id)
+      .join(',')}`;
+    if (prevTrickCompleteSigRef.current !== sig && match.tableTrick.length > 0) {
+      prevTrickCompleteSigRef.current = sig;
+      const winner = match.players.find((p) => p.id === resolvedTrickWinnerId);
+      setLastCompletedTrick({
+        cards: match.tableTrick,
+        winnerId: resolvedTrickWinnerId,
+        winnerName: winner?.name ?? 'Pirata',
+        roundIndex: match.roundIndex,
+      });
+      setShowLastTrick(false);
+    }
+
+    const collectTimer = setTimeout(() => {
+      setTrickCollecting(true);
+    }, trickTimings.collectDelayMs);
+    return () => clearTimeout(collectTimer);
+  }, [
+    match.phase,
+    match.roundIndex,
+    match.trickIndex,
+    match.tableTrick,
+    match.players,
+    resolvedTrickWinnerId,
+    trickTimings.collectDelayMs,
+  ]);
+
+  const scheduleBotReaction = useCallback(
+    (botId: string, emoji: string, text: string, delayMs: number) => {
+      scheduleReactionBubble(botId, emoji, text, 'bot', delayMs);
+    },
+    [scheduleReactionBubble]
+  );
+
+  // Offline bot impatient reaction when human stalls
+  useEffect(() => {
+    if (isOnline) return;
+    if (match.phase !== 'PLAYING' || !activePlayerId || activePlayerIsBot) return;
+    if (isAutoLastCardTurn) return;
+
+    const timerSec = match.rules.turnTimerSeconds;
+    const delayMs = timerSec > 0 ? Math.max(4500, Math.round(timerSec * 0.55 * 1000)) : 9500;
+    const expectedTurnKey = turnKey;
+
+    const timer = setTimeout(() => {
+      if (unmountedRef.current || turnKeyRef.current !== expectedTurnKey) return;
+      if (lastBotImpatientTurnKeyRef.current === expectedTurnKey) return;
+      const picked = chooseTressetteImpatientBotReaction({
+        players: latestPlayersRef.current,
+        activePlayerId,
+        botPersonalities: Boolean(match.rules.botPersonalities),
+      });
+      if (!picked) return;
+      lastBotImpatientTurnKeyRef.current = expectedTurnKey;
+      scheduleBotReaction(picked.botId, picked.reaction.emoji, picked.reaction.text, 0);
+    }, delayMs);
+
+    return () => clearTimeout(timer);
+  }, [
+    isOnline,
+    turnKey,
+    match.phase,
+    match.rules.turnTimerSeconds,
+    match.rules.botPersonalities,
+    activePlayerId,
+    activePlayerIsBot,
+    isAutoLastCardTurn,
+    scheduleBotReaction,
+  ]);
+
+  // Offline ambient "Beers?" bot reactions
+  useEffect(() => {
+    if (isOnline) return;
+    if (match.phase !== 'PLAYING') return;
+
+    const delayMs = 2800 + Math.round(Math.random() * 9200);
+    const expectedRound = match.roundIndex;
+
+    const timer = setTimeout(() => {
+      if (unmountedRef.current) return;
+      const decision = chooseTressetteAnytimeBeersBotReaction({
+        players: latestPlayersRef.current,
+        roundIndex: expectedRound,
+        lastManualRoundByBot: lastManualRoundByBotRef.current,
+        botPersonalities: Boolean(match.rules.botPersonalities),
+      });
+      if (!decision) return;
+      lastManualRoundByBotRef.current[decision.botId] = expectedRound;
+      scheduleBotReaction(decision.botId, decision.reaction.emoji, decision.reaction.text, 0);
+      setBeersCycleTick((t) => t + 1);
+    }, delayMs);
+
+    return () => clearTimeout(timer);
+  }, [isOnline, match.phase, match.roundIndex, match.rules.botPersonalities, beersCycleTick, scheduleBotReaction]);
+
+  // Offline bot trick reaction (Asso di Bastoni +11)
+  useEffect(() => {
+    if (isOnline) return;
+    if (match.phase !== 'TRICK_COMPLETE' || !resolvedTrickWinnerId) return;
+    if (lastBotTrickReactionKeyRef.current === currentTrickKey) return;
+    lastBotTrickReactionKeyRef.current = currentTrickKey;
+
+    const decision = evaluateTressetteBotTrickReaction({
+      completedTrick: match.tableTrick,
+      trickWinnerId: resolvedTrickWinnerId,
+      players: match.players,
+      allowRandomBeers: false,
+      botPersonalities: Boolean(match.rules.botPersonalities),
+    });
+    if (!decision) return;
+    lastManualRoundByBotRef.current[decision.botId] = match.roundIndex;
+    scheduleBotReaction(decision.botId, decision.reaction.emoji, decision.reaction.text, 320);
+  }, [
+    isOnline,
+    match.phase,
+    match.roundIndex,
+    match.tableTrick,
+    match.players,
+    match.rules.botPersonalities,
+    resolvedTrickWinnerId,
+    currentTrickKey,
+    scheduleBotReaction,
+  ]);
+
+  // Offline bot hand summary reaction (Cappotto / Heavy Sciacquone)
+  useEffect(() => {
+    if (isOnline) return;
+    if (match.phase !== 'ROUND_SUMMARY') return;
+    const latest = match.history[match.history.length - 1];
+    if (!latest || lastBotSummaryReactionHandRef.current === latest.handNumber) return;
+    lastBotSummaryReactionHandRef.current = latest.handNumber;
+
+    const decision = evaluateTressetteBotHandSummaryReaction({
+      handEntry: latest,
+      players: match.players,
+      botPersonalities: Boolean(match.rules.botPersonalities),
+    });
+    if (!decision) return;
+    lastManualRoundByBotRef.current[decision.botId] = match.roundIndex;
+    scheduleBotReaction(decision.botId, decision.reaction.emoji, decision.reaction.text, 350);
+  }, [
+    isOnline,
+    match.phase,
+    match.history,
+    match.players,
+    match.roundIndex,
+    match.rules.botPersonalities,
+    scheduleBotReaction,
+  ]);
+
+  const activePlayerHasExecutablePremove =
+    match.phase === 'PLAYING' &&
+    !isActiveSingleCardHand &&
+    Boolean(activePlayerId && getExecutableTressettePremove(match, activePlayerId));
+
+  const isTimerExpired =
+    !isAutoLastCardTurn &&
+    !activePlayerHasExecutablePremove &&
+    match.rules.turnTimerSeconds > 0 &&
+    expiredTurnKey === turnKey;
+
+  const scheduleDriverRetry = useCallback((delayMs: number = 750) => {
+    const retryTimer = setTimeout(() => {
+      pendingBotTimersRef.current.delete(retryTimer);
+      if (!unmountedRef.current) {
+        setDriverRetryTick((tick) => tick + 1);
+      }
+    }, delayMs);
+    pendingBotTimersRef.current.add(retryTimer);
+  }, []);
+
+  // Offline human timer expiration fallback
+  useEffect(() => {
+    if (isOnline) return;
+    if (!isTimerExpired) return;
+    if (!activePlayerId || activePlayerIsBot || activePlayerId !== humanPlayer.id) return;
+
+    const expectedRound = match.roundIndex;
+    const expectedTrick = match.trickIndex;
+    const expectedTurn = match.turnIndex;
+    const expectedTrickLen = match.tableTrick.length;
+    const targetId = activePlayerId;
+    const dispatchedTurnKey = turnKey;
+
+    if (timeoutInFlightTurnKeyRef.current === dispatchedTurnKey) return;
+    timeoutInFlightTurnKeyRef.current = dispatchedTurnKey;
+
+    const handleTransitionDone = (ok: unknown) => {
+      if (timeoutInFlightTurnKeyRef.current === dispatchedTurnKey) {
+        timeoutInFlightTurnKeyRef.current = null;
+      }
+      if (ok === false) {
+        scheduleDriverRetry(750);
+      } else if (!unmountedRef.current && turnKeyRef.current === dispatchedTurnKey) {
+        scheduleDriverRetry(1200);
+      }
+    };
+
+    soundFx.playCardSnap();
+    void Promise.resolve(
+      onMatchTransition((current) => {
+        if (
+          current.phase !== 'PLAYING' ||
+          current.roundIndex !== expectedRound ||
+          current.trickIndex !== expectedTrick ||
+          current.turnIndex !== expectedTurn ||
+          current.tableTrick.length !== expectedTrickLen ||
+          current.players[current.turnIndex]?.id !== targetId
+        ) {
+          return null;
+        }
+        const move = chooseTressetteBotPlay(current, targetId);
+        const next = playTressetteCard(current, targetId, move.id);
+        if (next.phase === 'TRICK_COMPLETE') {
+          const hasAsso = next.tableTrick.some((t) => isAssoDiBastoni(t.card));
+          if (hasAsso && next.lastTrickWinnerId === humanPlayer.id) {
+            soundFx.playLifeLost();
+          } else {
+            soundFx.playTrickWin();
+          }
+        }
+        return next;
+      })
+    ).then(handleTransitionDone, () => handleTransitionDone(false));
+  }, [
+    turnKey,
+    isTimerExpired,
+    match.roundIndex,
+    match.trickIndex,
+    match.turnIndex,
+    match.tableTrick.length,
+    activePlayerId,
+    activePlayerIsBot,
+    humanPlayer.id,
+    isOnline,
+    onMatchTransition,
+    driverRetryTick,
+    scheduleDriverRetry,
+  ]);
+
+  // Offline Bot Turn Driver, 1-card auto-play driver & Trick Clear Driver
+  useEffect(() => {
+    if (isOnline) return;
+
+    if (match.phase === 'TRICK_COMPLETE') {
+      const expectedRound = match.roundIndex;
+      const expectedTrick = match.trickIndex;
+      const expectedTrickLen = match.tableTrick.length;
+      const timer = setTimeout(() => {
+        void Promise.resolve(
+          onMatchTransition((current) => {
+            if (
+              current.phase !== 'TRICK_COMPLETE' ||
+              current.roundIndex !== expectedRound ||
+              current.trickIndex !== expectedTrick ||
+              current.tableTrick.length !== expectedTrickLen
+            ) {
+              return null;
+            }
+            const next = advanceAfterTressetteTrick(current);
+            if (next.phase === 'ROUND_SUMMARY' || next.phase === 'GAME_OVER') {
+              const latestEntry = next.history[next.history.length - 1];
+              const humanEntry = latestEntry?.results.find((r) => r.playerId === humanPlayer.id);
+              if (latestEntry?.cappottoPlayerId === humanPlayer.id) {
+                soundFx.playLeggeIvan();
+              } else if (humanEntry && humanEntry.pointsDelta >= 11) {
+                soundFx.playLifeLost();
+              } else {
+                soundFx.playTrickWin();
+              }
+            }
+            return next;
+          })
+        ).then((ok) => {
+          if (ok === false) scheduleDriverRetry();
+        });
+      }, trickTimings.advanceDelayMs);
+      return () => clearTimeout(timer);
+    }
+
+    const shouldDriverAct =
+      match.phase === 'PLAYING' &&
+      Boolean(activePlayerId) &&
+      (activePlayerIsBot || isAutoLastCardTurn);
+
+    if (shouldDriverAct && activePlayerId) {
+      const expectedRound = match.roundIndex;
+      const expectedTrick = match.trickIndex;
+      const expectedTurn = match.turnIndex;
+      const expectedTrickLen = match.tableTrick.length;
+      const actorId = activePlayerId;
+
+      const timer = setTimeout(() => {
+        void Promise.resolve(
+          onMatchTransition((current) => {
+            if (
+              current.phase !== 'PLAYING' ||
+              current.roundIndex !== expectedRound ||
+              current.trickIndex !== expectedTrick ||
+              current.turnIndex !== expectedTurn ||
+              current.tableTrick.length !== expectedTrickLen ||
+              current.players[current.turnIndex]?.id !== actorId
+            ) {
+              return null;
+            }
+            const currentActor = current.players[current.turnIndex];
+            if (!currentActor || currentActor.hand.length === 0) return null;
+
+            const chosenCard =
+              currentActor.hand.length === 1
+                ? currentActor.hand[0]
+                : chooseTressetteBotPlay(current, actorId);
+
+            soundFx.playCardSnap();
+            const next = playTressetteCard(current, actorId, chosenCard.id);
+            if (next.phase === 'TRICK_COMPLETE') {
+              const hasAsso = next.tableTrick.some((t) => isAssoDiBastoni(t.card));
+              if (hasAsso && next.lastTrickWinnerId === humanPlayer.id) {
+                soundFx.playLifeLost();
+              } else {
+                soundFx.playTrickWin();
+              }
+            }
+            return next;
+          })
+        ).then((ok) => {
+          if (ok === false) scheduleDriverRetry();
+        });
+      }, 650);
+      return () => clearTimeout(timer);
+    }
+  }, [
+    isOnline,
+    isAutoLastCardTurn,
+    match.phase,
+    match.roundIndex,
+    match.trickIndex,
+    match.turnIndex,
+    match.tableTrick.length,
+    activePlayerId,
+    activePlayerIsBot,
+    trickTimings.advanceDelayMs,
+    humanPlayer.id,
+    onMatchTransition,
+    driverRetryTick,
+    scheduleDriverRetry,
+  ]);
+
+  // Offline premove executor (auto-clears premove gracefully if follow-suit / Trick-1 Bastoni invalidated it)
+  useEffect(() => {
+    if (isOnline) return;
+    if (match.phase !== 'PLAYING' || !activePlayerId || activePlayerIsBot) return;
+    if (activePlayerId === humanPlayer.id && cancelingPremoveRef.current) return;
+
+    const rawPremove = (match.premoves ?? []).find((entry) => entry.playerId === activePlayerId);
+    if (!rawPremove) return;
+
+    const expectedRound = match.roundIndex;
+    const expectedTrick = match.trickIndex;
+    const expectedTurn = match.turnIndex;
+    const expectedTrickLen = match.tableTrick.length;
+    const actorId = activePlayerId;
+
+    const timer = setTimeout(() => {
+      if (actorId === humanPlayer.id && cancelingPremoveRef.current) return;
+      void Promise.resolve(
+        onMatchTransition((current) => {
+          if (
+            current.phase !== 'PLAYING' ||
+            current.roundIndex !== expectedRound ||
+            current.trickIndex !== expectedTrick ||
+            current.turnIndex !== expectedTurn ||
+            current.tableTrick.length !== expectedTrickLen ||
+            current.players[current.turnIndex]?.id !== actorId
+          ) {
+            return null;
+          }
+          const executable = getExecutableTressettePremove(current, actorId);
+          if (!executable) {
+            const cleared = clearTressettePremove(current, actorId);
+            return cleared === current ? null : cleared;
+          }
+          soundFx.playCardSnap();
+          const next = playTressetteCard(current, actorId, executable.cardId);
+          if (next.phase === 'TRICK_COMPLETE') {
+            const hasAsso = next.tableTrick.some((t) => isAssoDiBastoni(t.card));
+            if (hasAsso && next.lastTrickWinnerId === humanPlayer.id) {
+              soundFx.playLifeLost();
+            } else {
+              soundFx.playTrickWin();
+            }
+          }
+          return next;
+        })
+      ).then((ok) => {
+        if (ok === false) scheduleDriverRetry();
+      });
+    }, 35);
+
+    return () => clearTimeout(timer);
+  }, [
+    isOnline,
+    match.phase,
+    match.roundIndex,
+    match.trickIndex,
+    match.turnIndex,
+    match.tableTrick.length,
+    match.premoves,
+    activePlayerId,
+    activePlayerIsBot,
+    humanPlayer.id,
+    onMatchTransition,
+    driverRetryTick,
+    scheduleDriverRetry,
+  ]);
+
+  const handleHumanPlayCard = useCallback(
+    (cardId: string) => {
+      if (!canHumanPlayNow) return;
+      if (!legalHumanCards.has(cardId)) return;
+      const actorId = humanPlayer.id;
+      const expectedRound = match.roundIndex;
+      const expectedTrick = match.trickIndex;
+      const expectedTurn = match.turnIndex;
+
+      soundFx.playCardSnap();
+      if (isOnline && onlineActions) {
+        onlineActions.playCard(cardId, expectedRound, expectedTurn);
+        return;
+      }
+      onMatchTransition((current) => {
+        if (
+          current.phase !== 'PLAYING' ||
+          current.roundIndex !== expectedRound ||
+          current.trickIndex !== expectedTrick ||
+          current.turnIndex !== expectedTurn ||
+          current.players[current.turnIndex]?.id !== actorId
+        ) {
+          return null;
+        }
+        const next = playTressetteCard(current, actorId, cardId);
+        if (next.phase === 'TRICK_COMPLETE') {
+          const hasAsso = next.tableTrick.some((t) => isAssoDiBastoni(t.card));
+          if (hasAsso && next.lastTrickWinnerId === actorId) {
+            soundFx.playLifeLost();
+          } else {
+            soundFx.playTrickWin();
+          }
+        }
+        return next;
+      });
+    },
+    [
+      canHumanPlayNow,
+      legalHumanCards,
+      humanPlayer.id,
+      match.roundIndex,
+      match.trickIndex,
+      match.turnIndex,
+      isOnline,
+      onlineActions,
+      onMatchTransition,
+    ]
+  );
+
+  const openPremoveConfirmModal = useCallback((cardId: string) => {
+    premoveModalOpenedAtRef.current = Date.now();
+    pendingPremoveCardIdRef.current = cardId;
+    setPendingPremoveCardId(cardId);
+  }, []);
+
+  const confirmPremove = useCallback(
+    (explicitCardId?: string) => {
+      if (!pendingPremoveCardIdRef.current) return;
+      const id = explicitCardId ?? pendingPremoveCardIdRef.current;
+      if (explicitCardId && pendingPremoveCardIdRef.current !== explicitCardId) return;
+      const actorSnapshot = humanPlayerRef.current;
+      const matchSnapshot = matchRef.current;
+      if (!id || !actorSnapshot || !matchSnapshot) return;
+      if (matchSnapshot.phase !== 'PLAYING' && matchSnapshot.phase !== 'TRICK_COMPLETE') return;
+      if (!actorSnapshot.hand.some((c) => c.id === id)) {
+        pendingPremoveCardIdRef.current = null;
+        setPendingPremoveCardId(null);
+        return;
+      }
+
+      const turnIsMineNow =
+        canHumanPlayNowRef.current &&
+        matchSnapshot.phase === 'PLAYING' &&
+        activePlayerRef.current?.id === actorSnapshot.id;
+
+      if (turnIsMineNow) {
+        const legalNow = getLegalCardsForTressettePlay({
+          hand: actorSnapshot.hand,
+          tableTrick: matchSnapshot.tableTrick,
+          trickIndex: matchSnapshot.trickIndex,
+        });
+        if (!legalNow.some((c) => c.id === id)) {
+          pendingPremoveCardIdRef.current = null;
+          setPendingPremoveCardId(null);
+          setSelectedCardId(null);
+          return;
+        }
+      } else if (actorSnapshot.hand.length <= 1) {
+        pendingPremoveCardIdRef.current = null;
+        setPendingPremoveCardId(null);
+        return;
+      }
+
+      const actorId = actorSnapshot.id;
+      const expectedRound = matchSnapshot.roundIndex;
+      const expectedTurn = matchSnapshot.turnIndex;
+      const opId = ++premoveOpSeqRef.current;
+      cancelingPremoveRef.current = false;
+      pendingPremoveCardIdRef.current = null;
+      setPendingPremoveCardId(null);
+      setSelectedCardId(null);
+
+      if (turnIsMineNow) {
+        soundFx.playCardSnap();
+      } else {
+        setOptimisticPremove({
+          opId,
+          roundIndex: expectedRound,
+          action: 'set',
+          premove: { playerId: actorId, cardId: id },
+        });
+        soundFx.playCardSelect();
+      }
+
+      if (isOnline && onlineActions) {
+        if (turnIsMineNow) {
+          onlineActions.playCard(id, expectedRound, expectedTurn);
+        } else {
+          const ok = onlineActions.setPremove(id, expectedRound);
+          if (!ok) {
+            setOptimisticPremove((prev) => (prev?.opId === opId ? null : prev));
+          }
+        }
+        return;
+      }
+
+      const runAttempt = async (attempt: number): Promise<void> => {
+        if (
+          unmountedRef.current ||
+          premoveOpSeqRef.current !== opId ||
+          cancelingPremoveRef.current
+        ) {
+          return;
+        }
+        let updaterExecuted = false;
+        let transitionMode: 'played' | 'premoved' | null = null;
+        let transitionNextPhase: TressetteMatchState['phase'] | null = null;
+
+        const ok = await Promise.resolve(
+          onMatchTransition((current) => {
+            updaterExecuted = true;
+            transitionMode = null;
+            transitionNextPhase = null;
+            if (
+              unmountedRef.current ||
+              premoveOpSeqRef.current !== opId ||
+              cancelingPremoveRef.current
+            ) {
+              return null;
+            }
+            const resolved = resolveTressettePremoveConfirmationTransition({
+              current,
+              actorId,
+              cardId: id,
+              expectedRound,
+              canceled: cancelingPremoveRef.current,
+              playDirectlyIfMyTurn: true,
+            });
+            if (!resolved) return null;
+            transitionMode = resolved.mode;
+            transitionNextPhase = resolved.nextState.phase;
+            return resolved.nextState;
+          })
+        );
+
+        if (
+          unmountedRef.current ||
+          premoveOpSeqRef.current !== opId ||
+          cancelingPremoveRef.current
+        ) {
+          return;
+        }
+
+        if (ok === false) {
+          if (attempt < 3) {
+            await new Promise((resolve) => setTimeout(resolve, 100 * (attempt + 1)));
+            return runAttempt(attempt + 1);
+          }
+          setOptimisticPremove((prev) => (prev?.opId === opId ? null : prev));
+          return;
+        }
+
+        if (transitionMode === 'played') {
+          if (!turnIsMineNow) {
+            soundFx.playCardSnap();
+          }
+          if (transitionNextPhase === 'TRICK_COMPLETE') {
+            soundFx.playTrickWin();
+          }
+          setOptimisticPremove((prev) => (prev?.opId === opId ? null : prev));
+        } else if (updaterExecuted && transitionMode === null) {
+          setOptimisticPremove((prev) => (prev?.opId === opId ? null : prev));
+        }
+      };
+
+      void runAttempt(0);
+    },
+    [isOnline, onlineActions, onMatchTransition]
+  );
+
+  const cancelLockedPremove = useCallback(() => {
+    const actorId = humanPlayerRef.current.id;
+    const expectedRound = matchRef.current.roundIndex;
+    const opId = ++premoveOpSeqRef.current;
+    cancelingPremoveRef.current = true;
+    setOptimisticPremove({
+      opId,
+      roundIndex: expectedRound,
+      action: 'clear',
+      premove: null,
+    });
+    soundFx.playCardSelect();
+    if (isOnline && onlineActions) {
+      onlineActions.clearPremove(expectedRound);
+      cancelingPremoveRef.current = false;
+      return;
+    }
+    void Promise.resolve(
+      onMatchTransition((current) => {
+        if (premoveOpSeqRef.current !== opId) return null;
+        if (
+          (current.phase !== 'PLAYING' && current.phase !== 'TRICK_COMPLETE') ||
+          current.roundIndex !== expectedRound
+        ) {
+          return null;
+        }
+        const next = clearTressettePremove(current, actorId);
+        return next === current ? null : next;
+      })
+    ).finally(() => {
+      if (premoveOpSeqRef.current === opId) {
+        cancelingPremoveRef.current = false;
+      }
+      if (!unmountedRef.current) {
+        setOptimisticPremove((prev) =>
+          prev?.opId === opId && !serverHumanPremoveRef.current ? null : prev
+        );
+      }
+    });
+  }, [isOnline, onlineActions, onMatchTransition]);
+
+  const handleCardTap = useCallback(
+    (cardId: string) => {
+      if (canHumanPlayNow) {
+        if (!legalHumanCards.has(cardId)) return;
+        if (selectedCardId === cardId) {
+          setSelectedCardId(null);
+          handleHumanPlayCard(cardId);
+          return;
+        }
+        setSelectedCardId(cardId);
+        soundFx.playCardSelect();
+        if (vibrationEnabled) {
+          triggerMobileVibration(12);
+        }
+        return;
+      }
+
+      if (canHumanPremoveNow) {
+        if (selectedCardId === cardId) {
+          setSelectedCardId(null);
+          openPremoveConfirmModal(cardId);
+          return;
+        }
+        setSelectedCardId(cardId);
+        soundFx.playCardSelect();
+        if (vibrationEnabled) {
+          triggerMobileVibration(12);
+        }
+      }
+    },
+    [
+      canHumanPlayNow,
+      canHumanPremoveNow,
+      legalHumanCards,
+      selectedCardId,
+      handleHumanPlayCard,
+      openPremoveConfirmModal,
+      vibrationEnabled,
+    ]
+  );
+
+  const handleCardSwipe = useCallback(
+    (cardId: string) => {
+      if (canHumanPlayNow) {
+        if (!legalHumanCards.has(cardId)) return;
+        setSelectedCardId(null);
+        handleHumanPlayCard(cardId);
+        return;
+      }
+      if (canHumanPremoveNow) {
+        setSelectedCardId(null);
+        openPremoveConfirmModal(cardId);
+      }
+    },
+    [canHumanPlayNow, canHumanPremoveNow, legalHumanCards, handleHumanPlayCard, openPremoveConfirmModal]
+  );
+
+  const standings = useMemo(
+    () => (match.phase === 'GAME_OVER' ? computeTressetteStandings(match) : []),
+    [match]
+  );
+
+  const oppLayout = useMemo(
+    () => getCounterClockwiseOpponentLayout(opponents.length),
+    [opponents.length]
+  );
+
+  const displayedHand = useMemo(() => {
+    const filtered =
+      humanLockedPremove && (match.phase === 'PLAYING' || match.phase === 'TRICK_COMPLETE')
+        ? humanPlayer.hand.filter((c) => c.id !== humanLockedPremove.cardId)
+        : humanPlayer.hand;
+    return sortTressetteDisplayHand(filtered, sortMode);
+  }, [humanPlayer.hand, humanLockedPremove, match.phase, sortMode]);
+
+  const interactiveCardIds = useMemo(() => {
+    if (canHumanPlayNow) {
+      return displayedHand.filter((c) => legalHumanCards.has(c.id)).map((c) => c.id);
+    }
+    if (canHumanPremoveNow) {
+      return displayedHand
+        .filter((c) => !(isBastoniBlockedForPremove && c.suit === 'bastoni'))
+        .map((c) => c.id);
+    }
+    return [];
+  }, [
+    canHumanPlayNow,
+    canHumanPremoveNow,
+    displayedHand,
+    legalHumanCards,
+    isBastoniBlockedForPremove,
+  ]);
+
+  useEffect(() => {
+    if (selectedCardId && !interactiveCardIds.includes(selectedCardId)) {
+      setSelectedCardId(null);
+    }
+  }, [selectedCardId, interactiveCardIds]);
+
+  const keyboardActionHandlerRef = useRef<(e: KeyboardEvent) => void>(() => {});
+  keyboardActionHandlerRef.current = (e: KeyboardEvent) => {
+    const targetEl = e.target as HTMLElement | null;
+    const modalBlocked =
+      rulesOpen ||
+      historyOpen ||
+      confirmLeaveOpen ||
+      Boolean(pendingAbandonTarget) ||
+      themeMenuOpen ||
+      audioMenuOpen ||
+      Boolean(pendingPremoveCardId) ||
+      match.phase === 'ROUND_SUMMARY' ||
+      match.phase === 'GAME_OVER';
+
+    const action = resolveTressetteTableKeyAction({
+      key: e.key,
+      repeat: e.repeat,
+      metaKey: e.metaKey,
+      ctrlKey: e.ctrlKey,
+      altKey: e.altKey,
+      targetTagName: targetEl?.tagName ?? null,
+      isContentEditable: Boolean(targetEl?.isContentEditable),
+      modalBlocked,
+      canPlayOrPremove: canHumanPlayNow || canHumanPremoveNow,
+      interactiveCardIds,
+      selectedCardId,
+      reactionsOpen,
+    });
+
+    if (action.type === 'noop') return;
+    e.preventDefault();
+
+    switch (action.type) {
+      case 'select_card':
+        setSelectedCardId(action.cardId);
+        if (action.cardId) {
+          soundFx.playCardSelect();
+        }
+        break;
+      case 'confirm_card':
+        setSelectedCardId(null);
+        if (canHumanPlayNow) {
+          handleHumanPlayCard(action.cardId);
+        } else if (canHumanPremoveNow) {
+          openPremoveConfirmModal(action.cardId);
+        }
+        break;
+      case 'close_reactions':
+        setReactionsOpen(false);
+        break;
+    }
+  };
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const listener = (e: KeyboardEvent) => keyboardActionHandlerRef.current(e);
+    window.addEventListener('keydown', listener);
+    return () => window.removeEventListener('keydown', listener);
+  }, []);
+
+  const mobileFanMaxWidth = Math.min(326, Math.max(256, viewportWidth - 44));
+  const mobileHandRows = useMemo(
+    () => buildTressetteMobileHandRows(displayedHand, mobileFanMaxWidth),
+    [displayedHand, mobileFanMaxWidth]
+  );
+  const desktopHandLayout = useMemo(
+    () => getTressetteDesktopHandLayout(displayedHand.length),
+    [displayedHand.length]
+  );
+
+  const isHumanOnline = resolveOnlinePlayerStatus({
+    isOnline,
+    isBot: false,
+    playerId: humanPlayer.id,
+    offlineUids,
+    isLocalPlayerOffline: isOnline && !isLocalNetworkOnline,
+  });
+
+  const latestSummaryEntry =
+    match.phase === 'ROUND_SUMMARY' ? match.history[match.history.length - 1] : undefined;
+  const isRoundSummaryCappotto = Boolean(latestSummaryEntry?.cappottoPlayerId);
+  const leadSuit = match.tableTrick.length > 0 ? match.tableTrick[0].card.suit : null;
+  const displayTrickNumber = Math.min(match.cardsPerPlayer, match.trickIndex + 1);
+  const humanScoreTone = getTressetteScoreTone(humanPlayer.score, match.rules.targetScore);
+  const humanHandPoints = getTressetteIntegerPoints(humanPlayer.handThirds);
+  const centerDragUi = getCenterTrickDragUiState({
+    isDragging: cardDragState.dragging,
+    isReadyToPlay: cardDragState.readyToPlay,
+    phase: match.phase,
+    tableTrickLength: match.tableTrick.length,
+    canPlayNow: canHumanPlayNow,
+    canPremoveNow: canHumanPremoveNow,
+  });
+
+  useLayoutEffect(() => {
+    const trickEl = trickCenterRef.current;
+    const rawTrickRect = trickEl ? trickEl.getBoundingClientRect() : null;
+    trickCenterRectCacheRef.current = rawTrickRect
+      ? {
+          left: rawTrickRect.left,
+          top: rawTrickRect.top,
+          width: rawTrickRect.width,
+          height: rawTrickRect.height,
+        }
+      : null;
+
+    const nextSeats = new Map<string, BoxRectLike>();
+    seatRefs.current.forEach((el, id) => {
+      if (!el) return;
+      const r = el.getBoundingClientRect();
+      nextSeats.set(id, { left: r.left, top: r.top, width: r.width, height: r.height });
+    });
+    seatRectsCacheRef.current = nextSeats;
+
+    if (match.phase === 'TRICK_COMPLETE' && trickCollecting && resolvedTrickWinnerId) {
+      const nextVec = computeTrickCollectionVector(
+        nextSeats.get(resolvedTrickWinnerId),
+        trickCenterRectCacheRef.current,
+        resolvedTrickWinnerId === humanPlayer.id,
+        viewportWidth < 640
+      );
+      setTrickCollectVector((prev) =>
+        prev && prev.x === nextVec.x && prev.y === nextVec.y ? prev : nextVec
+      );
+    } else {
+      setTrickCollectVector((prev) => (prev === null ? prev : null));
+    }
+  }, [
+    match.phase,
+    match.players.length,
+    match.tableTrick.length,
+    trickCollecting,
+    resolvedTrickWinnerId,
+    humanPlayer.id,
+    viewportWidth,
+  ]);
+
+  return (
+    <div
+      data-testid="tressette-table-root"
+      className="min-h-[100dvh] flex flex-col bg-[#0d0907] text-[#f5ecd8]"
+      onClick={() => {
+        if (selectedCardId) setSelectedCardId(null);
+        if (themeMenuOpen) setThemeMenuOpen(false);
+        if (audioMenuOpen) setAudioMenuOpen(false);
+        if (botMenuOppId) setBotMenuOppId(null);
+        if (confirmBotId) setConfirmBotId(null);
+      }}
+    >
+      <GameTableHeader
+        isOnline={isOnline}
+        chatOpen={chatOpen}
+        chatUnreadCount={chatUnreadCount}
+        chatUnreadMentioned={chatUnreadMentioned}
+        onToggleChat={onToggleChat}
+        onOpenHistory={() => setHistoryOpen(true)}
+        onOpenRules={onOpenRules}
+        themeMenuOpen={themeMenuOpen}
+        onToggleThemeMenu={() => {
+          setAudioMenuOpen(false);
+          setThemeMenuOpen((v) => !v);
+        }}
+        tableThemeId={tableThemeId}
+        onSelectTheme={handleSelectTheme}
+        cardBackId={cardBackId}
+        onSelectCardBack={handleSelectCardBack}
+        audioMenuOpen={audioMenuOpen}
+        onToggleAudioMenu={() => {
+          setThemeMenuOpen(false);
+          setAudioMenuOpen((v) => !v);
+        }}
+        muted={muted}
+        onToggleMute={toggleMute}
+        vibrationEnabled={vibrationEnabled}
+        onToggleVibration={handleToggleVibration}
+        ambientEnabled={ambientEnabled}
+        onToggleAmbient={handleToggleAmbient}
+        onRequestLeave={() => {
+          if (match.phase === 'GAME_OVER') {
+            onLeave();
+          } else {
+            setConfirmLeaveOpen(true);
+          }
+        }}
+        roomError={roomError}
+        onDismissRoomError={onDismissRoomError}
+      />
+
+      {/* Main Felt Table */}
+      <main className="flex-1 flex flex-col justify-between p-2 sm:p-6 gap-2 sm:gap-4 max-w-7xl w-full mx-auto">
+        <div className="relative flex-1 min-h-[215px] sm:min-h-[420px] rounded-[22px] sm:rounded-[36px] p-2 sm:p-3 mahogany-rim flex flex-col">
+          <div className="flex-1 rounded-[16px] sm:rounded-[26px] border border-[#d4a74a]/20 bg-[#0b1912] p-2 sm:p-6 pt-3 sm:pt-6 flex flex-col justify-between relative overflow-visible">
+            <TableFeltBackground
+              themeId={tableThemeId}
+              feltBackground={activeTableTheme.feltBackground}
+              backgroundImage={activeTableTheme.backgroundImage}
+            />
+
+            {/* Opponents Row (counterclockwise perimeter horseshoe on mobile/tablet, single row on desktop) */}
+            <div
+              data-testid="opponents-grid"
+              className={`relative z-10 grid ${oppLayout.gridColsClass} lg:max-w-none lg:flex lg:flex-nowrap items-start justify-center gap-1.5 ${
+                oppLayout.compactDesktop ? 'lg:gap-3 xl:gap-5' : 'lg:gap-8'
+              }`}
+            >
+              {opponents.map((opp, oppIdx) => {
+                const slot = oppLayout.slots[oppIdx] ?? {
+                  gridClass: '',
+                  popoverAlign: 'center' as const,
+                  ringOrder: oppIdx,
+                };
+                const mobilePopoverAlignClass =
+                  slot.popoverAlign === 'left'
+                    ? 'left-0 lg:left-1/2 lg:-translate-x-1/2'
+                    : slot.popoverAlign === 'right'
+                      ? 'right-0 lg:right-auto lg:left-1/2 lg:-translate-x-1/2'
+                      : 'left-1/2 -translate-x-1/2';
+                const isTurn = match.phase === 'PLAYING' && activePlayer?.id === opp.id;
+                const isDealer = match.players[match.dealerIndex]?.id === opp.id;
+                const isOppOnline = resolveOnlinePlayerStatus({
+                  isOnline,
+                  isBot: opp.isBot,
+                  playerId: opp.id,
+                  offlineUids,
+                });
+                const activeBubble = getActiveReaction(opp.id);
+                const oppHasPremove =
+                  (match.phase === 'PLAYING' || match.phase === 'TRICK_COMPLETE') &&
+                  opp.hand.length > 1 &&
+                  (match.premoves ?? []).some((pm) => pm.playerId === opp.id);
+                const canManageOppBot = Boolean(
+                  isOnline &&
+                    isHost &&
+                    !opp.isBot &&
+                    !isOppOnline &&
+                    match.phase !== 'GAME_OVER' &&
+                    onConvertPlayerToBot
+                );
+                const isBotMenuVisible =
+                  canManageOppBot && (confirmBotId === opp.id || botMenuOppId === opp.id);
+                const oppScoreTone = getTressetteScoreTone(opp.score, match.rules.targetScore);
+                const oppScoreClass = getTressetteScoreTextClass(oppScoreTone);
+                const oppHandPts = getTressetteIntegerPoints(opp.handThirds);
+
+                return (
+                  <div
+                    key={opp.id}
+                    ref={(el) => {
+                      if (el) {
+                        seatRefs.current.set(opp.id, el);
+                      } else {
+                        seatRefs.current.delete(opp.id);
+                      }
+                    }}
+                    data-opponent-slot={oppIdx}
+                    className={`relative flex flex-col items-center gap-1 sm:gap-2 min-w-0 ${slot.gridClass}`}
+                  >
+                    {activeBubble && (
+                      <OpponentReactionBubble playerId={opp.id} bubble={activeBubble} />
+                    )}
+
+                    <div className="relative group/opp w-full min-w-0 lg:w-auto">
+                      <div
+                        role={canManageOppBot ? 'button' : undefined}
+                        tabIndex={canManageOppBot ? 0 : undefined}
+                        onKeyDown={
+                          canManageOppBot
+                            ? (e) => {
+                                if (e.key === 'Enter' || e.key === ' ') {
+                                  e.preventDefault();
+                                  e.stopPropagation();
+                                  setConfirmBotId(null);
+                                  setBotMenuOppId((prev) => (prev === opp.id ? null : opp.id));
+                                }
+                              }
+                            : undefined
+                        }
+                        onClick={
+                          canManageOppBot
+                            ? (e) => {
+                                e.stopPropagation();
+                                setConfirmBotId(null);
+                                setBotMenuOppId((prev) => (prev === opp.id ? null : opp.id));
+                              }
+                            : undefined
+                        }
+                        title={
+                          canManageOppBot
+                            ? isOppOnline
+                              ? 'Passa sopra o clicca per passare a Bot'
+                              : 'Giocatore offline · clicca per passare a Bot'
+                            : undefined
+                        }
+                        className={getOpponentSeatBoxClass({
+                          isTurn,
+                          isOfflineHuman: Boolean(isOnline && !opp.isBot && !isOppOnline),
+                          compactDesktop: oppLayout.compactDesktop,
+                          clickable: canManageOppBot,
+                          isCreator: !opp.isBot && creatorUidSet.has(opp.id),
+                        })}
+                      >
+                        <div className="flex items-center justify-between gap-1.5">
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            {isOnline && !opp.isBot && (
+                              <OnlineStatusDot isOnline={isOppOnline} compact />
+                            )}
+                            {opp.isBot && isOnline && <SeatBotBadge />}
+                            <span
+                              className={`font-semibold truncate ${
+                                !opp.isBot && creatorUidSet.has(opp.id)
+                                  ? 'text-[#f5d078]'
+                                  : isTurn
+                                    ? 'text-[#fef3c7]'
+                                    : 'text-[#fdf8ec]'
+                              }`}
+                            >
+                              {opp.name}
+                            </span>
+                            {!opp.isBot &&
+                              (creatorUidSet.has(opp.id) ||
+                                playerTitlesByUid?.[opp.id] ||
+                                verifiedAccountsByUid?.[opp.id]) &&
+                              (verifiedAccountsByUid?.[opp.id] && onOpenPlayerProfile ? (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    onOpenPlayerProfile(verifiedAccountsByUid[opp.id]);
+                                  }}
+                                  aria-label={`Apri profilo di ${opp.name}`}
+                                  className="inline-flex items-center shrink-0 hover:scale-110 transition-transform cursor-pointer"
+                                >
+                                  <PlayerIdentityBadge
+                                    isCreator={creatorUidSet.has(opp.id)}
+                                    titleCode={playerTitlesByUid?.[opp.id]}
+                                    verified={Boolean(verifiedAccountsByUid?.[opp.id])}
+                                    size="xs"
+                                  />
+                                </button>
+                              ) : (
+                                <PlayerIdentityBadge
+                                  isCreator={creatorUidSet.has(opp.id)}
+                                  titleCode={playerTitlesByUid?.[opp.id]}
+                                  verified={Boolean(verifiedAccountsByUid?.[opp.id])}
+                                  size="xs"
+                                />
+                              ))}
+                            {isTurn && <OpponentTurnBadge playerId={opp.id} />}
+                          </div>
+                          {isDealer && <DealerCompassBadge />}
+                        </div>
+
+                        <div className="flex items-center justify-between gap-1 sm:gap-2 mt-0.5 sm:mt-1 text-[10px] sm:text-[11px] font-mono-num">
+                          <span
+                            title={`Penalità accumulata: ${opp.score} su ${match.rules.targetScore} pt`}
+                            className={`whitespace-nowrap ${oppScoreClass}`}
+                          >
+                            {opp.score}
+                            <span className="text-[#8f7f67] font-normal">
+                              /{match.rules.targetScore}
+                            </span>
+                          </span>
+                          <span
+                            title={`Punti interi nella mano corrente (${opp.tricksWon} prese)`}
+                            className="text-[#cbbba0] whitespace-nowrap"
+                          >
+                            <span className={oppHandPts >= 11 ? 'text-[#f87171] font-semibold' : ''}>
+                              +{oppHandPts}
+                            </span>
+                            <span className="hidden sm:inline text-[#8f7f67] ml-1">
+                              ({opp.tricksWon}p)
+                            </span>
+                          </span>
+                        </div>
+                      </div>
+
+                      {canManageOppBot && (
+                        <ConvertToBotPopover
+                          mobilePopoverAlignClass={mobilePopoverAlignClass}
+                          isMenuVisible={isBotMenuVisible}
+                          isConfirming={confirmBotId === opp.id}
+                          isOppOnline={isOppOnline}
+                          onStartConfirm={() => {
+                            setBotMenuOppId(opp.id);
+                            setConfirmBotId(opp.id);
+                          }}
+                          onConfirm={() => {
+                            setConfirmBotId(null);
+                            setBotMenuOppId(null);
+                            const requiresVerdict = Boolean(
+                              isOnline &&
+                                isRankedMatch &&
+                                !opp.isBot &&
+                                verifiedAccountsByUid?.[opp.id]
+                            );
+                            if (requiresVerdict) {
+                              setPendingAbandonTarget({ id: opp.id, name: opp.name });
+                              return;
+                            }
+                            onConvertPlayerToBot?.(opp.id);
+                          }}
+                          onCancel={() => {
+                            setConfirmBotId(null);
+                            setBotMenuOppId(null);
+                          }}
+                        />
+                      )}
+                    </div>
+
+                    {/* Opponent hidden hand cards (supports 1..10 cards cleanly) */}
+                    {opp.hand.length > 0 && (
+                      <>
+                        <div
+                          className={`${
+                            oppLayout.compactDesktop ? 'flex lg:hidden' : 'flex sm:hidden'
+                          } items-center justify-center max-w-full overflow-hidden ${getTressetteOpponentMobileOverlapClass(
+                            opp.hand.length
+                          )}`}
+                        >
+                          {opp.hand.map((card) => (
+                            <PirateCard
+                              key={card.id}
+                              suit={card.suit}
+                              rank={card.rank}
+                              size="xs"
+                              faceDown
+                            />
+                          ))}
+                        </div>
+                        <div
+                          className={`${
+                            oppLayout.compactDesktop ? 'hidden lg:flex' : 'hidden sm:flex'
+                          } items-center justify-center max-w-full ${getTressetteOpponentDesktopOverlapClass(
+                            opp.hand.length,
+                            oppLayout.compactDesktop
+                          )}`}
+                        >
+                          {opp.hand.map((card) => (
+                            <PirateCard
+                              key={card.id}
+                              suit={card.suit}
+                              rank={card.rank}
+                              size="sm"
+                              faceDown
+                            />
+                          ))}
+                        </div>
+                      </>
+                    )}
+
+                    {oppHasPremove && (
+                      <div
+                        data-testid={`premove-table-card-${opp.id}`}
+                        title="Carta pronta (premove)"
+                        className="animate-card-enter inline-flex items-center gap-1 text-[9.5px] sm:text-[11px] tracking-tight sm:tracking-normal whitespace-nowrap font-mono-num font-semibold text-[#f5d078] drop-shadow-[0_1px_2px_rgba(0,0,0,0.85)]"
+                      >
+                        <Lock className="w-2.5 h-2.5 shrink-0" />
+                        <span>Premove pronta</span>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Center Trick Zone */}
+            <div className="my-auto py-1 sm:py-4 flex flex-col items-center justify-center gap-1.5 sm:gap-3 relative z-20">
+              {/* Compact Tressette Match Info Strip (Hand, Trick, Target, Lead Suit, 7p Exposed 5) */}
+              <div className="flex flex-wrap items-center justify-center gap-1.5 text-[10px] sm:text-[11px] font-mono-num">
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-[#120d0a]/80 border border-[#d4a74a]/30 px-2.5 py-0.5 text-[#e7dac2]">
+                  <span>Mano {match.roundIndex + 1}</span>
+                  <span className="text-[#8f7f67]">·</span>
+                  <span>
+                    Presa {displayTrickNumber}/{match.cardsPerPlayer}
+                  </span>
+                  <span className="text-[#8f7f67]">·</span>
+                  <span className="text-[#f5d078]">Limite {match.rules.targetScore}</span>
+                </span>
+
+                {leadSuit && (
+                  <span
+                    data-testid="tressette-lead-suit-chip"
+                    className="inline-flex items-center gap-1 rounded-full bg-[#120d0a]/85 border border-[#d4a74a]/45 px-2.5 py-0.5 text-[#fdf8ec]"
+                  >
+                    <SuitEmblem suit={leadSuit} className="w-3 h-3 shrink-0" />
+                    <span>Seme: {SUIT_LABELS[leadSuit]}</span>
+                  </span>
+                )}
+
+                {match.exposedRemovedCard && (
+                  <span
+                    data-testid="tressette-exposed-removed-card"
+                    title="In 7 giocatori questo 5 viene rimosso dal mazzo e reso visibile a tutti"
+                    className="inline-flex items-center gap-1 rounded-full bg-[#24180d]/90 border border-[#d4a74a]/60 px-2.5 py-0.5 text-[#f5d078]"
+                  >
+                    <SuitEmblem suit={match.exposedRemovedCard.suit} className="w-3 h-3 shrink-0" />
+                    <span>5 di {SUIT_LABELS[match.exposedRemovedCard.suit]} escluso</span>
+                  </span>
+                )}
+              </div>
+
+              {nudgeBanner && <TurnNudgeBanner banner={nudgeBanner} />}
+
+              <div
+                aria-live="polite"
+                className={`text-center ${
+                  isLightTableTheme
+                    ? 'rounded-xl bg-[#140e0a]/75 border border-[#d4a74a]/30 px-3 py-1.5 shadow-lg'
+                    : ''
+                }`}
+              >
+                {match.phase === 'PLAYING' && (
+                  <div className="flex flex-col items-center gap-1">
+                    <div className="text-xs sm:text-base font-semibold text-[#fdf8ec] drop-shadow-[0_1px_3px_rgba(0,0,0,0.8)]">
+                      {centerDragUi.isActive && centerDragUi.promptText ? (
+                        <span
+                          className={
+                            cardDragState.readyToPlay ? 'text-[#f5d078]' : 'text-[#e7c97f]'
+                          }
+                        >
+                          {centerDragUi.promptText}
+                        </span>
+                      ) : isAutoLastCardTurn ? (
+                        `Giocata automatica di ${activePlayer?.name}...`
+                      ) : canHumanPlayNow ? (
+                        'Tocca a te giocare una carta'
+                      ) : (
+                        `Turno di ${activePlayer?.name}...`
+                      )}
+                    </div>
+
+                    {playConstraintHint && (
+                      <div
+                        data-testid="tressette-constraint-hint"
+                        className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[10px] sm:text-xs font-medium border shadow-md ${
+                          playConstraintHint.kind === 'bastoni_blocked'
+                            ? 'bg-[#2a170e]/90 border-[#fb923c]/65 text-[#fed7aa]'
+                            : 'bg-[#121f18]/90 border-[#34d399]/55 text-[#a7f3d0]'
+                        }`}
+                      >
+                        <SuitEmblem suit={playConstraintHint.suit} className="w-3 h-3 shrink-0" />
+                        <span>{playConstraintHint.text}</span>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {showShipBellButton && activePlayer && (
+                  <ShipBellNudgeButton
+                    targetPlayerName={activePlayer.name}
+                    cooldownSecLeft={nudgeCooldownSecLeft}
+                    onRing={handleRingShipBell}
+                  />
+                )}
+
+                {match.phase === 'TRICK_COMPLETE' && (
+                  <div className="space-y-1">
+                    <div className="animate-winner-pulse text-sm sm:text-base font-display font-bold text-[#f5d078]">
+                      {resolvedTrickMessage}
+                    </div>
+                    {trickTimings.hasAssoDiBastoni && (
+                      <div className="flex items-center justify-center">
+                        <span
+                          data-testid="tressette-asso-bastoni-stamp"
+                          className="animate-event-stamp inline-flex items-center gap-1.5 rounded-md bg-[#2c1210] border border-[#f87171]/80 px-2.5 py-0.5 text-[11px] sm:text-xs font-bold text-[#fca5a5] shadow-md"
+                        >
+                          <SuitEmblem suit="bastoni" className="w-3.5 h-3.5 shrink-0" />
+                          <span>Asso di Bastoni! +11 pt</span>
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {/* Played Cards on Felt */}
+              <div
+                ref={trickCenterRef}
+                data-testid="center-trick-zone"
+                style={
+                  trickCollectVector
+                    ? ({
+                        '--collect-x': `${trickCollectVector.x}px`,
+                        '--collect-y': `${trickCollectVector.y}px`,
+                      } as React.CSSProperties)
+                    : undefined
+                }
+                className={`relative min-h-[84px] sm:min-h-[150px] flex flex-wrap items-center justify-center gap-2 sm:gap-4 px-3 sm:px-5 py-1.5 rounded-2xl transition-colors duration-150 ${
+                  trickCollectVector ? 'animate-trick-collect-directional' : ''
+                } ${
+                  centerDragUi.highlightTarget === 'trick_zone'
+                    ? cardDragState.readyToPlay
+                      ? 'bg-[#d4a74a]/14 ring-1 ring-[#f5d078]/75 shadow-[0_0_24px_rgba(245,208,120,0.24)]'
+                      : 'bg-[#d4a74a]/8 ring-1 ring-[#d4a74a]/45'
+                    : ''
+                }`}
+              >
+                {match.tableTrick.length === 0 ? (
+                  <div
+                    className={`w-20 h-20 sm:w-24 sm:h-36 rounded-xl flex items-center justify-center text-center text-[10px] sm:text-[11px] px-2 transition-colors duration-150 ${
+                      centerDragUi.highlightTarget === 'empty_slot'
+                        ? cardDragState.readyToPlay
+                          ? 'border-2 border-solid border-[#f5d078] bg-[#d4a74a]/18 text-[#fef3c7] font-semibold shadow-[0_0_24px_rgba(245,208,120,0.34)]'
+                          : 'border border-solid border-[#d4a74a]/70 bg-[#d4a74a]/10 text-[#f5ecd8] shadow-[0_0_16px_rgba(212,167,74,0.2)]'
+                        : 'border border-dashed border-white/25 bg-black/15 text-[#fdf8ec]/80'
+                    }`}
+                  >
+                    {centerDragUi.highlightTarget === 'empty_slot'
+                      ? cardDragState.readyToPlay
+                        ? 'Rilascia qui'
+                        : 'Trascina qui'
+                      : 'Banco pronto'}
+                  </div>
+                ) : (
+                  match.tableTrick.map((play) => {
+                    const p = match.players.find((pl) => pl.id === play.playerId);
+                    const isWinner =
+                      match.phase === 'TRICK_COMPLETE' &&
+                      resolvedTrickWinnerId === play.playerId;
+                    const isAssoBastoniCard = isAssoDiBastoni(play.card);
+                    const flightOrigin = getCardFlightOrigin(
+                      seatRectsCacheRef.current.get(play.playerId),
+                      trickCenterRectCacheRef.current,
+                      play.playerId === humanPlayer.id,
+                      viewportWidth < 640
+                    );
+                    return (
+                      <div
+                        key={play.card.id}
+                        style={
+                          {
+                            '--flight-from-x': `${flightOrigin.x}px`,
+                            '--flight-from-y': `${flightOrigin.y}px`,
+                          } as React.CSSProperties
+                        }
+                        className={`animate-card-flight flex flex-col items-center gap-1 sm:gap-1.5 ${
+                          isWinner ? 'animate-winner-pulse' : ''
+                        }`}
+                      >
+                        <div className="relative inline-block">
+                          <div className="sm:hidden">
+                            <PirateCard
+                              suit={play.card.suit}
+                              rank={play.card.rank}
+                              size="sm"
+                              highlight={isWinner ? 'winner' : 'none'}
+                              badgeText={isAssoBastoniCard ? '+11' : undefined}
+                            />
+                          </div>
+                          <div className="hidden sm:block">
+                            <PirateCard
+                              suit={play.card.suit}
+                              rank={play.card.rank}
+                              size="md"
+                              highlight={isWinner ? 'winner' : 'none'}
+                              badgeText={isAssoBastoniCard ? '+11' : undefined}
+                            />
+                          </div>
+                        </div>
+                        <span
+                          className={`text-[10px] sm:text-[11px] font-medium max-w-[76px] sm:max-w-[104px] truncate text-center ${
+                            isWinner ? 'text-[#f5d078] font-bold' : 'text-[#cce3d5]'
+                          }`}
+                        >
+                          {p?.name}
+                        </span>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+
+              {/* Last Trick Quick Reminder */}
+              {match.phase === 'PLAYING' &&
+                lastCompletedTrick &&
+                lastCompletedTrick.roundIndex === match.roundIndex && (
+                  <div className="flex flex-col items-center gap-1.5 pt-0.5">
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setShowLastTrick((v) => !v);
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-[#120d0a]/80 border border-[#d4a74a]/35 px-2.5 py-1 text-[10px] sm:text-[11px] text-[#e7c97f] hover:border-[#d4a74a]/70 hover:text-[#fdf8ec] cursor-pointer transition-colors"
+                    >
+                      <Eye className="w-3 h-3 shrink-0" />
+                      <span>
+                        Ultima presa: <strong>{lastCompletedTrick.winnerName}</strong>
+                      </span>
+                    </button>
+                    {showLastTrick && (
+                      <div className="animate-card-enter rounded-xl bg-[#140e0a]/95 border border-[#d4a74a]/45 p-2 flex flex-wrap items-center justify-center gap-2 shadow-2xl">
+                        {lastCompletedTrick.cards.map((play) => {
+                          const p = match.players.find((pl) => pl.id === play.playerId);
+                          const isW = play.playerId === lastCompletedTrick.winnerId;
+                          return (
+                            <div key={play.card.id} className="flex flex-col items-center gap-0.5">
+                              <PirateCard
+                                suit={play.card.suit}
+                                rank={play.card.rank}
+                                size="xs"
+                                highlight={isW ? 'winner' : 'none'}
+                                badgeText={isAssoDiBastoni(play.card) ? '+11' : undefined}
+                              />
+                              <span
+                                className={`text-[9px] max-w-[56px] truncate ${
+                                  isW ? 'text-[#f5d078] font-bold' : 'text-[#cbbba0]'
+                                }`}
+                              >
+                                {p?.name}
+                              </span>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                )}
+            </div>
+          </div>
+        </div>
+
+        {/* Bottom Player Dock */}
+        <section
+          className={getHumanDockClass({
+            nudgeBellFlash,
+            isMyTurn: canHumanPlayNow,
+          })}
+        >
+          {(() => {
+            const myBubble = getActiveReaction(humanPlayer.id);
+            return myBubble ? <SelfReactionBubble bubble={myBubble} /> : null;
+          })()}
+
+          {reactionsOpen && (
+            <ReactionsDrawer
+              remaining={remainingReactionsThisHand}
+              maxPerHand={maxReactionsPerHand}
+              onPick={handlePickReaction}
+            />
+          )}
+
+          {/* Player Info + Cards */}
+          <div className="flex flex-col xl:flex-row items-center justify-between gap-2.5 sm:gap-3 min-w-0">
+            <div className="flex flex-col gap-1.5 w-full min-w-0 xl:w-auto xl:shrink-0">
+              <div className="flex items-center gap-1.5 sm:gap-2 w-full min-w-0 xl:w-auto justify-between xl:justify-start">
+                <div
+                  ref={(el) => {
+                    if (el) {
+                      seatRefs.current.set(humanPlayer.id, el);
+                    } else {
+                      seatRefs.current.delete(humanPlayer.id);
+                    }
+                  }}
+                  data-testid="human-player-info-box"
+                  className={getHumanInfoBoxClass({
+                    nudgeBellFlash,
+                    isMyTurn: canHumanPlayNow,
+                    isCreator: !humanPlayer.isBot && creatorUidSet.has(humanPlayer.id),
+                  })}
+                >
+                  <div className="min-w-0 flex-1 overflow-hidden">
+                    <div className="font-semibold text-xs sm:text-sm text-[#fdf8ec] flex items-center gap-1 sm:gap-1.5 min-w-0">
+                      {isOnline && <OnlineStatusDot isOnline={isHumanOnline} />}
+                      <span
+                        className={`min-w-0 truncate sm:max-w-[175px] ${
+                          !humanPlayer.isBot && creatorUidSet.has(humanPlayer.id)
+                            ? 'text-[#f5d078]'
+                            : ''
+                        }`}
+                      >
+                        {humanPlayer.name}
+                      </span>
+                      {!humanPlayer.isBot &&
+                        (creatorUidSet.has(humanPlayer.id) ||
+                          playerTitlesByUid?.[humanPlayer.id] ||
+                          verifiedAccountsByUid?.[humanPlayer.id]) &&
+                        (verifiedAccountsByUid?.[humanPlayer.id] && onOpenPlayerProfile ? (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onOpenPlayerProfile(verifiedAccountsByUid[humanPlayer.id]);
+                            }}
+                            aria-label="Apri il tuo profilo"
+                            className="inline-flex items-center shrink-0 hover:scale-110 transition-transform cursor-pointer"
+                          >
+                            <PlayerIdentityBadge
+                              isCreator={creatorUidSet.has(humanPlayer.id)}
+                              titleCode={playerTitlesByUid?.[humanPlayer.id]}
+                              verified={Boolean(verifiedAccountsByUid?.[humanPlayer.id])}
+                              size="xs"
+                            />
+                          </button>
+                        ) : (
+                          <PlayerIdentityBadge
+                            isCreator={creatorUidSet.has(humanPlayer.id)}
+                            titleCode={playerTitlesByUid?.[humanPlayer.id]}
+                            verified={Boolean(verifiedAccountsByUid?.[humanPlayer.id])}
+                            size="xs"
+                          />
+                        ))}
+                      {match.players[match.dealerIndex]?.id === humanPlayer.id && (
+                        <DealerCompassBadge showLabel />
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-2 sm:gap-2.5 font-mono-num shrink-0">
+                    <span
+                      data-testid="human-tressette-score"
+                      title={`Penalità accumulata: ${humanPlayer.score} su ${match.rules.targetScore} punti`}
+                      className={`whitespace-nowrap ${getTressetteScoreTextClass(humanScoreTone)}`}
+                    >
+                      {humanPlayer.score}
+                      <span className="text-[#8f7f67] font-normal">
+                        /{match.rules.targetScore}
+                      </span>
+                    </span>
+                    <span
+                      data-testid="human-tressette-hand-points"
+                      title={`Punti interi presi in questa mano (${humanPlayer.tricksWon} prese)`}
+                      className="text-[#cbbba0] whitespace-nowrap"
+                    >
+                      <span className="hidden sm:inline">Mano: </span>
+                      <strong className={humanHandPoints >= 11 ? 'text-[#f87171]' : 'text-[#fdf8ec]'}>
+                        +{humanHandPoints}
+                      </strong>
+                      <span className="hidden min-[390px]:inline text-[#8f7f67] ml-1 text-[10px]">
+                        ({humanPlayer.tricksWon}p)
+                      </span>
+                    </span>
+                    <TurnTimerDisplay
+                      turnKey={turnKey}
+                      turnTimerSeconds={match.rules.turnTimerSeconds}
+                      phase={match.phase}
+                      isMyTurn={activePlayerId === humanPlayer.id}
+                      isBidPauseActive={false}
+                      isAutoLastCardTurn={isAutoLastCardTurn}
+                      isBidSubmitting={false}
+                      isOnline={isOnline}
+                      turnDeadlineAt={turnDeadlineAt}
+                      serverClockOffsetMs={serverClockOffsetMs}
+                      onExpiredTurnKeyChange={setExpiredTurnKey}
+                    />
+                  </div>
+                </div>
+
+                {humanPlayer.hand.length > 1 && (
+                  <button
+                    type="button"
+                    data-testid="tressette-sort-btn"
+                    onClick={() => setSortMode((m) => getNextTressetteSortMode(m))}
+                    aria-label={`Ordinamento mano: ${getTressetteSortLabel(sortMode)} (clicca per cambiare)`}
+                    title={`Ordina mano: ${getTressetteSortLabel(sortMode)} → ${getTressetteSortLabel(
+                      getNextTressetteSortMode(sortMode)
+                    )}`}
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-2 sm:px-2.5 sm:py-2.5 rounded-xl border text-xs font-medium transition-colors shrink-0 cursor-pointer ${
+                      sortMode !== 'deal'
+                        ? 'bg-[#2a1d14] border-[#d4a74a] text-[#f5d078]'
+                        : 'bg-[#110c09] border-white/12 text-[#cbbba0] hover:border-[#d4a74a]/50 hover:text-[#fdf8ec]'
+                    }`}
+                  >
+                    <ArrowUpDown className="w-4 h-4" />
+                    <span className="hidden sm:inline">{getTressetteSortLabel(sortMode)}</span>
+                  </button>
+                )}
+
+                <ReactionsToggleButton
+                  open={reactionsOpen}
+                  locked={reactionLockedThisHand}
+                  remaining={remainingReactionsThisHand}
+                  maxPerHand={maxReactionsPerHand}
+                  onToggle={() => setReactionsOpen((v) => !v)}
+                />
+              </div>
+
+              {humanLockedPremove &&
+                (match.phase === 'PLAYING' || match.phase === 'TRICK_COMPLETE') &&
+                (() => {
+                  const lockedCard = humanPlayer.hand.find(
+                    (c) => c.id === humanLockedPremove.cardId
+                  );
+                  const lockedLabel = lockedCard
+                    ? buildCardDef(lockedCard.suit, lockedCard.rank).label
+                    : '';
+                  return (
+                    <div
+                      data-testid="human-premove-slot"
+                      className="flex flex-wrap items-center gap-x-2 gap-y-0.5 px-1 text-[11px] text-[#f5d078]"
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <span className="inline-flex items-center gap-1 font-mono-num font-semibold">
+                        <Lock className="w-3 h-3 shrink-0" />
+                        Premove pronta{lockedLabel ? ':' : ''}
+                      </span>
+                      {lockedLabel && (
+                        <span className="font-semibold text-[#fdf8ec]">{lockedLabel}</span>
+                      )}
+                      <button
+                        type="button"
+                        onClick={cancelLockedPremove}
+                        className="py-1 px-1.5 -my-1 text-[11px] font-semibold text-[#f87171] hover:text-white underline underline-offset-2 cursor-pointer"
+                      >
+                        Annulla premove
+                      </button>
+                    </div>
+                  );
+                })()}
+            </div>
+
+            {/* Player Hand: 1..10 cards responsive mobile fan (2 rows on 9-10) & desktop fan/grid */}
+            <div className="flex flex-col items-center xl:items-end gap-2 sm:gap-2.5 w-full xl:w-auto xl:min-w-0">
+              {(canHumanPlayNow || canHumanPremoveNow) &&
+                !humanLockedPremove &&
+                displayedHand.length > 0 && (
+                  <div className="relative z-10 text-[10px] sm:text-[11px] text-[#e7c97f]/95 font-medium text-center px-2">
+                    {canHumanPlayNow
+                      ? selectedCardId
+                        ? 'Carta selezionata: clicca di nuovo o trascina su per giocare'
+                        : 'Doppio clic o trascina su una carta per giocarla'
+                      : selectedCardId
+                        ? 'Carta selezionata per premove: clicca di nuovo o trascina su per confermare'
+                        : 'Premove: doppio clic o trascina su una carta per prepararla'}
+                  </div>
+                )}
+
+              {/* Mobile Hand (1 row for <= 8 cards, 2 compact overlapping curved rows for 9-10 cards) */}
+              <div
+                data-testid="mobile-hand"
+                className="flex sm:hidden flex-col items-center justify-center w-full pt-2 pb-1"
+              >
+                {mobileHandRows.map((row, rowIdx) => {
+                  const rowHasSelected = row.cards.some(
+                    (c) =>
+                      (canHumanPlayNow
+                        ? legalHumanCards.has(c.id)
+                        : canHumanPremoveNow && !(isBastoniBlockedForPremove && c.suit === 'bastoni')) &&
+                      selectedCardId === c.id
+                  );
+                  return (
+                  <div
+                    key={`mobile-row-${rowIdx}`}
+                    className={`relative flex items-end justify-center w-full pt-1 ${
+                      rowIdx > 0 ? '-mt-9' : ''
+                    } ${rowHasSelected ? 'z-30' : rowIdx === 0 ? 'z-10' : 'z-20'}`}
+                  >
+                    {row.cards.map((card, idx) => {
+                      const isLegalForTurn = legalHumanCards.has(card.id);
+                      const isBlockedForPremove =
+                        isBastoniBlockedForPremove && card.suit === 'bastoni';
+                      const isInteractive = canHumanPlayNow
+                        ? isLegalForTurn
+                        : canHumanPremoveNow && !isBlockedForPremove;
+                      const isSelected = isInteractive && selectedCardId === card.id;
+                      const isDimmed =
+                        (canHumanPlayNow && !isLegalForTurn) ||
+                        (canHumanPremoveNow && isBlockedForPremove);
+                      const fan = row.metrics.items[idx] ?? {
+                        overlapPx: 0,
+                        rotateDeg: 0,
+                        archPx: 0,
+                      };
+                      return (
+                        <div
+                          key={`${match.roundIndex}-${card.id}`}
+                          className="transition-transform duration-150 origin-bottom"
+                          style={{
+                            marginLeft: idx === 0 ? 0 : `-${fan.overlapPx}px`,
+                            transform: isSelected
+                              ? 'translateY(-4px) rotate(0deg)'
+                              : `rotate(${fan.rotateDeg}deg) translateY(${fan.archPx}px)`,
+                            zIndex: isSelected ? 50 : idx + 1,
+                          }}
+                        >
+                          <div
+                            className="animate-card-deal"
+                            style={{ animationDelay: `${(rowIdx * 5 + idx) * 32}ms` }}
+                          >
+                            <PirateCard
+                              suit={card.suit}
+                              rank={card.rank}
+                              size="md"
+                              highlight={
+                                isSelected
+                                  ? 'selected'
+                                  : isInteractive
+                                    ? 'playable'
+                                    : isDimmed
+                                      ? 'dimmed'
+                                      : 'none'
+                              }
+                              badgeText={isAssoDiBastoni(card) ? '+11' : undefined}
+                              disabled={!isInteractive}
+                              onClick={isInteractive ? () => handleCardTap(card.id) : undefined}
+                              onSwipePlay={
+                                isInteractive ? () => handleCardSwipe(card.id) : undefined
+                              }
+                              onDragStateChange={handleCardDragStateChange}
+                            />
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                  );
+                })}
+              </div>
+
+              {/* Desktop Hand (curved arc 1-5, 3x2 for 6, 4x2 for 7-8, 5x2 compact for 9-10) */}
+              <div data-testid="desktop-hand" className={desktopHandLayout.containerClass}>
+                {displayedHand.map((card, idx) => {
+                  const isLegalForTurn = legalHumanCards.has(card.id);
+                  const isBlockedForPremove =
+                    isBastoniBlockedForPremove && card.suit === 'bastoni';
+                  const isInteractive = canHumanPlayNow
+                    ? isLegalForTurn
+                    : canHumanPremoveNow && !isBlockedForPremove;
+                  const isSelected = isInteractive && selectedCardId === card.id;
+                  const isDimmed =
+                    (canHumanPlayNow && !isLegalForTurn) ||
+                    (canHumanPremoveNow && isBlockedForPremove);
+                  const fan = desktopHandLayout.fanMetrics[idx] ?? {
+                    rotateDeg: 0,
+                    archPx: 0,
+                    marginLeftPx: 0,
+                  };
+                  const hasFanTilt = fan.rotateDeg !== 0 || fan.archPx !== 0;
+                  return (
+                    <div
+                      key={`${match.roundIndex}-${card.id}`}
+                      className="transition-transform duration-150 origin-bottom hover:z-30"
+                      style={{
+                        marginLeft: fan.marginLeftPx !== 0 ? `${fan.marginLeftPx}px` : undefined,
+                        transform: hasFanTilt
+                          ? isSelected
+                            ? 'translateY(-4px) rotate(0deg)'
+                            : `rotate(${fan.rotateDeg}deg) translateY(${fan.archPx}px)`
+                          : undefined,
+                        zIndex: isSelected ? 40 : idx + 1,
+                      }}
+                    >
+                      <div
+                        className="animate-card-deal"
+                        style={{ animationDelay: `${idx * 32}ms` }}
+                      >
+                        <PirateCard
+                          suit={card.suit}
+                          rank={card.rank}
+                          size={desktopHandLayout.cardSize}
+                          highlight={
+                            isSelected
+                              ? 'selected'
+                              : isInteractive
+                                ? 'playable'
+                                : isDimmed
+                                  ? 'dimmed'
+                                  : 'none'
+                          }
+                          badgeText={isAssoDiBastoni(card) ? '+11' : undefined}
+                          disabled={!isInteractive}
+                          onClick={isInteractive ? () => handleCardTap(card.id) : undefined}
+                          onSwipePlay={isInteractive ? () => handleCardSwipe(card.id) : undefined}
+                          onDragStateChange={handleCardDragStateChange}
+                        />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {displayedHand.length === 0 && !humanLockedPremove && (
+                <div className="text-xs text-[#9e8d73] py-3 sm:py-6">Mano completata</div>
+              )}
+            </div>
+          </div>
+        </section>
+      </main>
+
+      {/* Premove Confirmation Modal */}
+      {pendingPremoveCardId &&
+        (() => {
+          const pendingCard = humanPlayer.hand.find((c) => c.id === pendingPremoveCardId);
+          if (!pendingCard) return null;
+          const cardDef = buildCardDef(pendingCard.suit, pendingCard.rank);
+          const isTurnAlreadyMine =
+            canHumanPlayNow && match.phase === 'PLAYING' && activePlayer?.id === humanPlayer.id;
+          const isLegalRightNow = !isTurnAlreadyMine || legalHumanCards.has(pendingCard.id);
+          return (
+            <div
+              className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-3 sm:p-4 animate-modal-backdrop"
+              role="dialog"
+              aria-modal="true"
+              data-testid="premove-confirm-modal"
+              onClick={(e) => {
+                if (e.target !== e.currentTarget) return;
+                if (Date.now() - premoveModalOpenedAtRef.current < 260) return;
+                pendingPremoveCardIdRef.current = null;
+                setPendingPremoveCardId(null);
+              }}
+            >
+              <div
+                className="w-full max-w-sm rounded-xl border border-[#d4a74a]/65 bg-[#19120d] p-4 sm:p-5 text-center shadow-2xl space-y-3.5 animate-modal-panel"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <div className="flex flex-col items-center gap-2">
+                  <h3 className="font-display text-lg sm:text-xl font-bold text-[#fdf8ec]">
+                    {isTurnAlreadyMine ? 'Tocca già a te!' : 'Conferma Premove'}
+                  </h3>
+                  <PirateCard
+                    suit={pendingCard.suit}
+                    rank={pendingCard.rank}
+                    size="sm"
+                    badgeText={isAssoDiBastoni(pendingCard) ? '+11' : undefined}
+                  />
+                  <p className="text-xs sm:text-sm leading-relaxed text-[#cbbba0] px-1">
+                    {isTurnAlreadyMine
+                      ? isLegalRightNow
+                        ? `È arrivato il tuo turno: vuoi giocare subito ${cardDef.label}?`
+                        : `${cardDef.label} non è legale in questa presa (rispetta il seme di mano).`
+                      : `Vuoi preparare ${cardDef.label} in premove? Verrà giocata al tuo turno se legale per il seme di mano, altrimenti annullata in automatico.`}
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2.5 pt-1">
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      pendingPremoveCardIdRef.current = null;
+                      setPendingPremoveCardId(null);
+                    }}
+                    className="h-12 px-2 sm:px-3 rounded-lg border border-white/15 text-xs sm:text-sm font-medium text-[#e6dac3] hover:bg-white/10 cursor-pointer touch-manipulation select-none whitespace-nowrap flex items-center justify-center"
+                  >
+                    Annulla
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!isLegalRightNow}
+                    data-testid="confirm-premove-btn"
+                    onPointerUp={(e) => {
+                      if (e.pointerType !== 'touch' || !isLegalRightNow) return;
+                      if (Date.now() - premoveModalOpenedAtRef.current < 140) return;
+                      const rect = e.currentTarget.getBoundingClientRect();
+                      if (
+                        e.clientX < rect.left ||
+                        e.clientX > rect.right ||
+                        e.clientY < rect.top ||
+                        e.clientY > rect.bottom
+                      ) {
+                        return;
+                      }
+                      e.stopPropagation();
+                      confirmPremove(pendingCard.id);
+                    }}
+                    onClick={(e) => {
+                      if (!isLegalRightNow) return;
+                      e.stopPropagation();
+                      confirmPremove(pendingCard.id);
+                    }}
+                    className="h-12 px-2 sm:px-3 rounded-lg bg-[#d4a74a] text-[#140e09] font-semibold text-[11px] sm:text-sm hover:bg-[#e5b95f] cursor-pointer disabled:bg-[#3a2c1c] disabled:text-[#9e8d73] disabled:cursor-not-allowed touch-manipulation select-none whitespace-nowrap flex items-center justify-center"
+                  >
+                    {isTurnAlreadyMine ? 'Gioca Subito' : 'Conferma Premove'}
+                  </button>
+                </div>
+              </div>
+            </div>
+          );
+        })()}
+
+      {/* Hand Summary Modal (ROUND_SUMMARY) */}
+      {match.phase === 'ROUND_SUMMARY' && latestSummaryEntry && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 animate-modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          data-testid="tressette-round-summary-modal"
+        >
+          <div className="relative w-full max-w-xl rounded-xl animate-modal-panel">
+            {isRoundSummaryCappotto && (
+              <TableEventFlashOverlay
+                variant="ivan"
+                roundedClass="rounded-xl"
+                surface="modal"
+              />
+            )}
+            <div
+              className={`relative z-10 max-h-[90dvh] overflow-y-auto rounded-xl bg-[#19120d] border p-4 sm:p-6 space-y-4 ${
+                isRoundSummaryCappotto ? 'border-[#34d399]/85' : 'border-[#d4a74a]/40'
+              }`}
+            >
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div>
+                  <h2 className="font-display text-2xl font-bold text-[#fdf8ec]">
+                    Riepilogo Mano {latestSummaryEntry.handNumber}
+                  </h2>
+                  <p className="text-xs text-[#cbbba0] mt-0.5">
+                    {latestSummaryEntry.cardsPerPlayer} carte · Soglia {match.rules.targetScore} pt
+                    (punti interi)
+                  </p>
+                </div>
+                {latestSummaryEntry.exposedRemovedCard && (
+                  <span className="inline-flex items-center gap-1 rounded-md bg-[#120d0a] border border-[#d4a74a]/40 px-2 py-1 text-[11px] font-mono-num text-[#e7c97f]">
+                    <SuitEmblem
+                      suit={latestSummaryEntry.exposedRemovedCard.suit}
+                      className="w-3.5 h-3.5 shrink-0"
+                    />
+                    <span>
+                      5 di {SUIT_LABELS[latestSummaryEntry.exposedRemovedCard.suit]} escluso
+                    </span>
+                  </span>
+                )}
+              </div>
+
+              {/* Cappotto Banner */}
+              {latestSummaryEntry.cappottoPlayerId &&
+                (() => {
+                  const maker = latestSummaryEntry.results.find(
+                    (r) => r.playerId === latestSummaryEntry.cappottoPlayerId
+                  );
+                  return (
+                    <div
+                      data-testid="tressette-cappotto-banner"
+                      className="relative rounded-lg bg-[#0f2419] border border-[#34d399]/75 px-3.5 py-2.5 text-xs text-[#6ee7b7]"
+                    >
+                      <TableEventFlashOverlay
+                        variant="ivan"
+                        roundedClass="rounded-lg"
+                        surface="banner"
+                      />
+                      <div className="relative z-20 flex items-start gap-2">
+                        <Sparkles className="w-4 h-4 shrink-0 mt-0.5 text-[#34d399]" />
+                        <span>
+                          <strong>Cappotto!</strong>{' '}
+                          <strong className="text-[#fdf8ec]">{maker?.name ?? 'Un pirata'}</strong>{' '}
+                          ha raggiunto 21 punti nella mano: prende <strong>0 pt</strong>, mentre
+                          tutti gli altri subiscono <strong className="text-[#fca5a5]">+21 pt</strong>!
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })()}
+
+              {/* Sciacquone Callout (when no Cappotto) */}
+              {!latestSummaryEntry.cappottoPlayerId &&
+                (() => {
+                  const lastWinner = latestSummaryEntry.results.find((r) => r.wonLastTrick);
+                  if (!lastWinner) return null;
+                  const extraPts = latestSummaryEntry.sciacquonePoints - lastWinner.rawCardPoints;
+                  return (
+                    <div
+                      data-testid="tressette-sciacquone-banner"
+                      className="rounded-lg bg-[#22180e] border border-[#d4a74a]/45 px-3.5 py-2 text-xs text-[#e7dac2]"
+                    >
+                      <strong className="text-[#f5d078]">Sciacquone (ultima presa):</strong>{' '}
+                      <strong className="text-[#fdf8ec]">{lastWinner.name}</strong> totalizza{' '}
+                      <strong className="font-mono-num text-[#f5d078]">
+                        +{latestSummaryEntry.sciacquonePoints} pt
+                      </strong>
+                      {extraPts > 0 && (
+                        <span className="text-[#cbbba0]">
+                          {' '}
+                          (di cui +{extraPts} pt di scarto/resto)
+                        </span>
+                      )}
+                      .
+                    </div>
+                  );
+                })()}
+
+              {/* Overtime Tiebreak Warning */}
+              {latestSummaryEntry.tiebreakOvertimeTriggered &&
+                (() => {
+                  const tiedNames = (latestSummaryEntry.tiedWorstPlayerIds ?? [])
+                    .map((id) => latestSummaryEntry.results.find((r) => r.playerId === id)?.name)
+                    .filter((n): n is string => Boolean(n));
+                  return (
+                    <div
+                      data-testid="tressette-overtime-banner"
+                      className="rounded-lg bg-[#2c1512] border border-[#f87171]/65 px-3.5 py-2.5 text-xs text-[#fecaca] flex items-start gap-2"
+                    >
+                      <AlertTriangle className="w-4 h-4 text-[#f87171] shrink-0 mt-0.5" />
+                      <span>
+                        <strong>Spareggio al limite:</strong>{' '}
+                        {tiedNames.length > 0 ? tiedNames.join(', ') : 'Più giocatori'} hanno
+                        superato i {match.rules.targetScore} pt a pari merito — si gioca un&apos;altra
+                        mano finché non emerge un unico perdente!
+                      </span>
+                    </div>
+                  );
+                })()}
+
+              {/* Ranked Standings After Hand */}
+              {(() => {
+                const summaryRows = computeTressetteHandSummaryRows(latestSummaryEntry);
+                return (
+                  <div className="space-y-2">
+                    {summaryRows.map(({ rank, result: r }) => {
+                      const isRowCreator = creatorUidSet.has(r.playerId);
+                      const scoreTone = getTressetteScoreTone(
+                        r.totalScoreAfter,
+                        match.rules.targetScore
+                      );
+                      const scoreClass = getTressetteScoreTextClass(scoreTone);
+                      return (
+                        <div
+                          key={r.playerId}
+                          className={`rounded-lg border px-3 sm:px-4 py-2.5 text-sm flex items-center justify-between gap-2 ${
+                            isRowCreator
+                              ? 'bg-gradient-to-r from-[#22170d] via-[#17100a] to-[#110c09] border-[#e7b952]/65'
+                              : r.isCappottoMaker
+                                ? 'bg-[#102418] border-[#34d399]/55'
+                                : 'bg-[#110c09] border-white/10'
+                          }`}
+                        >
+                          <div className="min-w-0 flex-1 flex flex-col gap-0.5">
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <span className="font-mono-num font-bold text-[#d4a74a] shrink-0">
+                                #{rank}
+                              </span>
+                              <span
+                                className={`truncate ${
+                                  isRowCreator
+                                    ? 'font-semibold text-[#f5d078]'
+                                    : 'font-medium text-[#fdf8ec]'
+                                }`}
+                              >
+                                {r.name}
+                              </span>
+                              {(isRowCreator ||
+                                playerTitlesByUid?.[r.playerId] ||
+                                verifiedAccountsByUid?.[r.playerId]) && (
+                                <span className="shrink-0 inline-flex items-center">
+                                  <PlayerIdentityBadge
+                                    isCreator={isRowCreator}
+                                    titleCode={playerTitlesByUid?.[r.playerId]}
+                                    verified={Boolean(verifiedAccountsByUid?.[r.playerId])}
+                                    size="xs"
+                                  />
+                                </span>
+                              )}
+                              {r.isCappottoMaker && (
+                                <span className="rounded bg-[#0f291c] border border-[#34d399]/60 px-1.5 py-0.5 text-[10px] font-semibold text-[#6ee7b7] shrink-0">
+                                  Cappotto!
+                                </span>
+                              )}
+                              {!r.isCappottoMaker && r.wonLastTrick && (
+                                <span className="rounded bg-[#261b12] border border-[#d4a74a]/45 px-1.5 py-0.5 text-[10px] font-medium text-[#f5d078] shrink-0">
+                                  Ultima presa
+                                </span>
+                              )}
+                            </div>
+                            <span className="pl-6 font-mono-num text-[11px] text-[#a6957a]">
+                              Prese {r.tricksWon}
+                            </span>
+                          </div>
+
+                          <div className="flex items-center gap-3 font-mono-num text-xs shrink-0">
+                            <span
+                              className={
+                                r.pointsDelta === 0
+                                  ? 'text-[#6ee7b7] font-semibold'
+                                  : r.pointsDelta >= 11
+                                    ? 'text-[#f87171] font-semibold'
+                                    : 'text-[#e6dac3]'
+                              }
+                            >
+                              {r.pointsDelta === 0 ? '0 pt' : `+${r.pointsDelta} pt`}
+                            </span>
+                            <span className={`min-w-[3.75rem] text-right ${scoreClass}`}>
+                              {r.totalScoreAfter}
+                              <span className="text-[#8f7f67] font-normal">
+                                /{match.rules.targetScore}
+                              </span>
+                            </span>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                );
+              })()}
+
+              {!isOnline || isHost ? (
+                <button
+                  type="button"
+                  data-testid="tressette-next-hand-btn"
+                  onClick={() => {
+                    const expectedRound = match.roundIndex;
+                    if (isOnline && onlineActions) {
+                      onlineActions.nextRound(expectedRound);
+                      return;
+                    }
+                    onMatchTransition((current) => {
+                      if (
+                        current.phase !== 'ROUND_SUMMARY' ||
+                        current.roundIndex !== expectedRound
+                      ) {
+                        return null;
+                      }
+                      return startNextTressetteHand(current);
+                    });
+                  }}
+                  className="w-full py-3 rounded-lg bg-[#d4a74a] text-[#140e09] font-semibold text-sm hover:bg-[#e5b95f] cursor-pointer"
+                >
+                  Prossima Mano
+                </button>
+              ) : (
+                <div className="w-full rounded-lg border border-[#d4a74a]/30 bg-[#110c09] py-3 px-4 text-center text-xs text-[#e7c97f]">
+                  In attesa che il capitano avvii la prossima mano...
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Game Over Modal */}
+      {match.phase === 'GAME_OVER' && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 animate-modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          data-testid="tressette-game-over-modal"
+        >
+          <div className="relative z-50 w-full max-w-xl max-h-[90dvh] overflow-y-auto rounded-xl bg-[#19120d] border border-[#d4a74a]/50 p-5 sm:p-6 text-center space-y-4 animate-modal-panel">
+            <div>
+              <div className="text-xs uppercase tracking-widest text-[#d4a74a] font-semibold">
+                Tressette a perdere · Partita Conclusa
+              </div>
+              <h2 className="font-display text-2xl sm:text-3xl font-bold text-[#fdf8ec] mt-1">
+                {match.winnerIds.includes(humanPlayer.id)
+                  ? match.winnerIds.length > 1
+                    ? 'Vittoria ex aequo!'
+                    : 'Hai domato il Tressette!'
+                  : match.loserId === humanPlayer.id
+                    ? 'Sotto chiglia! Hai superato il limite'
+                    : 'Salvo per un soffio!'}
+              </h2>
+              <div className="text-sm text-[#cbbba0] mt-1.5 space-y-0.5">
+                <p>
+                  {match.winnerIds.length > 1 ? 'Vincitori ex aequo:' : 'Vincitore:'}{' '}
+                  <strong className="text-[#f5d078]">
+                    {match.players
+                      .filter((p) => match.winnerIds.includes(p.id))
+                      .map((p) => p.name)
+                      .join(', ')}
+                  </strong>
+                </p>
+                {match.loserId &&
+                  (() => {
+                    const loser = match.players.find((p) => p.id === match.loserId);
+                    if (!loser) return null;
+                    return (
+                      <p className="text-xs text-[#fca5a5]">
+                        Perdente:{' '}
+                        <strong>
+                          {loser.name} ({loser.score} pt)
+                        </strong>
+                      </p>
+                    );
+                  })()}
+              </div>
+            </div>
+
+            <OnlineRematchControls
+              isOnline={isOnline}
+              isHost={isHost}
+              humanId={humanPlayer.id}
+              hostUid={hostUid}
+              players={match.players}
+              offlineUids={offlineUids}
+              rematchReadyUids={rematchReadyUids}
+              onToggleRematchReady={onToggleRematchReady}
+              onRestartMatch={onRestartMatch}
+              onLeave={onLeave}
+            />
+
+            {/* Final Standings */}
+            <div className="text-left space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-[#d4a74a]">
+                  <Award className="w-3.5 h-3.5" />
+                  Classifica Finale ({match.history.length}{' '}
+                  {match.history.length === 1 ? 'mano' : 'mani'})
+                </div>
+                {isOnline && isRankedMatch && (
+                  <span className="text-[10px] font-semibold uppercase tracking-wider text-[#e7c97f]/85">
+                    Classificata · ELO
+                  </span>
+                )}
+              </div>
+
+              <div className="space-y-1.5">
+                {standings.map((s) => {
+                  const isStandingCreator = !s.isBot && creatorUidSet.has(s.playerId);
+                  return (
+                    <div
+                      key={s.playerId}
+                      className={`rounded-xl border px-3 py-2.5 text-xs ${
+                        isStandingCreator
+                          ? 'bg-gradient-to-r from-[#24190d] via-[#1b130a] to-[#110c09] border-[#e7b952]/70 shadow-[0_0_14px_rgba(212,167,74,0.12)]'
+                          : s.isWinner
+                            ? 'bg-[#1c1a0f] border-[#d4a74a]/50'
+                            : s.isLast
+                              ? 'bg-[#221110] border-[#f87171]/45'
+                              : 'bg-[#110c09] border-white/10'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2.5">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span className="font-mono-num font-bold text-[#d4a74a]">#{s.rank}</span>
+                          <span
+                            className={`font-semibold truncate ${
+                              isStandingCreator ? 'text-[#f5d078]' : 'text-[#fdf8ec]'
+                            }`}
+                          >
+                            {s.name}
+                          </span>
+                          {!s.isBot &&
+                            (isStandingCreator ||
+                              playerTitlesByUid?.[s.playerId] ||
+                              verifiedAccountsByUid?.[s.playerId]) &&
+                            (verifiedAccountsByUid?.[s.playerId] && onOpenPlayerProfile ? (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onOpenPlayerProfile(verifiedAccountsByUid[s.playerId])
+                                }
+                                aria-label={`Apri profilo di ${s.name}`}
+                                className="inline-flex items-center shrink-0 hover:scale-110 transition-transform cursor-pointer"
+                              >
+                                <PlayerIdentityBadge
+                                  isCreator={isStandingCreator}
+                                  titleCode={playerTitlesByUid?.[s.playerId]}
+                                  verified={Boolean(verifiedAccountsByUid?.[s.playerId])}
+                                  size="xs"
+                                />
+                              </button>
+                            ) : (
+                              <PlayerIdentityBadge
+                                isCreator={isStandingCreator}
+                                titleCode={playerTitlesByUid?.[s.playerId]}
+                                verified={Boolean(verifiedAccountsByUid?.[s.playerId])}
+                                size="xs"
+                              />
+                            ))}
+                          {s.isBot && <span className="text-[10px] text-[#9e8d73]">Bot</span>}
+                          {s.isLast && (
+                            <span className="inline-flex items-center gap-0.5 rounded bg-[#3b1514] border border-[#f87171]/50 px-1.5 py-0.5 text-[10px] font-semibold text-[#fca5a5] shrink-0">
+                              <Skull className="w-2.5 h-2.5 shrink-0" />
+                              Perdente
+                            </span>
+                          )}
+                        </div>
+
+                        <div className="flex items-center gap-2 shrink-0">
+                          <span
+                            className={`font-mono-num font-bold ${
+                              s.isLast
+                                ? 'text-[#f87171]'
+                                : s.isWinner
+                                  ? 'text-[#6ee7b7]'
+                                  : 'text-[#f5d078]'
+                            }`}
+                          >
+                            {s.score} pt
+                          </span>
+
+                          {(() => {
+                            const formattedElo =
+                              isOnline && isRankedMatch
+                                ? formatMatchEloDelta(matchEloUpdates?.[s.playerId])
+                                : null;
+                            if (!formattedElo) return null;
+                            const eloPlaqueStyles =
+                              formattedElo.tone === 'positive'
+                                ? {
+                                    frame:
+                                      'bg-gradient-to-b from-[#132920] to-[#0a1712] border-[#34d399]/35 shadow-[inset_0_1px_0_rgba(110,231,183,0.18)]',
+                                    icon: 'text-[#34d399]',
+                                    value: 'text-[#6ee7b7]',
+                                    Icon: TrendingUp,
+                                  }
+                                : formattedElo.tone === 'negative'
+                                  ? {
+                                      frame:
+                                        'bg-gradient-to-b from-[#231919] to-[#150f0f] border-[#9c6966]/35 shadow-[inset_0_1px_0_rgba(216,162,158,0.12)]',
+                                      icon: 'text-[#bd827e]',
+                                      value: 'text-[#d8a5a1]',
+                                      Icon: TrendingDown,
+                                    }
+                                  : {
+                                      frame:
+                                        'bg-gradient-to-b from-[#221c15] to-[#15110c] border-[#d4a74a]/30 shadow-[inset_0_1px_0_rgba(245,208,120,0.12)]',
+                                      icon: 'text-[#cbbba0]',
+                                      value: 'text-[#e7dac2]',
+                                      Icon: Minus,
+                                    };
+                            const EloIcon = eloPlaqueStyles.Icon;
+                            return (
+                              <span
+                                aria-label={formattedElo.ariaLabel}
+                                data-testid={`final-elo-delta-${s.playerId}`}
+                                className={`inline-flex items-center justify-center gap-1 min-w-[3.45rem] sm:min-w-[3.8rem] rounded-md border px-2 py-[3px] font-mono-num tabular-nums shrink-0 ${eloPlaqueStyles.frame}`}
+                              >
+                                <EloIcon
+                                  className={`w-3 h-3 stroke-[2.3] shrink-0 ${eloPlaqueStyles.icon}`}
+                                  aria-hidden="true"
+                                />
+                                <span
+                                  className={`text-xs sm:text-[13px] font-bold leading-none tracking-tight ${eloPlaqueStyles.value}`}
+                                >
+                                  {formattedElo.deltaText}
+                                </span>
+                              </span>
+                            );
+                          })()}
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2 mt-1 text-[10px] text-[#a6957a] font-mono-num">
+                        <span>Media: {s.avgPointsPerHand.toFixed(1)} pt/mano</span>
+                        {s.cappottiMade > 0 && (
+                          <span className="rounded bg-[#0f291c] border border-[#34d399]/50 px-1.5 py-0.5 text-[#6ee7b7] font-semibold">
+                            Cappotto ×{s.cappottiMade}
+                          </span>
+                        )}
+                        {s.cappottiSuffered > 0 && (
+                          <span className="rounded bg-[#2c1512] border border-[#f87171]/40 px-1.5 py-0.5 text-[#fca5a5]">
+                            Subìto Cappotto ×{s.cappottiSuffered}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <ConfirmLeaveModal
+        isOpen={confirmLeaveOpen}
+        isOnline={isOnline}
+        isHost={isHost}
+        onCancel={() => setConfirmLeaveOpen(false)}
+        onConfirm={() => {
+          setConfirmLeaveOpen(false);
+          onLeave();
+        }}
+      />
+
+      <AbandonVerdictModal
+        playerName={pendingAbandonTarget?.name ?? null}
+        onSelectVerdict={(verdict) => {
+          const target = pendingAbandonTarget;
+          setPendingAbandonTarget(null);
+          if (target) {
+            onConvertPlayerToBot?.(target.id, verdict);
+          }
+        }}
+      />
+
+      <TressetteHistoryDrawer
+        isOpen={historyOpen}
+        onClose={() => setHistoryOpen(false)}
+        history={match.history}
+        targetScore={match.rules.targetScore}
+      />
+
+      <EloMilestoneModal
+        isOpen={Boolean(activeMilestone)}
+        newElo={activeMilestone?.newElo ?? INITIAL_ELO}
+        reachedMilestoneElo={activeMilestone?.reachedMilestoneElo ?? null}
+        unlockedTitleCode={activeMilestone?.unlockedTitleCode ?? null}
+        onClose={() => setActiveMilestone(null)}
+      />
+
+      {shouldShowRoomLiveChat(isOnline) && roomCode && onCloseChat && (
+        <RoomLiveChat
+          isOpen={chatOpen}
+          isOnline={isOnline}
+          roomCode={roomCode}
+          currentUserId={humanId}
+          currentPlayerName={
+            humanName || match.players.find((p) => p.id === humanId)?.name || 'Pirata'
+          }
+          hostUid={hostUid}
+          verifiedAccountsByUid={verifiedAccountsByUid}
+          creatorUids={creatorUids}
+          playerTitlesByUid={playerTitlesByUid}
+          onOpenPlayerProfile={onOpenPlayerProfile}
+          participants={match.players
+            .filter((p) => !p.isBot)
+            .map((p) => ({ id: p.id, name: p.name }))}
+          initialUnreadCount={chatOpenUnreadCount}
+          onConsumeInitialUnread={onConsumeChatOpenUnread}
+          onClose={onCloseChat}
+        />
+      )}
+    </div>
+  );
+};
+
+export default TressetteTable;

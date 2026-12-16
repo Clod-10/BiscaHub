@@ -66,7 +66,6 @@ import {
   getHumanDockClass,
   getHumanInfoBoxClass,
   getOpponentSeatBoxClass,
-  HumanTurnPill,
   OnlineRematchControls,
   OnlineStatusDot,
   OpponentReactionBubble,
@@ -87,6 +86,7 @@ import {
   BID_BALANCE_BANNER_DURATION_MS,
   computeTrickCollectionVector,
   getCardFlightOrigin,
+  getCenterTrickDragUiState,
   getCounterClockwiseOpponentLayout,
   getDesktopFanMetrics,
   getDesktopHandContainerClass,
@@ -2157,6 +2157,14 @@ export const GameTable: React.FC<GameTableProps> = ({
     match.phase === 'ROUND_SUMMARY' ? match.history[match.history.length - 1] : undefined;
   const isRoundSummaryIvan = Boolean(latestSummaryEntry?.leggeIvanTriggered);
   const isRoundSummaryBlindBonus = Boolean(latestSummaryEntry?.blindBonusTriggered);
+  const centerDragUi = getCenterTrickDragUiState({
+    isDragging: cardDragState.dragging,
+    isReadyToPlay: cardDragState.readyToPlay,
+    phase: match.phase,
+    tableTrickLength: match.tableTrick.length,
+    canPlayNow: canHumanPlayNow,
+    canPremoveNow: canHumanPremoveNow,
+  });
 
   useLayoutEffect(() => {
     const trickEl = trickCenterRef.current;
@@ -2609,17 +2617,29 @@ export const GameTable: React.FC<GameTableProps> = ({
                 {match.phase === 'PLAYING' && !pendingAceCardId && (
                   <div className="flex flex-col items-center gap-1.5">
                     <div className="text-xs sm:text-base font-semibold text-[#fdf8ec] drop-shadow-[0_1px_3px_rgba(0,0,0,0.8)]">
-                      {isBidPauseActive
-                        ? `Attendi ${bidPauseSecondsLeft}s · inizierà ${activePlayer?.name}`
-                        : isAutoLastCardTurn
-                          ? `Giocata automatica di ${activePlayer?.name}...`
-                          : isActiveHumanSingleAceChoice
-                            ? activePlayer?.id === humanPlayer.id
-                              ? 'Scegli il valore dell’Asso di Denari'
-                              : `${activePlayer?.name} sta scegliendo l’Asso di Denari...`
-                            : canHumanPlayNow
-                              ? 'Tocca a te giocare una carta'
-                              : `Turno di ${activePlayer?.name}...`}
+                      {centerDragUi.isActive && centerDragUi.promptText ? (
+                        <span
+                          className={
+                            cardDragState.readyToPlay ? 'text-[#f5d078]' : 'text-[#e7c97f]'
+                          }
+                        >
+                          {centerDragUi.promptText}
+                        </span>
+                      ) : isBidPauseActive ? (
+                        `Attendi ${bidPauseSecondsLeft}s · inizierà ${activePlayer?.name}`
+                      ) : isAutoLastCardTurn ? (
+                        `Giocata automatica di ${activePlayer?.name}...`
+                      ) : isActiveHumanSingleAceChoice ? (
+                        activePlayer?.id === humanPlayer.id ? (
+                          'Scegli il valore dell’Asso di Denari'
+                        ) : (
+                          `${activePlayer?.name} sta scegliendo l’Asso di Denari...`
+                        )
+                      ) : canHumanPlayNow ? (
+                        'Tocca a te giocare una carta'
+                      ) : (
+                        `Turno di ${activePlayer?.name}...`
+                      )}
                     </div>
                     {bidBalanceBanner && (
                       <div
@@ -2704,39 +2724,29 @@ export const GameTable: React.FC<GameTableProps> = ({
                 className={`relative min-h-[84px] sm:min-h-[150px] flex flex-wrap items-center justify-center gap-2 sm:gap-4 px-3 sm:px-5 py-1.5 rounded-2xl transition-colors duration-150 ${
                   trickCollectVector ? 'animate-trick-collect-directional' : ''
                 } ${
-                  cardDragState.dragging && match.phase === 'PLAYING'
+                  centerDragUi.highlightTarget === 'trick_zone'
                     ? cardDragState.readyToPlay
-                      ? 'bg-[#d4a74a]/16 ring-2 ring-[#f5d078]/85 shadow-[0_0_28px_rgba(245,208,120,0.32)]'
-                      : 'bg-[#d4a74a]/8 ring-1 ring-[#d4a74a]/50'
+                      ? 'bg-[#d4a74a]/14 ring-1 ring-[#f5d078]/75 shadow-[0_0_24px_rgba(245,208,120,0.24)]'
+                      : 'bg-[#d4a74a]/8 ring-1 ring-[#d4a74a]/45'
                     : ''
                 }`}
               >
-                {cardDragState.dragging && match.phase === 'PLAYING' && (
-                  <div
-                    aria-hidden="true"
-                    className={`pointer-events-none absolute -top-6 left-1/2 -translate-x-1/2 whitespace-nowrap text-[10px] sm:text-xs font-semibold tracking-wide transition-opacity duration-150 ${
-                      cardDragState.readyToPlay
-                        ? 'text-[#f5d078] opacity-100 animate-drop-zone-breathe'
-                        : 'text-[#e7c97f]/80 opacity-80'
-                    }`}
-                  >
-                    {cardDragState.readyToPlay ? 'Rilascia per giocare' : 'Trascina verso il banco'}
-                  </div>
-                )}
                 {match.tableTrick.length === 0 ? (
                   <div
-                    className={`w-20 h-20 sm:w-24 sm:h-36 rounded-xl border border-dashed flex items-center justify-center text-center text-[10px] sm:text-[11px] px-2 transition-colors duration-150 ${
-                      cardDragState.dragging && match.phase === 'PLAYING'
+                    className={`w-20 h-20 sm:w-24 sm:h-36 rounded-xl flex items-center justify-center text-center text-[10px] sm:text-[11px] px-2 transition-colors duration-150 ${
+                      centerDragUi.highlightTarget === 'empty_slot'
                         ? cardDragState.readyToPlay
-                          ? 'border-[#f5d078] bg-[#d4a74a]/20 text-[#fef3c7] font-semibold'
-                          : 'border-[#d4a74a]/75 bg-[#d4a74a]/10 text-[#f5ecd8]'
-                        : 'border-white/25 bg-black/15 text-[#fdf8ec]/80'
+                          ? 'border-2 border-solid border-[#f5d078] bg-[#d4a74a]/18 text-[#fef3c7] font-semibold shadow-[0_0_24px_rgba(245,208,120,0.34)]'
+                          : 'border border-solid border-[#d4a74a]/70 bg-[#d4a74a]/10 text-[#f5ecd8] shadow-[0_0_16px_rgba(212,167,74,0.2)]'
+                        : 'border border-dashed border-white/25 bg-black/15 text-[#fdf8ec]/80'
                     }`}
                   >
                     {match.phase === 'BIDDING'
                       ? 'Fase dichiarazioni'
-                      : cardDragState.readyToPlay
-                        ? 'Rilascia qui'
+                      : centerDragUi.highlightTarget === 'empty_slot'
+                        ? cardDragState.readyToPlay
+                          ? 'Rilascia qui'
+                          : 'Trascina qui'
                         : 'Banco pronto'}
                   </div>
                 ) : (
@@ -2998,11 +3008,11 @@ export const GameTable: React.FC<GameTableProps> = ({
                   isCreator: !humanPlayer.isBot && creatorUidSet.has(humanPlayer.id),
                 })}
               >
-                <div className="min-w-0">
-                  <div className="font-semibold text-xs sm:text-sm text-[#fdf8ec] truncate flex items-center gap-1 sm:gap-1.5">
+                <div className="min-w-0 flex-1 overflow-hidden">
+                  <div className="font-semibold text-xs sm:text-sm text-[#fdf8ec] flex items-center gap-1 sm:gap-1.5 min-w-0">
                     {isOnline && <OnlineStatusDot isOnline={isHumanOnline} />}
                     <span
-                      className={`truncate max-w-[140px] sm:max-w-[180px] ${
+                      className={`min-w-0 truncate sm:max-w-[180px] ${
                         !humanPlayer.isBot && creatorUidSet.has(humanPlayer.id)
                           ? 'text-[#f5d078]'
                           : ''
@@ -3042,7 +3052,6 @@ export const GameTable: React.FC<GameTableProps> = ({
                     {isPerpetualLeggeIvanActiveForPlayer(match, humanPlayer.id) && (
                       <PerpetualIvanBadge playerId={humanPlayer.id} />
                     )}
-                    {(isHumanTurnToBid || canHumanPlayNow) && <HumanTurnPill />}
                     {match.players[match.dealerIndex]?.id === humanPlayer.id && (
                       <DealerCompassBadge showLabel />
                     )}
@@ -3567,7 +3576,7 @@ export const GameTable: React.FC<GameTableProps> = ({
               />
             )}
             <div
-              className={`relative z-10 max-h-[90vh] overflow-y-auto rounded-xl bg-[#19120d] border p-4 sm:p-6 space-y-4 ${
+              className={`relative z-10 max-h-[90dvh] overflow-y-auto rounded-xl bg-[#19120d] border p-4 sm:p-6 space-y-4 ${
                 isRoundSummaryBlindBonus
                   ? 'border-[#f87171]/85'
                   : isRoundSummaryIvan
@@ -3842,7 +3851,7 @@ export const GameTable: React.FC<GameTableProps> = ({
           role="dialog"
           aria-modal="true"
         >
-          <div className="relative z-50 w-full max-w-xl max-h-[90vh] overflow-y-auto rounded-xl bg-[#19120d] border border-[#d4a74a]/50 p-5 sm:p-6 text-center space-y-4 animate-modal-panel">
+          <div className="relative z-50 w-full max-w-xl max-h-[90dvh] overflow-y-auto rounded-xl bg-[#19120d] border border-[#d4a74a]/50 p-5 sm:p-6 text-center space-y-4 animate-modal-panel">
             <div>
               <div className="text-xs uppercase tracking-widest text-[#d4a74a] font-semibold">
                 Partita Conclusa

@@ -299,13 +299,13 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
                     setSortBy('elo');
                     setSortDir('desc');
                   }}
-                  className={`py-2 px-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer flex flex-col sm:flex-row items-center justify-center gap-1 ${
+                  className={`min-w-0 py-2 px-1 sm:px-2 rounded-lg text-[11px] sm:text-xs font-semibold transition-colors cursor-pointer flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1 ${
                     active
                       ? 'bg-[#d4a74a] text-[#140e09]'
                       : 'text-[#cbbba0] hover:text-white hover:bg-white/5'
                   }`}
                 >
-                  <span className="truncate">{game.label}</span>
+                  <span className="truncate max-w-full">{game.label}</span>
                   {!playable && (
                     <span
                       className={`text-[9px] uppercase tracking-wider px-1.5 py-0.2 rounded ${

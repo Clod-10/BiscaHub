@@ -1,0 +1,362 @@
+import type { PirateQuickReaction } from '../../utils/handHelpers';
+import { getBotReactionChatterRate } from '../bisca/botPersonalities';
+import {
+  BOT_ATTONNATO_ATTACKER_PHRASES,
+  BOT_ATTONNATO_VICTIM_PHRASES,
+  BOT_IMPATIENT_PHRASES,
+  getReactionByText,
+} from '../bisca/botReactions';
+import {
+  isAssoDiBastoni,
+  type TressetteHandHistoryEntry,
+  type TressettePlayedCard,
+  type TressettePlayerState,
+} from './tressetteEngine';
+
+function pickRandom<T>(items: readonly T[], rng: () => number): T {
+  const idx = Math.floor(Math.max(0, Math.min(0.999999, rng())) * items.length);
+  return items[idx];
+}
+
+function shouldTressetteBotSpeak(
+  player: TressettePlayerState | undefined,
+  botPersonalities: boolean,
+  rng: () => number
+): boolean {
+  if (!botPersonalities || !player || !player.isBot) return true;
+  const rate = getBotReactionChatterRate(player.name, true);
+  if (rate >= 1) return true;
+  if (rate <= 0) return false;
+  return rng() < rate;
+}
+
+export type TressetteBotTrickReactionReason =
+  | 'asso_bastoni_dumped'
+  | 'asso_bastoni_eaten'
+  | 'asso_bastoni_self'
+  | 'asso_bastoni_table'
+  | 'random_beers';
+
+export interface TressetteBotTrickReactionDecision {
+  botId: string;
+  reaction: PirateQuickReaction;
+  reason: TressetteBotTrickReactionReason;
+}
+
+export type TressetteBotSummaryReactionReason =
+  | 'cappotto_maker'
+  | 'cappotto_victim'
+  | 'heavy_sciacquone_victim'
+  | 'heavy_sciacquone_table';
+
+export interface TressetteBotSummaryReactionDecision {
+  botId: string;
+  reaction: PirateQuickReaction;
+  reason: TressetteBotSummaryReactionReason;
+}
+
+export const TRESSETTE_CAPPOTTO_MAKER_PHRASES = [
+  'Godo!',
+  'Attonnato!',
+] as const;
+
+export const TRESSETTE_CAPPOTTO_VICTIM_PHRASES = [
+  'Lo zì...',
+  'Stai a fa il bambino',
+  'Gni gni gni',
+  'Serpiente!',
+] as const;
+
+export const TRESSETTE_TABLE_MOCK_PHRASES = [
+  'Attonnato!',
+  'Godo!',
+  'Gni gni gni',
+] as const;
+
+export const TRESSETTE_HEAVY_SCIACQUONE_EXTRA_THRESHOLD = 4;
+
+/**
+ * Evaluates a pirate quick reaction after a Tressette trick completes:
+ * - High priority when Asso di Bastoni (+11) lands on someone
+ * - Occasional ambient "Beers?" on quiet tricks
+ * Respects `botPersonalities` chatter rate (Cotton speaks ~20% of the time).
+ */
+export function evaluateTressetteBotTrickReaction(params: {
+  completedTrick: readonly TressettePlayedCard[];
+  trickWinnerId: string;
+  players: readonly TressettePlayerState[];
+  allowRandomBeers?: boolean;
+  botPersonalities?: boolean;
+  rng?: () => number;
+}): TressetteBotTrickReactionDecision | null {
+  const {
+    completedTrick,
+    trickWinnerId,
+    players,
+    allowRandomBeers = true,
+    botPersonalities = false,
+    rng = Math.random,
+  } = params;
+
+  const botById = new Map(players.filter((p) => p.isBot).map((p) => [p.id, p]));
+  if (botById.size === 0) return null;
+
+  const isWillingBot = (id: string): boolean => {
+    const bot = botById.get(id);
+    if (!bot) return false;
+    return shouldTressetteBotSpeak(bot, botPersonalities, rng);
+  };
+
+  const assoPlay = completedTrick.find((play) => isAssoDiBastoni(play.card));
+  if (assoPlay) {
+    const dumperId = assoPlay.playerId;
+    const victimId = trickWinnerId;
+
+    if (dumperId !== victimId) {
+      const attackerCanSpeak = isWillingBot(dumperId);
+      const victimCanSpeak = isWillingBot(victimId);
+
+      if (attackerCanSpeak && victimCanSpeak) {
+        if (rng() < 0.5) {
+          return {
+            botId: dumperId,
+            reaction: getReactionByText(pickRandom(BOT_ATTONNATO_ATTACKER_PHRASES, rng)),
+            reason: 'asso_bastoni_dumped',
+          };
+        }
+        return {
+          botId: victimId,
+          reaction: getReactionByText(pickRandom(BOT_ATTONNATO_VICTIM_PHRASES, rng)),
+          reason: 'asso_bastoni_eaten',
+        };
+      }
+      if (attackerCanSpeak) {
+        return {
+          botId: dumperId,
+          reaction: getReactionByText(pickRandom(BOT_ATTONNATO_ATTACKER_PHRASES, rng)),
+          reason: 'asso_bastoni_dumped',
+        };
+      }
+      if (victimCanSpeak) {
+        return {
+          botId: victimId,
+          reaction: getReactionByText(pickRandom(BOT_ATTONNATO_VICTIM_PHRASES, rng)),
+          reason: 'asso_bastoni_eaten',
+        };
+      }
+
+      // Neither dumper nor victim is a speaking bot: another bot at the table may laugh
+      const bystanderIds = Array.from(botById.keys()).filter(
+        (id) => id !== dumperId && id !== victimId && isWillingBot(id)
+      );
+      if (bystanderIds.length > 0 && rng() < 0.55) {
+        return {
+          botId: pickRandom(bystanderIds, rng),
+          reaction: getReactionByText(pickRandom(TRESSETTE_TABLE_MOCK_PHRASES, rng)),
+          reason: 'asso_bastoni_table',
+        };
+      }
+      return null;
+    }
+
+    // Self-inflicted Asso di Bastoni!
+    const victimCanSpeak = isWillingBot(victimId);
+    const bystanderIds = Array.from(botById.keys()).filter(
+      (id) => id !== victimId && isWillingBot(id)
+    );
+    if (victimCanSpeak && (bystanderIds.length === 0 || rng() < 0.5)) {
+      return {
+        botId: victimId,
+        reaction: getReactionByText('Lo zì...'),
+        reason: 'asso_bastoni_self',
+      };
+    }
+    if (bystanderIds.length > 0) {
+      return {
+        botId: pickRandom(bystanderIds, rng),
+        reaction: getReactionByText(pickRandom(TRESSETTE_TABLE_MOCK_PHRASES, rng)),
+        reason: 'asso_bastoni_table',
+      };
+    }
+    return null;
+  }
+
+  if (allowRandomBeers && rng() < 0.12) {
+    const willingIds = Array.from(botById.keys()).filter((id) => isWillingBot(id));
+    if (willingIds.length === 0) return null;
+    return {
+      botId: pickRandom(willingIds, rng),
+      reaction: getReactionByText('Beers?'),
+      reason: 'random_beers',
+    };
+  }
+
+  return null;
+}
+
+/**
+ * Evaluates a pirate quick reaction at the end of a Tressette hand (ROUND_SUMMARY):
+ * - Cappotto (+21 to everyone else, 0 to maker)
+ * - Heavy Sciacquone (last-trick winner absorbs >= 4 extra Sciacquone points beyond raw card points)
+ */
+export function evaluateTressetteBotHandSummaryReaction(params: {
+  handEntry: TressetteHandHistoryEntry;
+  players: readonly TressettePlayerState[];
+  botPersonalities?: boolean;
+  rng?: () => number;
+}): TressetteBotSummaryReactionDecision | null {
+  const {
+    handEntry,
+    players,
+    botPersonalities = false,
+    rng = Math.random,
+  } = params;
+
+  const botById = new Map(players.filter((p) => p.isBot).map((p) => [p.id, p]));
+  if (botById.size === 0) return null;
+
+  const isWillingBot = (id: string): boolean => {
+    const bot = botById.get(id);
+    if (!bot) return false;
+    return shouldTressetteBotSpeak(bot, botPersonalities, rng);
+  };
+
+  // 1. Cappotto!
+  if (handEntry.cappottoPlayerId) {
+    const makerId = handEntry.cappottoPlayerId;
+    const makerCanSpeak = isWillingBot(makerId);
+    const victimBotIds = Array.from(botById.keys()).filter(
+      (id) => id !== makerId && isWillingBot(id)
+    );
+
+    if (makerCanSpeak && victimBotIds.length > 0) {
+      if (rng() < 0.6) {
+        return {
+          botId: makerId,
+          reaction: getReactionByText(pickRandom(TRESSETTE_CAPPOTTO_MAKER_PHRASES, rng)),
+          reason: 'cappotto_maker',
+        };
+      }
+      return {
+        botId: pickRandom(victimBotIds, rng),
+        reaction: getReactionByText(pickRandom(TRESSETTE_CAPPOTTO_VICTIM_PHRASES, rng)),
+        reason: 'cappotto_victim',
+      };
+    }
+    if (makerCanSpeak) {
+      return {
+        botId: makerId,
+        reaction: getReactionByText(pickRandom(TRESSETTE_CAPPOTTO_MAKER_PHRASES, rng)),
+        reason: 'cappotto_maker',
+      };
+    }
+    if (victimBotIds.length > 0) {
+      return {
+        botId: pickRandom(victimBotIds, rng),
+        reaction: getReactionByText(pickRandom(TRESSETTE_CAPPOTTO_VICTIM_PHRASES, rng)),
+        reason: 'cappotto_victim',
+      };
+    }
+    return null;
+  }
+
+  // 2. Heavy Sciacquone on last trick
+  const lastWinnerRow = handEntry.results.find((r) => r.wonLastTrick);
+  if (!lastWinnerRow) return null;
+  const sciacquoneExtra = handEntry.sciacquonePoints - lastWinnerRow.rawCardPoints;
+  if (sciacquoneExtra < TRESSETTE_HEAVY_SCIACQUONE_EXTRA_THRESHOLD) {
+    return null;
+  }
+
+  const victimId = handEntry.lastTrickWinnerId;
+  if (isWillingBot(victimId)) {
+    return {
+      botId: victimId,
+      reaction: getReactionByText(pickRandom(BOT_ATTONNATO_VICTIM_PHRASES, rng)),
+      reason: 'heavy_sciacquone_victim',
+    };
+  }
+
+  const bystanderIds = Array.from(botById.keys()).filter(
+    (id) => id !== victimId && isWillingBot(id)
+  );
+  if (bystanderIds.length > 0 && rng() < 0.65) {
+    return {
+      botId: pickRandom(bystanderIds, rng),
+      reaction: getReactionByText(pickRandom(TRESSETTE_TABLE_MOCK_PHRASES, rng)),
+      reason: 'heavy_sciacquone_table',
+    };
+  }
+
+  return null;
+}
+
+export function chooseTressetteImpatientBotReaction(params: {
+  players: readonly TressettePlayerState[];
+  activePlayerId: string;
+  botPersonalities?: boolean;
+  rng?: () => number;
+}): { botId: string; reaction: PirateQuickReaction } | null {
+  const { players, activePlayerId, botPersonalities = false, rng = Math.random } = params;
+  const eligibleBots = players.filter(
+    (p) =>
+      p.isBot &&
+      p.id !== activePlayerId &&
+      shouldTressetteBotSpeak(p, botPersonalities, rng)
+  );
+  if (eligibleBots.length === 0) return null;
+
+  const speaker = pickRandom(eligibleBots, rng);
+  const phrase = pickRandom(BOT_IMPATIENT_PHRASES, rng);
+  return {
+    botId: speaker.id,
+    reaction: getReactionByText(phrase),
+  };
+}
+
+export function chooseTressetteAnytimeBeersBotReaction(params: {
+  players: readonly TressettePlayerState[];
+  roundIndex: number;
+  lastManualRoundByBot: Readonly<Record<string, number>>;
+  botPersonalities?: boolean;
+  rng?: () => number;
+}): { botId: string; reaction: PirateQuickReaction } | null {
+  const {
+    players,
+    roundIndex,
+    lastManualRoundByBot,
+    botPersonalities = false,
+    rng = Math.random,
+  } = params;
+  const bots = players.filter((p) => p.isBot);
+  if (bots.length === 0) return null;
+
+  const spokeThisRoundCount = bots.filter(
+    (b) => lastManualRoundByBot[b.id] === roundIndex
+  ).length;
+
+  const maxSpeakersThisRound = Math.max(1, Math.ceil(bots.length / 2));
+  if (spokeThisRoundCount >= maxSpeakersThisRound) {
+    return null;
+  }
+
+  const restedBots = bots.filter((b) => {
+    const lastRound = lastManualRoundByBot[b.id];
+    const rested = lastRound === undefined || lastRound < roundIndex - 1;
+    return rested && shouldTressetteBotSpeak(b, botPersonalities, rng);
+  });
+
+  if (restedBots.length === 0) {
+    return null;
+  }
+
+  if (spokeThisRoundCount > 0 && rng() >= 0.55) {
+    return null;
+  }
+
+  const speaker = pickRandom(restedBots, rng);
+  return {
+    botId: speaker.id,
+    reaction: getReactionByText('Beers?'),
+  };
+}

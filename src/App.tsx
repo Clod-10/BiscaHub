@@ -14,6 +14,14 @@ import {
   type BiscaMatchState,
   type BiscaRules,
 } from './games/bisca/biscaEngine';
+import {
+  buildTressetteMatchPlayerStats,
+  createTressetteMatch,
+  DEFAULT_TRESSETTE_RULES,
+  normalizeTressetteRules,
+  type TressetteMatchState,
+  type TressetteRules,
+} from './games/tressette/tressetteEngine';
 import { buildBiscaMatchPlayerStats, type PirateTitleCode } from './games/elo';
 import type {
   AbandonVerdict,
@@ -36,10 +44,13 @@ import {
 import { GoogleSignInModal } from './components/GoogleSignInModal';
 import { NicknameOnboardingModal } from './components/NicknameOnboardingModal';
 import {
+  DEFAULT_GAME_TYPE,
+  GAME_CATALOG,
   getSavedLastGameType,
   isPlayableGameType,
   normalizeGameType,
   saveLastGameType,
+  shouldShowGameSelector,
   type GameType,
 } from './games/gameTypes';
 import { HomepageCardFan } from './components/HomepageCardFan';
@@ -47,6 +58,7 @@ import { PirateCompassIcon } from './components/PirateCompassIcon';
 import { BiscaLobby, type LobbyPlayer } from './components/BiscaLobby';
 import { ConfirmLeaveModal } from './components/table/ConfirmLeaveModal';
 import type { OnlineGameActions } from './games/bisca/BiscaTable';
+import type { OnlineTressetteActions } from './games/tressette/TressetteTable';
 import { RulesModal } from './components/RulesModal';
 import { PrivacyModal } from './components/PrivacyModal';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
@@ -132,6 +144,14 @@ import {
   type QuickRejoinEligibility,
   type RoomTurnNudgePayload,
 } from './services/roomService';
+import {
+  isBiscaMatchState,
+  isBiscaRules,
+  isTressetteMatchState,
+  isTressetteRules,
+  type RealtimeGameRules,
+  type RealtimeMatchState,
+} from './services/realtimeProtocol';
 import { trackUnreadChatMeta, trackUnreadChatReaction } from './utils/liveChat';
 
 type ScreenMode = 'TITLE' | 'LOBBY' | 'PLAYING';
@@ -228,6 +248,8 @@ function pickNextCrewBot(
 
 const loadBiscaTable = () => import('./games/bisca/BiscaTable');
 const BiscaTable = lazy(loadBiscaTable);
+const loadTressetteTable = () => import('./games/tressette/TressetteTable');
+const TressetteTable = lazy(loadTressetteTable);
 const AccountProfileModal = lazy(() => import('./components/AccountProfileModal'));
 const LeaderboardModal = lazy(() => import('./components/LeaderboardModal'));
 const FriendsModal = lazy(() =>
@@ -248,7 +270,8 @@ export default function App() {
   const [deepLinkedCode, setDeepLinkedCode] = useState<string | null>(null);
   const [roomCode, setRoomCode] = useState(() => generateRoomCode());
   const [gameType, setGameType] = useState<GameType>(() => getSavedLastGameType());
-  const [rules, setRules] = useState<BiscaRules>(DEFAULT_BISCA_RULES);
+  const [biscaRules, setBiscaRules] = useState<BiscaRules>(DEFAULT_BISCA_RULES);
+  const [tressetteRules, setTressetteRules] = useState<TressetteRules>(DEFAULT_TRESSETTE_RULES);
   const botLobbyQueueRef = useRef<BotCrewMember[]>(buildRandomizedBotRoster());
   const [lobbyPlayers, setLobbyPlayers] = useState<LobbyPlayer[]>(() => [
     { id: 'human-1', name: 'Pirata', isBot: false },
@@ -258,7 +281,7 @@ export default function App() {
       isBot: true,
     })),
   ]);
-  const [match, setMatch] = useState<BiscaMatchState | null>(null);
+  const [match, setMatch] = useState<RealtimeMatchState | null>(null);
   const [rulesOpen, setRulesOpen] = useState(false);
   const [privacyOpen, setPrivacyOpen] = useState(false);
   const [leaderboardOpen, setLeaderboardOpen] = useState(false);
@@ -413,7 +436,7 @@ export default function App() {
   friendsOpenRef.current = friendsOpen;
   const leaderboardOpenRef = useRef(leaderboardOpen);
   leaderboardOpenRef.current = leaderboardOpen;
-  const activeMatchPhaseRef = useRef<BiscaMatchState['phase'] | null>(null);
+  const activeMatchPhaseRef = useRef<RealtimeMatchState['phase'] | null>(null);
   const signInOpenRef = useRef(accountAuth.webSignInModalOpen);
   signInOpenRef.current = accountAuth.webSignInModalOpen;
   const nicknameOnboardingOpenRef = useRef(Boolean(accountAuth.user?.needsNickname));
@@ -436,7 +459,8 @@ export default function App() {
   const chatLastReactionSeenAtRef = useRef<number>(Date.now());
   const [optimisticOnlineRules, setOptimisticOnlineRules] = useState<{
     roomCode: string;
-    rules: BiscaRules;
+    gameType: GameType;
+    rules: RealtimeGameRules;
   } | null>(null);
   const optimisticOnlineRulesRef = useRef(optimisticOnlineRules);
   optimisticOnlineRulesRef.current = optimisticOnlineRules;
@@ -857,20 +881,35 @@ export default function App() {
           );
 
           const pendingRules = optimisticOnlineRulesRef.current;
+          const incomingGameType = normalizeGameType(room.gameType);
           if (pendingRules && pendingRules.roomCode === room.roomCode) {
-            const sameRules =
-              room.rules.initialLives === pendingRules.rules.initialLives &&
-              room.rules.initialCards === pendingRules.rules.initialCards &&
-              room.rules.turnTimerSeconds === pendingRules.rules.turnTimerSeconds &&
-              room.rules.botDifficulty === pendingRules.rules.botDifficulty &&
-              Boolean(room.rules.bonusLifeOnBlindWin) ===
-                Boolean(pendingRules.rules.bonusLifeOnBlindWin) &&
-              Boolean(room.rules.ghostViewOnEliminated) ===
-                Boolean(pendingRules.rules.ghostViewOnEliminated) &&
-              Boolean(room.rules.botPersonalities) ===
-                Boolean(pendingRules.rules.botPersonalities);
-            if (sameRules) {
+            if (incomingGameType !== pendingRules.gameType) {
               setOptimisticOnlineRules(null);
+            } else if (isBiscaRules(room.rules) && isBiscaRules(pendingRules.rules)) {
+              const sameRules =
+                room.rules.initialLives === pendingRules.rules.initialLives &&
+                room.rules.initialCards === pendingRules.rules.initialCards &&
+                room.rules.turnTimerSeconds === pendingRules.rules.turnTimerSeconds &&
+                room.rules.botDifficulty === pendingRules.rules.botDifficulty &&
+                Boolean(room.rules.bonusLifeOnBlindWin) ===
+                  Boolean(pendingRules.rules.bonusLifeOnBlindWin) &&
+                Boolean(room.rules.ghostViewOnEliminated) ===
+                  Boolean(pendingRules.rules.ghostViewOnEliminated) &&
+                Boolean(room.rules.botPersonalities) ===
+                  Boolean(pendingRules.rules.botPersonalities);
+              if (sameRules) {
+                setOptimisticOnlineRules(null);
+              }
+            } else if (isTressetteRules(room.rules) && isTressetteRules(pendingRules.rules)) {
+              const sameRules =
+                room.rules.targetScore === pendingRules.rules.targetScore &&
+                room.rules.turnTimerSeconds === pendingRules.rules.turnTimerSeconds &&
+                room.rules.botDifficulty === pendingRules.rules.botDifficulty &&
+                Boolean(room.rules.botPersonalities) ===
+                  Boolean(pendingRules.rules.botPersonalities);
+              if (sameRules) {
+                setOptimisticOnlineRules(null);
+              }
             }
           }
 
@@ -1171,13 +1210,35 @@ export default function App() {
   const canStayInOnlineRoom =
     !isOnline || isUserStillRoomMember(onlineRoom, playerUid);
   const isHost = isOnline ? onlineRoom!.hostUid === playerUid : true;
-  const activeRules = isOnline
-    ? optimisticOnlineRules && optimisticOnlineRules.roomCode === onlineRoom!.roomCode
+  const activeGameType: GameType = isOnline
+    ? normalizeGameType(onlineRoom?.gameType)
+    : gameType;
+  const activeRules: RealtimeGameRules = isOnline
+    ? optimisticOnlineRules &&
+      optimisticOnlineRules.roomCode === onlineRoom!.roomCode &&
+      optimisticOnlineRules.gameType === activeGameType
       ? optimisticOnlineRules.rules
-      : { ...DEFAULT_BISCA_RULES, ...(onlineRoom!.rules ?? {}) }
-    : rules;
+      : activeGameType === 'tressette_perdere'
+        ? normalizeTressetteRules(isTressetteRules(onlineRoom!.rules) ? onlineRoom!.rules : undefined)
+        : isBiscaRules(onlineRoom!.rules)
+          ? { ...DEFAULT_BISCA_RULES, ...onlineRoom!.rules }
+          : DEFAULT_BISCA_RULES
+    : activeGameType === 'tressette_perdere'
+      ? tressetteRules
+      : biscaRules;
   const activeLobbyPlayers = isOnline ? (onlineRoom!.lobbyPlayers ?? []) : lobbyPlayers;
-  const activeMatch = isOnline ? (onlineRoom!.match ?? null) : match;
+  const activeMatch: RealtimeMatchState | null = isOnline
+    ? (onlineRoom!.match ?? null)
+    : match;
+
+  useEffect(() => {
+    if (screen !== 'LOBBY') return;
+    if (activeGameType === 'tressette_perdere') {
+      void loadTressetteTable();
+    } else {
+      void loadBiscaTable();
+    }
+  }, [screen, activeGameType]);
   const activeRoomCode = isOnline ? onlineRoom!.roomCode : roomCode;
   const activeHumanId = isOnline
     ? playerUid
@@ -1257,7 +1318,7 @@ export default function App() {
     if (accountAuth.authConfig?.perpetualIvan?.nickname) {
       return accountAuth.authConfig.perpetualIvan.nickname;
     }
-    if (activeMatch?.specialRulesByPlayer) {
+    if (activeMatch && isBiscaMatchState(activeMatch) && activeMatch.specialRulesByPlayer) {
       for (const [playerId, rulesList] of Object.entries(activeMatch.specialRulesByPlayer)) {
         if (rulesList.includes('legge_ivan_perpetua')) {
           const player = activeMatch.players.find((p) => p.id === playerId && !p.isBot);
@@ -1268,26 +1329,47 @@ export default function App() {
     return null;
   }, [accountAuth.authConfig?.perpetualIvan?.nickname, accountAuth.user, activeMatch]);
 
-  // Report completed offline Bisca matches to server stats when logged in (once per match; silent offline)
+  // Report completed offline matches (Bisca & Tressette) to server stats when logged in (once per match; silent offline)
   useEffect(() => {
     if (isOnline || !match || match.phase !== 'GAME_OVER') return;
     if (!accountAuth.user || accountAuth.user.needsNickname) return;
     const currentMatchId = offlineMatchIdRef.current;
     if (currentMatchId === 0 || reportedOfflineMatchIdRef.current === currentMatchId) return;
-    const humanRow = buildBiscaMatchPlayerStats(match).find((row) => row.playerId === activeHumanId);
-    if (!humanRow) return;
-    reportedOfflineMatchIdRef.current = currentMatchId;
-    void submitOfflineMatchStats({
-      gameType: 'bisca',
-      botDifficulty: match.rules.botDifficulty,
-      won: humanRow.isWinner,
-      bisca: {
-        roundsPlayed: humanRow.roundsPlayed,
-        exactBids: humanRow.exactBids,
-        livesLost: humanRow.livesLost,
-      },
-      badges: humanRow.badges,
-    });
+
+    if (isTressetteMatchState(match)) {
+      const humanRow = buildTressetteMatchPlayerStats(match).find(
+        (row) => row.playerId === activeHumanId
+      );
+      if (!humanRow) return;
+      reportedOfflineMatchIdRef.current = currentMatchId;
+      void submitOfflineMatchStats({
+        gameType: 'tressette_perdere',
+        botDifficulty: match.rules.botDifficulty,
+        won: humanRow.isWinner,
+        tressette: humanRow.tressette,
+        badges: {},
+      });
+      return;
+    }
+
+    if (isBiscaMatchState(match)) {
+      const humanRow = buildBiscaMatchPlayerStats(match).find(
+        (row) => row.playerId === activeHumanId
+      );
+      if (!humanRow) return;
+      reportedOfflineMatchIdRef.current = currentMatchId;
+      void submitOfflineMatchStats({
+        gameType: 'bisca',
+        botDifficulty: match.rules.botDifficulty,
+        won: humanRow.isWinner,
+        bisca: {
+          roundsPlayed: humanRow.roundsPlayed,
+          exactBids: humanRow.exactBids,
+          livesLost: humanRow.livesLost,
+        },
+        badges: humanRow.badges,
+      });
+    }
   }, [isOnline, match, accountAuth.user, activeHumanId]);
 
   // Keep savedAt timestamp fresh while actively connected so 60s quick rejoin stays warm on accidental refresh
@@ -1390,7 +1472,7 @@ export default function App() {
       setOnlineRoom(null);
       setLobbyPlayers(crew);
       setMatch(
-        createMatch(crew, rules, Math.random, {
+        createMatch(crew, biscaRules, Math.random, {
           randomizeSeating: true,
           randomizeDealer: true,
           ...(specialRules && specialRules.length > 0
@@ -1400,7 +1482,7 @@ export default function App() {
       );
       setScreen('PLAYING');
     },
-    [playerName, rules, accountAuth.user]
+    [playerName, biscaRules, accountAuth.user]
   );
 
   // Support ?autostart=1, ?room=CODE, PWA launchQueue, and Capacitor Android App Links / deep links
@@ -1530,10 +1612,14 @@ export default function App() {
     setRoomBusy(true);
     try {
       if (joinMode === 'create') {
+        const initialGameType = isPlayableGameType(gameType) ? gameType : DEFAULT_GAME_TYPE;
+        const initialRules: RealtimeGameRules =
+          initialGameType === 'tressette_perdere' ? tressetteRules : biscaRules;
         const { roomCode: createdCode, room: createdRoom } = await createOnlineRoom(
           playerUid,
           trimmedName,
-          rules
+          initialRules,
+          initialGameType
         );
         setSavedSession(saveRoomSession(createdCode, trimmedName));
         prevWsRoomStatusRef.current = { roomCode: createdRoom.roomCode, status: createdRoom.status };
@@ -1645,15 +1731,12 @@ export default function App() {
     setScreen('LOBBY');
   };
 
-  const activeGameType: GameType = isOnline
-    ? normalizeGameType(onlineRoom?.gameType)
-    : gameType;
-
   const handleSelectGameType = (nextGameType: GameType) => {
     if (!isPlayableGameType(nextGameType)) return;
     if (isOnline && onlineRoomCode) {
       if (!isHost) return;
       setRoomError(null);
+      setOptimisticOnlineRules(null);
       const ok = sendOnlineSetGameType(onlineRoomCode, nextGameType);
       if (!ok) {
         setRoomError('Connessione instabile: impossibile cambiare gioco ora.');
@@ -1662,23 +1745,46 @@ export default function App() {
       saveLastGameType(nextGameType);
       return;
     }
+    if (nextGameType === 'tressette_perdere') {
+      setTressetteRules((prev) =>
+        normalizeTressetteRules({
+          ...prev,
+          turnTimerSeconds: biscaRules.turnTimerSeconds,
+          botDifficulty: biscaRules.botDifficulty,
+          botPersonalities: biscaRules.botPersonalities,
+        })
+      );
+    } else if (nextGameType === 'bisca') {
+      setBiscaRules((prev) => ({
+        ...prev,
+        turnTimerSeconds: tressetteRules.turnTimerSeconds,
+        botDifficulty: tressetteRules.botDifficulty,
+        botPersonalities: tressetteRules.botPersonalities,
+      }));
+    }
     setGameType(nextGameType);
     saveLastGameType(nextGameType);
   };
 
-  const handleUpdateRules = (nextRules: BiscaRules) => {
-    const normalizedRules: BiscaRules = {
-      ...nextRules,
-      bonusLifeOnBlindWin:
-        nextRules.initialLives > 1 ? Boolean(nextRules.bonusLifeOnBlindWin) : false,
-      ghostViewOnEliminated: Boolean(nextRules.ghostViewOnEliminated),
-      botPersonalities: Boolean(nextRules.botPersonalities),
-    };
+  const handleUpdateRules = (nextRules: RealtimeGameRules) => {
+    const normalizedRules: RealtimeGameRules =
+      activeGameType === 'tressette_perdere' || isTressetteRules(nextRules)
+        ? normalizeTressetteRules(nextRules as Partial<TressetteRules>)
+        : {
+            ...(nextRules as BiscaRules),
+            bonusLifeOnBlindWin:
+              (nextRules as BiscaRules).initialLives > 1
+                ? Boolean((nextRules as BiscaRules).bonusLifeOnBlindWin)
+                : false,
+            ghostViewOnEliminated: Boolean((nextRules as BiscaRules).ghostViewOnEliminated),
+            botPersonalities: Boolean((nextRules as BiscaRules).botPersonalities),
+          };
     if (isOnline && onlineRoomCode) {
       if (!isHost) return;
       setRoomError(null);
       setOptimisticOnlineRules({
         roomCode: onlineRoomCode,
+        gameType: activeGameType,
         rules: normalizedRules,
       });
       const ok = sendOnlineUpdateRules(onlineRoomCode, normalizedRules);
@@ -1688,11 +1794,16 @@ export default function App() {
       }
       return;
     }
-    setRules(normalizedRules);
+    if (isTressetteRules(normalizedRules)) {
+      setTressetteRules(normalizedRules);
+    } else {
+      setBiscaRules(normalizedRules);
+    }
   };
 
   const handleAddBot = () => {
-    if (activeLobbyPlayers.length >= 8) return;
+    const gameMeta = GAME_CATALOG[activeGameType] ?? GAME_CATALOG[DEFAULT_GAME_TYPE];
+    if (activeLobbyPlayers.length >= gameMeta.maxPlayers) return;
     if (isOnline && !isHost) return;
     const preferredOrder = isOnline ? buildRandomizedBotRoster() : botLobbyQueueRef.current;
     const nextBot = pickNextCrewBot(activeLobbyPlayers, preferredOrder);
@@ -1723,13 +1834,20 @@ export default function App() {
     }
     const next = lobbyPlayers.filter((p) => p.id !== id);
     setLobbyPlayers(next);
-    if (next.length <= 5 && rules.initialCards === 6) {
-      setRules((r) => (r.initialCards === 6 ? { ...r, initialCards: 8 } : r));
+    if (next.length <= 5 && biscaRules.initialCards === 6) {
+      setBiscaRules((r) => (r.initialCards === 6 ? { ...r, initialCards: 8 } : r));
     }
   };
 
   const handleStartFromLobby = () => {
-    if (activeLobbyPlayers.length < 2 || roomBusy) return;
+    const gameMeta = GAME_CATALOG[activeGameType] ?? GAME_CATALOG[DEFAULT_GAME_TYPE];
+    if (
+      activeLobbyPlayers.length < gameMeta.minPlayers ||
+      activeLobbyPlayers.length > gameMeta.maxPlayers ||
+      roomBusy
+    ) {
+      return;
+    }
     if (isOnline) {
       if (!isHost || !onlineRoomCode) return;
       setRoomError(null);
@@ -1740,13 +1858,23 @@ export default function App() {
       }
       return;
     }
+    offlineMatchIdRef.current += 1;
+    if (activeGameType === 'tressette_perdere') {
+      setMatch(
+        createTressetteMatch(lobbyPlayers, tressetteRules, Math.random, {
+          randomizeSeating: true,
+          randomizeDealer: true,
+        })
+      );
+      setScreen('PLAYING');
+      return;
+    }
     const localResolvedRules: BiscaRules =
       lobbyPlayers.length <= 2
-        ? { ...rules, bonusLifeOnBlindWin: false }
-        : rules;
+        ? { ...biscaRules, bonusLifeOnBlindWin: false }
+        : biscaRules;
     const localHumanId = lobbyPlayers[0]?.id ?? 'human-1';
     const localSpecialRules = accountAuth.user?.specialRules;
-    offlineMatchIdRef.current += 1;
     setMatch(
       createMatch(lobbyPlayers, localResolvedRules, Math.random, {
         randomizeSeating: true,
@@ -1759,13 +1887,27 @@ export default function App() {
     setScreen('PLAYING');
   };
 
-  const handleMatchTransition = useCallback(
+  const handleBiscaMatchTransition = useCallback(
     (updater: (current: BiscaMatchState) => BiscaMatchState | null): boolean => {
       if (isOnline) {
         return true;
       }
       setMatch((prev) => {
-        if (!prev) return prev;
+        if (!prev || !isBiscaMatchState(prev)) return prev;
+        return updater(prev) ?? prev;
+      });
+      return true;
+    },
+    [isOnline]
+  );
+
+  const handleTressetteMatchTransition = useCallback(
+    (updater: (current: TressetteMatchState) => TressetteMatchState | null): boolean => {
+      if (isOnline) {
+        return true;
+      }
+      setMatch((prev) => {
+        if (!prev || !isTressetteMatchState(prev)) return prev;
         return updater(prev) ?? prev;
       });
       return true;
@@ -1786,6 +1928,18 @@ export default function App() {
       ) => sendOnlinePlayCard(onlineRoomCode, cardId, roundIndex, turnIndex, aceChoice),
       setPremove: (cardId: string, roundIndex: number, aceChoice?: AceDenariChoice) =>
         sendOnlineSetPremove(onlineRoomCode, cardId, roundIndex, aceChoice),
+      clearPremove: (roundIndex: number) => sendOnlineClearPremove(onlineRoomCode, roundIndex),
+      nextRound: (roundIndex: number) => sendOnlineNextRound(onlineRoomCode, roundIndex),
+    };
+  }, [isOnline, onlineRoomCode]);
+
+  const onlineTressetteActions = useMemo<OnlineTressetteActions | undefined>(() => {
+    if (!isOnline || !onlineRoomCode) return undefined;
+    return {
+      playCard: (cardId: string, roundIndex: number, turnIndex: number) =>
+        sendOnlinePlayCard(onlineRoomCode, cardId, roundIndex, turnIndex),
+      setPremove: (cardId: string, roundIndex: number) =>
+        sendOnlineSetPremove(onlineRoomCode, cardId, roundIndex),
       clearPremove: (roundIndex: number) => sendOnlineClearPremove(onlineRoomCode, roundIndex),
       nextRound: (roundIndex: number) => sendOnlineNextRound(onlineRoomCode, roundIndex),
     };
@@ -1828,13 +1982,22 @@ export default function App() {
       }
       return;
     }
+    offlineMatchIdRef.current += 1;
+    if (activeGameType === 'tressette_perdere') {
+      setMatch(
+        createTressetteMatch(lobbyPlayers, tressetteRules, Math.random, {
+          randomizeSeating: true,
+          randomizeDealer: true,
+        })
+      );
+      return;
+    }
     const localResolvedRules: BiscaRules =
       lobbyPlayers.length <= 2
-        ? { ...rules, bonusLifeOnBlindWin: false }
-        : rules;
+        ? { ...biscaRules, bonusLifeOnBlindWin: false }
+        : biscaRules;
     const localHumanId = lobbyPlayers[0]?.id ?? 'human-1';
     const localSpecialRules = accountAuth.user?.specialRules;
-    offlineMatchIdRef.current += 1;
     setMatch(
       createMatch(lobbyPlayers, localResolvedRules, Math.random, {
         randomizeSeating: true,
@@ -1983,6 +2146,14 @@ export default function App() {
                   <h1 className="font-display text-[2rem] sm:text-5xl font-bold tracking-tight text-[#fdf8ec] leading-[1.08] sm:leading-[1.1] [text-wrap:balance]">
                     BiscaHub: la maledizione del piccione fantasma
                   </h1>
+                  {shouldShowGameSelector() && (
+                    <div
+                      data-testid="homepage-multigame-subtitle"
+                      className="text-[11px] sm:text-xs font-mono-num uppercase tracking-[0.16em] text-[#d4a74a]"
+                    >
+                      Bisca · Tressette · Briscola
+                    </div>
+                  )}
                   <p className="text-sm sm:text-base text-[#cbbba0] max-w-md leading-relaxed">
                     Raduna la ciurma, versa il rum e sfida altri corsari tra bluff e piccioni.
                     Segui sempre il codice dei pirati: attonnare il serpiente, ad ogni costo.
@@ -2358,57 +2529,110 @@ export default function App() {
             </div>
           }
         >
-          <BiscaTable
-            match={activeMatch}
-            humanId={activeHumanId}
-            humanName={activeHumanName}
-            roomCode={activeRoomCode}
-            isOnline={isOnline}
-            isHost={isHost}
-            isLocalNetworkOnline={isNetworkOnline && isWsConnected}
-            hostUid={onlineRoom?.hostUid}
-            offlineUids={onlineRoom?.offlineUids}
-            isRankedMatch={Boolean(onlineRoom?.isRankedMatch)}
-            matchEloUpdates={onlineRoom?.matchEloUpdates}
-            verifiedAccountsByUid={activeVerifiedAccountsByUid}
-            creatorUids={activeCreatorUids}
-            playerTitlesByUid={activePlayerTitlesByUid}
-            onOpenPlayerProfile={(accountId) => setProfileModalUserId(accountId)}
-            serverClockOffsetMs={serverClockOffsetMs}
-            turnStartedAt={onlineRoom?.turnStartedAt ?? null}
-            turnDeadlineAt={onlineRoom?.turnDeadlineAt ?? null}
-            bidPauseUntil={onlineRoom?.bidPauseUntil ?? null}
-            lastNudgeAt={onlineRoom?.lastNudgeAt ?? null}
-            reactionCountsThisHand={
-              onlineRoom?.reactionCountsThisHand ?? onlineRoom?.reactionCountsThisRound
-            }
-            activeTurnNudge={activeTurnNudge}
-            onNudgeTurn={
-              isOnline && onlineRoomCode ? () => void sendOnlineNudgeTurn(onlineRoomCode) : undefined
-            }
-            rulesOpen={rulesOpen}
-            roomError={roomError}
-            onDismissRoomError={() => setRoomError(null)}
-            reactions={onlineRoom?.reactions}
-            botReaction={onlineRoom?.botReaction}
-            rematchReadyUids={onlineRoom?.rematchReadyUids}
-            chatOpen={isOnline && chatOpen}
-            chatUnreadCount={isOnline ? chatUnread.count : 0}
-            chatUnreadMentioned={isOnline ? chatUnread.mentioned : false}
-            chatOpenUnreadCount={isOnline ? chatOpenUnreadCount : 0}
-            onConsumeChatOpenUnread={handleConsumeChatOpenUnread}
-            onToggleChat={isOnline ? handleToggleChat : undefined}
-            onCloseChat={handleCloseChat}
-            onSendReaction={handleSendReaction}
-            onConvertPlayerToBot={handleConvertPlayerToBot}
-            onToggleRematchReady={handleToggleRematchReady}
-            onlineActions={onlineGameActions}
-            onMatchTransition={handleMatchTransition}
-            onRestartMatch={handleRestartMatch}
-            onOpenRules={() => setRulesOpen(true)}
-            onLeave={handleLeaveGame}
-            onRegisterBackHandler={handleRegisterTableBackHandler}
-          />
+          {isTressetteMatchState(activeMatch) ? (
+            <TressetteTable
+              match={activeMatch}
+              humanId={activeHumanId}
+              humanName={activeHumanName}
+              roomCode={activeRoomCode}
+              isOnline={isOnline}
+              isHost={isHost}
+              isLocalNetworkOnline={isNetworkOnline && isWsConnected}
+              hostUid={onlineRoom?.hostUid}
+              offlineUids={onlineRoom?.offlineUids}
+              isRankedMatch={Boolean(onlineRoom?.isRankedMatch)}
+              matchEloUpdates={onlineRoom?.matchEloUpdates}
+              verifiedAccountsByUid={activeVerifiedAccountsByUid}
+              creatorUids={activeCreatorUids}
+              playerTitlesByUid={activePlayerTitlesByUid}
+              onOpenPlayerProfile={(accountId) => setProfileModalUserId(accountId)}
+              serverClockOffsetMs={serverClockOffsetMs}
+              turnStartedAt={onlineRoom?.turnStartedAt ?? null}
+              turnDeadlineAt={onlineRoom?.turnDeadlineAt ?? null}
+              lastNudgeAt={onlineRoom?.lastNudgeAt ?? null}
+              reactionCountsThisHand={
+                onlineRoom?.reactionCountsThisHand ?? onlineRoom?.reactionCountsThisRound
+              }
+              activeTurnNudge={activeTurnNudge}
+              onNudgeTurn={
+                isOnline && onlineRoomCode ? () => void sendOnlineNudgeTurn(onlineRoomCode) : undefined
+              }
+              rulesOpen={rulesOpen}
+              roomError={roomError}
+              onDismissRoomError={() => setRoomError(null)}
+              reactions={onlineRoom?.reactions}
+              botReaction={onlineRoom?.botReaction}
+              rematchReadyUids={onlineRoom?.rematchReadyUids}
+              chatOpen={isOnline && chatOpen}
+              chatUnreadCount={isOnline ? chatUnread.count : 0}
+              chatUnreadMentioned={isOnline ? chatUnread.mentioned : false}
+              chatOpenUnreadCount={isOnline ? chatOpenUnreadCount : 0}
+              onConsumeChatOpenUnread={handleConsumeChatOpenUnread}
+              onToggleChat={isOnline ? handleToggleChat : undefined}
+              onCloseChat={handleCloseChat}
+              onSendReaction={handleSendReaction}
+              onConvertPlayerToBot={handleConvertPlayerToBot}
+              onToggleRematchReady={handleToggleRematchReady}
+              onlineActions={onlineTressetteActions}
+              onMatchTransition={handleTressetteMatchTransition}
+              onRestartMatch={handleRestartMatch}
+              onOpenRules={() => setRulesOpen(true)}
+              onLeave={handleLeaveGame}
+              onRegisterBackHandler={handleRegisterTableBackHandler}
+            />
+          ) : isBiscaMatchState(activeMatch) ? (
+            <BiscaTable
+              match={activeMatch}
+              humanId={activeHumanId}
+              humanName={activeHumanName}
+              roomCode={activeRoomCode}
+              isOnline={isOnline}
+              isHost={isHost}
+              isLocalNetworkOnline={isNetworkOnline && isWsConnected}
+              hostUid={onlineRoom?.hostUid}
+              offlineUids={onlineRoom?.offlineUids}
+              isRankedMatch={Boolean(onlineRoom?.isRankedMatch)}
+              matchEloUpdates={onlineRoom?.matchEloUpdates}
+              verifiedAccountsByUid={activeVerifiedAccountsByUid}
+              creatorUids={activeCreatorUids}
+              playerTitlesByUid={activePlayerTitlesByUid}
+              onOpenPlayerProfile={(accountId) => setProfileModalUserId(accountId)}
+              serverClockOffsetMs={serverClockOffsetMs}
+              turnStartedAt={onlineRoom?.turnStartedAt ?? null}
+              turnDeadlineAt={onlineRoom?.turnDeadlineAt ?? null}
+              bidPauseUntil={onlineRoom?.bidPauseUntil ?? null}
+              lastNudgeAt={onlineRoom?.lastNudgeAt ?? null}
+              reactionCountsThisHand={
+                onlineRoom?.reactionCountsThisHand ?? onlineRoom?.reactionCountsThisRound
+              }
+              activeTurnNudge={activeTurnNudge}
+              onNudgeTurn={
+                isOnline && onlineRoomCode ? () => void sendOnlineNudgeTurn(onlineRoomCode) : undefined
+              }
+              rulesOpen={rulesOpen}
+              roomError={roomError}
+              onDismissRoomError={() => setRoomError(null)}
+              reactions={onlineRoom?.reactions}
+              botReaction={onlineRoom?.botReaction}
+              rematchReadyUids={onlineRoom?.rematchReadyUids}
+              chatOpen={isOnline && chatOpen}
+              chatUnreadCount={isOnline ? chatUnread.count : 0}
+              chatUnreadMentioned={isOnline ? chatUnread.mentioned : false}
+              chatOpenUnreadCount={isOnline ? chatOpenUnreadCount : 0}
+              onConsumeChatOpenUnread={handleConsumeChatOpenUnread}
+              onToggleChat={isOnline ? handleToggleChat : undefined}
+              onCloseChat={handleCloseChat}
+              onSendReaction={handleSendReaction}
+              onConvertPlayerToBot={handleConvertPlayerToBot}
+              onToggleRematchReady={handleToggleRematchReady}
+              onlineActions={onlineGameActions}
+              onMatchTransition={handleBiscaMatchTransition}
+              onRestartMatch={handleRestartMatch}
+              onOpenRules={() => setRulesOpen(true)}
+              onLeave={handleLeaveGame}
+              onRegisterBackHandler={handleRegisterTableBackHandler}
+            />
+          ) : null}
         </Suspense>
       )}
 
@@ -2416,6 +2640,7 @@ export default function App() {
         <RulesModal
           isOpen={rulesOpen}
           onClose={() => setRulesOpen(false)}
+          initialGameType={activeGameType}
           rules={activeRules}
           playerCount={activeLobbyPlayers.length}
           perpetualIvanNickname={perpetualIvanNickname}
@@ -2454,6 +2679,7 @@ export default function App() {
         <Suspense fallback={null}>
           <AccountProfileModal
             userId={profileModalUserId}
+            initialGameType={activeGameType}
             isSelfFallback={Boolean(accountAuth.user && profileModalUserId === accountAuth.user.id)}
             isInOnlineRoom={isOnline}
             isViewerLoggedIn={accountAuth.isLoggedIn}

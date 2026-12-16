@@ -21,7 +21,7 @@ export function getOpponentSeatBoxClass(params: {
       : params.isCreator
         ? 'bg-gradient-to-br from-[#23180d]/95 via-[#18110a]/90 to-[#120d09]/90 border-[#e7b952]/70 shadow-[0_0_16px_rgba(212,167,74,0.18)]'
         : 'bg-[#120d0a]/85 border-white/10';
-  return `rounded-xl px-2 py-1.5 sm:px-3.5 sm:py-2 border text-[11px] sm:text-xs w-full min-w-0 lg:w-auto ${widthClass} transition-all duration-200 ${
+  return `rounded-xl px-1.5 min-[390px]:px-2 py-1.5 sm:px-3.5 sm:py-2 border text-[11px] sm:text-xs w-full min-w-0 lg:w-auto ${widthClass} transition-all duration-200 ${
     params.eliminated ? 'opacity-40' : ''
   } ${params.clickable ? 'cursor-pointer' : ''} ${stateClass}`;
 }

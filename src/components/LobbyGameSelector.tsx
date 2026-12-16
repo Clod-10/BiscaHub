@@ -48,20 +48,21 @@ export const LobbyGameSelector: React.FC<LobbyGameSelectorProps> = ({
         </span>
       </div>
 
-      <div role="tablist" aria-label="Seleziona gioco" className="grid grid-cols-3 gap-2">
+      <div role="tablist" aria-label="Seleziona gioco" className="grid grid-cols-3 gap-1.5 sm:gap-2">
         {ALL_GAME_TYPES.map((id) => {
           const entry = GAME_CATALOG[id];
           const playable = isPlayableGameType(id, playableGames);
           const eligibility = getGameSeatEligibility(id, playerCount);
+          const exceedsMaxSeats = playerCount > entry.maxPlayers;
           const isSelected = selectedGame === id;
-          const isDisabled = !canEdit || !playable || !eligibility.eligible;
+          const isDisabled = !canEdit || !playable || exceedsMaxSeats;
           const disabledReason = !playable
             ? `${entry.label}: in arrivo`
             : !eligibility.eligible
               ? eligibility.reason
               : undefined;
 
-          if (disabledReason && playable) {
+          if (playable && disabledReason && (exceedsMaxSeats || isSelected)) {
             disabledNotices.push(disabledReason);
           }
 
@@ -79,15 +80,20 @@ export const LobbyGameSelector: React.FC<LobbyGameSelectorProps> = ({
                   onSelectGame(id);
                 }
               }}
-              className={`py-2 px-1.5 rounded-lg text-[11px] sm:text-xs font-semibold transition-colors whitespace-nowrap truncate ${
+              className={`min-w-0 py-2 px-1 sm:px-2 rounded-lg text-[11px] sm:text-xs font-semibold transition-colors flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 ${
                 isSelected
                   ? 'bg-[#d4a74a] text-[#140e09]'
-                  : !playable || !eligibility.eligible
+                  : !playable || exceedsMaxSeats
                     ? 'bg-[#110c09]/50 border border-white/5 text-[#5e5240] cursor-not-allowed'
                     : 'bg-[#110c09] border border-white/10 text-[#d6cbb8] hover:border-white/25'
-              } ${!canEdit && playable && eligibility.eligible ? 'opacity-75 cursor-default' : !isDisabled ? 'cursor-pointer' : ''}`}
+              } ${!canEdit && playable && !exceedsMaxSeats ? 'opacity-75 cursor-default' : !isDisabled ? 'cursor-pointer' : ''}`}
             >
-              {entry.label}
+              <span className="truncate max-w-full">{entry.label}</span>
+              {!playable && (
+                <span className="text-[8.5px] sm:text-[9px] uppercase tracking-wider px-1 py-0.2 rounded bg-white/5 text-[#8f7e64] leading-tight shrink-0">
+                  Presto
+                </span>
+              )}
             </button>
           );
         })}

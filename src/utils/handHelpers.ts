@@ -963,5 +963,55 @@ export function getCardFlightOrigin(
   return { x, y };
 }
 
+export interface CenterTrickDragUiState {
+  isActive: boolean;
+  promptText: string | null;
+  highlightTarget: 'none' | 'empty_slot' | 'trick_zone';
+}
+
+/**
+ * Resolves unified drag feedback for both Bisca and Tressette tables:
+ * - Replaces the center turn label in-place (never overlaps with an absolute label).
+ * - Highlights ONLY the empty card slot when tableTrick is empty (no double rectangle),
+ *   or ONLY the outer trick zone once cards are already on the felt.
+ */
+export function getCenterTrickDragUiState(params: {
+  isDragging: boolean;
+  isReadyToPlay: boolean;
+  phase: string;
+  tableTrickLength: number;
+  canPlayNow: boolean;
+  canPremoveNow: boolean;
+}): CenterTrickDragUiState {
+  const isActive =
+    params.isDragging &&
+    ((params.canPlayNow && params.phase === 'PLAYING') ||
+      (params.canPremoveNow &&
+        (params.phase === 'PLAYING' || params.phase === 'TRICK_COMPLETE')));
+
+  if (!isActive) {
+    return {
+      isActive: false,
+      promptText: null,
+      highlightTarget: 'none',
+    };
+  }
+
+  const promptText = params.canPlayNow
+    ? params.isReadyToPlay
+      ? 'Rilascia per giocare'
+      : 'Trascina verso il banco'
+    : params.isReadyToPlay
+      ? 'Rilascia per premove'
+      : 'Trascina per premove';
+
+  return {
+    isActive: true,
+    promptText,
+    highlightTarget: params.tableTrickLength === 0 ? 'empty_slot' : 'trick_zone',
+  };
+}
+
+
 
 

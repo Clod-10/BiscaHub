@@ -1,23 +1,25 @@
-import type { BiscaMatchState, BiscaRules } from '../../../src/games/bisca/biscaEngine';
+import type { MatchLuckContext } from '../../../src/games/elo';
 import type { GameType } from '../../../src/games/gameTypes';
 import type { SpecialRuleId } from '../../../src/services/accountProtocol';
 import type {
   ClientWsMessage,
   LobbyPlayer,
   RealtimeBotReaction,
+  RealtimeGameRules,
+  RealtimeMatchState,
 } from '../../../src/services/realtimeProtocol';
 
 /**
  * Union of supported game rules on the server.
- * Widens to `BiscaRules | TressetteRules | BriscolaRules` in Phases 3–4.
+ * Widens to `BiscaRules | TressetteRules | BriscolaRules` across Phases 3–4.
  */
-export type RoomRules = BiscaRules;
+export type RoomRules = RealtimeGameRules;
 
 /**
  * Union of supported live match states on the server.
- * Widens to `BiscaMatchState | TressetteMatchState | BriscolaMatchState` in Phases 3–4.
+ * Widens to `BiscaMatchState | TressetteMatchState | BriscolaMatchState` across Phases 3–4.
  */
-export type RoomMatchState = BiscaMatchState;
+export type RoomMatchState = RealtimeMatchState;
 
 export interface GameSeatSummary {
   id: string;
@@ -117,6 +119,8 @@ export interface ServerGameAdapter<TRules = RoomRules, TMatch = RoomMatchState> 
   resolveRulesForMatchStart(rules: TRules, lobbyPlayerCount: number): TRules;
   /** True when the configured bot level is eligible for ranked ELO matches (Avanzato = 'difficile'). */
   isBotDifficultyRanked(rules: TRules): boolean;
+  /** Optional luck-adjusted ELO weight parameters derived from match rules (e.g. lives/cards or targetScore). */
+  getMatchLuckContext?(rules: TRules): MatchLuckContext | undefined;
 
   // Match lifecycle & game-agnostic inspection
   createMatch(

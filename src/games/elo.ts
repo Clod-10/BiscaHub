@@ -25,6 +25,8 @@ export interface MatchLuckContext {
   initialLives?: number;
   /** Bisca starting cards (1..8, default 5). More cards = deeper trick strategy. */
   initialCards?: number;
+  /** Tressette target score (31 | 51 | 71 | 101, default 71). Higher target = more hands & less variance. */
+  tressetteTargetScore?: number;
 }
 
 export interface EloUpdateResult {
@@ -293,7 +295,19 @@ export function computeMatchLuckWeight(context?: MatchLuckContext | null): numbe
         : Math.min(1.12, 1 + (cards - 5) * 0.035);
   }
 
-  const raw = livesFactor * cardsFactor;
+  let tressetteTargetFactor = 1;
+  if (
+    typeof context.tressetteTargetScore === 'number' &&
+    Number.isFinite(context.tressetteTargetScore)
+  ) {
+    const target = Math.max(31, Math.min(101, Math.round(context.tressetteTargetScore)));
+    tressetteTargetFactor =
+      target <= 71
+        ? 0.72 + ((target - 31) / 40) * 0.28
+        : Math.min(1.15, 1 + ((target - 71) / 30) * 0.15);
+  }
+
+  const raw = livesFactor * cardsFactor * tressetteTargetFactor;
   return round2(Math.max(MIN_LUCK_WEIGHT, Math.min(MAX_LUCK_WEIGHT, raw)));
 }
 

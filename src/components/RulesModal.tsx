@@ -1,17 +1,34 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Award, BookOpen, Sparkles, Trophy, X } from 'lucide-react';
+import { Award, BookOpen, Calculator, Sparkles, Trophy, X } from 'lucide-react';
 import {
   buildRoundSequence,
+  DEFAULT_BISCA_RULES,
   PIRATE_AWARD_DEFINITIONS,
   type BiscaRules,
 } from '../games/bisca/biscaEngine';
+import {
+  DEFAULT_TRESSETTE_RULES,
+  type TressetteRules,
+} from '../games/tressette/tressetteEngine';
+import {
+  GAME_CATALOG,
+  isPlayableGameType,
+  PLAYABLE_GAME_TYPES,
+  shouldShowGameSelector,
+  type GameType,
+} from '../games/gameTypes';
+import {
+  isBiscaRules,
+  isTressetteRules,
+  type RealtimeGameRules,
+} from '../services/realtimeProtocol';
 import {
   ADVANCED_BOT_ELO,
   INITIAL_ELO,
   LEADERBOARD_MIN_GAMES,
   RANKED_SOLO_MIN_BOTS,
 } from '../services/accountProtocol';
-import { ALL_RANKS } from '../data/deck';
+import { ALL_RANKS, type Rank } from '../data/deck';
 import { ELO_PLACEMENT_GAMES, type PirateTitleCode } from '../games/elo';
 import { InfinityPlusMark } from './InfinityPlusMark';
 import { PirateCard } from './PirateCard';
@@ -47,10 +64,22 @@ const SUIT_TITLES: Record<(typeof SUITS_ORDER)[number], string> = {
 };
 const RANK_LABELS = ['1° Più forte', '2° Seme', '3° Seme', '4° Più debole'];
 
-type RulesChapterId = 'gioco' | 'speciali' | 'elo' | 'badge';
+const TRESSETTE_STRENGTH_ORDER: readonly Rank[] = [4, 5, 6, 7, 8, 9, 10, 1, 2, 3];
 
-const RULES_CHAPTERS: ReadonlyArray<{
-  id: RulesChapterId;
+const TRESSETTE_DECK_ROWS: ReadonlyArray<{ players: string; cards: string; note: string }> = [
+  { players: '4 giocatori', cards: '10 carte', note: 'Mazzo intero da 40' },
+  { players: '5 giocatori', cards: '8 carte', note: 'Mazzo intero da 40' },
+  { players: '6 giocatori', cards: '6 carte', note: 'Senza i quattro 4' },
+  { players: '7 giocatori', cards: '5 carte', note: 'Senza i quattro 4 + un 5 scoperto' },
+  { players: '8 giocatori', cards: '5 carte', note: 'Mazzo intero da 40' },
+];
+
+type BiscaRulesChapterId = 'gioco' | 'speciali' | 'elo' | 'badge';
+type TressetteRulesChapterId = 'gioco' | 'punti' | 'elo';
+type RulesChapterId = BiscaRulesChapterId | TressetteRulesChapterId;
+
+const BISCA_RULES_CHAPTERS: ReadonlyArray<{
+  id: BiscaRulesChapterId;
   num: string;
   label: string;
   shortLabel: string;
@@ -62,10 +91,23 @@ const RULES_CHAPTERS: ReadonlyArray<{
   { id: 'badge', num: '4', label: 'Badge Pirata', shortLabel: 'Badge', Icon: Award },
 ];
 
+const TRESSETTE_RULES_CHAPTERS: ReadonlyArray<{
+  id: TressetteRulesChapterId;
+  num: string;
+  label: string;
+  shortLabel: string;
+  Icon: React.ComponentType<{ className?: string }>;
+}> = [
+  { id: 'gioco', num: '1', label: 'Regole & Gerarchia', shortLabel: 'Gioco', Icon: BookOpen },
+  { id: 'punti', num: '2', label: 'Punti, Sciacquone & Cappotto', shortLabel: 'Punti', Icon: Calculator },
+  { id: 'elo', num: '3', label: 'Classifica & ELO', shortLabel: 'ELO', Icon: Trophy },
+];
+
 interface RulesModalProps {
   isOpen: boolean;
   onClose: () => void;
-  rules: BiscaRules;
+  initialGameType?: GameType;
+  rules: RealtimeGameRules;
   playerCount?: number;
   perpetualIvanNickname?: string | null;
 }
@@ -73,23 +115,28 @@ interface RulesModalProps {
 export const RulesModal: React.FC<RulesModalProps> = ({
   isOpen,
   onClose,
+  initialGameType = 'bisca',
   rules,
   playerCount = 4,
   perpetualIvanNickname = null,
 }) => {
+  const [selectedGame, setSelectedGame] = useState<GameType>(() =>
+    isPlayableGameType(initialGameType) ? initialGameType : 'bisca'
+  );
   const [activeChapter, setActiveChapter] = useState<RulesChapterId>('gioco');
   const bodyRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     if (!isOpen) return;
+    setSelectedGame(isPlayableGameType(initialGameType) ? initialGameType : 'bisca');
     setActiveChapter('gioco');
-  }, [isOpen]);
+  }, [isOpen, initialGameType]);
 
   useEffect(() => {
     if (bodyRef.current) {
       bodyRef.current.scrollTop = 0;
     }
-  }, [activeChapter, isOpen]);
+  }, [selectedGame, activeChapter, isOpen]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -105,25 +152,32 @@ export const RulesModal: React.FC<RulesModalProps> = ({
 
   if (!isOpen) return null;
 
-  const sequence = buildRoundSequence(rules.initialCards, playerCount);
-  const effectiveStart = sequence[0] ?? rules.initialCards;
+  const biscaRules: BiscaRules = isBiscaRules(rules) ? rules : DEFAULT_BISCA_RULES;
+  const tressetteRules: TressetteRules = isTressetteRules(rules)
+    ? rules
+    : DEFAULT_TRESSETTE_RULES;
+  const sequence = buildRoundSequence(biscaRules.initialCards, playerCount);
+  const effectiveStart = sequence[0] ?? biscaRules.initialCards;
+  const isTressette = selectedGame === 'tressette_perdere';
+  const activeChapters = isTressette ? TRESSETTE_RULES_CHAPTERS : BISCA_RULES_CHAPTERS;
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-3 sm:p-4 animate-modal-backdrop"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-2.5 sm:p-4 animate-modal-backdrop"
       role="dialog"
       aria-modal="true"
       aria-labelledby="rules-modal-title"
+      data-testid="rules-modal"
       onClick={onClose}
     >
       <div
-        className="w-full max-w-3xl max-h-[88vh] flex flex-col rounded-xl bg-[#19120d] border border-[#d4a74a]/30 shadow-2xl p-4 sm:p-6 text-[#f5ecd8] animate-modal-panel"
+        className="w-full max-w-3xl max-h-[88dvh] flex flex-col rounded-xl bg-[#19120d] border border-[#d4a74a]/30 shadow-2xl p-4 sm:p-6 text-[#f5ecd8] animate-modal-panel"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="flex items-start justify-between gap-4 pb-3.5 border-b border-white/10 shrink-0">
-          <div>
-            <h2 id="rules-modal-title" className="font-display text-2xl font-bold text-[#fdf8ec]">
+        <div className="flex items-start justify-between gap-4 pb-3 border-b border-white/10 shrink-0">
+          <div className="min-w-0">
+            <h2 id="rules-modal-title" className="font-display text-xl sm:text-2xl font-bold text-[#fdf8ec]">
               Codice dei Pirati
             </h2>
             <p className="text-xs text-[#cbbba0] mt-1">
@@ -134,19 +188,56 @@ export const RulesModal: React.FC<RulesModalProps> = ({
             type="button"
             onClick={onClose}
             aria-label="Chiudi regolamento"
-            className="p-2 rounded-lg text-[#cbbba0] hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
+            className="p-2 rounded-lg text-[#cbbba0] hover:text-white hover:bg-white/10 transition-colors cursor-pointer shrink-0"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
+        {/* Game Tabs (Bisca | Tressette a perdere) */}
+        {shouldShowGameSelector() && (
+          <div
+            role="tablist"
+            aria-label="Scegli regolamento del gioco"
+            className="grid grid-cols-2 gap-1.5 pt-2.5 pb-1 shrink-0"
+          >
+            {PLAYABLE_GAME_TYPES.map((gid) => {
+              const entry = GAME_CATALOG[gid];
+              const isSelected = selectedGame === gid;
+              return (
+                <button
+                  key={gid}
+                  type="button"
+                  role="tab"
+                  aria-selected={isSelected}
+                  data-testid={`rules-game-tab-${gid}`}
+                  onClick={() => {
+                    setSelectedGame(gid);
+                    setActiveChapter('gioco');
+                  }}
+                  className={`py-2 px-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer truncate ${
+                    isSelected
+                      ? 'bg-[#d4a74a] text-[#140e09]'
+                      : 'bg-[#110c09] border border-white/10 text-[#cbbba0] hover:text-[#fdf8ec] hover:border-[#d4a74a]/45'
+                  }`}
+                >
+                  <span className="sm:hidden">{entry.label}</span>
+                  <span className="hidden sm:inline">{entry.fullTitle}</span>
+                </button>
+              );
+            })}
+          </div>
+        )}
+
         {/* Chapter Index Tabs */}
         <div
           role="tablist"
           aria-label="Capitoli del regolamento"
-          className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 py-3 border-b border-white/10 shrink-0"
+          className={`grid ${
+            isTressette ? 'grid-cols-3' : 'grid-cols-2 sm:grid-cols-4'
+          } gap-1.5 py-2.5 sm:py-3 border-b border-white/10 shrink-0`}
         >
-          {RULES_CHAPTERS.map(({ id, num, label, Icon }) => {
+          {activeChapters.map(({ id, num, label, shortLabel, Icon }) => {
             const isActive = activeChapter === id;
             return (
               <button
@@ -157,14 +248,17 @@ export const RulesModal: React.FC<RulesModalProps> = ({
                 aria-selected={isActive}
                 aria-controls={`rules-panel-${id}`}
                 onClick={() => setActiveChapter(id)}
-                className={`flex items-center justify-center gap-1.5 rounded-lg border px-2.5 py-2 text-xs font-medium transition-colors cursor-pointer ${
+                className={`flex items-center justify-center gap-1 sm:gap-1.5 rounded-lg border px-2 sm:px-2.5 py-2 text-[11px] sm:text-xs font-medium transition-colors cursor-pointer min-w-0 ${
                   isActive
                     ? 'bg-[#2b1e12] border-[#d4a74a] text-[#f5d078] shadow-sm'
                     : 'bg-[#110c09] border-white/10 text-[#cbbba0] hover:border-[#d4a74a]/40 hover:text-[#fdf8ec]'
                 }`}
               >
                 <Icon className="w-3.5 h-3.5 shrink-0" />
-                <span className="truncate">
+                <span className="truncate sm:hidden">
+                  {num}. {shortLabel}
+                </span>
+                <span className="truncate hidden sm:inline">
                   {num}. {label}
                 </span>
               </button>
@@ -180,7 +274,7 @@ export const RulesModal: React.FC<RulesModalProps> = ({
           aria-labelledby={`rules-tab-${activeChapter}`}
           className="flex-1 min-h-0 overflow-y-auto space-y-5 py-4 sm:py-5 pr-1 text-sm leading-relaxed text-[#e6dac3]"
         >
-          {activeChapter === 'gioco' && (
+          {!isTressette && activeChapter === 'gioco' && (
             <>
               <section>
                 <h3 className="font-display text-base font-semibold text-[#e7c97f] mb-1.5">
@@ -189,7 +283,7 @@ export const RulesModal: React.FC<RulesModalProps> = ({
                 <p className="text-[#cbbba0]">
                   Con le impostazioni attuali, ogni pirata parte con{' '}
                   <span className="font-semibold text-[#f5d078]">
-                    {rules.initialLives} {rules.initialLives === 1 ? 'vita' : 'vite'}
+                    {biscaRules.initialLives} {biscaRules.initialLives === 1 ? 'vita' : 'vite'}
                   </span>{' '}
                   e l’obiettivo è restare l’ultimo in gioco. La partita prevede una serie di round
                   nei quali il numero di carte distribuite (e quindi di prese in palio) scende
@@ -324,7 +418,7 @@ export const RulesModal: React.FC<RulesModalProps> = ({
             </>
           )}
 
-          {activeChapter === 'speciali' && (
+          {!isTressette && activeChapter === 'speciali' && (
             <>
               <section>
                 <h3 className="font-display text-base font-semibold text-[#e7c97f] mb-1.5">
@@ -449,7 +543,7 @@ export const RulesModal: React.FC<RulesModalProps> = ({
             </>
           )}
 
-          {activeChapter === 'elo' && (
+          {!isTressette && activeChapter === 'elo' && (
             <>
               <section>
                 <h3 className="font-display text-base font-semibold text-[#e7c97f] mb-1.5">
@@ -589,7 +683,7 @@ export const RulesModal: React.FC<RulesModalProps> = ({
             </>
           )}
 
-          {activeChapter === 'badge' && (
+          {!isTressette && activeChapter === 'badge' && (
             <>
               <section>
                 <h3 className="font-display text-base font-semibold text-[#e7c97f] mb-1.5">
@@ -625,6 +719,269 @@ export const RulesModal: React.FC<RulesModalProps> = ({
                       </div>
                     ))}
                   </dl>
+                </div>
+              </section>
+            </>
+          )}
+
+          {isTressette && activeChapter === 'gioco' && (
+            <>
+              <section className="space-y-2.5">
+                <h3 className="font-display text-base font-semibold text-[#e7c97f]">
+                  1.1 Obiettivo e Distribuzione Carte (4–8 giocatori)
+                </h3>
+                <p className="text-[#cbbba0]">
+                  A <span className="font-semibold text-[#f5d078]">Tressette a perdere</span> gioca
+                  ognuno per sé da <span className="font-semibold text-[#f5d078]">4 a 8 pirati</span>.
+                  L’obiettivo è <span className="font-semibold text-[#f5d078]">fare meno punti possibili</span>{' '}
+                  evitando di superare per ultimo la soglia scelta in lobby (31, 51, 71 o 101;
+                  attualmente{' '}
+                  <span className="font-semibold text-[#f5d078]">
+                    {tressetteRules.targetScore} punti
+                  </span>
+                  ). Il mazzo viene diviso in parti uguali:
+                </p>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+                  {TRESSETTE_DECK_ROWS.map((row) => (
+                    <div
+                      key={row.players}
+                      className="flex items-center justify-between gap-2 rounded-lg bg-[#110c09] border border-white/10 px-3 py-2"
+                    >
+                      <span className="font-semibold text-[#fdf8ec]">{row.players}</span>
+                      <span className="text-right font-mono-num">
+                        <strong className="text-[#f5d078]">{row.cards}</strong>
+                        <span className="block text-[10px] text-[#9e8d73] font-sans">
+                          {row.note}
+                        </span>
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </section>
+
+              <hr className="border-white/10" />
+
+              <section className="space-y-2.5">
+                <h3 className="font-display text-base font-semibold text-[#e7c97f]">
+                  1.2 Senso di Gioco e Gerarchia delle Carte
+                </h3>
+                <p className="text-[#cbbba0]">
+                  Si gioca in <span className="font-semibold text-[#f5d078]">senso antiorario</span>;
+                  apre la prima presa chi sta alla destra del mazziere (che ruota a ogni mano).
+                  Non esiste briscola né seme dominante: vince la presa chi gioca la carta più alta
+                  del <span className="font-semibold text-[#f5d078]">seme d’uscita</span>.
+                </p>
+                <div>
+                  <div className="text-xs text-[#b4a489] mb-2">
+                    Ordine di forza a Tressette (dalla più debole alla più forte):
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+                    {TRESSETTE_STRENGTH_ORDER.map((r, idx) => (
+                      <React.Fragment key={r}>
+                        <PirateCard suit="coppe" rank={r} size="xs" />
+                        {idx < TRESSETTE_STRENGTH_ORDER.length - 1 && (
+                          <span
+                            className="text-xs font-mono-num text-[#a6957a]"
+                            aria-hidden="true"
+                          >
+                            &lt;
+                          </span>
+                        )}
+                      </React.Fragment>
+                    ))}
+                  </div>
+                </div>
+              </section>
+
+              <hr className="border-white/10" />
+
+              <section>
+                <h3 className="font-display text-base font-semibold text-[#e7c97f] mb-1.5">
+                  1.3 Risposta al Seme e Prima Presa
+                </h3>
+                <p className="text-[#cbbba0]">
+                  È sempre <span className="font-semibold text-[#f5d078]">obbligatorio rispondere al seme d’uscita</span>{' '}
+                  se ne possiedi almeno una carta; altrimenti scarti qualsiasi carta legale. Nella{' '}
+                  <span className="font-semibold text-[#f5d078]">prima presa di ogni mano</span>{' '}
+                  nessuno può giocare carte di{' '}
+                  <span className="font-semibold text-[#f5d078]">Bastoni</span> (né in uscita, né in
+                  risposta né in scarto), a meno che non abbia esclusivamente Bastoni in mano. Sono
+                  esclusi accuse/napoli e segnali (busso/striscio/volo).
+                </p>
+              </section>
+            </>
+          )}
+
+          {isTressette && activeChapter === 'punti' && (
+            <>
+              <section className="space-y-2.5">
+                <h3 className="font-display text-base font-semibold text-[#e7c97f]">
+                  2.1 Valore delle Carte
+                </h3>
+                <div className="flex flex-col sm:flex-row sm:items-center gap-3 rounded-lg bg-[#110c09] border border-[#f87171]/35 p-3">
+                  <div className="shrink-0 flex justify-center">
+                    <PirateCard suit="bastoni" rank={1} size="xs" badgeText="+11" />
+                  </div>
+                  <p className="text-[#cbbba0] text-xs leading-relaxed">
+                    L’<span className="font-semibold text-[#fca5a5]">Asso di Bastoni vale 11 punti</span>{' '}
+                    da solo! Gli altri tre Assi (Denari, Coppe, Spade) valgono{' '}
+                    <span className="font-semibold text-[#f5d078]">1 punto</span>; le figure (Re,
+                    Cavallo, Fante), il Due e il Tre valgono{' '}
+                    <span className="font-semibold text-[#f5d078]">⅓ di punto</span>; 7, 6, 5 e 4
+                    valgono <span className="font-semibold text-[#6ee7b7]">0</span>. I terzi che
+                    avanzano a fine mano per ciascun giocatore vengono scartati (a video vedi solo
+                    punti interi).
+                  </p>
+                </div>
+              </section>
+
+              <hr className="border-white/10" />
+
+              <section>
+                <h3 className="font-display text-base font-semibold text-[#e7c97f] mb-1.5">
+                  2.2 Lo Sciacquone (Ultima Presa)
+                </h3>
+                <p className="text-[#cbbba0]">
+                  Chi vince l’<span className="font-semibold text-[#f5d078]">ultima presa</span> non
+                  riceve semplicemente +1, ma assorbe tutti i punti rimanenti della mano:{' '}
+                  <span className="font-semibold text-[#f5d078]">
+                    21 − la somma dei punti interi degli altri giocatori
+                  </span>
+                  . In questo modo ogni mano distribuisce sempre esattamente 21 punti complessivi.
+                </p>
+              </section>
+
+              <hr className="border-white/10" />
+
+              <section>
+                <h3 className="font-display text-base font-semibold text-[#e7c97f] mb-1.5">
+                  2.3 Il Cappotto
+                </h3>
+                <p className="text-[#cbbba0]">
+                  Se un pirata chiude la mano totalizzando{' '}
+                  <span className="font-semibold text-[#6ee7b7]">21 punti</span> (tutti gli altri a
+                  0 punti interi dopo gli arrotondamenti), scatta il{' '}
+                  <span className="font-semibold text-[#6ee7b7]">Cappotto</span>: lui segna{' '}
+                  <span className="font-semibold text-[#6ee7b7]">0 punti</span> e ciascuno degli altri
+                  giocatori incassa <span className="font-semibold text-[#fca5a5]">+21 punti</span>!
+                </p>
+              </section>
+
+              <hr className="border-white/10" />
+
+              <section>
+                <h3 className="font-display text-base font-semibold text-[#e7c97f] mb-1.5">
+                  2.4 Fine Partita e Spareggio
+                </h3>
+                <p className="text-[#cbbba0]">
+                  Al termine della mano, se almeno un giocatore ha raggiunto o superato la soglia
+                  fissata (attualmente{' '}
+                  <span className="font-semibold text-[#f5d078]">
+                    {tressetteRules.targetScore} punti
+                  </span>
+                  ) <span className="font-semibold text-[#f5d078]">e</span> c’è un{' '}
+                  <span className="font-semibold text-[#f5d078]">unico giocatore</span> col punteggio
+                  più alto, quello ha perso e la partita termina. Vince chi ha il punteggio più
+                  basso (ammessi vincitori <span className="font-semibold text-[#f5d078]">ex aequo</span>
+                  ). Se due o più giocatori sono a pari merito in coda oltre soglia, si gioca
+                  un’altra mano completa con tutto il tavolo finché non emerge un unico perdente.
+                </p>
+              </section>
+
+              <hr className="border-white/10" />
+
+              <section>
+                <h3 className="font-display text-base font-semibold text-[#e7c97f] mb-1.5">
+                  2.5 Personalità dei Bot
+                </h3>
+                <p className="text-[#cbbba0]">
+                  Quando attiva nelle opzioni della stanza, i pirati AI mantengono stili e battute
+                  coerenti anche a Tressette (caccia all’Asso di Bastoni, creazione di tagli,
+                  tentativi/difesa sul Cappotto e taciturnità di Cotton).
+                </p>
+              </section>
+            </>
+          )}
+
+          {isTressette && activeChapter === 'elo' && (
+            <>
+              <section>
+                <h3 className="font-display text-base font-semibold text-[#e7c97f] mb-1.5">
+                  3.1 Partite Classificate a Tressette
+                </h3>
+                <p className="text-[#cbbba0]">
+                  Le partite online di Tressette a perdere (da 4 a 8 giocatori) sono valide per l’ELO
+                  dedicato quando al tavolo siedono almeno{' '}
+                  <span className="font-semibold text-[#f5d078]">2 giocatori loggati</span> oppure{' '}
+                  <span className="font-semibold text-[#f5d078]">
+                    1 giocatore loggato contro almeno {RANKED_SOLO_MIN_BOTS} bot
+                  </span>
+                  ; gli eventuali bot devono essere sempre di livello{' '}
+                  <span className="font-semibold text-[#f5d078]">
+                    Avanzato (valutati {ADVANCED_BOT_ELO} ELO)
+                  </span>
+                  . In caso di abbandono di un giocatore loggato sostituito da un bot, l’host
+                  sceglie tra <span className="font-semibold text-[#f5d078]">Sconfitta</span> e{' '}
+                  <span className="font-semibold text-[#f5d078]">Non conta</span>.
+                </p>
+              </section>
+
+              <hr className="border-white/10" />
+
+              <section>
+                <h3 className="font-display text-base font-semibold text-[#e7c97f] mb-1.5">
+                  3.2 Calcolo ELO e Classifica Separata
+                </h3>
+                <p className="text-[#cbbba0]">
+                  Tressette ha un punteggio ELO indipendente da Bisca (si parte da{' '}
+                  <span className="font-semibold text-[#f5d078]">{INITIAL_ELO} ELO</span> e si entra
+                  nella <span className="font-semibold text-[#f5d078]">Classifica Globale</span>{' '}
+                  dopo <span className="font-semibold text-[#f5d078]">{LEADERBOARD_MIN_GAMES} partite</span>{' '}
+                  valide). Il piazzamento finale confronta i punteggi totali dal più basso al più alto
+                  (con ex aequo come pareggi) e pesa in proporzione alla soglia scelta (31–101), con
+                  lo stesso tetto anti-sfortuna e calibrazione progressiva delle prime{' '}
+                  <span className="font-semibold text-[#f5d078]">{ELO_PLACEMENT_GAMES} partite</span>.
+                </p>
+              </section>
+
+              <hr className="border-white/10" />
+
+              <section className="space-y-3">
+                <h3 className="font-display text-base font-semibold text-[#e7c97f]">
+                  3.3 Gradi Pirata e Titoli a Vita
+                </h3>
+                <p className="text-[#cbbba0]">
+                  I gradi dinamici e i titoli permanenti sul picco ELO (1800+ F7, 2200+ AMM, 2600+
+                  IMP, 3000+ GDR) seguono gli stessi traguardi della flotta:
+                </p>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  {RULES_BASE_RANKS.map((rank) => (
+                    <div
+                      key={rank.label}
+                      className="flex items-center justify-between sm:flex-col sm:items-start gap-1 rounded-lg bg-[#110c09] border border-white/10 px-3 py-2"
+                    >
+                      <span className="font-semibold text-[#fdf8ec] text-xs">{rank.label}</span>
+                      <span className="text-[11px] font-mono-num text-[#b4a489]">{rank.range}</span>
+                    </div>
+                  ))}
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {RULES_LIFETIME_TITLES.map((item) => (
+                    <div
+                      key={item.code}
+                      className="flex items-center justify-between gap-2 rounded-lg bg-[#110c09] border border-[#d4a74a]/30 px-3 py-2"
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        <PirateTitleTag code={item.code} size="sm" />
+                        <span className="font-semibold text-[#fdf8ec] text-xs truncate">
+                          {item.label}
+                        </span>
+                      </div>
+                      <span className="text-[11px] font-mono-num text-[#e7c97f] shrink-0">
+                        {item.range}
+                      </span>
+                    </div>
+                  ))}
                 </div>
               </section>
             </>

@@ -914,15 +914,15 @@ export function applyClientAction(params: {
           message: 'Questo gioco non è ancora disponibile.',
         };
       }
-      const seatCheck = getGameSeatEligibility(msg.gameType, state.lobbyPlayers.length);
-      if (!seatCheck.eligible) {
+      const nextAdapter = getServerGameAdapter(msg.gameType);
+      if (state.lobbyPlayers.length > nextAdapter.maxPlayers) {
+        const seatCheck = getGameSeatEligibility(msg.gameType, state.lobbyPlayers.length);
         return {
           ok: false,
           code: 'INVALID_ACTION',
           message: seatCheck.reason ?? 'Numero di giocatori non compatibile con questo gioco.',
         };
       }
-      const nextAdapter = getServerGameAdapter(msg.gameType);
       state.gameType = nextAdapter.gameType;
       state.rules = nextAdapter.adjustRulesForLobbyCount(
         nextAdapter.normalizeRules(state.rules),
@@ -2104,19 +2104,13 @@ export function buildOnlineMatchScoringPayload(
   }
 
   const normalizedGameType = normalizeGameType(state.gameType);
+  const luckContext = adapter.getMatchLuckContext?.(state.rules);
   return {
     matchKey: `${state.roomCode}:${state.matchSeq ?? 1}:${state.createdAt}`,
     gameType: normalizedGameType,
     humans,
     bots,
-    ...(normalizedGameType === 'bisca'
-      ? {
-          luckContext: {
-            initialLives: state.rules.initialLives,
-            initialCards: state.rules.initialCards,
-          },
-        }
-      : {}),
+    ...(luckContext ? { luckContext } : {}),
   };
 }
 

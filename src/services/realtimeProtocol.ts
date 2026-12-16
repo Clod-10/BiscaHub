@@ -1,8 +1,36 @@
 import type { AceDenariChoice, BiscaMatchState, BiscaRules } from '../games/bisca/biscaEngine';
+import type { TressetteMatchState, TressetteRules } from '../games/tressette/tressetteEngine';
 import type { PirateTitleCode } from '../games/elo';
 import type { GameType } from '../games/gameTypes';
 import type { AbandonVerdict } from './accountProtocol';
 import type { RoomChatMetaSnapshot } from '../utils/liveChat';
+
+export type RealtimeGameRules = BiscaRules | TressetteRules;
+export type RealtimeMatchState = BiscaMatchState | TressetteMatchState;
+
+export function isTressetteRules(
+  rules: RealtimeGameRules | Partial<RealtimeGameRules> | null | undefined
+): rules is TressetteRules {
+  return Boolean(rules && 'targetScore' in rules && typeof rules.targetScore === 'number');
+}
+
+export function isBiscaRules(
+  rules: RealtimeGameRules | Partial<RealtimeGameRules> | null | undefined
+): rules is BiscaRules {
+  return Boolean(rules && 'initialLives' in rules && typeof rules.initialLives === 'number');
+}
+
+export function isTressetteMatchState(
+  match: RealtimeMatchState | null | undefined
+): match is TressetteMatchState {
+  return Boolean(match && 'gameType' in match && match.gameType === 'tressette_perdere');
+}
+
+export function isBiscaMatchState(
+  match: RealtimeMatchState | null | undefined
+): match is BiscaMatchState {
+  return Boolean(match && !('gameType' in match && match.gameType === 'tressette_perdere'));
+}
 
 export interface LobbyPlayer {
   id: string;
@@ -77,8 +105,8 @@ export interface RealtimeRoomSnapshot {
   isRankedMatch?: boolean;
   /** Per-seat ELO delta computed once a ranked online match finishes (room uid -> delta). */
   matchEloUpdates?: Record<string, RealtimePlayerEloDelta>;
-  rules: BiscaRules;
-  match: BiscaMatchState | null;
+  rules: RealtimeGameRules;
+  match: RealtimeMatchState | null;
   hostPingAt: number;
   playerPings: Record<string, number>;
   offlineUids: string[];
@@ -104,7 +132,7 @@ export type ClientWsMessage =
   | { type: 'pong' }
   | { type: 'sync' }
   | { type: 'set_game_type'; gameType: GameType }
-  | { type: 'update_rules'; rules: BiscaRules }
+  | { type: 'update_rules'; rules: RealtimeGameRules }
   | { type: 'add_bot'; botName?: string }
   | { type: 'remove_player'; targetId: string }
   | { type: 'start_match' }

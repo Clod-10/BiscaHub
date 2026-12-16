@@ -1847,4 +1847,111 @@ describe('D1 account, stats, ranking parity, and HTTP rate-limit regressions', (
 
     resetAccountHttpRateLimitsForTest();
   });
+
+  it('persists ranked Tressette online stats, ex aequo ELO updates, and leaderboard entries in D1 without touching Bisca', async () => {
+    const { db } = createMockD1();
+    const t0 = 1_750_000_000_000;
+
+    const p1 = await upsertUserByGoogleSub(db, 'sub-tres-1', t0);
+    const p2 = await upsertUserByGoogleSub(db, 'sub-tres-2', t0);
+    const p3 = await upsertUserByGoogleSub(db, 'sub-tres-3', t0);
+    await setUserNickname(db, p1.id, 'CapitanoT1', t0);
+    await setUserNickname(db, p2.id, 'CapitanoT2', t0);
+    await setUserNickname(db, p3.id, 'CapitanoT3', t0);
+
+    const rec = await recordRankedOnlineMatch(
+      db,
+      {
+        matchKey: 'TRES01:1:1750000000000',
+        gameType: 'tressette_perdere',
+        luckContext: { tressetteTargetScore: 71 },
+        humans: [
+          {
+            accountUserId: p1.id,
+            rank: 1,
+            isWinner: true,
+            tressette: {
+              handsPlayed: 6,
+              pointsTotal: 18,
+              cappottiMade: 1,
+              cappottiSuffered: 0,
+              isLast: false,
+            },
+          },
+          {
+            accountUserId: p2.id,
+            rank: 1,
+            isWinner: true,
+            tressette: {
+              handsPlayed: 6,
+              pointsTotal: 18,
+              cappottiMade: 0,
+              cappottiSuffered: 1,
+              isLast: false,
+            },
+          },
+          {
+            accountUserId: p3.id,
+            rank: 4,
+            isWinner: false,
+            tressette: {
+              handsPlayed: 6,
+              pointsTotal: 74,
+              cappottiMade: 0,
+              cappottiSuffered: 1,
+              isLast: true,
+            },
+          },
+        ],
+        bots: [{ id: 'bot-adv', rank: 3, elo: 2000 }],
+      },
+      t0 + 1_000
+    );
+
+    assert.equal(rec.recorded, true);
+    assert.ok(rec.eloUpdatesByAccount);
+    // Ex aequo winners receive identical positive delta; loser drops
+    assert.equal(rec.eloUpdatesByAccount![p1.id].delta, rec.eloUpdatesByAccount![p2.id].delta);
+    assert.ok(rec.eloUpdatesByAccount![p1.id].delta > 0);
+    assert.ok(rec.eloUpdatesByAccount![p3.id].delta < 0);
+
+    // Idempotent replay does not double-count
+    const replay = await recordRankedOnlineMatch(
+      db,
+      {
+        matchKey: 'TRES01:1:1750000000000',
+        gameType: 'tressette_perdere',
+        humans: [
+          {
+            accountUserId: p1.id,
+            rank: 1,
+            isWinner: true,
+            tressette: { handsPlayed: 6, pointsTotal: 18, cappottiMade: 1, cappottiSuffered: 0, isLast: false },
+          },
+        ],
+        bots: [{ id: 'bot-adv', rank: 2, elo: 2000 }],
+      },
+      t0 + 2_000
+    );
+    assert.equal(replay.recorded, false);
+
+    // Profile exposes Tressette stats cleanly while Bisca remains at 0 games
+    const profile1 = await getPlayerProfile(db, p1.id);
+    assert.ok(profile1);
+    const tresSec1 = profile1!.games.tressette_perdere;
+    const biscaSec1 = profile1!.games.bisca;
+    assert.equal(biscaSec1?.online.gamesPlayed, 0);
+    assert.equal(tresSec1?.online.gamesPlayed, 1);
+    assert.equal(tresSec1?.online.wins, 1);
+    assert.equal(tresSec1?.online.tressette?.handsPlayed, 6);
+    assert.equal(tresSec1?.online.tressette?.pointsTotal, 18);
+    assert.equal(tresSec1?.online.tressette?.avgPointsPerHand, 3);
+    assert.equal(tresSec1?.online.tressette?.cappottiMade, 1);
+    assert.equal(tresSec1?.online.tressette?.timesLast, 0);
+
+    const profile3 = await getPlayerProfile(db, p3.id);
+    const tresSec3 = profile3?.games.tressette_perdere;
+    assert.equal(tresSec3?.online.tressette?.cappottiSuffered, 1);
+    assert.equal(tresSec3?.online.tressette?.timesLast, 1);
+  });
 });

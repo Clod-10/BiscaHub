@@ -1,12 +1,19 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { AtSign, Bell, BellOff, BookOpen, Check, Copy, Info, LogOut, MessageSquare, Play, Send, Share2, Trash2, Trophy, UserPlus, Users, X } from 'lucide-react';
 import {
+  DEFAULT_BISCA_RULES,
   getEffectiveInitialCards,
   getLobbyCardOptions,
   getMaxCardsForCrew,
   type BiscaRules,
   type BotDifficulty,
 } from '../games/bisca/biscaEngine';
+import {
+  DEFAULT_TRESSETTE_RULES,
+  getTressetteDeckPlan,
+  TRESSETTE_TARGET_SCORE_OPTIONS,
+  type TressetteRules,
+} from '../games/tressette/tressetteEngine';
 import { getBotLobbyRoleLabel } from '../games/bisca/botPersonalities';
 
 import { resolveOnlinePlayerStatus } from '../services/roomService';
@@ -26,8 +33,13 @@ import type { PirateTitleCode } from '../games/elo';
 import type { FriendEntry } from '../services/accountProtocol';
 import { AccountApiError, inviteFriendToRoom } from '../services/accountService';
 
+import {
+  isBiscaRules,
+  isTressetteRules,
+  type LobbyPlayer,
+  type RealtimeGameRules,
+} from '../services/realtimeProtocol';
 export type { LobbyPlayer } from '../services/realtimeProtocol';
-import type { LobbyPlayer } from '../services/realtimeProtocol';
 
 interface BiscaLobbyProps {
   roomCode: string;
@@ -44,7 +56,7 @@ interface BiscaLobbyProps {
   onOpenPlayerProfile?: (accountUserId: string) => void;
   players: LobbyPlayer[];
   gameType?: GameType;
-  rules: BiscaRules;
+  rules: RealtimeGameRules;
   roomError?: string | null;
   startBusy?: boolean;
   chatOpen?: boolean;
@@ -55,7 +67,7 @@ interface BiscaLobbyProps {
   onToggleChat?: () => void;
   onCloseChat?: () => void;
   onSelectGameType?: (next: GameType) => void;
-  onUpdateRules: (next: BiscaRules) => void;
+  onUpdateRules: (next: RealtimeGameRules) => void;
   onAddBot: () => void;
   onRemovePlayer: (id: string) => void;
   onStartMatch: () => void;
@@ -220,10 +232,20 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
   }, [inviteFriendsOpen]);
 
   const gameMeta = GAME_CATALOG[gameType] ?? GAME_CATALOG[DEFAULT_GAME_TYPE];
+  const isTressette = gameType === 'tressette_perdere';
+  const biscaRules: BiscaRules = isBiscaRules(rules) ? rules : DEFAULT_BISCA_RULES;
+  const tressetteRules: TressetteRules = isTressetteRules(rules)
+    ? rules
+    : DEFAULT_TRESSETTE_RULES;
+  const sharedRules = isTressette ? tressetteRules : biscaRules;
   const canStart = players.length >= gameMeta.minPlayers && players.length <= gameMeta.maxPlayers;
   const maxForCrew = getMaxCardsForCrew(players.length);
   const cardOptions = getLobbyCardOptions(players.length);
-  const effectiveStart = getEffectiveInitialCards(rules.initialCards, players.length);
+  const effectiveStart = getEffectiveInitialCards(biscaRules.initialCards, players.length);
+  const tressetteDeckPlan =
+    isTressette && players.length >= gameMeta.minPlayers && players.length <= gameMeta.maxPlayers
+      ? getTressetteDeckPlan(players.length)
+      : null;
   const rankedStatus = React.useMemo(
     () =>
       evaluateLobbyRankedStatus({
@@ -231,10 +253,10 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
         gameType,
         players,
         verifiedAccountsByUid,
-        botDifficulty: rules.botDifficulty,
+        botDifficulty: sharedRules.botDifficulty,
         currentUserId,
       }),
-    [isOnline, gameType, players, verifiedAccountsByUid, rules.botDifficulty, currentUserId]
+    [isOnline, gameType, players, verifiedAccountsByUid, sharedRules.botDifficulty, currentUserId]
   );
 
   const copyCode = () => {
@@ -432,14 +454,17 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
                 Selezione della Ciurma
               </h1>
               <p className="text-xs text-[#b4a489] mt-0.5 font-mono-num">
-                {players.length} / 8 posti · minimo 2 per salpare
+                {players.length} / {gameMeta.maxPlayers} posti ·{' '}
+                {gameMeta.minPlayers === gameMeta.maxPlayers
+                  ? `esattamente ${gameMeta.minPlayers} per salpare`
+                  : `minimo ${gameMeta.minPlayers} per salpare`}
               </p>
             </div>
             {canEdit && (
               <button
                 type="button"
                 onClick={onAddBot}
-                disabled={players.length >= 8}
+                disabled={players.length >= gameMeta.maxPlayers}
                 className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg border border-[#d4a74a]/45 text-xs font-semibold text-[#f5d078] hover:bg-[#d4a74a]/15 disabled:opacity-40 transition-colors cursor-pointer whitespace-nowrap"
               >
                 <UserPlus className="w-4 h-4" />
@@ -537,7 +562,7 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
                     </div>
                     <div className="text-[11px] text-[#9e8d73]">
                       {p.isBot
-                        ? `Bot (${getBotLobbyRoleLabel(p.name, Boolean(rules.botPersonalities))})`
+                        ? `Bot (${getBotLobbyRoleLabel(p.name, Boolean(sharedRules.botPersonalities))})`
                         : 'Human'}
                     </div>
                   </div>
@@ -596,7 +621,9 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
 
           {!canStart && (
             <p className="text-xs text-[#e7c97f]">
-              Servono almeno 2 giocatori o bot al tavolo per iniziare una partita di Bisca.
+              {players.length > gameMeta.maxPlayers
+                ? `Massimo ${gameMeta.maxPlayers} giocatori o bot al tavolo per iniziare una partita di ${gameMeta.fullTitle}.`
+                : `Servono almeno ${gameMeta.minPlayers} giocatori o bot al tavolo per iniziare una partita di ${gameMeta.fullTitle}.`}
             </p>
           )}
         </section>
@@ -641,7 +668,7 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
                         ? 'Link copiato'
                         : 'Condividi link'}
                   </button>
-                  {isViewerLoggedIn && players.length < 8 && (
+                  {isViewerLoggedIn && players.length < gameMeta.maxPlayers && (
                     <button
                       type="button"
                       data-testid="lobby-invite-friends-btn"
@@ -675,7 +702,9 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
             <div>
               <h2 className="font-display text-xl font-bold text-[#fdf8ec]">Opzioni Partita</h2>
               <p className="text-xs text-[#9e8d73] mt-0.5">
-                Imposta tempo di scelta, vite iniziali, carte di partenza e livello dei bot.
+                {isTressette
+                  ? 'Imposta tempo di scelta, soglia punti (31–101) e livello dei bot.'
+                  : 'Imposta tempo di scelta, vite iniziali, carte di partenza e livello dei bot.'}
               </p>
             </div>
 
@@ -684,7 +713,7 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
               <div className="flex justify-between text-xs mb-1.5">
                 <span className="text-[#cbbba0]">Tempo per decidere</span>
                 <span className="font-mono-num text-[#f5d078]">
-                  {rules.turnTimerSeconds === 0 ? 'Illimitato' : `${rules.turnTimerSeconds} secondi`}
+                  {sharedRules.turnTimerSeconds === 0 ? 'Illimitato' : `${sharedRules.turnTimerSeconds} secondi`}
                 </span>
               </div>
               <div className="grid grid-cols-4 gap-2">
@@ -693,9 +722,9 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
                     key={opt.value}
                     type="button"
                     disabled={!canEdit}
-                    onClick={() => onUpdateRules({ ...rules, turnTimerSeconds: opt.value })}
+                    onClick={() => onUpdateRules({ ...sharedRules, turnTimerSeconds: opt.value })}
                     className={`py-2 px-1 rounded-lg text-[11px] sm:text-xs font-mono-num font-semibold transition-colors whitespace-nowrap ${
-                      rules.turnTimerSeconds === opt.value
+                      sharedRules.turnTimerSeconds === opt.value
                         ? 'bg-[#d4a74a] text-[#140e09]'
                         : 'bg-[#110c09] border border-white/10 text-[#d6cbb8] hover:border-white/25'
                     } ${!canEdit ? 'opacity-75 cursor-default' : 'cursor-pointer'}`}
@@ -706,87 +735,131 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
               </div>
             </div>
 
-            {/* Numero di vite iniziali */}
-            <div>
-              <div className="flex justify-between text-xs mb-1.5">
-                <span className="text-[#cbbba0]">Vite iniziali</span>
-                <span className="font-mono-num text-[#f5d078]">
-                  {rules.initialLives} {rules.initialLives === 1 ? 'vita' : 'vite'}
-                </span>
-              </div>
-              <div className="grid grid-cols-4 gap-2">
-                {[1, 2, 3, 5].map((v) => (
-                  <button
-                    key={v}
-                    type="button"
-                    disabled={!canEdit}
-                    onClick={() =>
-                      onUpdateRules({
-                        ...rules,
-                        initialLives: v,
-                        ...(v === 1 ? { bonusLifeOnBlindWin: false } : {}),
-                      })
-                    }
-                    className={`py-2 rounded-lg text-xs font-mono-num font-semibold transition-colors ${
-                      rules.initialLives === v
-                        ? 'bg-[#d4a74a] text-[#140e09]'
-                        : 'bg-[#110c09] border border-white/10 text-[#d6cbb8] hover:border-white/25'
-                    } ${!canEdit ? 'opacity-75 cursor-default' : 'cursor-pointer'}`}
-                  >
-                    {v}
-                  </button>
-                ))}
-              </div>
-              {rules.initialLives === 1 && (
-                <p
-                  data-testid="one-life-ivan-disclaimer"
-                  className="text-[11px] text-[#e7c97f] mt-1.5"
-                >
-                  Con una sola vita a testa la Legge Ivan non vale: chi sbaglia viene subito eliminato.
-                </p>
-              )}
-            </div>
-
-            {/* Numero di carte iniziali */}
-            <div>
-              <div className="flex justify-between text-xs mb-1.5">
-                <span className="text-[#cbbba0]">Carte iniziali</span>
-                <span className="font-mono-num text-[#f5d078]">
-                  {effectiveStart} {effectiveStart === 1 ? 'carta' : 'carte'}
-                </span>
-              </div>
-              <div className="grid grid-cols-4 gap-2">
-                {cardOptions.map((c) => {
-                  const disabledByDeck = c > maxForCrew;
-                  const isActiveOption = !disabledByDeck && effectiveStart === c;
-                  return (
+            {isTressette ? (
+              <div data-testid="tressette-target-score-options">
+                <div className="flex justify-between text-xs mb-1.5">
+                  <span className="text-[#cbbba0]">Soglia punti sconfitta</span>
+                  <span className="font-mono-num text-[#f5d078]">
+                    {tressetteRules.targetScore} punti
+                  </span>
+                </div>
+                <div className="grid grid-cols-4 gap-2">
+                  {TRESSETTE_TARGET_SCORE_OPTIONS.map((score) => (
                     <button
-                      key={c}
+                      key={score}
                       type="button"
-                      disabled={!canEdit || disabledByDeck}
-                      onClick={() => onUpdateRules({ ...rules, initialCards: c })}
+                      disabled={!canEdit}
+                      onClick={() => onUpdateRules({ ...tressetteRules, targetScore: score })}
                       className={`py-2 rounded-lg text-xs font-mono-num font-semibold transition-colors ${
-                        disabledByDeck
-                          ? 'bg-[#110c09]/50 border border-white/5 text-[#5e5240] cursor-not-allowed'
-                          : isActiveOption
+                        tressetteRules.targetScore === score
+                          ? 'bg-[#d4a74a] text-[#140e09]'
+                          : 'bg-[#110c09] border border-white/10 text-[#d6cbb8] hover:border-white/25'
+                      } ${!canEdit ? 'opacity-75 cursor-default' : 'cursor-pointer'}`}
+                    >
+                      {score}
+                    </button>
+                  ))}
+                </div>
+                {tressetteDeckPlan ? (
+                  <p className="text-[11px] text-[#e7c97f] mt-1.5 leading-snug">
+                    Con {players.length} giocatori: {tressetteDeckPlan.cardsPerPlayer} carte a testa
+                    {tressetteDeckPlan.removeAllFours && tressetteDeckPlan.removeRandomFive
+                      ? ' (rimossi i quattro 4 e un 5 casuale mostrato a tutti).'
+                      : tressetteDeckPlan.removeAllFours
+                        ? ' (rimossi i quattro 4 dal mazzo).'
+                        : ' (mazzo completo da 40 carte).'}
+                  </p>
+                ) : (
+                  <p className="text-[11px] text-[#9e8d73] mt-1.5 leading-snug">
+                    Perde chi supera la soglia per ultimo posto unico (vince chi ha meno punti).
+                  </p>
+                )}
+              </div>
+            ) : (
+              <>
+                {/* Numero di vite iniziali */}
+                <div>
+                  <div className="flex justify-between text-xs mb-1.5">
+                    <span className="text-[#cbbba0]">Vite iniziali</span>
+                    <span className="font-mono-num text-[#f5d078]">
+                      {biscaRules.initialLives} {biscaRules.initialLives === 1 ? 'vita' : 'vite'}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-4 gap-2">
+                    {[1, 2, 3, 5].map((v) => (
+                      <button
+                        key={v}
+                        type="button"
+                        disabled={!canEdit}
+                        onClick={() =>
+                          onUpdateRules({
+                            ...biscaRules,
+                            initialLives: v,
+                            ...(v === 1 ? { bonusLifeOnBlindWin: false } : {}),
+                          })
+                        }
+                        className={`py-2 rounded-lg text-xs font-mono-num font-semibold transition-colors ${
+                          biscaRules.initialLives === v
                             ? 'bg-[#d4a74a] text-[#140e09]'
                             : 'bg-[#110c09] border border-white/10 text-[#d6cbb8] hover:border-white/25'
-                      } ${!canEdit && !disabledByDeck ? 'opacity-75 cursor-default' : !disabledByDeck ? 'cursor-pointer' : ''}`}
+                        } ${!canEdit ? 'opacity-75 cursor-default' : 'cursor-pointer'}`}
+                      >
+                        {v}
+                      </button>
+                    ))}
+                  </div>
+                  {biscaRules.initialLives === 1 && (
+                    <p
+                      data-testid="one-life-ivan-disclaimer"
+                      className="text-[11px] text-[#e7c97f] mt-1.5"
                     >
-                      {c}
-                    </button>
-                  );
-                })}
-              </div>
-              {(players.length >= 6 || rules.initialCards > maxForCrew) && (
-                <p
-                  data-testid="max-cards-notice"
-                  className="text-[11px] text-[#e7c97f] mt-1.5"
-                >
-                  Con {players.length} giocatori sul ponte il massimo è {maxForCrew} carte a testa (mazzo da 40).
-                </p>
-              )}
-            </div>
+                      Con una sola vita a testa la Legge Ivan non vale: chi sbaglia viene subito eliminato.
+                    </p>
+                  )}
+                </div>
+
+                {/* Numero di carte iniziali */}
+                <div>
+                  <div className="flex justify-between text-xs mb-1.5">
+                    <span className="text-[#cbbba0]">Carte iniziali</span>
+                    <span className="font-mono-num text-[#f5d078]">
+                      {effectiveStart} {effectiveStart === 1 ? 'carta' : 'carte'}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-4 gap-2">
+                    {cardOptions.map((c) => {
+                      const disabledByDeck = c > maxForCrew;
+                      const isActiveOption = !disabledByDeck && effectiveStart === c;
+                      return (
+                        <button
+                          key={c}
+                          type="button"
+                          disabled={!canEdit || disabledByDeck}
+                          onClick={() => onUpdateRules({ ...biscaRules, initialCards: c })}
+                          className={`py-2 rounded-lg text-xs font-mono-num font-semibold transition-colors ${
+                            disabledByDeck
+                              ? 'bg-[#110c09]/50 border border-white/5 text-[#5e5240] cursor-not-allowed'
+                              : isActiveOption
+                                ? 'bg-[#d4a74a] text-[#140e09]'
+                                : 'bg-[#110c09] border border-white/10 text-[#d6cbb8] hover:border-white/25'
+                          } ${!canEdit && !disabledByDeck ? 'opacity-75 cursor-default' : !disabledByDeck ? 'cursor-pointer' : ''}`}
+                        >
+                          {c}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  {(players.length >= 6 || biscaRules.initialCards > maxForCrew) && (
+                    <p
+                      data-testid="max-cards-notice"
+                      className="text-[11px] text-[#e7c97f] mt-1.5"
+                    >
+                      Con {players.length} giocatori sul ponte il massimo è {maxForCrew} carte a testa (mazzo da 40).
+                    </p>
+                  )}
+                </div>
+              </>
+            )}
 
             {/* Difficoltà Pirati Bot */}
             <div className={!hasBots ? 'opacity-45 transition-opacity' : 'transition-opacity'}>
@@ -795,7 +868,7 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
                 <span className="font-mono-num text-[#f5d078]">
                   {!hasBots
                     ? 'Nessun bot'
-                    : DIFFICULTY_OPTIONS.find((o) => o.value === rules.botDifficulty)?.label ?? 'Intermedio'}
+                    : DIFFICULTY_OPTIONS.find((o) => o.value === sharedRules.botDifficulty)?.label ?? 'Intermedio'}
                 </span>
               </div>
               <div className="grid grid-cols-3 gap-2">
@@ -804,11 +877,11 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
                     key={opt.value}
                     type="button"
                     disabled={!canEditBotDifficulty}
-                    onClick={() => onUpdateRules({ ...rules, botDifficulty: opt.value })}
+                    onClick={() => onUpdateRules({ ...sharedRules, botDifficulty: opt.value })}
                     className={`py-2 px-1 rounded-lg text-[11px] sm:text-xs font-semibold transition-colors whitespace-nowrap ${
                       !hasBots
                         ? 'bg-[#110c09]/50 border border-white/5 text-[#6f624e] cursor-not-allowed'
-                        : rules.botDifficulty === opt.value
+                        : sharedRules.botDifficulty === opt.value
                           ? 'bg-[#d4a74a] text-[#140e09]'
                           : 'bg-[#110c09] border border-white/10 text-[#d6cbb8] hover:border-white/25'
                     } ${!canEdit && hasBots ? 'opacity-75 cursor-default' : canEditBotDifficulty ? 'cursor-pointer' : ''}`}
@@ -821,7 +894,7 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
 
             {/* Opzione: Personalità Bot */}
             {(() => {
-              const personalitiesActive = hasBots && Boolean(rules.botPersonalities);
+              const personalitiesActive = hasBots && Boolean(sharedRules.botPersonalities);
               const canTogglePersonalities = canEdit && hasBots;
               return (
                 <div
@@ -836,7 +909,9 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
                     <p className="text-[11px] text-[#9e8d73] leading-snug mt-0.5">
                       {!hasBots
                         ? 'Aggiungi almeno un bot per attivare gli stili di gioco.'
-                        : 'Ogni pirata bot segue il proprio stile su dichiarazioni e giocate.'}
+                        : isTressette
+                          ? 'Ogni pirata bot segue il proprio stile su tagli, Asso di Bastoni e reazioni.'
+                          : 'Ogni pirata bot segue il proprio stile su dichiarazioni e giocate.'}
                     </p>
                   </div>
                   <button
@@ -848,8 +923,8 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
                     disabled={!canTogglePersonalities}
                     onClick={() =>
                       onUpdateRules({
-                        ...rules,
-                        botPersonalities: !Boolean(rules.botPersonalities),
+                        ...sharedRules,
+                        botPersonalities: !Boolean(sharedRules.botPersonalities),
                       })
                     }
                     className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors ${
@@ -870,105 +945,109 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
               );
             })()}
 
-            {/* Opzione: +1 vita nel round alla cieca */}
-            {(() => {
-              const isOneLifeMode = rules.initialLives === 1;
-              const isUnderFourPlayers = players.length < 4;
-              const isBonusDisabled = isOneLifeMode || isUnderFourPlayers;
-              const bonusActive = !isBonusDisabled && Boolean(rules.bonusLifeOnBlindWin);
-              const canToggleBonus = canEdit && !isBonusDisabled;
-              return (
-                <div
-                  className={`rounded-lg bg-[#110c09] border border-white/10 px-3.5 py-2.5 flex items-center justify-between gap-3 ${
-                    isBonusDisabled ? 'opacity-50' : ''
-                  }`}
-                >
-                  <div className="min-w-0">
-                    <div className="text-xs font-medium text-[#f5ecd8]">
-                      Bonus Balù
-                    </div>
-                    <p className="text-[11px] text-[#9e8d73] leading-snug mt-0.5">
-                      {isOneLifeMode
-                        ? 'Non disponibile con una sola vita iniziale.'
-                        : isUnderFourPlayers
-                          ? 'Non disponibile con meno di 4 giocatori.'
-                          : 'Nel round alla cieca da una carta, con almeno 4 giocatori ancora in gioco, chi dichiara 1 e vince recupera una vita.'}
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={bonusActive}
-                    aria-label="Bonus Balù"
-                    data-testid="bonus-blind-life-toggle"
-                    disabled={!canToggleBonus}
-                    onClick={() =>
-                      onUpdateRules({
-                        ...rules,
-                        bonusLifeOnBlindWin: !bonusActive,
-                      })
-                    }
-                    className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors ${
-                      bonusActive
-                        ? 'bg-[#d4a74a] border-[#f5d078]'
-                        : 'bg-[#1b140f] border-white/15'
-                    } ${!canToggleBonus ? 'cursor-not-allowed' : 'cursor-pointer'}`}
-                  >
-                    <span
-                      className={`inline-block h-4 w-4 transform rounded-full transition-transform ${
-                        bonusActive
-                          ? 'translate-x-5.5 bg-[#140e09]'
-                          : 'translate-x-1 bg-[#cbbba0]'
+            {!isTressette && (
+              <>
+                {/* Opzione: +1 vita nel round alla cieca */}
+                {(() => {
+                  const isOneLifeMode = biscaRules.initialLives === 1;
+                  const isUnderFourPlayers = players.length < 4;
+                  const isBonusDisabled = isOneLifeMode || isUnderFourPlayers;
+                  const bonusActive = !isBonusDisabled && Boolean(biscaRules.bonusLifeOnBlindWin);
+                  const canToggleBonus = canEdit && !isBonusDisabled;
+                  return (
+                    <div
+                      className={`rounded-lg bg-[#110c09] border border-white/10 px-3.5 py-2.5 flex items-center justify-between gap-3 ${
+                        isBonusDisabled ? 'opacity-50' : ''
                       }`}
-                    />
-                  </button>
-                </div>
-              );
-            })()}
+                    >
+                      <div className="min-w-0">
+                        <div className="text-xs font-medium text-[#f5ecd8]">
+                          Bonus Balù
+                        </div>
+                        <p className="text-[11px] text-[#9e8d73] leading-snug mt-0.5">
+                          {isOneLifeMode
+                            ? 'Non disponibile con una sola vita iniziale.'
+                            : isUnderFourPlayers
+                              ? 'Non disponibile con meno di 4 giocatori.'
+                              : 'Nel round alla cieca da una carta, con almeno 4 giocatori ancora in gioco, chi dichiara 1 e vince recupera una vita.'}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={bonusActive}
+                        aria-label="Bonus Balù"
+                        data-testid="bonus-blind-life-toggle"
+                        disabled={!canToggleBonus}
+                        onClick={() =>
+                          onUpdateRules({
+                            ...biscaRules,
+                            bonusLifeOnBlindWin: !bonusActive,
+                          })
+                        }
+                        className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors ${
+                          bonusActive
+                            ? 'bg-[#d4a74a] border-[#f5d078]'
+                            : 'bg-[#1b140f] border-white/15'
+                        } ${!canToggleBonus ? 'cursor-not-allowed' : 'cursor-pointer'}`}
+                      >
+                        <span
+                          className={`inline-block h-4 w-4 transform rounded-full transition-transform ${
+                            bonusActive
+                              ? 'translate-x-5.5 bg-[#140e09]'
+                              : 'translate-x-1 bg-[#cbbba0]'
+                          }`}
+                        />
+                      </button>
+                    </div>
+                  );
+                })()}
 
-            {/* Opzione: Vista Fantasma per giocatori eliminati */}
-            {(() => {
-              const ghostActive = Boolean(rules.ghostViewOnEliminated);
-              return (
-                <div className="rounded-lg bg-[#110c09] border border-white/10 px-3.5 py-2.5 flex items-center justify-between gap-3">
-                  <div className="min-w-0">
-                    <div className="text-xs font-medium text-[#f5ecd8]">
-                      Vista Fantasma
+                {/* Opzione: Vista Fantasma per giocatori eliminati */}
+                {(() => {
+                  const ghostActive = Boolean(biscaRules.ghostViewOnEliminated);
+                  return (
+                    <div className="rounded-lg bg-[#110c09] border border-white/10 px-3.5 py-2.5 flex items-center justify-between gap-3">
+                      <div className="min-w-0">
+                        <div className="text-xs font-medium text-[#f5ecd8]">
+                          Vista Fantasma
+                        </div>
+                        <p className="text-[11px] text-[#9e8d73] leading-snug mt-0.5">
+                          Se vieni abbandonato sull’isola puoi sbirciare le carte in mano agli avversari fino a fine partita.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={ghostActive}
+                        aria-label="Vista Fantasma"
+                        data-testid="ghost-view-toggle"
+                        disabled={!canEdit}
+                        onClick={() =>
+                          onUpdateRules({
+                            ...biscaRules,
+                            ghostViewOnEliminated: !ghostActive,
+                          })
+                        }
+                        className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors ${
+                          ghostActive
+                            ? 'bg-[#d4a74a] border-[#f5d078]'
+                            : 'bg-[#1b140f] border-white/15'
+                        } ${!canEdit ? 'cursor-not-allowed opacity-70' : 'cursor-pointer'}`}
+                      >
+                        <span
+                          className={`inline-block h-4 w-4 transform rounded-full transition-transform ${
+                            ghostActive
+                              ? 'translate-x-5.5 bg-[#140e09]'
+                              : 'translate-x-1 bg-[#cbbba0]'
+                          }`}
+                        />
+                      </button>
                     </div>
-                    <p className="text-[11px] text-[#9e8d73] leading-snug mt-0.5">
-                      Se vieni abbandonato sull’isola puoi sbirciare le carte in mano agli avversari fino a fine partita.
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={ghostActive}
-                    aria-label="Vista Fantasma"
-                    data-testid="ghost-view-toggle"
-                    disabled={!canEdit}
-                    onClick={() =>
-                      onUpdateRules({
-                        ...rules,
-                        ghostViewOnEliminated: !ghostActive,
-                      })
-                    }
-                    className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors ${
-                      ghostActive
-                        ? 'bg-[#d4a74a] border-[#f5d078]'
-                        : 'bg-[#1b140f] border-white/15'
-                    } ${!canEdit ? 'cursor-not-allowed opacity-70' : 'cursor-pointer'}`}
-                  >
-                    <span
-                      className={`inline-block h-4 w-4 transform rounded-full transition-transform ${
-                        ghostActive
-                          ? 'translate-x-5.5 bg-[#140e09]'
-                          : 'translate-x-1 bg-[#cbbba0]'
-                      }`}
-                    />
-                  </button>
-                </div>
-              );
-            })()}
+                  );
+                })()}
+              </>
+            )}
 
             {roomError && (
               <div

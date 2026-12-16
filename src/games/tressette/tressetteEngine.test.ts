@@ -1,0 +1,588 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import type { CardInstance, EngineRank, EngineSuit } from '../bisca/biscaEngine';
+import {
+  advanceAfterTressetteTrick,
+  buildTressetteHandDeck,
+  buildTressetteMatchPlayerStats,
+  clearTressettePremove,
+  compareTressetteSameSuitRank,
+  computeTressetteStandings,
+  convertTressettePlayerToBot,
+  createTressetteMatch,
+  DEFAULT_TRESSETTE_RULES,
+  getExecutableTressettePremove,
+  getLegalCardsForTressettePlay,
+  getNextTressettePlayerIndex,
+  getTressetteCardThirds,
+  getTressetteDeckPlan,
+  getTressetteIntegerPoints,
+  getTressetteRankPower,
+  isAssoDiBastoni,
+  isFirstTrickBastoniRestricted,
+  normalizeTressetteRules,
+  playTressetteCard,
+  resolveTressetteTrickWinner,
+  scoreTressetteHand,
+  setTressettePremove,
+  sortTressetteHand,
+  startNextTressetteHand,
+  TRESSETTE_HAND_TOTAL_POINTS,
+  TRESSETTE_TOTAL_DECK_THIRDS,
+  type TressetteMatchState,
+} from './tressetteEngine';
+
+function c(suit: EngineSuit, rank: EngineRank): CardInstance {
+  return { id: `${suit}-${rank}`, suit, rank };
+}
+
+function makePlayers(count: number) {
+  return Array.from({ length: count }, (_, idx) => ({
+    id: `p${idx + 1}`,
+    name: `Pirata${idx + 1}`,
+    isBot: idx > 0,
+  }));
+}
+
+function makeSeededRng(seed: number): () => number {
+  let s = seed >>> 0;
+  return () => {
+    s = (s + 0x6d2b79f5) | 0;
+    let t = Math.imul(s ^ (s >>> 15), 1 | s);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+test('deck plan and dealing enforce exact 4-8 player counts, removed 4s, exposed random 5 for 7p, and 62 total thirds', () => {
+  // Invalid counts throw
+  assert.throws(() => getTressetteDeckPlan(3));
+  assert.throws(() => getTressetteDeckPlan(9));
+  assert.throws(() => createTressetteMatch(makePlayers(3)));
+  assert.throws(() => createTressetteMatch(makePlayers(9)));
+
+  const expectedCards: Record<number, number> = { 4: 10, 5: 8, 6: 6, 7: 5, 8: 5 };
+  const expectedRemoved: Record<number, number> = { 4: 0, 5: 0, 6: 4, 7: 5, 8: 0 };
+
+  for (const count of [4, 5, 6, 7, 8]) {
+    const rng = makeSeededRng(1000 + count);
+    const dealt = buildTressetteHandDeck(count, rng);
+    assert.equal(dealt.cardsPerPlayer, expectedCards[count]);
+    assert.equal(dealt.deck.length, count * expectedCards[count]);
+    assert.equal(dealt.removedCards.length, expectedRemoved[count]);
+
+    // Total thirds in dealt deck is ALWAYS 62 (only 0-point 4s and 5s are ever removed)
+    const dealtThirds = dealt.deck.reduce((acc, card) => acc + getTressetteCardThirds(card), 0);
+    assert.equal(dealtThirds, TRESSETTE_TOTAL_DECK_THIRDS);
+
+    // Every dealt card is unique and disjoint from removedCards
+    const dealtIds = new Set(dealt.deck.map((card) => card.id));
+    assert.equal(dealtIds.size, dealt.deck.length);
+    for (const rem of dealt.removedCards) {
+      assert.equal(dealtIds.has(rem.id), false);
+    }
+
+    if (count === 6) {
+      assert.equal(dealt.exposedRemovedCard, null);
+      assert.equal(dealt.removedCards.every((card) => card.rank === 4), true);
+    } else if (count === 7) {
+      assert.ok(dealt.exposedRemovedCard, '7-player hand must expose one random removed 5');
+      assert.equal(dealt.exposedRemovedCard.rank, 5);
+      assert.equal(
+        dealt.removedCards.some((card) => card.id === dealt.exposedRemovedCard!.id),
+        true
+      );
+      assert.equal(dealt.removedCards.filter((card) => card.rank === 4).length, 4);
+      assert.equal(dealt.removedCards.filter((card) => card.rank === 5).length, 1);
+    } else {
+      assert.equal(dealt.exposedRemovedCard, null);
+    }
+  }
+});
+
+test('card values (thirds), rank hierarchy 3 > 2 > A > Re > Cavallo > Fante > 7..4, and trick winner follow lead suit only', () => {
+  assert.equal(isAssoDiBastoni(c('bastoni', 1)), true);
+  assert.equal(isAssoDiBastoni(c('denari', 1)), false);
+
+  assert.equal(getTressetteCardThirds(c('bastoni', 1)), 33);
+  assert.equal(getTressetteCardThirds(c('denari', 1)), 3);
+  assert.equal(getTressetteCardThirds(c('coppe', 1)), 3);
+  assert.equal(getTressetteCardThirds(c('spade', 1)), 3);
+
+  for (const rank of [3, 2, 10, 9, 8] as EngineRank[]) {
+    assert.equal(getTressetteCardThirds(c('coppe', rank)), 1);
+    assert.equal(getTressetteCardThirds(c('bastoni', rank)), 1);
+  }
+  for (const rank of [7, 6, 5, 4] as EngineRank[]) {
+    assert.equal(getTressetteCardThirds(c('spade', rank)), 0);
+  }
+
+  // Exact full rank chain: 3 > 2 > A > 10 > 9 > 8 > 7 > 6 > 5 > 4
+  const orderedDesc: EngineRank[] = [3, 2, 1, 10, 9, 8, 7, 6, 5, 4];
+  for (let i = 0; i < orderedDesc.length - 1; i++) {
+    assert.ok(getTressetteRankPower(orderedDesc[i]) > getTressetteRankPower(orderedDesc[i + 1]));
+    assert.ok(compareTressetteSameSuitRank(orderedDesc[i], orderedDesc[i + 1]) > 0);
+  }
+
+  // No trump: off-suit 3 or Asso di Bastoni NEVER beats a 4 of the lead suit
+  const winnerOffSuit = resolveTressetteTrickWinner([
+    { playerId: 'p1', card: c('coppe', 4) },
+    { playerId: 'p2', card: c('denari', 3) },
+    { playerId: 'p3', card: c('bastoni', 1) },
+    { playerId: 'p4', card: c('spade', 2) },
+  ]);
+  assert.equal(winnerOffSuit.playerId, 'p1');
+
+  // Within lead suit: 3 beats 2 beats A beats Re
+  const winnerSameSuit = resolveTressetteTrickWinner([
+    { playerId: 'p1', card: c('spade', 10) },
+    { playerId: 'p2', card: c('spade', 1) },
+    { playerId: 'p3', card: c('spade', 3) },
+    { playerId: 'p4', card: c('spade', 2) },
+  ]);
+  assert.equal(winnerSameSuit.playerId, 'p3');
+
+  // Hand sort orders suits denari..bastoni and rank 4..7,8,9,10,A,2,3
+  const sorted = sortTressetteHand([c('bastoni', 3), c('denari', 2), c('denari', 10), c('denari', 1), c('denari', 4)]);
+  assert.deepEqual(
+    sorted.map((card) => card.id),
+    ['denari-4', 'denari-10', 'denari-1', 'denari-2', 'bastoni-3']
+  );
+});
+
+test('first trick forbids Bastoni for leading, discarding, and answering unless player holds ONLY Bastoni; trick 2+ allows Bastoni freely', () => {
+  // 1. Leading Trick 1 with mixed hand -> Bastoni blocked
+  const leadMixed = [c('bastoni', 1), c('bastoni', 7), c('coppe', 4), c('denari', 3)];
+  assert.deepEqual(
+    getLegalCardsForTressettePlay({ hand: leadMixed, tableTrick: [], trickIndex: 0 }).map((x) => x.id),
+    ['coppe-4', 'denari-3']
+  );
+  assert.equal(
+    isFirstTrickBastoniRestricted({ hand: leadMixed, tableTrick: [], trickIndex: 0 }),
+    true
+  );
+
+  // 2. Leading Trick 1 with ALL Bastoni -> forced to play Bastoni
+  const allBastoni = [c('bastoni', 1), c('bastoni', 6), c('bastoni', 3)];
+  assert.deepEqual(
+    getLegalCardsForTressettePlay({ hand: allBastoni, tableTrick: [], trickIndex: 0 }).map((x) => x.id),
+    ['bastoni-1', 'bastoni-6', 'bastoni-3']
+  );
+  assert.equal(
+    isFirstTrickBastoniRestricted({ hand: allBastoni, tableTrick: [], trickIndex: 0 }),
+    false
+  );
+
+  // 3. Following Trick 1 on Coppe when holding Coppe -> must follow Coppe
+  const followCoppe = [c('coppe', 5), c('bastoni', 1), c('denari', 3)];
+  assert.deepEqual(
+    getLegalCardsForTressettePlay({
+      hand: followCoppe,
+      tableTrick: [{ playerId: 'p1', card: c('coppe', 7) }],
+      trickIndex: 0,
+    }).map((x) => x.id),
+    ['coppe-5']
+  );
+  assert.equal(
+    isFirstTrickBastoniRestricted({
+      hand: followCoppe,
+      tableTrick: [{ playerId: 'p1', card: c('coppe', 7) }],
+      trickIndex: 0,
+    }),
+    false
+  );
+
+  // 4. Discarding Trick 1 (void in Coppe) with Denari + Bastoni -> cannot dump Asso di Bastoni!
+  const voidCoppeMixed = [c('bastoni', 1), c('denari', 3), c('spade', 6)];
+  assert.deepEqual(
+    getLegalCardsForTressettePlay({
+      hand: voidCoppeMixed,
+      tableTrick: [{ playerId: 'p1', card: c('coppe', 7) }],
+      trickIndex: 0,
+    }).map((x) => x.id),
+    ['denari-3', 'spade-6']
+  );
+  assert.equal(
+    isFirstTrickBastoniRestricted({
+      hand: voidCoppeMixed,
+      tableTrick: [{ playerId: 'p1', card: c('coppe', 7) }],
+      trickIndex: 0,
+    }),
+    true
+  );
+
+  // 5. Discarding Trick 1 (void in Coppe) with ONLY Bastoni -> forced to play Bastoni
+  assert.deepEqual(
+    getLegalCardsForTressettePlay({
+      hand: allBastoni,
+      tableTrick: [{ playerId: 'p1', card: c('coppe', 7) }],
+      trickIndex: 0,
+    }).map((x) => x.id),
+    ['bastoni-1', 'bastoni-6', 'bastoni-3']
+  );
+
+  // 6. Answering Trick 1 when leader was forced to lead Bastoni -> players with non-Bastoni still cannot play Bastoni!
+  assert.deepEqual(
+    getLegalCardsForTressettePlay({
+      hand: [c('bastoni', 7), c('coppe', 5), c('denari', 9)],
+      tableTrick: [{ playerId: 'p1', card: c('bastoni', 4) }],
+      trickIndex: 0,
+    }).map((x) => x.id),
+    ['coppe-5', 'denari-9']
+  );
+
+  // 7. Trick 2+ (`trickIndex >= 1`): Bastoni fully allowed in lead, follow, and discard
+  assert.deepEqual(
+    getLegalCardsForTressettePlay({ hand: leadMixed, tableTrick: [], trickIndex: 1 }).map((x) => x.id),
+    ['bastoni-1', 'bastoni-7', 'coppe-4', 'denari-3']
+  );
+  assert.deepEqual(
+    getLegalCardsForTressettePlay({
+      hand: voidCoppeMixed,
+      tableTrick: [{ playerId: 'p1', card: c('coppe', 7) }],
+      trickIndex: 1,
+    }).map((x) => x.id),
+    ['bastoni-1', 'denari-3', 'spade-6']
+  );
+  assert.deepEqual(
+    getLegalCardsForTressettePlay({
+      hand: [c('bastoni', 7), c('coppe', 5)],
+      tableTrick: [{ playerId: 'p1', card: c('bastoni', 4) }],
+      trickIndex: 1,
+    }).map((x) => x.id),
+    ['bastoni-7']
+  );
+});
+
+test('scoring truncates leftover thirds, applies Sciacquone (21 - othersSum), and flips Cappotto (0 to maker, +21 to all others)', () => {
+  // 1. Normal hand with truncated thirds across players:
+  //    p1: 35 thirds (11 pt, 2/3 discarded)
+  //    p2: 14 thirds (4 pt, 2/3 discarded)
+  //    p3: 13 thirds (4 pt, 1/3 discarded)
+  //    p4: 0 thirds (0 pt), WON LAST TRICK -> Sciacquone = 21 - (11+4+4) = 2!
+  const normal = scoreTressetteHand({
+    players: [
+      { id: 'p1', name: 'A', score: 10, tricksWon: 4, handThirds: 35 },
+      { id: 'p2', name: 'B', score: 5, tricksWon: 3, handThirds: 14 },
+      { id: 'p3', name: 'C', score: 0, tricksWon: 2, handThirds: 13 },
+      { id: 'p4', name: 'D', score: 12, tricksWon: 1, handThirds: 0 },
+    ],
+    lastTrickWinnerId: 'p4',
+  });
+  assert.equal(normal.cappottoPlayerId, null);
+  assert.equal(normal.sciacquonePoints, 2);
+  assert.deepEqual(
+    normal.results.map((r) => ({ id: r.playerId, delta: r.pointsDelta, total: r.totalScoreAfter })),
+    [
+      { id: 'p1', delta: 11, total: 21 },
+      { id: 'p2', delta: 4, total: 9 },
+      { id: 'p3', delta: 4, total: 4 },
+      { id: 'p4', delta: 2, total: 14 },
+    ]
+  );
+  assert.equal(
+    normal.results.reduce((acc, r) => acc + r.pointsDelta, 0),
+    TRESSETTE_HAND_TOTAL_POINTS
+  );
+
+  // 2. Classic Cappotto: p2 takes all 62 thirds and last trick -> p2 gets 0, all others get +21
+  const classicCappotto = scoreTressetteHand({
+    players: [
+      { id: 'p1', name: 'A', score: 10, tricksWon: 0, handThirds: 0 },
+      { id: 'p2', name: 'B', score: 15, tricksWon: 10, handThirds: 62 },
+      { id: 'p3', name: 'C', score: 8, tricksWon: 0, handThirds: 0 },
+      { id: 'p4', name: 'D', score: 0, tricksWon: 0, handThirds: 0 },
+    ],
+    lastTrickWinnerId: 'p2',
+  });
+  assert.equal(classicCappotto.cappottoPlayerId, 'p2');
+  assert.equal(classicCappotto.sciacquonePoints, 21);
+  assert.deepEqual(
+    classicCappotto.results.map((r) => ({
+      id: r.playerId,
+      delta: r.pointsDelta,
+      maker: r.isCappottoMaker,
+      suffered: r.sufferedCappotto,
+    })),
+    [
+      { id: 'p1', delta: 21, maker: false, suffered: true },
+      { id: 'p2', delta: 0, maker: true, suffered: false },
+      { id: 'p3', delta: 21, maker: false, suffered: true },
+      { id: 'p4', delta: 21, maker: false, suffered: true },
+    ]
+  );
+
+  // 3. Subtle Sciacquone Cappotto: another player took 2 thirds (0 integer pts after truncation),
+  //    so othersSum === 0 -> last trick winner hits 21 -> Cappotto triggers!
+  const truncatedCappotto = scoreTressetteHand({
+    players: [
+      { id: 'p1', name: 'A', score: 0, tricksWon: 1, handThirds: 2 },
+      { id: 'p2', name: 'B', score: 0, tricksWon: 1, handThirds: 2 },
+      { id: 'p3', name: 'C', score: 0, tricksWon: 8, handThirds: 58 },
+      { id: 'p4', name: 'D', score: 0, tricksWon: 0, handThirds: 0 },
+    ],
+    lastTrickWinnerId: 'p3',
+  });
+  assert.equal(truncatedCappotto.cappottoPlayerId, 'p3');
+  assert.equal(truncatedCappotto.results.find((r) => r.playerId === 'p3')?.pointsDelta, 0);
+  assert.equal(truncatedCappotto.results.find((r) => r.playerId === 'p1')?.pointsDelta, 21);
+
+  // 4. Near-Cappotto: another player took 3 thirds (1 integer pt) -> NO Cappotto (20 vs 1)
+  const nearCappotto = scoreTressetteHand({
+    players: [
+      { id: 'p1', name: 'A', score: 0, tricksWon: 1, handThirds: 3 },
+      { id: 'p2', name: 'B', score: 0, tricksWon: 0, handThirds: 0 },
+      { id: 'p3', name: 'C', score: 0, tricksWon: 9, handThirds: 59 },
+      { id: 'p4', name: 'D', score: 0, tricksWon: 0, handThirds: 0 },
+    ],
+    lastTrickWinnerId: 'p3',
+  });
+  assert.equal(nearCappotto.cappottoPlayerId, null);
+  assert.equal(nearCappotto.results.find((r) => r.playerId === 'p3')?.pointsDelta, 20);
+  assert.equal(nearCappotto.results.find((r) => r.playerId === 'p1')?.pointsDelta, 1);
+
+  assert.equal(getTressetteIntegerPoints(5), 1);
+  assert.equal(getTressetteIntegerPoints(6), 2);
+});
+
+test('end-of-match forces overtime hand on tied worst score >= threshold and supports ex aequo winners once a unique loser emerges', () => {
+  // Craft a 4-player final trick of a hand where p3 and p4 end tied at 32 (>= target 31)
+  const base = createTressetteMatch(makePlayers(4), { targetScore: 31 }, makeSeededRng(7));
+  const tiedTopState: TressetteMatchState = {
+    ...base,
+    trickIndex: 9,
+    phase: 'TRICK_COMPLETE',
+    players: [
+      { id: 'p1', name: 'Pirata1', isBot: false, score: 10, hand: [], tricksWon: 2, handThirds: 3 }, // +1 -> 11
+      { id: 'p2', name: 'Pirata2', isBot: true, score: 10, hand: [], tricksWon: 2, handThirds: 3 }, // +1 -> 11
+      { id: 'p3', name: 'Pirata3', isBot: true, score: 21, hand: [], tricksWon: 3, handThirds: 33 }, // +11 -> 32
+      { id: 'p4', name: 'Pirata4', isBot: true, score: 24, hand: [], tricksWon: 2, handThirds: 23 }, // wins last trick: 21-(1+1+11)=8 -> 32!
+    ],
+    tableTrick: [
+      { playerId: 'p4', card: c('denari', 7) },
+      { playerId: 'p3', card: c('denari', 6) },
+      { playerId: 'p2', card: c('denari', 5) },
+      { playerId: 'p1', card: c('denari', 4) },
+    ],
+    lastTrickWinnerId: 'p4',
+  };
+
+  const afterTiedHand = advanceAfterTressetteTrick(tiedTopState);
+  // Both p3 and p4 are at 32 >= 31 -> match MUST continue with tiebreak overtime!
+  assert.equal(afterTiedHand.phase, 'ROUND_SUMMARY');
+  assert.equal(afterTiedHand.loserId, null);
+  assert.deepEqual(afterTiedHand.winnerIds, []);
+  assert.equal(afterTiedHand.history.length, 1);
+  assert.equal(afterTiedHand.history[0].tiebreakOvertimeTriggered, true);
+  assert.deepEqual(afterTiedHand.history[0].tiedWorstPlayerIds, ['p3', 'p4']);
+  assert.deepEqual(
+    afterTiedHand.players.map((p) => p.score),
+    [11, 11, 32, 32]
+  );
+
+  // Next hand starts with counterclockwise rotated dealer (0 -> 3) and first leader right of dealer (3 -> 2)
+  const overtimeHand = startNextTressetteHand(afterTiedHand, makeSeededRng(8));
+  assert.equal(overtimeHand.roundIndex, 1);
+  assert.equal(overtimeHand.dealerIndex, getNextTressettePlayerIndex(4, afterTiedHand.dealerIndex));
+  assert.equal(overtimeHand.turnIndex, getNextTressettePlayerIndex(4, overtimeHand.dealerIndex));
+  assert.equal(overtimeHand.phase, 'PLAYING');
+  assert.equal(overtimeHand.players.every((p) => p.hand.length === 10), true);
+
+  // Now finish overtime hand with unique worst loser p4 (score 52) while p1 & p2 tie for 1st at 11 (ex aequo!)
+  const finishingOvertime: TressetteMatchState = {
+    ...overtimeHand,
+    trickIndex: 9,
+    phase: 'TRICK_COMPLETE',
+    players: [
+      { ...overtimeHand.players[0], score: 11, hand: [], tricksWon: 0, handThirds: 0 }, // +0 -> 11
+      { ...overtimeHand.players[1], score: 11, hand: [], tricksWon: 0, handThirds: 0 }, // +0 -> 11
+      { ...overtimeHand.players[2], score: 32, hand: [], tricksWon: 1, handThirds: 3 }, // +1 -> 33
+      { ...overtimeHand.players[3], score: 32, hand: [], tricksWon: 8, handThirds: 59 }, // wins last trick: +20 -> 52!
+    ],
+    tableTrick: [
+      { playerId: 'p4', card: c('coppe', 7) },
+      { playerId: 'p3', card: c('coppe', 6) },
+      { playerId: 'p2', card: c('coppe', 5) },
+      { playerId: 'p1', card: c('coppe', 4) },
+    ],
+    lastTrickWinnerId: 'p4',
+  };
+
+  const gameOver = advanceAfterTressetteTrick(finishingOvertime);
+  assert.equal(gameOver.phase, 'GAME_OVER');
+  assert.equal(gameOver.loserId, 'p4');
+  assert.deepEqual(gameOver.winnerIds, ['p1', 'p2']);
+
+  const standings = computeTressetteStandings(gameOver);
+  assert.deepEqual(
+    standings.map((s) => ({ id: s.playerId, rank: s.rank, score: s.score, win: s.isWinner, last: s.isLast })),
+    [
+      { id: 'p1', rank: 1, score: 11, win: true, last: false },
+      { id: 'p2', rank: 1, score: 11, win: true, last: false },
+      { id: 'p3', rank: 3, score: 33, win: false, last: false },
+      { id: 'p4', rank: 4, score: 52, win: false, last: true },
+    ]
+  );
+
+  const stats = buildTressetteMatchPlayerStats(gameOver);
+  const p4Stats = stats.find((s) => s.playerId === 'p4')!;
+  const p1Stats = stats.find((s) => s.playerId === 'p1')!;
+  assert.equal(p4Stats.rank, 4);
+  assert.equal(p4Stats.isWinner, false);
+  assert.equal(p4Stats.tressette.isLast, true);
+  assert.equal(p4Stats.tressette.handsPlayed, 2);
+  assert.equal(p4Stats.tressette.pointsTotal, 52);
+  assert.equal(p1Stats.rank, 1);
+  assert.equal(p1Stats.isWinner, true);
+  assert.equal(p1Stats.tressette.isLast, false);
+  assert.equal(p1Stats.tressette.pointsTotal, 11);
+});
+
+test('premove locks/clears cleanly, auto-rejects illegal premoves under follow-suit/Bastoni rules, and convertToBot strips premove', () => {
+  const base = createTressetteMatch(makePlayers(4), DEFAULT_TRESSETTE_RULES, makeSeededRng(42));
+  // Make p2 active leader, p1 waiting with Coppe + Bastoni
+  const state: TressetteMatchState = {
+    ...base,
+    turnIndex: 1,
+    leadPlayerIndex: 1,
+    trickIndex: 0,
+    tableTrick: [],
+    players: [
+      { ...base.players[0], id: 'p1', isBot: false, hand: [c('coppe', 5), c('bastoni', 1), c('denari', 7)] },
+      { ...base.players[1], id: 'p2', isBot: true, hand: [c('coppe', 7), c('spade', 4)] },
+      { ...base.players[2], id: 'p3', isBot: true, hand: [c('coppe', 6), c('spade', 5)] },
+      { ...base.players[3], id: 'p4', isBot: true, hand: [c('coppe', 4), c('spade', 6)] },
+    ],
+  };
+
+  // p1 premoves denari-7 while waiting
+  let next = setTressettePremove(state, 'p1', 'denari-7');
+  assert.equal(next.premoves.length, 1);
+
+  // p2 leads coppe-7 -> now it is p1's turn (counterclockwise: 1 -> 0)
+  next = playTressetteCard(next, 'p2', 'coppe-7');
+  assert.equal(next.turnIndex, 0);
+  // denari-7 is ILLEGAL because p1 holds coppe-5 -> getExecutableTressettePremove returns null!
+  assert.equal(getExecutableTressettePremove(next, 'p1'), null);
+
+  // Clear premove and test legal premove on next turn setup
+  next = clearTressettePremove(next, 'p1');
+  assert.equal(next.premoves.length, 0);
+
+  const legalPremoveState: TressetteMatchState = {
+    ...next,
+    premoves: [{ playerId: 'p1', cardId: 'coppe-5' }],
+  };
+  assert.deepEqual(getExecutableTressettePremove(legalPremoveState, 'p1'), {
+    playerId: 'p1',
+    cardId: 'coppe-5',
+  });
+
+  // Playing an illegal card directly throws
+  assert.throws(() => playTressetteCard(next, 'p1', 'bastoni-1'));
+
+  // Converting p1 to bot clears premoves and marks seat as bot
+  const converted = convertTressettePlayerToBot(legalPremoveState, 'p1');
+  assert.equal(converted.players[0].isBot, true);
+  assert.equal(converted.premoves.length, 0);
+});
+
+test('full simulated matches from 4 to 8 players reach GAME_OVER cleanly with strict invariants on every hand', () => {
+  for (const playerCount of [4, 5, 6, 7, 8]) {
+    const rng = makeSeededRng(5000 + playerCount * 31);
+    let state = createTressetteMatch(
+      makePlayers(playerCount),
+      { targetScore: 31 },
+      rng,
+      { randomizeSeating: true, randomizeDealer: true }
+    );
+
+    let safetySteps = 0;
+    while (state.phase !== 'GAME_OVER' && safetySteps < 2000) {
+      safetySteps++;
+      if (state.phase === 'PLAYING') {
+        const active = state.players[state.turnIndex];
+        const legal = getLegalCardsForTressettePlay({
+          hand: active.hand,
+          tableTrick: state.tableTrick,
+          trickIndex: state.trickIndex,
+        });
+        assert.ok(legal.length > 0, 'Active player must always have at least one legal card');
+        const chosen = legal[Math.floor(rng() * legal.length)];
+        state = playTressetteCard(state, active.id, chosen.id);
+      } else if (state.phase === 'TRICK_COMPLETE') {
+        state = advanceAfterTressetteTrick(state);
+      } else if (state.phase === 'ROUND_SUMMARY') {
+        state = startNextTressetteHand(state, rng);
+      }
+    }
+
+    assert.equal(state.phase, 'GAME_OVER', `Match with ${playerCount} players must terminate`);
+    assert.ok(state.loserId, 'GAME_OVER must have a unique loser');
+    assert.ok(state.winnerIds.length >= 1, 'GAME_OVER must have at least one winner');
+
+    // Verify every hand distributed 21 points (normal) or 21*(N-1) points (Cappotto)
+    for (const h of state.history) {
+      const totalDelta = h.results.reduce((acc, r) => acc + r.pointsDelta, 0);
+      if (h.cappottoPlayerId) {
+        assert.equal(totalDelta, TRESSETTE_HAND_TOTAL_POINTS * (playerCount - 1));
+      } else {
+        assert.equal(totalDelta, TRESSETTE_HAND_TOTAL_POINTS);
+      }
+      if (playerCount === 7) {
+        assert.ok(h.exposedRemovedCard && h.exposedRemovedCard.rank === 5);
+      } else {
+        assert.equal(h.exposedRemovedCard, null);
+      }
+    }
+
+    // Unique loser strictly has max score >= targetScore
+    const loser = state.players.find((p) => p.id === state.loserId)!;
+    assert.ok(loser.score >= 31);
+    for (const p of state.players) {
+      if (p.id !== loser.id) {
+        assert.ok(p.score < loser.score);
+      }
+    }
+
+    // Cumulative player scores match exact sum of hand history deltas
+    for (const p of state.players) {
+      const sumFromHistory = state.history.reduce(
+        (acc, h) => acc + (h.results.find((r) => r.playerId === p.id)?.pointsDelta ?? 0),
+        0
+      );
+      assert.equal(p.score, sumFromHistory);
+    }
+  }
+});
+
+test('normalizeTressetteRules clamps invalid targetScore, timer, and botDifficulty to valid defaults', () => {
+  assert.deepEqual(normalizeTressetteRules(), DEFAULT_TRESSETTE_RULES);
+  assert.deepEqual(
+    normalizeTressetteRules({
+      targetScore: 99 as unknown as 71,
+      turnTimerSeconds: 45,
+      botDifficulty: 'invalid' as unknown as 'difficile',
+      botPersonalities: true,
+    }),
+    {
+      targetScore: 71,
+      turnTimerSeconds: 0,
+      botDifficulty: 'intermedio',
+      botPersonalities: true,
+    }
+  );
+  assert.deepEqual(
+    normalizeTressetteRules({
+      targetScore: 101,
+      turnTimerSeconds: 20,
+      botDifficulty: 'difficile',
+    }),
+    {
+      targetScore: 101,
+      turnTimerSeconds: 20,
+      botDifficulty: 'difficile',
+      botPersonalities: false,
+    }
+  );
+});

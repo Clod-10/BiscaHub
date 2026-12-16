@@ -618,3 +618,18 @@ test('ELO guards: no asymmetric loss-cap inflation in pure solo-bot games, no sy
   assert.equal(nanSafe.a.oldElo, 1000);
   assert.equal(nanSafe.b.oldElo, 1000);
 });
+
+test('computeMatchLuckWeight scales Tressette targetScore cleanly around default 71 = 1.00', () => {
+  assert.equal(computeMatchLuckWeight({ tressetteTargetScore: 71 }), 1);
+  assert.equal(computeMatchLuckWeight({ tressetteTargetScore: 31 }), 0.72);
+  assert.equal(computeMatchLuckWeight({ tressetteTargetScore: 51 }), 0.86);
+  assert.equal(computeMatchLuckWeight({ tressetteTargetScore: 101 }), 1.15);
+  assert.ok(
+    computeMatchLuckWeight({ tressetteTargetScore: 31 }) <
+      computeMatchLuckWeight({ tressetteTargetScore: 51 }) &&
+      computeMatchLuckWeight({ tressetteTargetScore: 51 }) <
+        computeMatchLuckWeight({ tressetteTargetScore: 71 }) &&
+      computeMatchLuckWeight({ tressetteTargetScore: 71 }) <
+        computeMatchLuckWeight({ tressetteTargetScore: 101 })
+  );
+});
