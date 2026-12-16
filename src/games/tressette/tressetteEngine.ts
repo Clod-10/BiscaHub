@@ -297,10 +297,10 @@ const TRESSETTE_RANK_POWER: Readonly<Record<EngineRank, number>> = {
 };
 
 const SUIT_SORT_ORDER: Readonly<Record<EngineSuit, number>> = {
-  denari: 0,
-  coppe: 1,
-  spade: 2,
-  bastoni: 3,
+  bastoni: 0,
+  spade: 1,
+  coppe: 2,
+  denari: 3,
 };
 
 function shuffleArray<T>(items: readonly T[], rng: () => number): T[] {
@@ -466,7 +466,7 @@ export function sortTressetteHand(
   const copy = [...hand];
   if (mode === 'power') {
     copy.sort((a, b) => {
-      const powerDiff = TRESSETTE_RANK_POWER[b.rank] - TRESSETTE_RANK_POWER[a.rank];
+      const powerDiff = TRESSETTE_RANK_POWER[a.rank] - TRESSETTE_RANK_POWER[b.rank];
       if (powerDiff !== 0) return powerDiff;
       return SUIT_SORT_ORDER[a.suit] - SUIT_SORT_ORDER[b.suit];
     });
@@ -475,7 +475,7 @@ export function sortTressetteHand(
   copy.sort((a, b) => {
     const suitDiff = SUIT_SORT_ORDER[a.suit] - SUIT_SORT_ORDER[b.suit];
     if (suitDiff !== 0) return suitDiff;
-    return TRESSETTE_RANK_POWER[b.rank] - TRESSETTE_RANK_POWER[a.rank];
+    return TRESSETTE_RANK_POWER[a.rank] - TRESSETTE_RANK_POWER[b.rank];
   });
   return copy;
 }

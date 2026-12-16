@@ -10,10 +10,10 @@ import {
 export type HandSortMode = 'deal' | 'strength';
 
 const SUIT_ORDER: Record<EngineSuit, number> = {
-  denari: 4,
-  coppe: 3,
-  spade: 2,
   bastoni: 1,
+  spade: 2,
+  coppe: 3,
+  denari: 4,
 };
 
 function isAssoDiDenari(card: CardInstance): boolean {
@@ -28,11 +28,11 @@ export function sortHandCards(hand: CardInstance[], mode: HandSortMode): CardIns
     const aAceDenari = isAssoDiDenari(a);
     const bAceDenari = isAssoDiDenari(b);
     if (aAceDenari !== bAceDenari) {
-      return aAceDenari ? -1 : 1;
+      return aAceDenari ? 1 : -1;
     }
-    const suitDiff = SUIT_ORDER[b.suit] - SUIT_ORDER[a.suit];
+    const suitDiff = SUIT_ORDER[a.suit] - SUIT_ORDER[b.suit];
     if (suitDiff !== 0) return suitDiff;
-    return b.rank - a.rank;
+    return a.rank - b.rank;
   });
 }
 

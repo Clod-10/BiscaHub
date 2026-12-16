@@ -794,7 +794,7 @@ export const RulesModal: React.FC<RulesModalProps> = ({
                 </div>
                 <div className="flex flex-col sm:flex-row sm:items-center gap-3 rounded-lg bg-[#110c09] border border-[#f87171]/35 p-3">
                   <div className="shrink-0 flex justify-center">
-                    <PirateCard suit="bastoni" rank={1} size="xs" badgeText="+11" />
+                    <PirateCard suit="bastoni" rank={1} size="xs" />
                   </div>
                   <p className="text-[#cbbba0] text-xs leading-relaxed">
                     L’<span className="font-semibold text-[#fca5a5]">Asso di Bastoni vale 11 punti</span>{' '}

@@ -25,7 +25,7 @@ import {
   type CardInstance,
 } from '../games/bisca/biscaEngine';
 
-test('sortHandCards preserves order in deal mode and puts Asso di Denari first then Denari>Coppe>Spade>Bastoni descending in strength mode', () => {
+test('sortHandCards preserves order in deal mode and sorts Bastoni<Spade<Coppe<Denari ascending with Asso di Denari last in strength mode', () => {
   const hand: CardInstance[] = [
     { id: 'bastoni-3', suit: 'bastoni', rank: 3 },
     { id: 'denari-7', suit: 'denari', rank: 7 },
@@ -42,7 +42,7 @@ test('sortHandCards preserves order in deal mode and puts Asso di Denari first t
 
   assert.deepEqual(
     sortHandCards(hand, 'strength').map((c) => c.id),
-    ['denari-1', 'denari-10', 'denari-7', 'coppe-10', 'spade-1', 'bastoni-3']
+    ['bastoni-3', 'spade-1', 'coppe-10', 'denari-7', 'denari-10', 'denari-1']
   );
 });
 
@@ -63,7 +63,7 @@ test('getOpponentVisibleHand sorts opponent cards by strength when Ghost View is
 
   assert.deepEqual(
     getOpponentVisibleHand(hand, true).map((c) => c.id),
-    ['denari-1', 'denari-8', 'coppe-2', 'spade-9', 'bastoni-4']
+    ['bastoni-4', 'spade-9', 'coppe-2', 'denari-8', 'denari-1']
   );
 
   // Input hand must never be mutated

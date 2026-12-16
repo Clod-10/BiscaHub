@@ -56,8 +56,10 @@ export const LobbyGameSelector: React.FC<LobbyGameSelectorProps> = ({
           const exceedsMaxSeats = playerCount > entry.maxPlayers;
           const isSelected = selectedGame === id;
           const isDisabled = !canEdit || !playable || exceedsMaxSeats;
+          const isTressette = id === 'tressette_perdere';
+          const displayName = isTressette ? entry.fullTitle : entry.label;
           const disabledReason = !playable
-            ? `${entry.label}: in arrivo`
+            ? `${displayName}: in arrivo`
             : !eligibility.eligible
               ? eligibility.reason
               : undefined;
@@ -88,7 +90,16 @@ export const LobbyGameSelector: React.FC<LobbyGameSelectorProps> = ({
                     : 'bg-[#110c09] border border-white/10 text-[#d6cbb8] hover:border-white/25'
               } ${!canEdit && playable && !exceedsMaxSeats ? 'opacity-75 cursor-default' : !isDisabled ? 'cursor-pointer' : ''}`}
             >
-              <span className="truncate max-w-full">{entry.label}</span>
+              {isTressette ? (
+                <span className="max-w-full text-center leading-tight">
+                  Tressette
+                  <span className="block sm:inline lg:block xl:inline">
+                    <span className="hidden sm:inline lg:hidden xl:inline"> </span>a perdere
+                  </span>
+                </span>
+              ) : (
+                <span className="truncate max-w-full">{entry.label}</span>
+              )}
               {!playable && (
                 <span className="text-[8.5px] sm:text-[9px] uppercase tracking-wider px-1 py-0.2 rounded bg-white/5 text-[#8f7e64] leading-tight shrink-0">
                   Presto

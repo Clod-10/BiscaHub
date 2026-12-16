@@ -46,7 +46,6 @@ import { NicknameOnboardingModal } from './components/NicknameOnboardingModal';
 import {
   DEFAULT_GAME_TYPE,
   GAME_CATALOG,
-  getSavedLastGameType,
   isPlayableGameType,
   normalizeGameType,
   saveLastGameType,
@@ -270,9 +269,16 @@ export default function App() {
   const [joinCode, setJoinCode] = useState('');
   const [deepLinkedCode, setDeepLinkedCode] = useState<string | null>(null);
   const [roomCode, setRoomCode] = useState(() => generateRoomCode());
-  const [gameType, setGameType] = useState<GameType>(() => getSavedLastGameType());
+  const [gameType, setGameType] = useState<GameType>(DEFAULT_GAME_TYPE);
   const [biscaRules, setBiscaRules] = useState<BiscaRules>(DEFAULT_BISCA_RULES);
   const [tressetteRules, setTressetteRules] = useState<TressetteRules>(DEFAULT_TRESSETTE_RULES);
+  const resetLobbySelectionToDefaults = useCallback(() => {
+    setGameType(DEFAULT_GAME_TYPE);
+    setBiscaRules(DEFAULT_BISCA_RULES);
+    setTressetteRules(DEFAULT_TRESSETTE_RULES);
+    setOptimisticOnlineRules(null);
+    saveLastGameType(DEFAULT_GAME_TYPE);
+  }, []);
   const botLobbyQueueRef = useRef<BotCrewMember[]>(buildRandomizedBotRoster());
   const [lobbyPlayers, setLobbyPlayers] = useState<LobbyPlayer[]>(() => [
     { id: 'human-1', name: 'Pirata', isBot: false },
@@ -585,9 +591,10 @@ export default function App() {
     }
     setActiveTurnNudge(null);
     setRoomBusy(false);
+    resetLobbySelectionToDefaults();
     setScreen('TITLE');
     setRoomError(message);
-  }, []);
+  }, [resetLobbySelectionToDefaults]);
 
   useEffect(() => {
     setOptimisticOnlineRules(null);
@@ -1613,14 +1620,12 @@ export default function App() {
     setRoomBusy(true);
     try {
       if (joinMode === 'create') {
-        const initialGameType = isPlayableGameType(gameType) ? gameType : DEFAULT_GAME_TYPE;
-        const initialRules: RealtimeGameRules =
-          initialGameType === 'tressette_perdere' ? tressetteRules : biscaRules;
+        resetLobbySelectionToDefaults();
         const { roomCode: createdCode, room: createdRoom } = await createOnlineRoom(
           playerUid,
           trimmedName,
-          initialRules,
-          initialGameType
+          DEFAULT_BISCA_RULES,
+          DEFAULT_GAME_TYPE
         );
         setSavedSession(saveRoomSession(createdCode, trimmedName));
         prevWsRoomStatusRef.current = { roomCode: createdRoom.roomCode, status: createdRoom.status };
@@ -1707,6 +1712,7 @@ export default function App() {
     setPlayerName(trimmedName);
     setOnlineRoomCode(null);
     setOnlineRoom(null);
+    resetLobbySelectionToDefaults();
     setRoomCode(generateRoomCode());
     const randomizedRoster = buildRandomizedBotRoster();
     botLobbyQueueRef.current = randomizedRoster;
@@ -1735,36 +1741,19 @@ export default function App() {
   const handleSelectGameType = (nextGameType: GameType) => {
     if (!isPlayableGameType(nextGameType)) return;
     if (isOnline && onlineRoomCode) {
-      if (!isHost) return;
+      if (!isHost || nextGameType === activeGameType) return;
       setRoomError(null);
       setOptimisticOnlineRules(null);
       const ok = sendOnlineSetGameType(onlineRoomCode, nextGameType);
       if (!ok) {
         setRoomError('Connessione instabile: impossibile cambiare gioco ora.');
-        return;
       }
-      saveLastGameType(nextGameType);
       return;
     }
-    if (nextGameType === 'tressette_perdere') {
-      setTressetteRules((prev) =>
-        normalizeTressetteRules({
-          ...prev,
-          turnTimerSeconds: biscaRules.turnTimerSeconds,
-          botDifficulty: biscaRules.botDifficulty,
-          botPersonalities: biscaRules.botPersonalities,
-        })
-      );
-    } else if (nextGameType === 'bisca') {
-      setBiscaRules((prev) => ({
-        ...prev,
-        turnTimerSeconds: tressetteRules.turnTimerSeconds,
-        botDifficulty: tressetteRules.botDifficulty,
-        botPersonalities: tressetteRules.botPersonalities,
-      }));
-    }
+    if (nextGameType === activeGameType) return;
+    setBiscaRules(DEFAULT_BISCA_RULES);
+    setTressetteRules(DEFAULT_TRESSETTE_RULES);
     setGameType(nextGameType);
-    saveLastGameType(nextGameType);
   };
 
   const handleUpdateRules = (nextRules: RealtimeGameRules) => {
@@ -2019,6 +2008,7 @@ export default function App() {
       setOnlineRoomCode(null);
       setOnlineRoom(null);
     }
+    resetLobbySelectionToDefaults();
     setScreen('TITLE');
   };
 
@@ -2044,6 +2034,7 @@ export default function App() {
         setSavedSession(saveRoomSession(codeToLeave, mySeatName));
         setOnlineRoomCode(null);
         setOnlineRoom(null);
+        resetLobbySelectionToDefaults();
         setScreen('TITLE');
       }
       return;
@@ -2418,7 +2409,7 @@ export default function App() {
                     type="button"
                     data-testid="homepage-leaderboard-btn"
                     onClick={() => {
-                      setLeaderboardInitialGame(activeGameType);
+                      setLeaderboardInitialGame(DEFAULT_GAME_TYPE);
                       setLeaderboardOpen(true);
                     }}
                     className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-lg bg-[#120d09] border border-white/12 text-xs font-semibold text-[#e7c97f] hover:border-[#d4a74a]/55 hover:bg-[#1d150e] transition-colors cursor-pointer"
@@ -2682,7 +2673,7 @@ export default function App() {
         <Suspense fallback={null}>
           <AccountProfileModal
             userId={profileModalUserId}
-            initialGameType={activeGameType}
+            initialGameType={DEFAULT_GAME_TYPE}
             isSelfFallback={Boolean(accountAuth.user && profileModalUserId === accountAuth.user.id)}
             isInOnlineRoom={isOnline}
             isViewerLoggedIn={accountAuth.isLoggedIn}

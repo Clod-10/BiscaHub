@@ -188,7 +188,7 @@ export const TressetteHistoryDrawer: React.FC<TressetteHistoryDrawerProps> = Rea
                                         : 'text-[#f87171]'
                                 }
                               >
-                                {r.pointsDelta === 0 ? '0 pt' : `+${r.pointsDelta} pt`}
+                                {r.pointsDelta} pt
                               </span>
                               <span
                                 className={`min-w-[2.5rem] text-right ${

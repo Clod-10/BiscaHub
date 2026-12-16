@@ -236,6 +236,8 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
       setProfile(null);
       setLoading(false);
       setLoadError(null);
+      setSelectedGame(isPlayableGameType(initialGameTypeRef.current) ? initialGameTypeRef.current : 'bisca');
+      setBadgeScope('all');
       setEditingNick(false);
       setConfirmDeleteOpen(false);
       setNickError(null);
@@ -258,6 +260,7 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
     }
     setProfile(null);
     setSelectedGame(isPlayableGameType(initialGameTypeRef.current) ? initialGameTypeRef.current : 'bisca');
+    setBadgeScope('all');
     setEditingNick(false);
     setConfirmDeleteOpen(false);
     setNickError(null);
@@ -338,7 +341,9 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
           return;
         }
         if (editingNick) {
-          setEditingNick(false);
+          setSelectedGame(isPlayableGameType(initialGameTypeRef.current) ? initialGameTypeRef.current : 'bisca');
+      setBadgeScope('all');
+      setEditingNick(false);
           return;
         }
         onClose();
@@ -713,7 +718,13 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
                       type="button"
                       role="tab"
                       aria-selected={active}
-                      onClick={() => setSelectedGame(gid)}
+                      onClick={() => {
+                        if (gid === selectedGame) return;
+                        setSelectedGame(gid);
+                        setBadgeScope('all');
+                        setEloChartOpen(false);
+                        setSelectedChartIdx(null);
+                      }}
                       className={`min-w-0 py-2 px-1 sm:px-2 rounded-lg text-[11px] sm:text-xs font-semibold transition-colors cursor-pointer flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1 ${
                         active
                           ? 'bg-[#d4a74a] text-[#140e09]'
@@ -1311,7 +1322,9 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
                           type="button"
                           disabled={busy}
                           onClick={() => {
-                            setEditingNick(false);
+                            setSelectedGame(isPlayableGameType(initialGameTypeRef.current) ? initialGameTypeRef.current : 'bisca');
+      setBadgeScope('all');
+      setEditingNick(false);
                             setNickError(null);
                           }}
                           className="min-h-[40px] px-3 py-2 rounded-lg border border-white/15 text-xs font-medium text-[#cbbba0] hover:text-white hover:bg-white/5 transition-colors cursor-pointer"
@@ -1402,7 +1415,9 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
                         disabled={busy || isInOnlineRoom}
                         data-testid="profile-delete-btn"
                         onClick={() => {
-                          setEditingNick(false);
+                          setSelectedGame(isPlayableGameType(initialGameTypeRef.current) ? initialGameTypeRef.current : 'bisca');
+      setBadgeScope('all');
+      setEditingNick(false);
                           setDeleteError(null);
                           setConfirmDeleteOpen(true);
                         }}

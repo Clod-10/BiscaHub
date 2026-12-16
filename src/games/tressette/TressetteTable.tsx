@@ -2205,7 +2205,6 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
                     const isWinner =
                       match.phase === 'TRICK_COMPLETE' &&
                       resolvedTrickWinnerId === play.playerId;
-                    const isAssoBastoniCard = isAssoDiBastoni(play.card);
                     const flightOrigin = getCardFlightOrigin(
                       seatRectsCacheRef.current.get(play.playerId),
                       trickCenterRectCacheRef.current,
@@ -2232,7 +2231,6 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
                               rank={play.card.rank}
                               size="sm"
                               highlight={isWinner ? 'winner' : 'none'}
-                              badgeText={isAssoBastoniCard ? '+11' : undefined}
                             />
                           </div>
                           <div className="hidden sm:block">
@@ -2241,7 +2239,6 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
                               rank={play.card.rank}
                               size="md"
                               highlight={isWinner ? 'winner' : 'none'}
-                              badgeText={isAssoBastoniCard ? '+11' : undefined}
                             />
                           </div>
                         </div>
@@ -2288,7 +2285,6 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
                                 rank={play.card.rank}
                                 size="xs"
                                 highlight={isW ? 'winner' : 'none'}
-                                badgeText={isAssoDiBastoni(play.card) ? '+11' : undefined}
                               />
                               <span
                                 className={`text-[9px] max-w-[56px] truncate ${
@@ -2581,7 +2577,6 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
                                       ? 'dimmed'
                                       : 'none'
                               }
-                              badgeText={isAssoDiBastoni(card) ? '+11' : undefined}
                               disabled={!isInteractive}
                               onClick={isInteractive ? () => handleCardTap(card.id) : undefined}
                               onSwipePlay={
@@ -2648,7 +2643,6 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
                                   ? 'dimmed'
                                   : 'none'
                           }
-                          badgeText={isAssoDiBastoni(card) ? '+11' : undefined}
                           disabled={!isInteractive}
                           onClick={isInteractive ? () => handleCardTap(card.id) : undefined}
                           onSwipePlay={isInteractive ? () => handleCardSwipe(card.id) : undefined}
@@ -2702,7 +2696,6 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
                     suit={pendingCard.suit}
                     rank={pendingCard.rank}
                     size="sm"
-                    badgeText={isAssoDiBastoni(pendingCard) ? '+11' : undefined}
                   />
                   <p className="text-xs sm:text-sm leading-relaxed text-[#cbbba0] px-1">
                     {isTurnAlreadyMine
@@ -3007,7 +3000,7 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
                                     : 'text-[#f87171]'
                             }`}
                           >
-                            {r.pointsDelta === 0 ? '0 pt' : `+${r.pointsDelta} pt`}
+                            {r.pointsDelta} pt
                           </span>
 
                           <span
@@ -3080,7 +3073,7 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
               </h2>
               <div className="text-sm text-[#cbbba0] mt-1.5 space-y-0.5">
                 <p>
-                  {match.winnerIds.length > 1 ? 'Vincitori ex aequo:' : 'Vincitore:'}{' '}
+                  {match.winnerIds.length > 1 ? 'Vincitori:' : 'Vincitore:'}{' '}
                   <strong className="text-[#f5d078]">
                     {match.players
                       .filter((p) => match.winnerIds.includes(p.id))
@@ -3186,7 +3179,11 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
                         <div className="flex items-center gap-2 shrink-0">
                           <span
                             className={`font-mono-num font-bold ${
-                              s.isLast ? 'text-[#f87171]' : 'text-[#f5d078]'
+                              s.isWinner
+                                ? 'text-[#34d399]'
+                                : s.isLast
+                                  ? 'text-[#f87171]'
+                                  : 'text-[#f5d078]'
                             }`}
                           >
                             {s.score} pt

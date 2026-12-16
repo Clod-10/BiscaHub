@@ -71,9 +71,9 @@ describe('Tressette server adapter & multi-game room lifecycle', () => {
     assert.equal(state.gameType, 'tressette_perdere');
     assert.ok(isTressetteRules(state.rules));
     assert.equal(state.rules.targetScore, 71);
-    assert.equal(state.rules.turnTimerSeconds, 20);
-    assert.equal(state.rules.botDifficulty, 'difficile');
-    assert.equal(state.rules.botPersonalities, true);
+    assert.equal(state.rules.turnTimerSeconds, 0);
+    assert.equal(state.rules.botDifficulty, 'intermedio');
+    assert.equal(state.rules.botPersonalities, false);
 
     // Update Tressette rules (valid targetScore 51)
     const updRes = applyClientAction({
@@ -123,7 +123,7 @@ describe('Tressette server adapter & multi-game room lifecycle', () => {
       assert.match(tooFew.message, /4 pirati/);
     }
 
-    // Switch back to Bisca preserves shared settings
+    // Switch back to Bisca resets rules to Bisca defaults
     const backRes = applyClientAction({
       state,
       uid: 'pirate_host_0001',
@@ -133,11 +133,11 @@ describe('Tressette server adapter & multi-game room lifecycle', () => {
     });
     assert.equal(backRes.ok, true);
     assert.ok(isBiscaRules(state.rules));
-    assert.equal(state.rules.turnTimerSeconds, 15);
-    assert.equal(state.rules.botDifficulty, 'difficile');
-    assert.equal(state.rules.botPersonalities, true);
+    assert.equal(state.rules.turnTimerSeconds, 0);
+    assert.equal(state.rules.botDifficulty, 'intermedio');
+    assert.equal(state.rules.botPersonalities, false);
 
-    // Switch back to Tressette and add 3rd bot -> 4 players -> start_match succeeds!
+    // Switch back to Tressette resets rules to Tressette defaults & adds 3rd bot -> start_match succeeds!
     applyClientAction({
       state,
       uid: 'pirate_host_0001',
@@ -145,6 +145,12 @@ describe('Tressette server adapter & multi-game room lifecycle', () => {
       connectedUids: connected,
       nowMs: t0 + 340,
     });
+    assert.ok(isTressetteRules(state.rules));
+    assert.equal(state.rules.targetScore, 71);
+    assert.equal(state.rules.turnTimerSeconds, 0);
+    assert.equal(state.rules.botDifficulty, 'intermedio');
+    assert.equal(state.rules.botPersonalities, false);
+    assert.equal(state.rules.leggeIvanEnabled, false);
     applyClientAction({
       state,
       uid: 'pirate_host_0001',

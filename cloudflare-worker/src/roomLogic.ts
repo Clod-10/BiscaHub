@@ -923,9 +923,12 @@ export function applyClientAction(params: {
           message: seatCheck.reason ?? 'Numero di giocatori non compatibile con questo gioco.',
         };
       }
+      if (state.gameType === nextAdapter.gameType) {
+        return { ok: true, state, broadcastState: false };
+      }
       state.gameType = nextAdapter.gameType;
       state.rules = nextAdapter.adjustRulesForLobbyCount(
-        nextAdapter.normalizeRules(state.rules),
+        nextAdapter.normalizeRules(undefined),
         state.lobbyPlayers.length
       );
       state.updatedAt = nowMs;

@@ -87,17 +87,18 @@ export function getGameSeatEligibility(
   playerCount: number
 ): GameSeatEligibility {
   const entry = GAME_CATALOG[gameType];
+  const displayName = gameType === 'tressette_perdere' ? entry.fullTitle : entry.label;
   if (entry.minPlayers === entry.maxPlayers) {
     if (playerCount < entry.minPlayers) {
       return {
         eligible: false,
-        reason: `${entry.label}: servono esattamente ${entry.minPlayers} giocatori (ora siete ${playerCount})`,
+        reason: `${displayName}: servono esattamente ${entry.minPlayers} giocatori (ora siete ${playerCount})`,
       };
     }
     if (playerCount > entry.maxPlayers) {
       return {
         eligible: false,
-        reason: `${entry.label}: massimo ${entry.maxPlayers} giocatori (ora siete ${playerCount})`,
+        reason: `${displayName}: massimo ${entry.maxPlayers} giocatori (ora siete ${playerCount})`,
       };
     }
     return { eligible: true };
@@ -105,13 +106,13 @@ export function getGameSeatEligibility(
   if (playerCount < entry.minPlayers) {
     return {
       eligible: false,
-      reason: `${entry.label}: servono almeno ${entry.minPlayers} giocatori (ora siete ${playerCount})`,
+      reason: `${displayName}: servono almeno ${entry.minPlayers} giocatori (ora siete ${playerCount})`,
     };
   }
   if (playerCount > entry.maxPlayers) {
     return {
       eligible: false,
-      reason: `${entry.label}: massimo ${entry.maxPlayers} giocatori (ora siete ${playerCount})`,
+      reason: `${displayName}: massimo ${entry.maxPlayers} giocatori (ora siete ${playerCount})`,
     };
   }
   return { eligible: true };

@@ -3953,7 +3953,7 @@ export const GameTable: React.FC<GameTableProps> = ({
                   : "Cent'anni sull'Olandese per te"}
               </h2>
               <p className="text-sm text-[#cbbba0] mt-1.5">
-                Vincitore:{' '}
+                {match.winnerIds.length > 1 ? 'Vincitori:' : 'Vincitore:'}{' '}
                 <strong className="text-[#f5d078]">
                   {match.players
                     .filter((p) => match.winnerIds.includes(p.id))

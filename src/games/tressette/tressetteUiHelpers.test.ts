@@ -84,7 +84,7 @@ describe('tressetteUiHelpers — responsive 1..10 card hand layouts', () => {
 });
 
 describe('tressetteUiHelpers — sorting, hints, timings, and score tones', () => {
-  it('cycles sort modes deal <-> suit like Bisca and sorts strongest-to-weakest within each suit', () => {
+  it('cycles sort modes deal <-> suit like Bisca and sorts weakest-to-strongest within each suit', () => {
     assert.equal(getNextTressetteSortMode('deal'), 'suit');
     assert.equal(getNextTressetteSortMode('suit'), 'deal');
 
@@ -98,7 +98,7 @@ describe('tressetteUiHelpers — sorting, hints, timings, and score tones', () =
     const bySuit = sortTressetteDisplayHand(hand, 'suit');
     assert.deepEqual(
       bySuit.map((c) => c.id),
-      ['denari-3', 'denari-1', 'denari-10', 'denari-4', 'bastoni-4']
+      ['bastoni-4', 'denari-4', 'denari-10', 'denari-1', 'denari-3']
     );
     const byDeal = sortTressetteDisplayHand(hand, 'deal');
     assert.deepEqual(
