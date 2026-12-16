@@ -11,6 +11,7 @@ import {
 import {
   DEFAULT_TRESSETTE_RULES,
   getTressetteDeckPlan,
+  getTressetteLeggeIvanReviveScore,
   TRESSETTE_TARGET_SCORE_OPTIONS,
   type TressetteRules,
 } from '../games/tressette/tressetteEngine';
@@ -936,6 +937,49 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
                     <span
                       className={`inline-block h-4 w-4 transform rounded-full transition-transform ${
                         personalitiesActive
+                          ? 'translate-x-5.5 bg-[#140e09]'
+                          : 'translate-x-1 bg-[#cbbba0]'
+                      }`}
+                    />
+                  </button>
+                </div>
+              );
+            })()}
+
+            {isTressette && (() => {
+              const leggeIvanActive = Boolean(tressetteRules.leggeIvanEnabled);
+              const reviveScore = getTressetteLeggeIvanReviveScore(tressetteRules.targetScore);
+              return (
+                <div className="rounded-lg bg-[#110c09] border border-white/10 px-3.5 py-2.5 flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="text-xs font-medium text-[#f5ecd8]">Legge Ivan</div>
+                    <p className="text-[11px] text-[#9e8d73] leading-snug mt-0.5">
+                      Una sola volta per partita, chi raggiunge o supera per primo{' '}
+                      {tressetteRules.targetScore} punti rientra in gioco a {reviveScore} punti.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={leggeIvanActive}
+                    aria-label="Legge Ivan"
+                    data-testid="tressette-legge-ivan-toggle"
+                    disabled={!canEdit}
+                    onClick={() =>
+                      onUpdateRules({
+                        ...tressetteRules,
+                        leggeIvanEnabled: !leggeIvanActive,
+                      })
+                    }
+                    className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors ${
+                      leggeIvanActive
+                        ? 'bg-[#d4a74a] border-[#f5d078]'
+                        : 'bg-[#1b140f] border-white/15'
+                    } ${!canEdit ? 'cursor-not-allowed opacity-70' : 'cursor-pointer'}`}
+                  >
+                    <span
+                      className={`inline-block h-4 w-4 transform rounded-full transition-transform ${
+                        leggeIvanActive
                           ? 'translate-x-5.5 bg-[#140e09]'
                           : 'translate-x-1 bg-[#cbbba0]'
                       }`}

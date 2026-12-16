@@ -5,6 +5,7 @@ import { SuitEmblem } from '../../components/SuitArtwork';
 import type { TressetteHandHistoryEntry } from './tressetteEngine';
 import {
   computeTressetteHandSummaryRows,
+  formatTressetteSciacquoneCopy,
   getTressetteScoreTextClass,
   getTressetteScoreTone,
 } from './tressetteUiHelpers';
@@ -106,6 +107,19 @@ export const TressetteHistoryDrawer: React.FC<TressetteHistoryDrawerProps> = Rea
                       )}
                     </div>
 
+                    {entry.leggeIvanTriggered && (() => {
+                      const revived = entry.results.filter((r) => r.revivedByLeggeIvan);
+                      const revivePts = entry.leggeIvanReviveScore;
+                      return (
+                        <div className="rounded-lg bg-[#0f2419] border border-[#34d399]/50 px-2.5 py-1.5 text-[11px] text-[#6ee7b7]">
+                          <strong>Legge Ivan attivata:</strong>{' '}
+                          {revived.map((r) => r.name).join(', ')}{' '}
+                          {revived.length > 1 ? 'rientrano' : 'rientra'}
+                          {typeof revivePts === 'number' ? ` a ${revivePts} punti` : ''}.
+                        </div>
+                      );
+                    })()}
+
                     {cappottoMaker ? (
                       <div className="rounded-lg bg-[#0f2419] border border-[#34d399]/50 px-2.5 py-1.5 text-[11px] text-[#6ee7b7]">
                         <strong>Cappotto!</strong> {cappottoMaker.name} chiude a 21 →{' '}
@@ -116,11 +130,12 @@ export const TressetteHistoryDrawer: React.FC<TressetteHistoryDrawerProps> = Rea
                     ) : (
                       lastTrickWinner && (
                         <div className="text-[11px] text-[#cbbba0]">
-                          Ultima presa (Sciacquone):{' '}
-                          <strong className="text-[#f5d078]">{lastTrickWinner.name}</strong>{' '}
-                          <span className="font-mono-num text-[#e7c97f]">
-                            (+{entry.sciacquonePoints} pt)
-                          </span>
+                          <strong className="text-[#f5d078]">Sciacquone:</strong>{' '}
+                          {formatTressetteSciacquoneCopy({
+                            playerName: lastTrickWinner.name,
+                            rawCardPoints: lastTrickWinner.rawCardPoints,
+                            sciacquonePoints: entry.sciacquonePoints,
+                          })}
                         </div>
                       )
                     )}
@@ -151,17 +166,17 @@ export const TressetteHistoryDrawer: React.FC<TressetteHistoryDrawerProps> = Rea
                               <span className="text-[#f5ecd8] truncate">{r.name}</span>
                               {r.isCappottoMaker && (
                                 <span className="text-[10px] font-semibold text-[#34d399]">
-                                  (Cappotto!)
+                                  Cappotto!
                                 </span>
                               )}
                               {!r.isCappottoMaker && r.wonLastTrick && (
-                                <span className="text-[10px] text-[#e7c97f]">(Ultima)</span>
+                                <span className="text-[10px] text-[#f5d078]">Ultima presa</span>
+                              )}
+                              {r.revivedByLeggeIvan && (
+                                <span className="text-[10px] text-[#34d399]">Legge Ivan</span>
                               )}
                             </span>
                             <div className="flex items-center gap-2.5 font-mono-num shrink-0">
-                              <span className="text-[11px] text-[#9e8d73]" title="Prese nella mano">
-                                {r.tricksWon}p
-                              </span>
                               <span
                                 className={
                                   r.pointsDelta === 0
@@ -173,7 +188,13 @@ export const TressetteHistoryDrawer: React.FC<TressetteHistoryDrawerProps> = Rea
                               >
                                 {r.pointsDelta === 0 ? '0 pt' : `+${r.pointsDelta} pt`}
                               </span>
-                              <span className={`min-w-[2.5rem] text-right ${scoreColorClass}`}>
+                              <span
+                                className={`min-w-[2.5rem] text-right ${
+                                  r.revivedByLeggeIvan
+                                    ? 'text-[#6ee7b7] font-semibold'
+                                    : scoreColorClass
+                                }`}
+                              >
                                 {r.totalScoreAfter}
                               </span>
                             </div>

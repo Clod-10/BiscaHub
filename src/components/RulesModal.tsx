@@ -892,7 +892,28 @@ export const RulesModal: React.FC<RulesModalProps> = ({
 
               <section>
                 <h3 className="font-display text-base font-semibold text-[#e7c97f] mb-1.5">
-                  2.5 Personalità dei Bot
+                  2.5 Legge Ivan (opzionale)
+                </h3>
+                <p className="text-[#cbbba0]">
+                  Se attivata in lobby, la prima volta in cui uno o più giocatori raggiungono o
+                  superano la soglia di sconfitta tornano in partita invece di terminare il match:
+                  a soglia <span className="font-semibold text-[#f5d078]">31</span> rientrano a{' '}
+                  <span className="font-semibold text-[#f5d078]">25</span> punti, a{' '}
+                  <span className="font-semibold text-[#f5d078]">51</span> a{' '}
+                  <span className="font-semibold text-[#f5d078]">45</span>, a{' '}
+                  <span className="font-semibold text-[#f5d078]">71</span> a{' '}
+                  <span className="font-semibold text-[#f5d078]">65</span> e a{' '}
+                  <span className="font-semibold text-[#f5d078]">101</span> a{' '}
+                  <span className="font-semibold text-[#f5d078]">95</span>. Dopodiché la legge si
+                  consuma per il resto della partita.
+                </p>
+              </section>
+
+              <hr className="border-white/10" />
+
+              <section>
+                <h3 className="font-display text-base font-semibold text-[#e7c97f] mb-1.5">
+                  2.6 Personalità dei Bot
                 </h3>
                 <p className="text-[#cbbba0]">
                   Quando attiva nelle opzioni della stanza, i pirati AI mantengono stili e battute

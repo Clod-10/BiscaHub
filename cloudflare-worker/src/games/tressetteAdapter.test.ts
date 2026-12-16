@@ -857,4 +857,101 @@ describe('Tressette server adapter & multi-game room lifecycle', () => {
     assert.equal(offlinePayload!.entries[0].request.botDifficulty, 'intermedio');
     assert.ok(offlinePayload!.entries[0].request.tressette);
   });
+
+  it('propagates leggeIvanEnabled from update_rules into Tressette match and triggers server revival at 45 pts on targetScore 51', () => {
+    const t0 = 1_700_000_000_000;
+    const { state } = createInitialRoomState({
+      roomCode: 'IVAN51',
+      hostUid: 'pirate_p1_0001',
+      hostName: 'Claudio',
+      gameType: 'tressette_perdere',
+      nowMs: t0,
+    });
+    const connected = new Set(['pirate_p1_0001']);
+    for (let i = 0; i < 3; i++) {
+      applyClientAction({
+        state,
+        uid: 'pirate_p1_0001',
+        msg: { type: 'add_bot' },
+        connectedUids: connected,
+        nowMs: t0 + 10 + i,
+      });
+    }
+
+    const rulesRes = applyClientAction({
+      state,
+      uid: 'pirate_p1_0001',
+      msg: {
+        type: 'update_rules',
+        rules: {
+          targetScore: 51,
+          turnTimerSeconds: 0,
+          botDifficulty: 'intermedio',
+          botPersonalities: false,
+          leggeIvanEnabled: true,
+        },
+      },
+      connectedUids: connected,
+      nowMs: t0 + 25,
+    });
+    assert.equal(rulesRes.ok, true);
+
+    applyClientAction({
+      state,
+      uid: 'pirate_p1_0001',
+      msg: { type: 'start_match' },
+      connectedUids: connected,
+      nowMs: t0 + 35,
+    });
+
+    const m = asTressetteMatch(state);
+    assert.equal(m.rules.targetScore, 51);
+    assert.equal(m.rules.leggeIvanEnabled, true);
+    assert.equal(m.leggeIvanUsed, false);
+
+    // Prepare final trick where host breaches 51 (46 + 11 = 57) -> server alarm revives host at 45 and emits ROUND_SUMMARY
+    const hostIdx = m.players.findIndex((p) => p.id === 'pirate_p1_0001');
+    const idx1 = (hostIdx + 1) % 4;
+    const idx2 = (hostIdx + 2) % 4;
+    const idx3 = (hostIdx + 3) % 4;
+    m.trickIndex = 9;
+    m.leadPlayerIndex = hostIdx;
+    m.turnIndex = hostIdx;
+    m.tableTrick = [];
+    m.players[hostIdx].score = 46;
+    m.players[hostIdx].handThirds = 0;
+    m.players[hostIdx].hand = [{ id: 'bastoni-3', suit: 'bastoni', rank: 3 }];
+    m.players[idx1].score = 10;
+    m.players[idx1].handThirds = 6;
+    m.players[idx1].hand = [{ id: 'bastoni-1', suit: 'bastoni', rank: 1 }];
+    m.players[idx2].score = 12;
+    m.players[idx2].handThirds = 6;
+    m.players[idx2].hand = [{ id: 'denari-4', suit: 'denari', rank: 4 }];
+    m.players[idx3].score = 8;
+    m.players[idx3].handThirds = 12;
+    m.players[idx3].hand = [{ id: 'coppe-5', suit: 'coppe', rank: 5 }];
+
+    applyClientAction({
+      state,
+      uid: 'pirate_p1_0001',
+      msg: { type: 'play_card', cardId: 'bastoni-3', roundIndex: 0, turnIndex: hostIdx },
+      connectedUids: connected,
+      nowMs: t0 + 100,
+    });
+    let stepNow = t0 + 200;
+    for (let i = 0; i < 3; i++) {
+      stepNow = (state.nextBotActionAt ?? stepNow) + 5;
+      processServerAlarmTick(state, connected, stepNow);
+    }
+    assert.equal(asTressetteMatch(state).phase, 'TRICK_COMPLETE');
+
+    const advanceAt = (state.trickAdvanceAt ?? stepNow) + 5;
+    processServerAlarmTick(state, connected, advanceAt);
+    const afterRevive = asTressetteMatch(state);
+    assert.equal(afterRevive.phase, 'ROUND_SUMMARY');
+    assert.equal(afterRevive.leggeIvanUsed, true);
+    assert.equal(afterRevive.players[hostIdx].score, 45);
+    assert.equal(afterRevive.history[0].leggeIvanTriggered, true);
+    assert.equal(afterRevive.history[0].leggeIvanReviveScore, 45);
+  });
 });

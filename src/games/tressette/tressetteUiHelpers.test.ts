@@ -5,12 +5,14 @@ import { createTressetteMatch, type TressetteHandHistoryEntry } from './tressett
 import {
   buildTressetteMobileHandRows,
   computeTressetteHandSummaryRows,
+  formatTressetteSciacquoneCopy,
   getNextTressetteSortMode,
   getTressetteDesktopHandLayout,
   getTressetteOpponentDesktopOverlapClass,
   getTressetteOpponentMobileOverlapClass,
   getTressettePlayConstraintHint,
   getTressetteScoreTone,
+  getTressetteSortShortLabel,
   getTressetteTrickTimings,
   resolveTressettePremoveConfirmationTransition,
   resolveTressetteTableKeyAction,
@@ -342,5 +344,40 @@ describe('tressetteUiHelpers — premove confirmation, keyboard, and ranked summ
         { rank: 4, id: 'a', score: 25 },
       ]
     );
+  });
+
+  it('formats Sciacquone copy without parentheses and provides compact mobile sort short labels', () => {
+    assert.equal(getTressetteSortShortLabel('suit'), 'Seme');
+    assert.equal(getTressetteSortShortLabel('power'), 'Forza');
+    assert.equal(getTressetteSortShortLabel('deal'), 'Pescata');
+
+    const withResto = formatTressetteSciacquoneCopy({
+      playerName: 'Capitano',
+      rawCardPoints: 3,
+      sciacquonePoints: 5,
+    });
+    assert.equal(withResto, 'Capitano totalizza 3 punti + 2 di resto');
+    assert.equal(withResto.includes('('), false);
+
+    const singlePtResto = formatTressetteSciacquoneCopy({
+      playerName: 'Mozzo',
+      rawCardPoints: 1,
+      sciacquonePoints: 4,
+    });
+    assert.equal(singlePtResto, 'Mozzo totalizza 1 punto + 3 di resto');
+
+    const zeroRaw = formatTressetteSciacquoneCopy({
+      playerName: 'Spazzino',
+      rawCardPoints: 0,
+      sciacquonePoints: 1,
+    });
+    assert.equal(zeroRaw, 'Spazzino totalizza 0 punti + 1 di resto');
+
+    const exact = formatTressetteSciacquoneCopy({
+      playerName: 'Esatto',
+      rawCardPoints: 6,
+      sciacquonePoints: 6,
+    });
+    assert.equal(exact, 'Esatto totalizza 6 punti');
   });
 });

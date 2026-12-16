@@ -15,11 +15,23 @@ export const DEFAULT_TRESSETTE_TARGET_SCORE: TressetteTargetScore = 71;
 export const TRESSETTE_HAND_TOTAL_POINTS = 21;
 export const TRESSETTE_TOTAL_DECK_THIRDS = 62;
 
+export const TRESSETTE_LEGGE_IVAN_REVIVE_BY_TARGET: Readonly<Record<TressetteTargetScore, number>> = {
+  31: 25,
+  51: 45,
+  71: 65,
+  101: 95,
+};
+
+export function getTressetteLeggeIvanReviveScore(targetScore: TressetteTargetScore): number {
+  return TRESSETTE_LEGGE_IVAN_REVIVE_BY_TARGET[targetScore] ?? Math.max(0, targetScore - 6);
+}
+
 export interface TressetteRules {
   targetScore: TressetteTargetScore; // 31 | 51 | 71 | 101 (default 71)
   turnTimerSeconds: number; // 15 | 20 | 30 | 0 (illimitato)
   botDifficulty: BotDifficulty;
   botPersonalities?: boolean;
+  leggeIvanEnabled?: boolean;
 }
 
 export const DEFAULT_TRESSETTE_RULES: TressetteRules = {
@@ -27,6 +39,7 @@ export const DEFAULT_TRESSETTE_RULES: TressetteRules = {
   turnTimerSeconds: 0,
   botDifficulty: 'intermedio',
   botPersonalities: false,
+  leggeIvanEnabled: false,
 };
 
 export type TressettePhase =
@@ -71,6 +84,7 @@ export interface TressetteHandPlayerResult {
   totalScoreAfter: number;
   isCappottoMaker: boolean;
   sufferedCappotto: boolean;
+  revivedByLeggeIvan?: boolean;
 }
 
 export interface TressetteHandHistoryEntry {
@@ -86,6 +100,8 @@ export interface TressetteHandHistoryEntry {
   /** True when max score reached targetScore with 2+ players tied at the top (extra hand forced). */
   tiebreakOvertimeTriggered: boolean;
   tiedWorstPlayerIds?: string[];
+  leggeIvanTriggered?: boolean;
+  leggeIvanReviveScore?: number;
   results: TressetteHandPlayerResult[];
 }
 
@@ -113,6 +129,7 @@ export interface TressetteMatchState {
   knownVoidSuitsByPlayer?: Record<string, EngineSuit[]>;
   lastTrickWinnerId: string | null;
   lastTrickMessage: string | null;
+  leggeIvanUsed?: boolean;
   history: TressetteHandHistoryEntry[];
   /** Player(s) with the lowest final score on GAME_OVER (supports ex aequo winners). */
   winnerIds: string[];
@@ -223,6 +240,7 @@ export function normalizeTressetteRules(
     turnTimerSeconds,
     botDifficulty,
     botPersonalities: Boolean(raw?.botPersonalities),
+    leggeIvanEnabled: Boolean(raw?.leggeIvanEnabled),
   };
 }
 
@@ -537,7 +555,7 @@ export function dealTressetteHand(
     cursor += cardsPerPlayer;
     return {
       ...p,
-      hand: sortTressetteHand(dealt, 'suit'),
+      hand: dealt,
       tricksWon: 0,
       handThirds: 0,
     };
@@ -615,6 +633,7 @@ export function createTressetteMatch(
     knownVoidSuitsByPlayer: {},
     lastTrickWinnerId: null,
     lastTrickMessage: null,
+    leggeIvanUsed: false,
     history: [],
     winnerIds: [],
     loserId: null,
@@ -773,10 +792,36 @@ export function advanceAfterTressetteTrick(
   });
 
   const deltaById = new Map(results.map((r) => [r.playerId, r.pointsDelta]));
-  const scoredPlayers: TressettePlayerState[] = updatedAfterTrick.map((p) => ({
+  const provisionalPlayers: TressettePlayerState[] = updatedAfterTrick.map((p) => ({
     ...p,
     score: p.score + (deltaById.get(p.id) ?? 0),
   }));
+
+  const dyingPlayerIds = new Set(
+    provisionalPlayers
+      .filter((p) => p.score >= state.rules.targetScore)
+      .map((p) => p.id)
+  );
+  const leggeIvanTriggered =
+    Boolean(state.rules.leggeIvanEnabled) &&
+    !state.leggeIvanUsed &&
+    dyingPlayerIds.size > 0;
+  const reviveScore = getTressetteLeggeIvanReviveScore(state.rules.targetScore);
+  const nextLeggeIvanUsed = Boolean(state.leggeIvanUsed) || leggeIvanTriggered;
+
+  const scoredPlayers: TressettePlayerState[] = leggeIvanTriggered
+    ? provisionalPlayers.map((p) =>
+        dyingPlayerIds.has(p.id) ? { ...p, score: reviveScore } : p
+      )
+    : provisionalPlayers;
+
+  const finalResults: TressetteHandPlayerResult[] = leggeIvanTriggered
+    ? results.map((r) =>
+        dyingPlayerIds.has(r.playerId)
+          ? { ...r, totalScoreAfter: reviveScore, revivedByLeggeIvan: true }
+          : r
+      )
+    : results;
 
   const maxScore = Math.max(...scoredPlayers.map((p) => p.score));
   const minScore = Math.min(...scoredPlayers.map((p) => p.score));
@@ -796,7 +841,10 @@ export function advanceAfterTressetteTrick(
     ...(tiebreakOvertimeTriggered
       ? { tiedWorstPlayerIds: worstPlayers.map((p) => p.id) }
       : {}),
-    results,
+    ...(leggeIvanTriggered
+      ? { leggeIvanTriggered: true, leggeIvanReviveScore: reviveScore }
+      : {}),
+    results: finalResults,
   };
 
   return {
@@ -806,6 +854,7 @@ export function advanceAfterTressetteTrick(
     lastTrick: [...state.tableTrick],
     tableTrick: [],
     lastTrickMessage: null,
+    leggeIvanUsed: nextLeggeIvanUsed,
     history: [...state.history, entry],
     winnerIds: matchEnded
       ? scoredPlayers.filter((p) => p.score === minScore).map((p) => p.id)

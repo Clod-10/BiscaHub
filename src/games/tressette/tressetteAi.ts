@@ -15,6 +15,7 @@ import {
   getTressetteIntegerPoints,
   getTressetteRankPower,
   isAssoDiBastoni,
+  sortTressetteHand,
   TRESSETTE_HAND_TOTAL_POINTS,
   type TressetteMatchState,
 } from './tressetteEngine';
@@ -1768,8 +1769,9 @@ export function chooseTressetteBotPlay(
     throw new Error(`Bot ${botId} non trovato nella partita di Tressette.`);
   }
   const bot = state.players[botIdx];
+  const orderedBotHand = sortTressetteHand(bot.hand, 'suit');
   const legalCards = getLegalCardsForTressettePlay({
-    hand: bot.hand,
+    hand: orderedBotHand,
     tableTrick: state.tableTrick,
     trickIndex: state.trickIndex,
   });
@@ -1790,7 +1792,7 @@ export function chooseTressetteBotPlay(
   }
 
   const info = buildPublicKnowledge(state, botIdx);
-  const myHandFast = bot.hand.map(toFastCard);
+  const myHandFast = orderedBotHand.map(toFastCard);
   const traits = getTressettePersonalityTraits(bot.name, Boolean(state.rules.botPersonalities));
 
   // 2. Intermedio (~1500 ELO)

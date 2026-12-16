@@ -101,6 +101,7 @@ import {
   getTressetteScoreTextClass,
   getTressetteScoreTone,
   getTressetteSortLabel,
+  getTressetteSortShortLabel,
   getTressetteTrickTimings,
   resolveTressettePremoveConfirmationTransition,
   resolveTressetteTableKeyAction,
@@ -619,14 +620,14 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
     return () => clearInterval(interval);
   }, [hasVisibleBubbles, isWaitingOtherHumanOnline, pruneExpiredBubbles]);
 
-  // Play celebration chime + haptic on Cappotto in ROUND_SUMMARY
+  // Play celebration chime + haptic on Cappotto or Legge Ivan in ROUND_SUMMARY
   useEffect(() => {
     if (match.phase !== 'ROUND_SUMMARY') return;
     const latest = match.history[match.history.length - 1];
     if (!latest || playedSummarySoundHandRef.current === latest.handNumber) return;
-    if (latest.cappottoPlayerId) {
+    if (latest.cappottoPlayerId || latest.leggeIvanTriggered) {
       playedSummarySoundHandRef.current = latest.handNumber;
-      if (latest.cappottoPlayerId === humanPlayer.id) {
+      if (latest.leggeIvanTriggered || latest.cappottoPlayerId === humanPlayer.id) {
         soundFx.playLeggeIvan();
       } else {
         soundFx.playLifeLost();
@@ -1641,8 +1642,8 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
   const latestSummaryEntry =
     match.phase === 'ROUND_SUMMARY' ? match.history[match.history.length - 1] : undefined;
   const isRoundSummaryCappotto = Boolean(latestSummaryEntry?.cappottoPlayerId);
+  const isRoundSummaryIvan = Boolean(latestSummaryEntry?.leggeIvanTriggered);
   const leadSuit = match.tableTrick.length > 0 ? match.tableTrick[0].card.suit : null;
-  const displayTrickNumber = Math.min(match.cardsPerPlayer, match.trickIndex + 1);
   const humanScoreTone = getTressetteScoreTone(humanPlayer.score, match.rules.targetScore);
   const humanHandPoints = getTressetteIntegerPoints(humanPlayer.handThirds);
   const centerDragUi = getCenterTrickDragUiState({
@@ -2027,39 +2028,31 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
 
             {/* Center Trick Zone */}
             <div className="my-auto py-1 sm:py-4 flex flex-col items-center justify-center gap-1.5 sm:gap-3 relative z-20">
-              {/* Compact Tressette Match Info Strip (Hand, Trick, Target, Lead Suit, 7p Exposed 5) */}
-              <div className="flex flex-wrap items-center justify-center gap-1.5 text-[10px] sm:text-[11px] font-mono-num">
-                <span className="inline-flex items-center gap-1.5 rounded-full bg-[#120d0a]/80 border border-[#d4a74a]/30 px-2.5 py-0.5 text-[#e7dac2]">
-                  <span>Mano {match.roundIndex + 1}</span>
-                  <span className="text-[#8f7f67]">·</span>
-                  <span>
-                    Presa {displayTrickNumber}/{match.cardsPerPlayer}
-                  </span>
-                  <span className="text-[#8f7f67]">·</span>
-                  <span className="text-[#f5d078]">Limite {match.rules.targetScore}</span>
-                </span>
+              {/* Compact Tressette Active Lead Suit & 7p Exposed 5 Chips */}
+              {(leadSuit || match.exposedRemovedCard) && (
+                <div className="flex flex-wrap items-center justify-center gap-1.5 text-[10px] sm:text-[11px] font-mono-num">
+                  {leadSuit && (
+                    <span
+                      data-testid="tressette-lead-suit-chip"
+                      className="inline-flex items-center gap-1 rounded-full bg-[#120d0a]/85 border border-[#d4a74a]/45 px-2.5 py-0.5 text-[#fdf8ec]"
+                    >
+                      <SuitEmblem suit={leadSuit} className="w-3 h-3 shrink-0" />
+                      <span>Seme: {SUIT_LABELS[leadSuit]}</span>
+                    </span>
+                  )}
 
-                {leadSuit && (
-                  <span
-                    data-testid="tressette-lead-suit-chip"
-                    className="inline-flex items-center gap-1 rounded-full bg-[#120d0a]/85 border border-[#d4a74a]/45 px-2.5 py-0.5 text-[#fdf8ec]"
-                  >
-                    <SuitEmblem suit={leadSuit} className="w-3 h-3 shrink-0" />
-                    <span>Seme: {SUIT_LABELS[leadSuit]}</span>
-                  </span>
-                )}
-
-                {match.exposedRemovedCard && (
-                  <span
-                    data-testid="tressette-exposed-removed-card"
-                    title="In 7 giocatori questo 5 viene rimosso dal mazzo e reso visibile a tutti"
-                    className="inline-flex items-center gap-1 rounded-full bg-[#24180d]/90 border border-[#d4a74a]/60 px-2.5 py-0.5 text-[#f5d078]"
-                  >
-                    <SuitEmblem suit={match.exposedRemovedCard.suit} className="w-3 h-3 shrink-0" />
-                    <span>5 di {SUIT_LABELS[match.exposedRemovedCard.suit]} escluso</span>
-                  </span>
-                )}
-              </div>
+                  {match.exposedRemovedCard && (
+                    <span
+                      data-testid="tressette-exposed-removed-card"
+                      title="In 7 giocatori questo 5 viene rimosso dal mazzo e reso visibile a tutti"
+                      className="inline-flex items-center gap-1 rounded-full bg-[#24180d]/90 border border-[#d4a74a]/60 px-2.5 py-0.5 text-[#f5d078]"
+                    >
+                      <SuitEmblem suit={match.exposedRemovedCard.suit} className="w-3 h-3 shrink-0" />
+                      <span>5 di {SUIT_LABELS[match.exposedRemovedCard.suit]} escluso</span>
+                    </span>
+                  )}
+                </div>
+              )}
 
               {nudgeBanner && <TurnNudgeBanner banner={nudgeBanner} />}
 
@@ -2408,22 +2401,28 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
                   </div>
                 </div>
 
-                {humanPlayer.hand.length > 1 && (
+                {displayedHand.length > 1 && (
                   <button
                     type="button"
                     data-testid="tressette-sort-btn"
-                    onClick={() => setSortMode((m) => getNextTressetteSortMode(m))}
+                    onClick={() => {
+                      soundFx.playCardSelect();
+                      setSortMode((m) => getNextTressetteSortMode(m));
+                    }}
                     aria-label={`Ordinamento mano: ${getTressetteSortLabel(sortMode)} (clicca per cambiare)`}
                     title={`Ordina mano: ${getTressetteSortLabel(sortMode)} → ${getTressetteSortLabel(
                       getNextTressetteSortMode(sortMode)
                     )}`}
-                    className={`inline-flex items-center gap-1.5 px-2.5 py-2 sm:px-2.5 sm:py-2.5 rounded-xl border text-xs font-medium transition-colors shrink-0 cursor-pointer ${
-                      sortMode !== 'deal'
+                    className={`inline-flex items-center gap-1 sm:gap-1.5 px-2 py-2 sm:px-2.5 sm:py-2.5 rounded-xl border text-[11px] sm:text-xs font-medium transition-colors shrink-0 whitespace-nowrap touch-manipulation cursor-pointer ${
+                      sortMode === 'suit'
                         ? 'bg-[#2a1d14] border-[#d4a74a] text-[#f5d078]'
-                        : 'bg-[#110c09] border-white/12 text-[#cbbba0] hover:border-[#d4a74a]/50 hover:text-[#fdf8ec]'
+                        : sortMode === 'power'
+                          ? 'bg-[#10261c] border-[#34d399]/75 text-[#6ee7b7]'
+                          : 'bg-[#110c09] border-white/12 text-[#cbbba0] hover:border-[#d4a74a]/50 hover:text-[#fdf8ec]'
                     }`}
                   >
-                    <ArrowUpDown className="w-4 h-4" />
+                    <ArrowUpDown className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+                    <span className="sm:hidden">{getTressetteSortShortLabel(sortMode)}</span>
                     <span className="hidden sm:inline">{getTressetteSortLabel(sortMode)}</span>
                   </button>
                 )}
@@ -2739,7 +2738,7 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
           data-testid="tressette-round-summary-modal"
         >
           <div className="relative w-full max-w-xl rounded-xl animate-modal-panel">
-            {isRoundSummaryCappotto && (
+            {(isRoundSummaryCappotto || isRoundSummaryIvan) && (
               <TableEventFlashOverlay
                 variant="ivan"
                 roundedClass="rounded-xl"
@@ -2748,17 +2747,19 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
             )}
             <div
               className={`relative z-10 max-h-[90dvh] overflow-y-auto rounded-xl bg-[#19120d] border p-4 sm:p-6 space-y-4 ${
-                isRoundSummaryCappotto ? 'border-[#34d399]/85' : 'border-[#d4a74a]/40'
+                isRoundSummaryCappotto || isRoundSummaryIvan
+                  ? 'border-[#34d399]/85'
+                  : 'border-[#d4a74a]/40'
               }`}
             >
               <div className="flex flex-wrap items-start justify-between gap-2">
                 <div>
                   <h2 className="font-display text-2xl font-bold text-[#fdf8ec]">
-                    Riepilogo Mano {latestSummaryEntry.handNumber}
+                    Riepilogo
                   </h2>
                   <p className="text-xs text-[#cbbba0] mt-0.5">
-                    {latestSummaryEntry.cardsPerPlayer} carte · Soglia {match.rules.targetScore} pt
-                    (punti interi)
+                    Mano {latestSummaryEntry.handNumber} · {latestSummaryEntry.cardsPerPlayer} carte
+                    {' · '}Soglia {match.rules.targetScore} pt
                   </p>
                 </div>
                 {latestSummaryEntry.exposedRemovedCard && (
@@ -2803,29 +2804,58 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
                   );
                 })()}
 
+              {/* Legge Ivan Banner */}
+              {latestSummaryEntry.leggeIvanTriggered &&
+                (() => {
+                  const revived = latestSummaryEntry.results.filter((r) => r.revivedByLeggeIvan);
+                  const revivePts = latestSummaryEntry.leggeIvanReviveScore;
+                  return (
+                    <div
+                      data-testid="tressette-legge-ivan-banner"
+                      className="relative rounded-lg bg-[#0f2419] border border-[#34d399]/75 px-3.5 py-2.5 text-xs text-[#6ee7b7]"
+                    >
+                      <TableEventFlashOverlay
+                        variant="ivan"
+                        roundedClass="rounded-lg"
+                        surface="banner"
+                      />
+                      <strong className="relative z-20">Legge Ivan attivata:</strong>{' '}
+                      <span className="relative z-20">
+                        {revived.map((r) => r.name).join(', ')}{' '}
+                        {revived.length > 1 ? 'rientrano in partita' : 'rientra in partita'}
+                        {typeof revivePts === 'number' ? ` a ${revivePts} punti` : ''}!
+                      </span>
+                    </div>
+                  );
+                })()}
+
               {/* Sciacquone Callout (when no Cappotto) */}
               {!latestSummaryEntry.cappottoPlayerId &&
                 (() => {
                   const lastWinner = latestSummaryEntry.results.find((r) => r.wonLastTrick);
                   if (!lastWinner) return null;
-                  const extraPts = latestSummaryEntry.sciacquonePoints - lastWinner.rawCardPoints;
+                  const extraPts = Math.max(
+                    0,
+                    latestSummaryEntry.sciacquonePoints - lastWinner.rawCardPoints
+                  );
+                  const ptsWord = lastWinner.rawCardPoints === 1 ? 'punto' : 'punti';
                   return (
                     <div
                       data-testid="tressette-sciacquone-banner"
                       className="rounded-lg bg-[#22180e] border border-[#d4a74a]/45 px-3.5 py-2 text-xs text-[#e7dac2]"
                     >
-                      <strong className="text-[#f5d078]">Sciacquone (ultima presa):</strong>{' '}
+                      <strong className="text-[#f5d078]">Sciacquone:</strong>{' '}
                       <strong className="text-[#fdf8ec]">{lastWinner.name}</strong> totalizza{' '}
                       <strong className="font-mono-num text-[#f5d078]">
-                        +{latestSummaryEntry.sciacquonePoints} pt
+                        {lastWinner.rawCardPoints} {ptsWord}
                       </strong>
                       {extraPts > 0 && (
-                        <span className="text-[#cbbba0]">
+                        <>
                           {' '}
-                          (di cui +{extraPts} pt di scarto/resto)
-                        </span>
+                          + <strong className="font-mono-num text-[#f5d078]">{extraPts}</strong> di
+                          resto
+                        </>
                       )}
-                      .
                     </div>
                   );
                 })()}
@@ -2906,15 +2936,17 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
                                   Cappotto!
                                 </span>
                               )}
-                              {!r.isCappottoMaker && r.wonLastTrick && (
-                                <span className="rounded bg-[#261b12] border border-[#d4a74a]/45 px-1.5 py-0.5 text-[10px] font-medium text-[#f5d078] shrink-0">
-                                  Ultima presa
-                                </span>
-                              )}
                             </div>
-                            <span className="pl-6 font-mono-num text-[11px] text-[#a6957a]">
-                              Prese {r.tricksWon}
-                            </span>
+                            {(r.wonLastTrick || r.revivedByLeggeIvan) && (
+                              <div className="pl-6 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px]">
+                                {r.wonLastTrick && (
+                                  <span className="text-[#f5d078] font-medium">Ultima presa</span>
+                                )}
+                                {r.revivedByLeggeIvan && (
+                                  <span className="text-[#34d399] font-medium">Legge Ivan</span>
+                                )}
+                              </div>
+                            )}
                           </div>
 
                           <div className="flex items-center gap-3 font-mono-num text-xs shrink-0">
@@ -2929,7 +2961,11 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
                             >
                               {r.pointsDelta === 0 ? '0 pt' : `+${r.pointsDelta} pt`}
                             </span>
-                            <span className={`min-w-[3.75rem] text-right ${scoreClass}`}>
+                            <span
+                              className={`min-w-[3.75rem] text-right ${
+                                r.revivedByLeggeIvan ? 'text-[#6ee7b7] font-semibold' : scoreClass
+                              }`}
+                            >
                               {r.totalScoreAfter}
                               <span className="text-[#8f7f67] font-normal">
                                 /{match.rules.targetScore}

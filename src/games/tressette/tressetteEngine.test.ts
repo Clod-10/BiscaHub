@@ -17,6 +17,7 @@ import {
   getTressetteCardThirds,
   getTressetteDeckPlan,
   getTressetteIntegerPoints,
+  getTressetteLeggeIvanReviveScore,
   getTressetteRankPower,
   isAssoDiBastoni,
   isFirstTrickBastoniRestricted,
@@ -564,12 +565,14 @@ test('normalizeTressetteRules clamps invalid targetScore, timer, and botDifficul
       turnTimerSeconds: 45,
       botDifficulty: 'invalid' as unknown as 'difficile',
       botPersonalities: true,
+      leggeIvanEnabled: true,
     }),
     {
       targetScore: 71,
       turnTimerSeconds: 0,
       botDifficulty: 'intermedio',
       botPersonalities: true,
+      leggeIvanEnabled: true,
     }
   );
   assert.deepEqual(
@@ -583,6 +586,117 @@ test('normalizeTressetteRules clamps invalid targetScore, timer, and botDifficul
       turnTimerSeconds: 20,
       botDifficulty: 'difficile',
       botPersonalities: false,
+      leggeIvanEnabled: false,
     }
   );
+});
+
+test('dealTressetteHand preserves deal order so Pescata stays distinct from Per seme sort mode', () => {
+  const match = createTressetteMatch(makePlayers(4), { targetScore: 71 }, () => 0.37);
+  const dealtIds = match.players[0].hand.map((card) => card.id);
+  const suitSortedIds = sortTressetteHand(match.players[0].hand, 'suit').map((card) => card.id);
+  assert.notDeepEqual(dealtIds, suitSortedIds);
+});
+
+test('Tressette Legge Ivan revives first threshold-breaching player(s) to 25/45/65/95 once per match', () => {
+  assert.equal(getTressetteLeggeIvanReviveScore(31), 25);
+  assert.equal(getTressetteLeggeIvanReviveScore(51), 45);
+  assert.equal(getTressetteLeggeIvanReviveScore(71), 65);
+  assert.equal(getTressetteLeggeIvanReviveScore(101), 95);
+
+  const base = createTressetteMatch(
+    makePlayers(4),
+    { targetScore: 31, leggeIvanEnabled: true },
+    () => 0.21
+  );
+
+  // Set up final 1-card trick where p0 starts at 28 pts and takes +11 -> 39 (>= 31) -> Legge Ivan brings p0 to 25!
+  const nearThreshold: TressetteMatchState = {
+    ...base,
+    trickIndex: 9,
+    leadPlayerIndex: 0,
+    turnIndex: 0,
+    tableTrick: [],
+    players: [
+      { ...base.players[0], score: 28, tricksWon: 0, handThirds: 0, hand: [c('bastoni', 3)] },
+      { ...base.players[1], score: 5, tricksWon: 0, handThirds: 6, hand: [c('bastoni', 1)] },
+      { ...base.players[2], score: 4, tricksWon: 0, handThirds: 6, hand: [c('denari', 4)] },
+      { ...base.players[3], score: 10, tricksWon: 0, handThirds: 12, hand: [c('coppe', 5)] },
+    ],
+  };
+
+  let afterPlays = playTressetteCard(nearThreshold, 'p1', 'bastoni-3');
+  afterPlays = playTressetteCard(afterPlays, 'p4', 'coppe-5');
+  afterPlays = playTressetteCard(afterPlays, 'p3', 'denari-4');
+  afterPlays = playTressetteCard(afterPlays, 'p2', 'bastoni-1');
+  const afterHand = advanceAfterTressetteTrick(afterPlays);
+
+  assert.equal(afterHand.phase, 'ROUND_SUMMARY');
+  assert.equal(afterHand.leggeIvanUsed, true);
+  assert.equal(afterHand.players[0].score, 25);
+  assert.equal(afterHand.history[0].leggeIvanTriggered, true);
+  assert.equal(afterHand.history[0].leggeIvanReviveScore, 25);
+  assert.equal(afterHand.history[0].results[0].revivedByLeggeIvan, true);
+  assert.equal(afterHand.history[0].results[0].totalScoreAfter, 25);
+
+  // Second time reaching >= 31 in the same match: Legge Ivan is already consumed -> GAME_OVER
+  const nextHandSetup: TressetteMatchState = {
+    ...afterHand,
+    roundIndex: 1,
+    trickIndex: 9,
+    phase: 'PLAYING',
+    leadPlayerIndex: 0,
+    turnIndex: 0,
+    tableTrick: [],
+    players: [
+      { ...afterHand.players[0], score: 25, tricksWon: 0, handThirds: 0, hand: [c('bastoni', 3)] },
+      { ...afterHand.players[1], score: 5, tricksWon: 0, handThirds: 6, hand: [c('bastoni', 1)] },
+      { ...afterHand.players[2], score: 4, tricksWon: 0, handThirds: 6, hand: [c('denari', 4)] },
+      { ...afterHand.players[3], score: 10, tricksWon: 0, handThirds: 12, hand: [c('coppe', 5)] },
+    ],
+  };
+
+  let p2 = playTressetteCard(nextHandSetup, 'p1', 'bastoni-3');
+  p2 = playTressetteCard(p2, 'p4', 'coppe-5');
+  p2 = playTressetteCard(p2, 'p3', 'denari-4');
+  p2 = playTressetteCard(p2, 'p2', 'bastoni-1');
+  const ended = advanceAfterTressetteTrick(p2);
+
+  assert.equal(ended.phase, 'GAME_OVER');
+  assert.equal(ended.loserId, 'p1');
+
+  // Simultaneous multi-player threshold breach (e.g. via Cappotto): all breaching players revive together
+  const base71 = createTressetteMatch(
+    makePlayers(4),
+    { targetScore: 71, leggeIvanEnabled: true },
+    () => 0.15
+  );
+  const multiBreach: TressetteMatchState = {
+    ...base71,
+    trickIndex: 9,
+    leadPlayerIndex: 0,
+    turnIndex: 0,
+    tableTrick: [],
+    players: [
+      { ...base71.players[0], score: 40, tricksWon: 5, handThirds: 63, hand: [c('denari', 3)] },
+      { ...base71.players[1], score: 55, tricksWon: 0, handThirds: 0, hand: [c('denari', 4)] },
+      { ...base71.players[2], score: 52, tricksWon: 0, handThirds: 0, hand: [c('coppe', 4)] },
+      { ...base71.players[3], score: 12, tricksWon: 0, handThirds: 0, hand: [c('spade', 4)] },
+    ],
+  };
+  let mp = playTressetteCard(multiBreach, 'p1', 'denari-3');
+  mp = playTressetteCard(mp, 'p4', 'spade-4');
+  mp = playTressetteCard(mp, 'p3', 'coppe-4');
+  mp = playTressetteCard(mp, 'p2', 'denari-4');
+  const revivedBoth = advanceAfterTressetteTrick(mp);
+
+  assert.equal(revivedBoth.phase, 'ROUND_SUMMARY');
+  assert.equal(revivedBoth.leggeIvanUsed, true);
+  assert.equal(revivedBoth.players[0].score, 40);
+  assert.equal(revivedBoth.players[1].score, 65);
+  assert.equal(revivedBoth.players[2].score, 65);
+  assert.equal(revivedBoth.players[3].score, 33);
+  assert.equal(revivedBoth.history[0].results[1].revivedByLeggeIvan, true);
+  assert.equal(revivedBoth.history[0].results[2].revivedByLeggeIvan, true);
+  assert.equal(revivedBoth.history[0].results[3].revivedByLeggeIvan, undefined);
 });
