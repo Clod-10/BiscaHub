@@ -4,6 +4,7 @@ import {
   advanceAfterTrick,
   boundMatchAwardEventsForFirestore,
   buildRoundSequence,
+  canSimulateBiscaBotsToEnd,
   clearMatchPremove,
   computeBidBalanceInfo,
   computeMatchStandings,
@@ -30,6 +31,7 @@ import {
   submitDeclaration,
 } from './biscaEngine';
 import { chooseBotDeclaration, chooseBotPlay } from './biscaAi';
+import { simulateBiscaBotsToEnd } from './biscaSimulation';
 
 test('round sequence descends from initialCards to 1 and restarts immediately from initialCards', () => {
   assert.deepEqual(buildRoundSequence(5, 4), [5, 4, 3, 2, 1]);
@@ -3235,6 +3237,85 @@ test('getBiscaHandReactionKey keeps BIDDING + trick 1 + TRICK_COMPLETE together 
   const round2 = startNextRound({ ...playing2, phase: 'ROUND_SUMMARY' }, () => 0.4);
   assert.equal(round2.roundIndex, 1);
   assert.equal(getBiscaHandReactionKey(round2), '1-0');
+});
+
+test('setMatchPremove with allowActiveTurn allows first-to-act premove during pause while preserving blind/1-card guards', () => {
+  const base = createMatch(
+    [
+      { id: 'p0', name: 'Capitano', isBot: false },
+      { id: 'p1', name: 'Bot1', isBot: true },
+    ],
+    { ...DEFAULT_BISCA_RULES, initialCards: 3 },
+    () => 0.3
+  );
+  const b1 = submitDeclaration(base, base.players[base.turnIndex].id, 1);
+  const playing = submitDeclaration(b1, b1.players[b1.turnIndex].id, 0);
+  assert.equal(playing.phase, 'PLAYING');
+
+  const active = playing.players[playing.turnIndex];
+  const card = active.hand[0];
+
+  // Still forbidden without allowActiveTurn
+  assert.throws(() => setMatchPremove(playing, active.id, card.id));
+
+  // Allowed with allowActiveTurn: true (2+ cards, non-blind)
+  const locked = setMatchPremove(playing, active.id, card.id, undefined, {
+    allowActiveTurn: true,
+  });
+  assert.equal(locked.premoves?.length, 1);
+  assert.equal(locked.premoves?.[0].playerId, active.id);
+  assert.equal(locked.premoves?.[0].cardId, card.id);
+
+  // Guard for 1-card hand still holds even with allowActiveTurn
+  const oneCardState = {
+    ...playing,
+    players: playing.players.map((p) =>
+      p.id === active.id ? { ...p, hand: [card] } : p
+    ),
+  };
+  assert.throws(() =>
+    setMatchPremove(oneCardState, active.id, card.id, undefined, { allowActiveTurn: true })
+  );
+});
+
+test('canSimulateBiscaBotsToEnd and simulateBiscaBotsToEnd finish bot-only matches rapidly preserving original rules', () => {
+  const base = createMatch(
+    [
+      { id: 'h1', name: 'Umano', isBot: false },
+      { id: 'b1', name: 'Barbanera', isBot: true },
+      { id: 'b2', name: 'Sparrow', isBot: true },
+      { id: 'b3', name: 'Morgan', isBot: true },
+    ],
+    { ...DEFAULT_BISCA_RULES, initialLives: 3, initialCards: 5, botDifficulty: 'difficile' },
+    () => 0.42
+  );
+
+  // Not ROUND_SUMMARY -> false
+  assert.equal(canSimulateBiscaBotsToEnd(base), false);
+
+  // Human still alive in ROUND_SUMMARY -> false
+  const summaryWithHuman = { ...base, phase: 'ROUND_SUMMARY' as const };
+  assert.equal(canSimulateBiscaBotsToEnd(summaryWithHuman), false);
+
+  // Human eliminated, 3 bots alive -> true and simulates to GAME_OVER quickly
+  const summaryBotsOnly = {
+    ...summaryWithHuman,
+    players: summaryWithHuman.players.map((p) =>
+      p.id === 'h1' ? { ...p, eliminated: true, lives: 0 } : p
+    ),
+  };
+  assert.equal(canSimulateBiscaBotsToEnd(summaryBotsOnly), true);
+
+  const startedAt = Date.now();
+  const finished = simulateBiscaBotsToEnd(summaryBotsOnly, { rng: () => 0.37 });
+  const elapsedMs = Date.now() - startedAt;
+
+  assert.equal(finished.phase, 'GAME_OVER');
+  assert.ok(finished.winnerIds.length >= 1);
+  assert.ok(finished.winnerIds.every((id) => id !== 'h1'));
+  assert.equal(finished.rules.botDifficulty, 'difficile');
+  assert.ok(finished.history.length >= 1);
+  assert.ok(elapsedMs < 300, `Expected fast bot simulation (<300ms), took ${elapsedMs}ms`);
 });
 
 

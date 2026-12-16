@@ -17,7 +17,12 @@ import {
   shouldTriggerPiccionatoParrotFlight,
   sortHandCards,
 } from './handHelpers';
-import type { CardInstance } from '../games/bisca/biscaEngine';
+import {
+  createMatch,
+  DEFAULT_BISCA_RULES,
+  submitDeclaration,
+  type CardInstance,
+} from '../games/bisca/biscaEngine';
 
 test('sortHandCards preserves order in deal mode and puts Asso di Denari first then Denari>Coppe>Spade>Bastoni descending in strength mode', () => {
   const hand: CardInstance[] = [
@@ -940,7 +945,7 @@ test('getCardFlightOrigin launches cards from throwing seat direction toward cen
   assert.deepEqual(getCardFlightOrigin(null, null, false), { x: 0, y: -36 });
 });
 
-import { getCenterTrickDragUiState } from './handHelpers';
+import { getCenterTrickDragUiState, resolvePremoveConfirmationTransition } from './handHelpers';
 
 test('getCenterTrickDragUiState avoids double borders and overlaps for empty vs occupied trick zones', () => {
   // Inactive when not dragging
@@ -1021,6 +1026,49 @@ test('getCenterTrickDragUiState avoids double borders and overlaps for empty vs 
       highlightTarget: 'trick_zone',
     }
   );
+});
+
+test('resolvePremoveConfirmationTransition respects allowActiveTurnPremove during active turn pause', () => {
+  const base = createMatch(
+    [
+      { id: 'h1', name: 'Capitano', isBot: false },
+      { id: 'b1', name: 'Mozzo', isBot: true },
+    ],
+    { ...DEFAULT_BISCA_RULES, initialCards: 3 },
+    () => 0.25
+  );
+  const b1 = submitDeclaration(base, base.players[base.turnIndex].id, 1);
+  const playing = submitDeclaration(b1, b1.players[b1.turnIndex].id, 0);
+  const active = playing.players[playing.turnIndex];
+  const card = active.hand[0];
+
+  // With allowActiveTurnPremove: true, queues premove without playing immediately
+  const premoved = resolvePremoveConfirmationTransition({
+    current: playing,
+    actorId: active.id,
+    cardId: card.id,
+    expectedRound: playing.roundIndex,
+    playDirectlyIfMyTurn: true,
+    allowActiveTurnPremove: true,
+  });
+  assert.ok(premoved);
+  assert.equal(premoved.mode, 'premoved');
+  assert.equal(premoved.nextState.tableTrick.length, 0);
+  assert.equal(premoved.nextState.premoves?.[0]?.playerId, active.id);
+  assert.equal(premoved.nextState.premoves?.[0]?.cardId, card.id);
+
+  // With allowActiveTurnPremove: false, plays directly on active turn
+  const played = resolvePremoveConfirmationTransition({
+    current: playing,
+    actorId: active.id,
+    cardId: card.id,
+    expectedRound: playing.roundIndex,
+    playDirectlyIfMyTurn: true,
+    allowActiveTurnPremove: false,
+  });
+  assert.ok(played);
+  assert.equal(played.mode, 'played');
+  assert.equal(played.nextState.tableTrick.length, 1);
 });
 
 

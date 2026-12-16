@@ -134,6 +134,7 @@ import {
   sendOnlineReturnToLobby,
   sendOnlineSetGameType,
   sendOnlineSetPremove,
+  sendOnlineSimulateToEnd,
   sendOnlineStartMatch,
   sendOnlineUpdateRules,
   sendRoomReaction,
@@ -1930,6 +1931,7 @@ export default function App() {
         sendOnlineSetPremove(onlineRoomCode, cardId, roundIndex, aceChoice),
       clearPremove: (roundIndex: number) => sendOnlineClearPremove(onlineRoomCode, roundIndex),
       nextRound: (roundIndex: number) => sendOnlineNextRound(onlineRoomCode, roundIndex),
+      simulateToEnd: (roundIndex: number) => sendOnlineSimulateToEnd(onlineRoomCode, roundIndex),
     };
   }, [isOnline, onlineRoomCode]);
 
@@ -1942,6 +1944,7 @@ export default function App() {
         sendOnlineSetPremove(onlineRoomCode, cardId, roundIndex),
       clearPremove: (roundIndex: number) => sendOnlineClearPremove(onlineRoomCode, roundIndex),
       nextRound: (roundIndex: number) => sendOnlineNextRound(onlineRoomCode, roundIndex),
+      simulateToEnd: (roundIndex: number) => sendOnlineSimulateToEnd(onlineRoomCode, roundIndex),
     };
   }, [isOnline, onlineRoomCode]);
 

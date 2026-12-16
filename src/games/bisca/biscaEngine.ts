@@ -647,7 +647,8 @@ export function setMatchPremove(
   state: BiscaMatchState,
   playerId: string,
   cardId: string,
-  aceChoice?: AceDenariChoice
+  aceChoice?: AceDenariChoice,
+  options?: { allowActiveTurn?: boolean }
 ): BiscaMatchState {
   if (state.phase !== 'PLAYING' && state.phase !== 'TRICK_COMPLETE') {
     throw new Error('Premoves are only allowed during PLAYING or TRICK_COMPLETE phase');
@@ -656,7 +657,7 @@ export function setMatchPremove(
   if (cardsCount <= 1) {
     throw new Error('Premoves are disabled in 1-card blind rounds');
   }
-  if (state.phase === 'PLAYING') {
+  if (state.phase === 'PLAYING' && !options?.allowActiveTurn) {
     const currentActor = state.players[state.turnIndex];
     if (currentActor?.id === playerId) {
       throw new Error('Cannot set premove when it is already your turn');
@@ -1248,6 +1249,18 @@ export function startNextRound(
     dealerIndex: nextDealer,
   };
   return dealRound(nextState, rng);
+}
+
+/**
+ * Returns true when the match is paused between rounds and only bots remain alive,
+ * allowing the host (or local player offline) to simulate the remaining bot-only match to completion.
+ */
+export function canSimulateBiscaBotsToEnd(state: BiscaMatchState): boolean {
+  if (state.phase !== 'ROUND_SUMMARY') {
+    return false;
+  }
+  const alivePlayers = state.players.filter((p) => !p.eliminated);
+  return alivePlayers.length >= 2 && alivePlayers.every((p) => p.isBot);
 }
 
 export function convertPlayerToBot(

@@ -638,6 +638,7 @@ export function resolvePremoveConfirmationTransition(params: {
   aceChoice?: AceDenariChoice;
   canceled?: boolean;
   playDirectlyIfMyTurn?: boolean;
+  allowActiveTurnPremove?: boolean;
 }): { nextState: BiscaMatchState; mode: 'played' | 'premoved' } | null {
   const {
     current,
@@ -647,6 +648,7 @@ export function resolvePremoveConfirmationTransition(params: {
     aceChoice,
     canceled = false,
     playDirectlyIfMyTurn = true,
+    allowActiveTurnPremove = false,
   } = params;
 
   if (canceled) return null;
@@ -659,6 +661,7 @@ export function resolvePremoveConfirmationTransition(params: {
 
   if (
     playDirectlyIfMyTurn &&
+    !allowActiveTurnPremove &&
     current.phase === 'PLAYING' &&
     current.players[current.turnIndex]?.id === actorId
   ) {
@@ -671,7 +674,13 @@ export function resolvePremoveConfirmationTransition(params: {
   if (actor.hand.length <= 1) return null;
 
   return {
-    nextState: setMatchPremove(current, actorId, cardId, aceChoice),
+    nextState: setMatchPremove(
+      current,
+      actorId,
+      cardId,
+      aceChoice,
+      allowActiveTurnPremove ? { allowActiveTurn: true } : undefined
+    ),
     mode: 'premoved',
   };
 }

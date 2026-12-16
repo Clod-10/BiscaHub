@@ -1101,6 +1101,12 @@ export function sendOnlineNextRound(roomCode: string, roundIndex: number): boole
   return sendWsPayload(conn, { type: 'next_round', roundIndex });
 }
 
+export function sendOnlineSimulateToEnd(roomCode: string, roundIndex: number): boolean {
+  const conn = getActiveConnForRoom(roomCode);
+  if (!conn) return false;
+  return sendWsPayload(conn, { type: 'simulate_to_end', roundIndex });
+}
+
 export function sendOnlineConvertPlayerToBot(
   roomCode: string,
   targetPlayerId: string,

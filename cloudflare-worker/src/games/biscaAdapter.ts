@@ -1,6 +1,7 @@
 import {
   advanceAfterTrick,
   boundMatchAwardEventsForFirestore,
+  canSimulateBiscaBotsToEnd,
   clearMatchPremove,
   convertPlayerToBot as convertBiscaPlayerToBot,
   createMatch as createBiscaMatch,
@@ -18,6 +19,7 @@ import {
   type BiscaRules,
   type CardInstance,
 } from '../../../src/games/bisca/biscaEngine';
+import { simulateBiscaBotsToEnd } from '../../../src/games/bisca/biscaSimulation';
 import {
   chooseBotDeclaration,
   chooseBotPlay,
@@ -56,6 +58,7 @@ const BISCA_ACTION_TYPES = new Set<ClientWsMessage['type']>([
   'set_premove',
   'clear_premove',
   'next_round',
+  'simulate_to_end',
 ]);
 
 export function normalizeBiscaRules(raw: Partial<BiscaRules> | undefined): BiscaRules {
@@ -490,6 +493,21 @@ export const biscaServerAdapter: ServerGameAdapter<BiscaRules, BiscaMatchState> 
       !activeSeat.isBot &&
       (phase === 'BIDDING' || (phase === 'PLAYING' && !bidPauseActive))
     ) {
+      if (phase === 'PLAYING') {
+        const cardsCount = getCardsForRound(match.roundIndex, match.roundSequence);
+        const isBlindRound = cardsCount === 1;
+        const hasReadyPremove =
+          !isBlindRound &&
+          activeSeat.hand.length > 1 &&
+          (match.premoves ?? []).some(
+            (pm) =>
+              pm.playerId === activeSeat.id &&
+              activeSeat.hand.some((c) => c.id === pm.cardId)
+          );
+        if (hasReadyPremove) {
+          return null;
+        }
+      }
       return activeSeat.id;
     }
     return null;
@@ -654,11 +672,18 @@ export const biscaServerAdapter: ServerGameAdapter<BiscaRules, BiscaMatchState> 
 
         // If it already became this player's turn:
         // - if bid pause is over, play immediately;
-        // - if bid pause is still active, no-op safely instead of throwing in setMatchPremove.
+        // - if bid pause is still active, allow locking a premove for the 1st-to-act player.
         const bidPauseActive = schedule.bidPauseUntil !== null && nowMs < schedule.bidPauseUntil;
         if (match.phase === 'PLAYING' && match.players[match.turnIndex]?.id === uid) {
           if (bidPauseActive) {
-            return { handled: true, ok: true, match, broadcastState: false };
+            if (actor.hand.length <= 1) {
+              return { handled: true, ok: true, match, broadcastState: false };
+            }
+            const nextMatch = setMatchPremove(match, uid, card.id, aceChoice, {
+              allowActiveTurn: true,
+            });
+            refreshBiscaMatchSchedules(nextMatch, schedule, nowMs);
+            return { handled: true, ok: true, match: nextMatch, broadcastState: true };
           }
           const prevPhase = match.phase;
           const prevRound = match.roundIndex;
@@ -706,6 +731,40 @@ export const biscaServerAdapter: ServerGameAdapter<BiscaRules, BiscaMatchState> 
         const prevPhase = match.phase;
         const prevRound = match.roundIndex;
         const nextMatch = startNextRound(match, rng);
+        refreshBiscaMatchSchedules(nextMatch, schedule, nowMs, prevPhase, prevRound);
+        return {
+          handled: true,
+          ok: true,
+          match: nextMatch,
+          broadcastState: true,
+        };
+      }
+
+      case 'simulate_to_end': {
+        if (match.phase !== 'ROUND_SUMMARY' || match.roundIndex !== msg.roundIndex) {
+          return { handled: true, ok: true, match, broadcastState: false };
+        }
+        if (hostUid !== uid) {
+          return {
+            handled: true,
+            ok: false,
+            code: 'FORBIDDEN',
+            message: 'Solo il capitano può simulare la partita fino alla fine.',
+          };
+        }
+        if (!canSimulateBiscaBotsToEnd(match)) {
+          return {
+            handled: true,
+            ok: false,
+            code: 'INVALID_ACTION',
+            message:
+              'La simulazione rapida è disponibile solo quando restano in vita esclusivamente bot.',
+          };
+        }
+        const prevPhase = match.phase;
+        const prevRound = match.roundIndex;
+        const nextMatch = simulateBiscaBotsToEnd(match, { rng });
+        nextMatch.awardEvents = boundMatchAwardEventsForFirestore(nextMatch.awardEvents ?? []);
         refreshBiscaMatchSchedules(nextMatch, schedule, nowMs, prevPhase, prevRound);
         return {
           handled: true,

@@ -4,6 +4,7 @@ import {
   Award,
   Eye,
   EyeOff,
+  FastForward,
   Lock,
   Megaphone,
   Minus,
@@ -12,6 +13,7 @@ import {
 } from 'lucide-react';
 import {
   advanceAfterTrick,
+  canSimulateBiscaBotsToEnd,
   clearMatchPremove,
   computeBidBalanceInfo,
   computeMatchStandings,
@@ -36,6 +38,7 @@ import {
   type PlayedCard,
 } from './biscaEngine';
 import { chooseBotDeclaration, chooseBotPlay } from './biscaAi';
+import { simulateBiscaBotsToEnd } from './biscaSimulation';
 import {
   ACE_ARTWORKS,
   ACE_DENARI_NO_PARROT_ARTWORK,
@@ -139,6 +142,7 @@ export interface OnlineGameActions {
   setPremove: (cardId: string, roundIndex: number, aceChoice?: AceDenariChoice) => boolean;
   clearPremove: (roundIndex: number) => boolean;
   nextRound: (roundIndex: number) => boolean;
+  simulateToEnd: (roundIndex: number) => boolean;
 }
 
 interface GameTableProps {
@@ -304,6 +308,7 @@ export const GameTable: React.FC<GameTableProps> = ({
   const premoveOpSeqRef = useRef(0);
   const cancelingPremoveRef = useRef(false);
   const [pendingBid, setPendingBid] = useState<{ turnKey: string; value: number } | null>(null);
+  const [isSimulatingToEnd, setIsSimulatingToEnd] = useState(false);
   const [driverRetryTick, setDriverRetryTick] = useState(0);
   const [beersCycleTick, setBeersCycleTick] = useState(0);
   const [selectedCardId, setSelectedCardId] = useState<string | null>(null);
@@ -489,6 +494,8 @@ export const GameTable: React.FC<GameTableProps> = ({
   const isAutoLastCardTurn = Boolean(isActiveSingleCardHand && !isActiveHumanSingleAceChoice);
 
   const isBidPauseActive = Boolean(bidBalanceBanner) && match.phase === 'PLAYING';
+  const isBidPauseActiveRef = useRef(isBidPauseActive);
+  isBidPauseActiveRef.current = isBidPauseActive;
   const serverHumanPremove = useMemo(
     () => (match.premoves ?? []).find((pm) => pm.playerId === humanPlayer.id) ?? null,
     [match.premoves, humanPlayer.id]
@@ -538,7 +545,9 @@ export const GameTable: React.FC<GameTableProps> = ({
     !isBlindRound &&
     (match.phase === 'PLAYING' || match.phase === 'TRICK_COMPLETE') &&
     !humanPlayer.eliminated &&
-    (match.phase === 'TRICK_COMPLETE' || activePlayer?.id !== humanPlayer.id) &&
+    (match.phase === 'TRICK_COMPLETE' ||
+      activePlayer?.id !== humanPlayer.id ||
+      isBidPauseActive) &&
     humanPlayer.hand.length > 1 &&
     !humanLockedPremove;
 
@@ -627,7 +636,8 @@ export const GameTable: React.FC<GameTableProps> = ({
 
   useTurnAlert({
     isMyTurn:
-      (match.phase === 'BIDDING' || (match.phase === 'PLAYING' && !isBidPauseActive)) &&
+      (match.phase === 'BIDDING' ||
+        (match.phase === 'PLAYING' && !isBidPauseActive && !humanLockedPremove)) &&
       activePlayer?.id === humanPlayer.id,
     vibrationEnabled,
   });
@@ -1854,6 +1864,7 @@ export const GameTable: React.FC<GameTableProps> = ({
             aceChoice,
             canceled: cancelingPremoveRef.current,
             playDirectlyIfMyTurn: true,
+            allowActiveTurnPremove: isBidPauseActiveRef.current,
           });
           if (!resolved) {
             return null;
@@ -2157,6 +2168,56 @@ export const GameTable: React.FC<GameTableProps> = ({
     match.phase === 'ROUND_SUMMARY' ? match.history[match.history.length - 1] : undefined;
   const isRoundSummaryIvan = Boolean(latestSummaryEntry?.leggeIvanTriggered);
   const isRoundSummaryBlindBonus = Boolean(latestSummaryEntry?.blindBonusTriggered);
+  const canSimulateBotsOnlyToEnd = canSimulateBiscaBotsToEnd(match);
+
+  useEffect(() => {
+    if (match.phase !== 'ROUND_SUMMARY' || roomError) {
+      setIsSimulatingToEnd(false);
+    }
+  }, [match.phase, match.roundIndex, roomError]);
+
+  useEffect(() => {
+    if (!isSimulatingToEnd || !isOnline) return;
+    const safetyTimer = window.setTimeout(() => {
+      if (!unmountedRef.current) {
+        setIsSimulatingToEnd(false);
+      }
+    }, 6000);
+    return () => window.clearTimeout(safetyTimer);
+  }, [isSimulatingToEnd, isOnline]);
+
+  const handleSimulateBotsToEnd = () => {
+    if (isSimulatingToEnd || !canSimulateBotsOnlyToEnd) return;
+    const expectedRound = match.roundIndex;
+    soundFx.playCardSelect();
+    setIsSimulatingToEnd(true);
+    if (isOnline && onlineActions) {
+      const sent = onlineActions.simulateToEnd(expectedRound);
+      if (!sent) {
+        setIsSimulatingToEnd(false);
+      }
+      return;
+    }
+    window.setTimeout(() => {
+      if (unmountedRef.current) return;
+      void Promise.resolve(
+        onMatchTransition((current) => {
+          if (
+            current.phase !== 'ROUND_SUMMARY' ||
+            current.roundIndex !== expectedRound ||
+            !canSimulateBiscaBotsToEnd(current)
+          ) {
+            return null;
+          }
+          return simulateBiscaBotsToEnd(current);
+        })
+      ).finally(() => {
+        if (!unmountedRef.current) {
+          setIsSimulatingToEnd(false);
+        }
+      });
+    }, 30);
+  };
   const centerDragUi = getCenterTrickDragUiState({
     isDragging: cardDragState.dragging,
     isReadyToPlay: cardDragState.readyToPlay,
@@ -3812,31 +3873,61 @@ export const GameTable: React.FC<GameTableProps> = ({
             })()}
 
             {!isOnline || isHost ? (
-              <button
-                type="button"
-                onClick={() => {
-                  const expectedRound = match.roundIndex;
-                  if (isOnline && onlineActions) {
-                    onlineActions.nextRound(expectedRound);
-                    return;
+              <div className="space-y-2">
+                {canSimulateBotsOnlyToEnd && (
+                  <p className="text-[11px] sm:text-xs text-[#cbbba0] text-center">
+                    Restano in vita solo bot: puoi simulare subito il finale.
+                  </p>
+                )}
+                <div
+                  className={
+                    canSimulateBotsOnlyToEnd ? 'flex flex-col sm:grid sm:grid-cols-2 gap-2.5' : ''
                   }
-                  onMatchTransition((current) => {
-                    if (
-                      current.phase !== 'ROUND_SUMMARY' ||
-                      current.roundIndex !== expectedRound
-                    ) {
-                      return null;
-                    }
-                    return startNextRound(current);
-                  });
-                }}
-                className="w-full py-3 rounded-lg bg-[#d4a74a] text-[#140e09] font-semibold text-sm hover:bg-[#e5b95f] cursor-pointer"
-              >
-                Prossimo Round
-              </button>
+                >
+                  <button
+                    type="button"
+                    disabled={isSimulatingToEnd}
+                    onClick={() => {
+                      const expectedRound = match.roundIndex;
+                      if (isOnline && onlineActions) {
+                        onlineActions.nextRound(expectedRound);
+                        return;
+                      }
+                      onMatchTransition((current) => {
+                        if (
+                          current.phase !== 'ROUND_SUMMARY' ||
+                          current.roundIndex !== expectedRound
+                        ) {
+                          return null;
+                        }
+                        return startNextRound(current);
+                      });
+                    }}
+                    className="w-full py-3 px-3 rounded-lg bg-[#d4a74a] text-[#140e09] font-semibold text-sm hover:bg-[#e5b95f] disabled:opacity-60 cursor-pointer touch-manipulation"
+                  >
+                    Prossimo Round
+                  </button>
+                  {canSimulateBotsOnlyToEnd && (
+                    <button
+                      type="button"
+                      data-testid="simulate-to-end-btn"
+                      disabled={isSimulatingToEnd}
+                      onClick={handleSimulateBotsToEnd}
+                      className="w-full py-3 px-3 rounded-lg border border-[#d4a74a]/60 bg-[#251a10] text-[#f5d078] font-semibold text-sm hover:bg-[#332315] hover:border-[#f5d078] disabled:opacity-60 cursor-pointer touch-manipulation inline-flex items-center justify-center gap-1.5 min-w-0"
+                    >
+                      <FastForward className="w-4 h-4 shrink-0" />
+                      <span className="truncate">
+                        {isSimulatingToEnd ? 'Simulazione...' : 'Simula fino alla fine'}
+                      </span>
+                    </button>
+                  )}
+                </div>
+              </div>
             ) : (
               <div className="w-full rounded-lg border border-[#d4a74a]/30 bg-[#110c09] py-3 px-4 text-center text-xs text-[#e7c97f]">
-                In attesa che il capitano avvii il prossimo round...
+                {canSimulateBotsOnlyToEnd
+                  ? 'Restano solo bot in gara: in attesa del capitano...'
+                  : 'In attesa che il capitano avvii il prossimo round...'}
               </div>
             )}
             </div>

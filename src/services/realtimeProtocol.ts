@@ -156,6 +156,7 @@ export type ClientWsMessage =
     }
   | { type: 'clear_premove'; roundIndex: number }
   | { type: 'next_round'; roundIndex: number }
+  | { type: 'simulate_to_end'; roundIndex: number }
   | { type: 'convert_to_bot'; targetPlayerId: string; abandonVerdict?: AbandonVerdict }
   | { type: 'toggle_rematch_ready'; ready: boolean }
   | { type: 'send_reaction'; emoji: string; text: string }

@@ -2530,4 +2530,170 @@ describe('Server game adapter & registry', () => {
     state.match.winnerIds = ['pirate_host_0001'];
     assert.equal(buildOnlineMatchScoringPayload(state), null);
   });
+
+  it('allows first-to-act player to set/clear premove during 5s bid pause, executes it on pause end without spurious push, and supports host simulate_to_end for bot-only survivors', () => {
+    const t0 = 1_700_500_000_000;
+    const hostUid = 'pirate_host_0001';
+    const { state } = createInitialRoomState({
+      roomCode: 'SIM555',
+      hostUid,
+      hostName: 'Capitano',
+      accountUserId: 'usr_cap',
+      rules: { ...DEFAULT_BISCA_RULES, initialLives: 2, initialCards: 3, turnTimerSeconds: 20, botDifficulty: 'difficile' },
+      nowMs: t0,
+    });
+    joinOrRejoinRoom({
+      state,
+      uid: 'pirate_guest_0002',
+      playerName: 'Mozzo',
+      nowMs: t0 + 5,
+    });
+    const connected = new Set([hostUid, 'pirate_guest_0002']);
+    applyClientAction({ state, uid: hostUid, msg: { type: 'add_bot', botName: 'Barbanera' }, connectedUids: connected, nowMs: t0 + 10 });
+    applyClientAction({ state, uid: hostUid, msg: { type: 'add_bot', botName: 'Sparrow' }, connectedUids: connected, nowMs: t0 + 15 });
+    applyClientAction({ state, uid: hostUid, msg: { type: 'add_bot', botName: 'Morgan' }, connectedUids: connected, nowMs: t0 + 20 });
+
+    const started = applyClientAction({
+      state,
+      uid: hostUid,
+      msg: { type: 'start_match' },
+      connectedUids: connected,
+      nowMs: t0 + 30,
+    });
+    assert.equal(started.ok, true);
+    assert.ok(state.match);
+    assert.equal(state.matchRanked, true);
+
+    // Advance bidding until PLAYING starts with 5s bidPauseUntil
+    let simNow = t0 + 100;
+    let safety = 0;
+    while (state.match && state.match.phase === 'BIDDING' && safety < 20) {
+      safety += 1;
+      const bidder = state.match.players[state.match.turnIndex];
+      if (bidder.isBot) {
+        const tickAt = state.nextBotActionAt! + 5;
+        processServerAlarmTick(state, connected, tickAt);
+        simNow = tickAt;
+      } else {
+        applyClientAction({
+          state,
+          uid: bidder.id,
+          msg: { type: 'bid', value: 0, roundIndex: state.match.roundIndex, turnIndex: state.match.turnIndex },
+          connectedUids: connected,
+          nowMs: simNow + 20,
+        });
+        simNow += 20;
+      }
+    }
+    assert.equal(state.match.phase, 'PLAYING');
+    assert.ok(state.bidPauseUntil !== null);
+
+    // Force turn onto human host as first-to-act during bidPauseUntil
+    const hostIdx = state.match.players.findIndex((p) => p.id === hostUid);
+    state.match.turnIndex = hostIdx;
+    const hostCard = state.match.players[hostIdx].hand[0];
+
+    const pausePremoveRes = applyClientAction({
+      state,
+      uid: hostUid,
+      msg: { type: 'set_premove', cardId: hostCard.id, roundIndex: state.match.roundIndex },
+      connectedUids: connected,
+      nowMs: simNow + 100,
+    });
+    assert.equal(pausePremoveRes.ok, true);
+    assert.equal(pausePremoveRes.broadcastState, true);
+    assert.equal(state.match.tableTrick.length, 0);
+    assert.equal(state.nextBotActionAt, state.bidPauseUntil! + PREMOVE_ACTION_DELAY_MS);
+
+    // Clearing premove during pause cancels it and schedules normal turn timer from bidPauseUntil
+    const clearPauseRes = applyClientAction({
+      state,
+      uid: hostUid,
+      msg: { type: 'clear_premove', roundIndex: state.match.roundIndex },
+      connectedUids: connected,
+      nowMs: simNow + 200,
+    });
+    assert.equal(clearPauseRes.ok, true);
+    assert.equal(state.match.premoves?.length ?? 0, 0);
+    assert.equal(state.turnDeadlineAt, state.bidPauseUntil! + 20_000);
+
+    // Re-set premove during pause and verify pause expiry emits no push and auto-plays after 140ms
+    applyClientAction({
+      state,
+      uid: hostUid,
+      msg: { type: 'set_premove', cardId: hostCard.id, roundIndex: state.match.roundIndex },
+      connectedUids: connected,
+      nowMs: simNow + 300,
+    });
+    state.pushTokens = { [hostUid]: 'fcm_host_token_' + 'y'.repeat(40) };
+
+    const pauseEndMs = state.bidPauseUntil! + 5;
+    const beforePauseEnd = captureRoomAlertState(state, pauseEndMs);
+    const pauseEndTick = processServerAlarmTick(state, connected, pauseEndMs);
+    assert.equal(pauseEndTick.changed, true);
+    assert.equal(state.bidPauseUntil, null);
+    assert.equal(state.match.tableTrick.length, 0);
+    const pauseEndAlerts = evaluateRoomPushAlerts({
+      prev: beforePauseEnd,
+      nextState: state,
+      actorUid: null,
+      nowMs: pauseEndMs,
+    });
+    assert.equal(pauseEndAlerts.length, 0);
+
+    const premoveFireMs = state.nextBotActionAt! + 5;
+    const fireTick = processServerAlarmTick(state, connected, premoveFireMs);
+    assert.equal(fireTick.changed, true);
+    assert.equal(state.match.tableTrick.length, 1);
+    assert.equal(state.match.tableTrick[0].playerId, hostUid);
+    assert.equal(state.match.tableTrick[0].card.id, hostCard.id);
+
+    // Put match into ROUND_SUMMARY: reject simulate_to_end while humans are alive and from non-host
+    state.match.phase = 'ROUND_SUMMARY';
+    const rejectNonHost = applyClientAction({
+      state,
+      uid: 'pirate_guest_0002',
+      msg: { type: 'simulate_to_end', roundIndex: state.match.roundIndex },
+      connectedUids: connected,
+      nowMs: premoveFireMs + 50,
+    });
+    assert.equal(rejectNonHost.ok, false);
+    if (!rejectNonHost.ok) {
+      assert.equal(rejectNonHost.code, 'FORBIDDEN');
+    }
+
+    const rejectAliveHuman = applyClientAction({
+      state,
+      uid: hostUid,
+      msg: { type: 'simulate_to_end', roundIndex: state.match.roundIndex },
+      connectedUids: connected,
+      nowMs: premoveFireMs + 60,
+    });
+    assert.equal(rejectAliveHuman.ok, false);
+    if (!rejectAliveHuman.ok) {
+      assert.equal(rejectAliveHuman.code, 'INVALID_ACTION');
+    }
+
+    // Eliminate both humans -> only bots remain alive -> host can simulate_to_end to GAME_OVER
+    state.match.players = state.match.players.map((p) =>
+      p.isBot ? p : { ...p, eliminated: true, lives: 0 }
+    );
+    const simRes = applyClientAction({
+      state,
+      uid: hostUid,
+      msg: { type: 'simulate_to_end', roundIndex: state.match.roundIndex },
+      connectedUids: connected,
+      nowMs: premoveFireMs + 100,
+    });
+    assert.equal(simRes.ok, true);
+    assert.equal(state.match.phase, 'GAME_OVER');
+    assert.equal(state.turnDeadlineAt, null);
+    assert.equal(state.nextBotActionAt, null);
+    assert.equal(state.match.rules.botDifficulty, 'difficile');
+
+    const scoring = buildOnlineMatchScoringPayload(state);
+    assert.ok(scoring !== null);
+    assert.equal(scoring!.humans.length, 1);
+    assert.equal(scoring!.bots.length, 3);
+  });
 });
