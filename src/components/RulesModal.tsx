@@ -805,25 +805,30 @@ export const RulesModal: React.FC<RulesModalProps> = ({
 
               <hr className="border-white/10" />
 
-              <section className="space-y-3">
+              <section className="space-y-2">
                 <h3 className="font-display text-base font-semibold text-[#e7c97f]">
-                  1.3 Carta Chiave: Asso di Bastoni e Punti
+                  1.3 Calcolo dei Punti e Sciacquone
                 </h3>
-                <div className="flex flex-col sm:flex-row sm:items-center gap-3 rounded-lg bg-[#110c09] border border-[#f87171]/35 p-3">
-                  <div className="shrink-0 flex justify-center">
-                    <PirateCard suit="bastoni" rank={1} size="xs" />
-                  </div>
-                  <p className="text-[#cbbba0] text-xs leading-relaxed">
-                    L’<span className="font-semibold text-[#fca5a5]">Asso di Bastoni vale 11 punti</span>{' '}
-                    da solo. Gli altri tre Assi (Denari, Coppe, Spade) valgono{' '}
-                    <span className="font-semibold text-[#f5d078]">1 punto</span>; le figure (Re,
-                    Cavallo, Fante), il Due e il Tre valgono{' '}
-                    <span className="font-semibold text-[#f5d078]">⅓ di punto</span>; 7, 6, 5 e 4
-                    valgono <span className="font-semibold text-[#f5d078]">0 punti</span>. A fine
-                    mano i terzi avanzati di ciascun giocatore si troncano e si contano solo i punti
-                    interi.
-                  </p>
-                </div>
+                <p className="text-[#cbbba0]">
+                  L’<span className="font-semibold text-[#f5d078]">Asso di Bastoni vale 11 punti</span>{' '}
+                  da solo. Gli altri tre Assi (Denari, Coppe, Spade) valgono{' '}
+                  <span className="font-semibold text-[#f5d078]">1 punto</span>; le figure (Re,
+                  Cavallo, Fante), il Due e il Tre valgono{' '}
+                  <span className="font-semibold text-[#f5d078]">⅓ di punto</span>; 7, 6, 5 e 4
+                  valgono <span className="font-semibold text-[#f5d078]">0 punti</span>. A fine
+                  mano i terzi avanzati di ciascun giocatore si troncano e si contano solo i punti
+                  interi.
+                </p>
+                <p className="text-[#cbbba0]">
+                  Chi conquista l’<span className="font-semibold text-[#f5d078]">ultima presa</span>{' '}
+                  della mano prende lo{' '}
+                  <span className="font-semibold text-[#f5d078]">Sciacquone</span>: invece del solo
+                  punto finale assorbe tutti i punti rimanenti della mano (
+                  <span className="font-semibold text-[#f5d078]">
+                    21 − somma dei punti interi degli altri
+                  </span>
+                  ), così ogni mano assegna sempre 21 punti esatti.
+                </p>
               </section>
 
               <hr className="border-white/10" />
@@ -851,18 +856,10 @@ export const RulesModal: React.FC<RulesModalProps> = ({
 
               <section>
                 <h3 className="font-display text-base font-semibold text-[#e7c97f] mb-1.5">
-                  1.5 Sciacquone, Fine Partita e Spareggio Finale
+                  1.5 Fine Partita e Spareggio Finale
                 </h3>
                 <p className="text-[#cbbba0]">
-                  Chi conquista l’<span className="font-semibold text-[#f5d078]">ultima presa</span>{' '}
-                  della mano prende lo{' '}
-                  <span className="font-semibold text-[#f5d078]">Sciacquone</span>: invece del solo
-                  punto finale assorbe tutti i punti rimanenti della mano (
-                  <span className="font-semibold text-[#f5d078]">
-                    21 − somma dei punti interi degli altri
-                  </span>
-                  ), così ogni mano assegna sempre 21 punti esatti. Al termine della mano, se
-                  almeno un pirata raggiunge o supera la soglia di{' '}
+                  Al termine di ogni mano, se almeno un pirata raggiunge o supera la soglia di{' '}
                   <span className="font-semibold text-[#f5d078]">
                     {tressetteRules.targetScore} punti
                   </span>{' '}

@@ -367,14 +367,19 @@ test('PIRATE_QUICK_REACTIONS excludes automatic bid phrases and AUTO_BID_REACTIO
   }
 });
 
-test('TRESSETTE_QUICK_REACTIONS replaces Attonnato/Serpiente with Busso/Volo/Piombo while leaving Bisca untouched', () => {
+test('TRESSETTE_QUICK_REACTIONS replaces Attonnato/Serpiente with Busso/Secco!/Stecco! while leaving Bisca untouched', () => {
   const texts = TRESSETTE_QUICK_REACTIONS.map((r) => r.text);
   assert.equal(new Set(texts).size, TRESSETTE_QUICK_REACTIONS.length);
-  for (const required of ['Busso', 'Volo', 'Piombo', 'Godo!', 'Lo zì...', 'Stai a fa il bambino', 'JAMOOOO', 'Beers?', 'Gni gni gni']) {
+  for (const required of ['Busso', 'Secco!', 'Stecco!', 'Godo!', 'Lo zì...', 'Stai a fa il bambino', 'JAMOOOO', 'Beers?', 'Gni gni gni']) {
     assert.ok(texts.includes(required), `missing Tressette reaction ${required}`);
   }
   assert.ok(!texts.includes('Attonnato!'), 'Tressette quick reactions must exclude Attonnato!');
   assert.ok(!texts.includes('Serpiente!'), 'Tressette quick reactions must exclude Serpiente!');
+  assert.ok(!texts.includes('Volo'), 'Tressette quick reactions must exclude Volo');
+  assert.ok(!texts.includes('Piombo'), 'Tressette quick reactions must exclude Piombo');
+  assert.equal(TRESSETTE_QUICK_REACTIONS.find((r) => r.text === 'Busso')?.emoji, '🚪');
+  assert.equal(TRESSETTE_QUICK_REACTIONS.find((r) => r.text === 'Secco!')?.emoji, '🦅');
+  assert.equal(TRESSETTE_QUICK_REACTIONS.find((r) => r.text === 'Stecco!')?.emoji, '🪵');
   // Bisca PIRATE_QUICK_REACTIONS still keeps Attonnato! and Serpiente!
   const biscaTexts = PIRATE_QUICK_REACTIONS.map((r) => r.text);
   assert.ok(biscaTexts.includes('Attonnato!'));

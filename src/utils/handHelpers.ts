@@ -556,8 +556,8 @@ export const PIRATE_QUICK_REACTIONS: readonly PirateQuickReaction[] = [
 
 export const TRESSETTE_QUICK_REACTIONS: readonly PirateQuickReaction[] = [
   { emoji: '🚪', text: 'Busso' },
-  { emoji: '🦅', text: 'Volo' },
-  { emoji: '🔩', text: 'Piombo' },
+  { emoji: '🦅', text: 'Secco!' },
+  { emoji: '🪵', text: 'Stecco!' },
   { emoji: '😊', text: 'Godo!' },
   { emoji: '😏', text: 'Lo zì...' },
   { emoji: '😭', text: 'Stai a fa il bambino' },

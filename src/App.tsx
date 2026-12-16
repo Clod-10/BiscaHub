@@ -2142,10 +2142,10 @@ export default function App() {
                   {shouldShowGameSelector() && (
                     <div
                       data-testid="homepage-multigame-subtitle"
-                      className="flex items-start justify-between gap-2 max-w-md w-full pt-0.5 text-[#d4a74a]"
+                      className="flex flex-wrap items-start gap-x-2.5 sm:gap-x-3 gap-y-1 w-fit max-w-full text-[#d4a74a]"
                     >
-                      <div className="flex flex-col items-center min-w-0">
-                        <span className="text-[11px] sm:text-xs font-mono-num uppercase tracking-[0.12em] sm:tracking-[0.15em] leading-tight whitespace-nowrap">
+                      <div className="flex flex-col items-center text-center">
+                        <span className="text-[11px] sm:text-xs font-mono-num uppercase tracking-[0.12em] sm:tracking-[0.14em] leading-tight whitespace-nowrap">
                           Bisca
                         </span>
                       </div>
@@ -2155,11 +2155,11 @@ export default function App() {
                       >
                         ·
                       </span>
-                      <div className="flex flex-col items-center min-w-0">
-                        <span className="text-[11px] sm:text-xs font-mono-num uppercase tracking-[0.12em] sm:tracking-[0.15em] leading-tight whitespace-nowrap">
+                      <div className="flex flex-col items-center text-center">
+                        <span className="text-[11px] sm:text-xs font-mono-num uppercase tracking-[0.12em] sm:tracking-[0.14em] pl-[0.12em] sm:pl-[0.14em] leading-tight whitespace-nowrap">
                           Tressette
                         </span>
-                        <span className="text-[8.5px] sm:text-[9.5px] font-mono-num uppercase tracking-[0.1em] text-[#cbbba0]/85 leading-tight mt-0.5 whitespace-nowrap">
+                        <span className="text-[8px] sm:text-[8.5px] font-mono-num uppercase tracking-[0.08em] pl-[0.08em] text-[#d4a74a] leading-tight mt-0.5 whitespace-nowrap">
                           a perdere
                         </span>
                       </div>
@@ -2169,11 +2169,11 @@ export default function App() {
                       >
                         ·
                       </span>
-                      <div className="flex flex-col items-center min-w-0">
-                        <span className="text-[11px] sm:text-xs font-mono-num uppercase tracking-[0.12em] sm:tracking-[0.15em] leading-tight whitespace-nowrap">
+                      <div className="flex flex-col items-center text-center">
+                        <span className="text-[11px] sm:text-xs font-mono-num uppercase tracking-[0.12em] sm:tracking-[0.14em] pl-[0.12em] sm:pl-[0.14em] leading-tight whitespace-nowrap">
                           Briscola
                         </span>
-                        <span className="text-[8.5px] sm:text-[9.5px] font-mono-num uppercase tracking-[0.1em] text-[#cbbba0]/85 leading-tight mt-0.5 whitespace-nowrap">
+                        <span className="text-[8px] sm:text-[8.5px] font-mono-num uppercase tracking-[0.08em] pl-[0.08em] text-[#d4a74a] leading-tight mt-0.5 whitespace-nowrap">
                           a 5
                         </span>
                       </div>
