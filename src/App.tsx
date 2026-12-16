@@ -2142,40 +2142,42 @@ export default function App() {
                   {shouldShowGameSelector() && (
                     <div
                       data-testid="homepage-multigame-subtitle"
-                      className="flex flex-wrap items-start gap-x-2.5 sm:gap-x-3 gap-y-1 w-fit max-w-full text-[#d4a74a]"
+                      className="homepage-games-container w-full max-w-md text-[#d4a74a]"
                     >
-                      <div className="flex flex-col items-center text-center">
-                        <span className="text-[11px] sm:text-xs font-mono-num uppercase tracking-[0.12em] sm:tracking-[0.14em] leading-tight whitespace-nowrap">
-                          Bisca
+                      <div className="homepage-games-row">
+                        <div className="homepage-games-item">
+                          <span className="homepage-games-main font-mono-num uppercase whitespace-nowrap">
+                            Bisca
+                          </span>
+                        </div>
+                        <span
+                          aria-hidden="true"
+                          className="homepage-games-dot font-mono-num text-[#d4a74a]/75 select-none shrink-0"
+                        >
+                          ·
                         </span>
-                      </div>
-                      <span
-                        aria-hidden="true"
-                        className="text-[11px] sm:text-xs font-mono-num leading-tight text-[#d4a74a]/75 select-none shrink-0"
-                      >
-                        ·
-                      </span>
-                      <div className="flex flex-col items-center text-center">
-                        <span className="text-[11px] sm:text-xs font-mono-num uppercase tracking-[0.12em] sm:tracking-[0.14em] pl-[0.12em] sm:pl-[0.14em] leading-tight whitespace-nowrap">
-                          Tressette
+                        <div className="homepage-games-item">
+                          <span className="homepage-games-main font-mono-num uppercase whitespace-nowrap">
+                            Tressette
+                          </span>
+                          <span className="homepage-games-sub font-mono-num uppercase whitespace-nowrap">
+                            a perdere
+                          </span>
+                        </div>
+                        <span
+                          aria-hidden="true"
+                          className="homepage-games-dot font-mono-num text-[#d4a74a]/75 select-none shrink-0"
+                        >
+                          ·
                         </span>
-                        <span className="text-[8px] sm:text-[8.5px] font-mono-num uppercase tracking-[0.08em] pl-[0.08em] text-[#d4a74a] leading-tight mt-0.5 whitespace-nowrap">
-                          a perdere
-                        </span>
-                      </div>
-                      <span
-                        aria-hidden="true"
-                        className="text-[11px] sm:text-xs font-mono-num leading-tight text-[#d4a74a]/75 select-none shrink-0"
-                      >
-                        ·
-                      </span>
-                      <div className="flex flex-col items-center text-center">
-                        <span className="text-[11px] sm:text-xs font-mono-num uppercase tracking-[0.12em] sm:tracking-[0.14em] pl-[0.12em] sm:pl-[0.14em] leading-tight whitespace-nowrap">
-                          Briscola
-                        </span>
-                        <span className="text-[8px] sm:text-[8.5px] font-mono-num uppercase tracking-[0.08em] pl-[0.08em] text-[#d4a74a] leading-tight mt-0.5 whitespace-nowrap">
-                          a 5
-                        </span>
+                        <div className="homepage-games-item">
+                          <span className="homepage-games-main font-mono-num uppercase whitespace-nowrap">
+                            Briscola
+                          </span>
+                          <span className="homepage-games-sub font-mono-num uppercase whitespace-nowrap">
+                            a 5
+                          </span>
+                        </div>
                       </div>
                     </div>
                   )}
