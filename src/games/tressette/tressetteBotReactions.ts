@@ -1,17 +1,19 @@
-import type { PirateQuickReaction } from '../../utils/handHelpers';
-import { getBotReactionChatterRate } from '../bisca/botPersonalities';
 import {
-  BOT_ATTONNATO_ATTACKER_PHRASES,
-  BOT_ATTONNATO_VICTIM_PHRASES,
-  BOT_IMPATIENT_PHRASES,
-  getReactionByText,
-} from '../bisca/botReactions';
+  TRESSETTE_QUICK_REACTIONS,
+  type PirateQuickReaction,
+} from '../../utils/handHelpers';
+import { getBotReactionChatterRate } from '../bisca/botPersonalities';
 import {
   isAssoDiBastoni,
   type TressetteHandHistoryEntry,
   type TressettePlayedCard,
   type TressettePlayerState,
 } from './tressetteEngine';
+
+export function getTressetteReactionByText(text: string): PirateQuickReaction {
+  const found = TRESSETTE_QUICK_REACTIONS.find((r) => r.text === text);
+  return found ?? TRESSETTE_QUICK_REACTIONS[0];
+}
 
 function pickRandom<T>(items: readonly T[], rng: () => number): T {
   const idx = Math.floor(Math.max(0, Math.min(0.999999, rng())) * items.length);
@@ -55,22 +57,37 @@ export interface TressetteBotSummaryReactionDecision {
   reason: TressetteBotSummaryReactionReason;
 }
 
+export const TRESSETTE_ASSO_ATTACKER_PHRASES = [
+  'Godo!',
+  'Stai a fa il bambino',
+  'Gni gni gni',
+] as const;
+
+export const TRESSETTE_ASSO_VICTIM_PHRASES = [
+  'Lo zì...',
+  'Stai a fa il bambino',
+  'Gni gni gni',
+] as const;
+
 export const TRESSETTE_CAPPOTTO_MAKER_PHRASES = [
   'Godo!',
-  'Attonnato!',
+  'Gni gni gni',
 ] as const;
 
 export const TRESSETTE_CAPPOTTO_VICTIM_PHRASES = [
   'Lo zì...',
   'Stai a fa il bambino',
   'Gni gni gni',
-  'Serpiente!',
 ] as const;
 
 export const TRESSETTE_TABLE_MOCK_PHRASES = [
-  'Attonnato!',
   'Godo!',
   'Gni gni gni',
+] as const;
+
+export const TRESSETTE_IMPATIENT_PHRASES = [
+  'JAMOOOO',
+  'Lo zì...',
 ] as const;
 
 export const TRESSETTE_HEAVY_SCIACQUONE_EXTRA_THRESHOLD = 4;
@@ -120,27 +137,27 @@ export function evaluateTressetteBotTrickReaction(params: {
         if (rng() < 0.5) {
           return {
             botId: dumperId,
-            reaction: getReactionByText(pickRandom(BOT_ATTONNATO_ATTACKER_PHRASES, rng)),
+            reaction: getTressetteReactionByText(pickRandom(TRESSETTE_ASSO_ATTACKER_PHRASES, rng)),
             reason: 'asso_bastoni_dumped',
           };
         }
         return {
           botId: victimId,
-          reaction: getReactionByText(pickRandom(BOT_ATTONNATO_VICTIM_PHRASES, rng)),
+          reaction: getTressetteReactionByText(pickRandom(TRESSETTE_ASSO_VICTIM_PHRASES, rng)),
           reason: 'asso_bastoni_eaten',
         };
       }
       if (attackerCanSpeak) {
         return {
           botId: dumperId,
-          reaction: getReactionByText(pickRandom(BOT_ATTONNATO_ATTACKER_PHRASES, rng)),
+          reaction: getTressetteReactionByText(pickRandom(TRESSETTE_ASSO_ATTACKER_PHRASES, rng)),
           reason: 'asso_bastoni_dumped',
         };
       }
       if (victimCanSpeak) {
         return {
           botId: victimId,
-          reaction: getReactionByText(pickRandom(BOT_ATTONNATO_VICTIM_PHRASES, rng)),
+          reaction: getTressetteReactionByText(pickRandom(TRESSETTE_ASSO_VICTIM_PHRASES, rng)),
           reason: 'asso_bastoni_eaten',
         };
       }
@@ -152,7 +169,7 @@ export function evaluateTressetteBotTrickReaction(params: {
       if (bystanderIds.length > 0 && rng() < 0.55) {
         return {
           botId: pickRandom(bystanderIds, rng),
-          reaction: getReactionByText(pickRandom(TRESSETTE_TABLE_MOCK_PHRASES, rng)),
+          reaction: getTressetteReactionByText(pickRandom(TRESSETTE_TABLE_MOCK_PHRASES, rng)),
           reason: 'asso_bastoni_table',
         };
       }
@@ -167,14 +184,14 @@ export function evaluateTressetteBotTrickReaction(params: {
     if (victimCanSpeak && (bystanderIds.length === 0 || rng() < 0.5)) {
       return {
         botId: victimId,
-        reaction: getReactionByText('Lo zì...'),
+        reaction: getTressetteReactionByText('Lo zì...'),
         reason: 'asso_bastoni_self',
       };
     }
     if (bystanderIds.length > 0) {
       return {
         botId: pickRandom(bystanderIds, rng),
-        reaction: getReactionByText(pickRandom(TRESSETTE_TABLE_MOCK_PHRASES, rng)),
+        reaction: getTressetteReactionByText(pickRandom(TRESSETTE_TABLE_MOCK_PHRASES, rng)),
         reason: 'asso_bastoni_table',
       };
     }
@@ -186,7 +203,7 @@ export function evaluateTressetteBotTrickReaction(params: {
     if (willingIds.length === 0) return null;
     return {
       botId: pickRandom(willingIds, rng),
-      reaction: getReactionByText('Beers?'),
+      reaction: getTressetteReactionByText('Beers?'),
       reason: 'random_beers',
     };
   }
@@ -233,27 +250,27 @@ export function evaluateTressetteBotHandSummaryReaction(params: {
       if (rng() < 0.6) {
         return {
           botId: makerId,
-          reaction: getReactionByText(pickRandom(TRESSETTE_CAPPOTTO_MAKER_PHRASES, rng)),
+          reaction: getTressetteReactionByText(pickRandom(TRESSETTE_CAPPOTTO_MAKER_PHRASES, rng)),
           reason: 'cappotto_maker',
         };
       }
       return {
         botId: pickRandom(victimBotIds, rng),
-        reaction: getReactionByText(pickRandom(TRESSETTE_CAPPOTTO_VICTIM_PHRASES, rng)),
+        reaction: getTressetteReactionByText(pickRandom(TRESSETTE_CAPPOTTO_VICTIM_PHRASES, rng)),
         reason: 'cappotto_victim',
       };
     }
     if (makerCanSpeak) {
       return {
         botId: makerId,
-        reaction: getReactionByText(pickRandom(TRESSETTE_CAPPOTTO_MAKER_PHRASES, rng)),
+        reaction: getTressetteReactionByText(pickRandom(TRESSETTE_CAPPOTTO_MAKER_PHRASES, rng)),
         reason: 'cappotto_maker',
       };
     }
     if (victimBotIds.length > 0) {
       return {
         botId: pickRandom(victimBotIds, rng),
-        reaction: getReactionByText(pickRandom(TRESSETTE_CAPPOTTO_VICTIM_PHRASES, rng)),
+        reaction: getTressetteReactionByText(pickRandom(TRESSETTE_CAPPOTTO_VICTIM_PHRASES, rng)),
         reason: 'cappotto_victim',
       };
     }
@@ -272,7 +289,7 @@ export function evaluateTressetteBotHandSummaryReaction(params: {
   if (isWillingBot(victimId)) {
     return {
       botId: victimId,
-      reaction: getReactionByText(pickRandom(BOT_ATTONNATO_VICTIM_PHRASES, rng)),
+      reaction: getTressetteReactionByText(pickRandom(TRESSETTE_ASSO_VICTIM_PHRASES, rng)),
       reason: 'heavy_sciacquone_victim',
     };
   }
@@ -283,7 +300,7 @@ export function evaluateTressetteBotHandSummaryReaction(params: {
   if (bystanderIds.length > 0 && rng() < 0.65) {
     return {
       botId: pickRandom(bystanderIds, rng),
-      reaction: getReactionByText(pickRandom(TRESSETTE_TABLE_MOCK_PHRASES, rng)),
+      reaction: getTressetteReactionByText(pickRandom(TRESSETTE_TABLE_MOCK_PHRASES, rng)),
       reason: 'heavy_sciacquone_table',
     };
   }
@@ -307,10 +324,10 @@ export function chooseTressetteImpatientBotReaction(params: {
   if (eligibleBots.length === 0) return null;
 
   const speaker = pickRandom(eligibleBots, rng);
-  const phrase = pickRandom(BOT_IMPATIENT_PHRASES, rng);
+  const phrase = pickRandom(TRESSETTE_IMPATIENT_PHRASES, rng);
   return {
     botId: speaker.id,
-    reaction: getReactionByText(phrase),
+    reaction: getTressetteReactionByText(phrase),
   };
 }
 
@@ -357,6 +374,6 @@ export function chooseTressetteAnytimeBeersBotReaction(params: {
   const speaker = pickRandom(restedBots, rng);
   return {
     botId: speaker.id,
-    reaction: getReactionByText('Beers?'),
+    reaction: getTressetteReactionByText('Beers?'),
   };
 }

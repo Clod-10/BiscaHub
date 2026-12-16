@@ -1064,7 +1064,7 @@ export async function getPlayerProfile(
 function getEntrySortValue(entry: LeaderboardEntry, sortBy: string): number {
   if (sortBy.startsWith('badge:')) {
     const badgeId = sortBy.slice('badge:'.length);
-    return entry.bisca?.badges[badgeId] ?? 0;
+    return entry.bisca?.badges[badgeId] ?? entry.tressette?.badges?.[badgeId] ?? 0;
   }
   switch (sortBy) {
     case 'elo':
@@ -1186,7 +1186,14 @@ export async function getLeaderboard(
             },
           }
         : {}),
-      ...(gameType === 'tressette_perdere' ? { tressette: buildTressetteDetails(row) } : {}),
+      ...(gameType === 'tressette_perdere'
+        ? {
+            tressette: {
+              ...buildTressetteDetails(row),
+              badges: badgesByUser.get(row.user_id) ?? {},
+            },
+          }
+        : {}),
       ...(gameType === 'briscola_chiamata' ? { briscola: buildBriscolaDetails(row) } : {}),
     };
   });
@@ -1249,7 +1256,7 @@ export async function getLeaderboard(
             ? { bisca: { ...buildBiscaDetails(selfRow ?? undefined), badges: selfBadges } }
             : {}),
           ...(gameType === 'tressette_perdere'
-            ? { tressette: buildTressetteDetails(selfRow ?? undefined) }
+            ? { tressette: { ...buildTressetteDetails(selfRow ?? undefined), badges: selfBadges } }
             : {}),
           ...(gameType === 'briscola_chiamata'
             ? { briscola: buildBriscolaDetails(selfRow ?? undefined) }

@@ -1348,7 +1348,7 @@ export default function App() {
         botDifficulty: match.rules.botDifficulty,
         won: humanRow.isWinner,
         tressette: humanRow.tressette,
-        badges: {},
+        badges: humanRow.badges,
       });
       return;
     }

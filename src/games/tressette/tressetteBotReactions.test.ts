@@ -2,17 +2,15 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { TressetteHandHistoryEntry, TressettePlayerState } from './tressetteEngine';
 import {
-  BOT_ATTONNATO_ATTACKER_PHRASES,
-  BOT_ATTONNATO_VICTIM_PHRASES,
-  BOT_IMPATIENT_PHRASES,
-} from '../bisca/botReactions';
-import {
   chooseTressetteAnytimeBeersBotReaction,
   chooseTressetteImpatientBotReaction,
   evaluateTressetteBotHandSummaryReaction,
   evaluateTressetteBotTrickReaction,
+  TRESSETTE_ASSO_ATTACKER_PHRASES,
+  TRESSETTE_ASSO_VICTIM_PHRASES,
   TRESSETTE_CAPPOTTO_MAKER_PHRASES,
   TRESSETTE_CAPPOTTO_VICTIM_PHRASES,
+  TRESSETTE_IMPATIENT_PHRASES,
   TRESSETTE_TABLE_MOCK_PHRASES,
 } from './tressetteBotReactions';
 
@@ -59,7 +57,7 @@ test('evaluateTressetteBotTrickReaction reacts to Asso di Bastoni dumped, eaten,
   assert.ok(dumpedOnHuman);
   assert.equal(dumpedOnHuman.botId, 'b1');
   assert.equal(dumpedOnHuman.reason, 'asso_bastoni_dumped');
-  assert.ok((BOT_ATTONNATO_ATTACKER_PHRASES as readonly string[]).includes(dumpedOnHuman.reaction.text));
+  assert.ok((TRESSETTE_ASSO_ATTACKER_PHRASES as readonly string[]).includes(dumpedOnHuman.reaction.text));
 
   // 2. Human dumps Asso di Bastoni onto bot -> victim bot complains!
   const humanDumpsOnBot = evaluateTressetteBotTrickReaction({
@@ -74,7 +72,19 @@ test('evaluateTressetteBotTrickReaction reacts to Asso di Bastoni dumped, eaten,
   assert.ok(humanDumpsOnBot);
   assert.equal(humanDumpsOnBot.botId, 'b2');
   assert.equal(humanDumpsOnBot.reason, 'asso_bastoni_eaten');
-  assert.ok((BOT_ATTONNATO_VICTIM_PHRASES as readonly string[]).includes(humanDumpsOnBot.reaction.text));
+  assert.ok((TRESSETTE_ASSO_VICTIM_PHRASES as readonly string[]).includes(humanDumpsOnBot.reaction.text));
+
+  // No Tressette bot pool ever contains Attonnato! or Serpiente!
+  const allTressettePools = [
+    ...TRESSETTE_ASSO_ATTACKER_PHRASES,
+    ...TRESSETTE_ASSO_VICTIM_PHRASES,
+    ...TRESSETTE_CAPPOTTO_MAKER_PHRASES,
+    ...TRESSETTE_CAPPOTTO_VICTIM_PHRASES,
+    ...TRESSETTE_TABLE_MOCK_PHRASES,
+    ...TRESSETTE_IMPATIENT_PHRASES,
+  ];
+  assert.ok(!allTressettePools.includes('Attonnato!' as never));
+  assert.ok(!allTressettePools.includes('Serpiente!' as never));
 
   // 3. Human self-inflicts Asso di Bastoni -> table bot laughs!
   const humanSelf = evaluateTressetteBotTrickReaction({
@@ -204,7 +214,7 @@ test('impatient prompts, alternating Beers quota, and Cotton quiet chatter rate 
   });
   assert.ok(imp);
   assert.equal(imp.botId, 'c1');
-  assert.ok((BOT_IMPATIENT_PHRASES as readonly string[]).includes(imp.reaction.text));
+  assert.ok((TRESSETTE_IMPATIENT_PHRASES as readonly string[]).includes(imp.reaction.text));
   assert.equal(
     chooseTressetteImpatientBotReaction({
       players,

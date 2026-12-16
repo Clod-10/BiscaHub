@@ -11,11 +11,13 @@ import {
   convertTressettePlayerToBot,
   createTressetteMatch,
   DEFAULT_TRESSETTE_RULES,
+  detectTressetteHandArmadioKinds,
   getExecutableTressettePremove,
   getLegalCardsForTressettePlay,
   getNextTressettePlayerIndex,
   getTressetteCardThirds,
   getTressetteDeckPlan,
+  getTressetteFinalStandingsAwardSuffix,
   getTressetteIntegerPoints,
   getTressetteLeggeIvanReviveScore,
   getTressetteRankPower,
@@ -28,6 +30,7 @@ import {
   setTressettePremove,
   sortTressetteHand,
   startNextTressetteHand,
+  TRESSETTE_AWARD_DEFINITIONS,
   TRESSETTE_HAND_TOTAL_POINTS,
   TRESSETTE_TOTAL_DECK_THIRDS,
   type TressetteMatchState,
@@ -699,4 +702,199 @@ test('Tressette Legge Ivan revives first threshold-breaching player(s) to 25/45/
   assert.equal(revivedBoth.history[0].results[1].revivedByLeggeIvan, true);
   assert.equal(revivedBoth.history[0].results[2].revivedByLeggeIvan, true);
   assert.equal(revivedBoth.history[0].results[3].revivedByLeggeIvan, undefined);
+});
+
+test('detectTressetteHandArmadioKinds distinguishes Armadio vs upward and downward concatenated ARMADIO', () => {
+  assert.deepEqual(
+    detectTressetteHandArmadioKinds([c('denari', 8), c('denari', 9), c('denari', 10)]),
+    ['armadio']
+  );
+  // Downward concatenation via 7
+  assert.deepEqual(
+    detectTressetteHandArmadioKinds([c('coppe', 7), c('coppe', 8), c('coppe', 9), c('coppe', 10)]),
+    ['armadio_a_parete']
+  );
+  // Upward concatenation via Asso (and further Asso-Due-Tre)
+  assert.deepEqual(
+    detectTressetteHandArmadioKinds([c('spade', 8), c('spade', 9), c('spade', 10), c('spade', 1)]),
+    ['armadio_a_parete']
+  );
+  assert.deepEqual(
+    detectTressetteHandArmadioKinds([
+      c('spade', 8),
+      c('spade', 9),
+      c('spade', 10),
+      c('spade', 1),
+      c('spade', 2),
+      c('spade', 3),
+    ]),
+    ['armadio_a_parete']
+  );
+  // Gap at 7 or Asso remains plain Armadio (non-contiguous)
+  assert.deepEqual(
+    detectTressetteHandArmadioKinds([c('bastoni', 6), c('bastoni', 8), c('bastoni', 9), c('bastoni', 10)]),
+    ['armadio']
+  );
+  assert.deepEqual(
+    detectTressetteHandArmadioKinds([c('denari', 2), c('denari', 8), c('denari', 9), c('denari', 10)]),
+    ['armadio']
+  );
+});
+
+test('all 12 Tressette official badges calculate accurately across tricks, hands, and standings', () => {
+  assert.equal(TRESSETTE_AWARD_DEFINITIONS.length, 12);
+  assert.equal(new Set(TRESSETTE_AWARD_DEFINITIONS.map((d) => d.id)).size, 12);
+
+  // 1. Trick-level: Bastonato (win Asso di Bastoni with 4..7, NOT with 8/9/10/1/2/3) & Serpiente (off-suit dump)
+  const base = createTressetteMatch(makePlayers(4), { targetScore: 31 }, () => 0.11);
+  const bastonatoTrickState: TressetteMatchState = {
+    ...base,
+    trickIndex: 1,
+    leadPlayerIndex: 0,
+    turnIndex: 0,
+    awardEvents: [],
+    players: [
+      { ...base.players[0], hand: [c('coppe', 7), c('denari', 4)] }, // p1 leads Coppe 7 (rank < Fante!)
+      { ...base.players[1], hand: [c('spade', 6), c('spade', 5)] },
+      { ...base.players[2], hand: [c('denari', 5), c('denari', 6)] },
+      { ...base.players[3], hand: [c('bastoni', 1), c('spade', 4)] }, // void in Coppe -> dumps Asso di Bastoni!
+    ],
+  };
+
+  // Counter-clockwise from index 0: 0 -> 3 -> 2 -> 1
+  let s1 = playTressetteCard(bastonatoTrickState, 'p1', 'coppe-7');
+  s1 = playTressetteCard(s1, 'p4', 'bastoni-1');
+  s1 = playTressetteCard(s1, 'p3', 'denari-5');
+  s1 = playTressetteCard(s1, 'p2', 'spade-6');
+  assert.equal(s1.phase, 'TRICK_COMPLETE');
+  assert.equal(s1.lastTrickWinnerId, 'p1');
+  assert.ok(s1.awardEvents?.some((e) => e.kind === 'bastonato' && e.playerId === 'p1'));
+  assert.ok(s1.awardEvents?.some((e) => e.kind === 'serpiente' && e.playerId === 'p4'));
+  assert.ok(s1.awardEvents?.some((e) => e.kind === 'asso_bastoni_taken' && e.playerId === 'p1'));
+
+  // Winning Asso di Bastoni ON Bastoni lead with Re (10) -> NO bastonato and NO serpiente, YES asso_bastoni_taken
+  const nonBastonatoState: TressetteMatchState = {
+    ...base,
+    trickIndex: 1,
+    leadPlayerIndex: 0,
+    turnIndex: 0,
+    awardEvents: [],
+    players: [
+      { ...base.players[0], hand: [c('bastoni', 3), c('denari', 4)] },
+      { ...base.players[1], hand: [c('bastoni', 10), c('spade', 5)] },
+      { ...base.players[2], hand: [c('bastoni', 5), c('denari', 6)] },
+      { ...base.players[3], hand: [c('bastoni', 1), c('coppe', 4)] },
+    ],
+  };
+  let s2 = playTressetteCard(nonBastonatoState, 'p1', 'bastoni-3');
+  s2 = playTressetteCard(s2, 'p4', 'bastoni-1');
+  s2 = playTressetteCard(s2, 'p3', 'bastoni-5');
+  s2 = playTressetteCard(s2, 'p2', 'bastoni-10');
+  assert.equal(s2.awardEvents?.some((e) => e.kind === 'bastonato'), false);
+  assert.equal(s2.awardEvents?.some((e) => e.kind === 'serpiente'), false);
+  assert.equal(s2.awardEvents?.some((e) => e.kind === 'asso_bastoni_taken' && e.playerId === 'p1'), true);
+
+  // 2. End-of-match: Re dei Pirati, Divinità (< 2 pt/hand strictly), Miracolato, Ivano, Sarto (NO xN even on 2 Cappotti!),
+  // Re dei Boschi (ties shared), Spazzino (>= 4 extra), Intoccabile (0 pt non-Cappotto), Armadio & ARMADIO.
+  const fullBadgeMatch: TressetteMatchState = {
+    ...base,
+    phase: 'GAME_OVER',
+    roundIndex: 1,
+    winnerIds: ['p1'],
+    loserId: 'p4',
+    awardEvents: [
+      { kind: 'armadio', playerId: 'p1', roundNumber: 1 },
+      { kind: 'armadio_a_parete', playerId: 'p2', roundNumber: 2 },
+      { kind: 'bastonato', playerId: 'p2', roundNumber: 1, trickIndex: 2 },
+      { kind: 'bastonato', playerId: 'p2', roundNumber: 2, trickIndex: 3 },
+      { kind: 'serpiente', playerId: 'p3', roundNumber: 1, trickIndex: 2 },
+      { kind: 'serpiente', playerId: 'p3', roundNumber: 2, trickIndex: 3 },
+      { kind: 'asso_bastoni_taken', playerId: 'p2', roundNumber: 1, trickIndex: 2 },
+      { kind: 'asso_bastoni_taken', playerId: 'p3', roundNumber: 2, trickIndex: 3 },
+    ],
+    players: [
+      { ...base.players[0], score: 3, isBot: false }, // 2 hands -> 1.5 pt/hand (< 2) -> Divinità + Re dei Pirati
+      { ...base.players[1], score: 25, isBot: true },
+      { ...base.players[2], score: 21, isBot: true },
+      { ...base.players[3], score: 42, isBot: true }, // Ivano (revived & loserId) + 2 Cappotti -> Sarto WITHOUT xN!
+    ],
+    history: [
+      {
+        handNumber: 1,
+        cardsPerPlayer: 10,
+        exposedRemovedCard: null,
+        lastTrickWinnerId: 'p4',
+        sciacquonePoints: 21,
+        cappottoPlayerId: 'p4',
+        tiebreakOvertimeTriggered: false,
+        results: [
+          { playerId: 'p1', name: 'Pirata 1', tricksWon: 0, cardThirds: 0, rawCardPoints: 0, wonLastTrick: false, pointsDelta: 0, totalScoreAfter: 0, isCappottoMaker: false, sufferedCappotto: false },
+          { playerId: 'p2', name: 'Bot 2', tricksWon: 2, cardThirds: 9, rawCardPoints: 3, wonLastTrick: false, pointsDelta: 21, totalScoreAfter: 21, isCappottoMaker: false, sufferedCappotto: true },
+          { playerId: 'p3', name: 'Bot 3', tricksWon: 2, cardThirds: 9, rawCardPoints: 3, wonLastTrick: false, pointsDelta: 21, totalScoreAfter: 21, isCappottoMaker: false, sufferedCappotto: true },
+          { playerId: 'p4', name: 'Bot 4', tricksWon: 6, cardThirds: 62, rawCardPoints: 20, wonLastTrick: true, pointsDelta: 0, totalScoreAfter: 35, isCappottoMaker: true, sufferedCappotto: false, revivedByLeggeIvan: true },
+        ],
+      },
+      {
+        handNumber: 2,
+        cardsPerPlayer: 10,
+        exposedRemovedCard: null,
+        lastTrickWinnerId: 'p2',
+        sciacquonePoints: 5,
+        cappottoPlayerId: null,
+        tiebreakOvertimeTriggered: false,
+        results: [
+          { playerId: 'p1', name: 'Pirata 1', tricksWon: 1, cardThirds: 2, rawCardPoints: 0, wonLastTrick: false, pointsDelta: 0, totalScoreAfter: 3, isCappottoMaker: false, sufferedCappotto: false },
+          { playerId: 'p2', name: 'Bot 2', tricksWon: 3, cardThirds: 3, rawCardPoints: 1, wonLastTrick: true, pointsDelta: 5, totalScoreAfter: 25, isCappottoMaker: false, sufferedCappotto: false }, // 5 - 1 = 4 extra -> Spazzino!
+          { playerId: 'p3', name: 'Bot 3', tricksWon: 1, cardThirds: 0, rawCardPoints: 0, wonLastTrick: false, pointsDelta: 0, totalScoreAfter: 21, isCappottoMaker: false, sufferedCappotto: false }, // 0 pt no Cappotto -> Intoccabile!
+          { playerId: 'p4', name: 'Bot 4', tricksWon: 5, cardThirds: 62, rawCardPoints: 20, wonLastTrick: false, pointsDelta: 0, totalScoreAfter: 42, isCappottoMaker: true, sufferedCappotto: false }, // 2nd Cappotto -> still Sarto without xN!
+        ],
+      },
+    ],
+  };
+
+  const standings = computeTressetteStandings(fullBadgeMatch);
+  const rowP1 = standings.find((r) => r.playerId === 'p1')!;
+  const rowP2 = standings.find((r) => r.playerId === 'p2')!;
+  const rowP3 = standings.find((r) => r.playerId === 'p3')!;
+  const rowP4 = standings.find((r) => r.playerId === 'p4')!;
+
+  assert.deepEqual(
+    rowP1.awards.map((a) => a.id),
+    ['re_dei_pirati', 'divinita', 'armadio', 'intoccabile']
+  );
+  assert.equal(getTressetteFinalStandingsAwardSuffix(rowP1.awards.find((a) => a.id === 'intoccabile')!), 'x2');
+
+  assert.ok(rowP2.awards.some((a) => a.id === 'armadio_a_parete'));
+  assert.ok(rowP2.awards.some((a) => a.id === 'bastonato'));
+  assert.ok(rowP2.awards.some((a) => a.id === 're_dei_boschi'));
+  assert.ok(rowP2.awards.some((a) => a.id === 'spazzino'));
+  assert.equal(getTressetteFinalStandingsAwardSuffix(rowP2.awards.find((a) => a.id === 'bastonato')!), 'x2');
+
+  assert.ok(rowP3.awards.some((a) => a.id === 're_dei_boschi'), 'Re dei Boschi shares ties');
+  assert.ok(rowP3.awards.some((a) => a.id === 'serpiente'));
+  assert.equal(getTressetteFinalStandingsAwardSuffix(rowP3.awards.find((a) => a.id === 'serpiente')!), 'x2');
+
+  const sartoAward = rowP4.awards.find((a) => a.id === 'sarto')!;
+  assert.ok(sartoAward);
+  assert.equal(getTressetteFinalStandingsAwardSuffix(sartoAward), null, 'Sarto must NEVER have xN suffix');
+  assert.ok(rowP4.awards.some((a) => a.id === 'ivano'));
+
+  // Miracolato check: winner who revived by Legge Ivan gets Miracolato instead of Re dei Pirati
+  const miracolatoState: TressetteMatchState = {
+    ...fullBadgeMatch,
+    winnerIds: ['p4'],
+    loserId: 'p2',
+    players: fullBadgeMatch.players.map((p) => (p.id === 'p4' ? { ...p, score: 25 } : p)),
+  };
+  const mirRow = computeTressetteStandings(miracolatoState).find((r) => r.playerId === 'p4')!;
+  assert.ok(mirRow.awards.some((a) => a.id === 'miracolato'));
+  assert.ok(!mirRow.awards.some((a) => a.id === 're_dei_pirati'));
+
+  // Stats builder populates badges counts
+  const statsRows = buildTressetteMatchPlayerStats(fullBadgeMatch);
+  const statsP1 = statsRows.find((r) => r.playerId === 'p1')!;
+  assert.equal(statsP1.badges.re_dei_pirati, 1);
+  assert.equal(statsP1.badges.divinita, 1);
+  assert.equal(statsP1.badges.armadio, 1);
+  assert.equal(statsP1.badges.intoccabile, 2);
 });

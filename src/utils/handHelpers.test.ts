@@ -16,6 +16,7 @@ import {
   shouldToggleMusicOnKeydown,
   shouldTriggerPiccionatoParrotFlight,
   sortHandCards,
+  TRESSETTE_QUICK_REACTIONS,
 } from './handHelpers';
 import {
   createMatch,
@@ -325,6 +326,25 @@ test('PIRATE_QUICK_REACTIONS excludes automatic bid phrases and AUTO_BID_REACTIO
     assert.ok([...r.emoji].length >= 1 && [...r.emoji].length <= 8, `emoji codepoints out of bounds for ${r.text}`);
     assert.equal(r.emoji.slice(0, 8), r.emoji, `UTF-16 slice(0, 8) would truncate ${r.text}`);
     assert.ok(r.text.length >= 1 && r.text.length <= 40, `text length out of bounds for ${r.text}`);
+  }
+});
+
+test('TRESSETTE_QUICK_REACTIONS replaces Attonnato/Serpiente with Busso/Volo/Piombo while leaving Bisca untouched', () => {
+  const texts = TRESSETTE_QUICK_REACTIONS.map((r) => r.text);
+  assert.equal(new Set(texts).size, TRESSETTE_QUICK_REACTIONS.length);
+  for (const required of ['Busso', 'Volo', 'Piombo', 'Godo!', 'Lo zì...', 'Stai a fa il bambino', 'JAMOOOO', 'Beers?', 'Gni gni gni']) {
+    assert.ok(texts.includes(required), `missing Tressette reaction ${required}`);
+  }
+  assert.ok(!texts.includes('Attonnato!'), 'Tressette quick reactions must exclude Attonnato!');
+  assert.ok(!texts.includes('Serpiente!'), 'Tressette quick reactions must exclude Serpiente!');
+  // Bisca PIRATE_QUICK_REACTIONS still keeps Attonnato! and Serpiente!
+  const biscaTexts = PIRATE_QUICK_REACTIONS.map((r) => r.text);
+  assert.ok(biscaTexts.includes('Attonnato!'));
+  assert.ok(biscaTexts.includes('Serpiente!'));
+  for (const r of TRESSETTE_QUICK_REACTIONS) {
+    assert.ok([...r.emoji].length >= 1 && [...r.emoji].length <= 8);
+    assert.equal(r.emoji.slice(0, 8), r.emoji);
+    assert.ok(r.text.length >= 1 && r.text.length <= 40);
   }
 });
 

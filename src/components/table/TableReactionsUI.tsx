@@ -1,6 +1,6 @@
 import React from 'react';
 import { MessageCircle } from 'lucide-react';
-import { PIRATE_QUICK_REACTIONS } from '../../utils/handHelpers';
+import { PIRATE_QUICK_REACTIONS, type PirateQuickReaction } from '../../utils/handHelpers';
 import type { ActiveReactionBubble } from '../../hooks/useTableReactions';
 
 export const OpponentReactionBubble: React.FC<{
@@ -30,12 +30,14 @@ export const SelfReactionBubble: React.FC<{ bubble: ActiveReactionBubble }> = ({
 export interface ReactionsDrawerProps {
   remaining: number;
   maxPerHand: number;
+  reactions?: readonly PirateQuickReaction[];
   onPick: (emoji: string, text: string) => void;
 }
 
 export const ReactionsDrawer: React.FC<ReactionsDrawerProps> = ({
   remaining,
   maxPerHand,
+  reactions = PIRATE_QUICK_REACTIONS,
   onPick,
 }) => (
   <div
@@ -49,7 +51,7 @@ export const ReactionsDrawer: React.FC<ReactionsDrawerProps> = ({
       </strong>
     </div>
     <div className="flex flex-wrap gap-1.5 justify-center">
-      {PIRATE_QUICK_REACTIONS.map((item) => (
+      {reactions.map((item) => (
         <button
           key={item.text}
           type="button"

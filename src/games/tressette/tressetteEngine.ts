@@ -105,6 +105,100 @@ export interface TressetteHandHistoryEntry {
   results: TressetteHandPlayerResult[];
 }
 
+export type TressetteAwardId =
+  | 're_dei_pirati'
+  | 'divinita'
+  | 'armadio'
+  | 'armadio_a_parete'
+  | 'miracolato'
+  | 'ivano'
+  | 'sarto'
+  | 'bastonato'
+  | 're_dei_boschi'
+  | 'serpiente'
+  | 'spazzino'
+  | 'intoccabile';
+
+export interface TressetteAward {
+  id: TressetteAwardId;
+  label: string;
+  description: string;
+  count?: number;
+}
+
+export interface TressetteAwardEvent {
+  kind: 'armadio' | 'armadio_a_parete' | 'bastonato' | 'serpiente' | 'asso_bastoni_taken';
+  playerId: string;
+  roundNumber: number; // 1-based hand number
+  trickIndex?: number; // 0-based trick index (for trick events)
+  targetPlayerId?: string;
+}
+
+export const TRESSETTE_AWARD_DEFINITIONS: readonly TressetteAward[] = [
+  {
+    id: 're_dei_pirati',
+    label: 'Re dei Pirati',
+    description: 'Vince senza usare la Legge Ivan.',
+  },
+  {
+    id: 'divinita',
+    label: 'Divinità',
+    description: 'Vince la partita con una media inferiore a 2 punti a mano.',
+  },
+  {
+    id: 'armadio',
+    label: 'Armadio',
+    description: 'Tutte e tre le figure dello stesso seme in una mano.',
+  },
+  {
+    id: 'armadio_a_parete',
+    label: 'ARMADIO',
+    description:
+      'Tutte e tre le figure dello stesso seme concatenate con almeno il 7 o l’Asso (ed eventualmente oltre) dello stesso seme.',
+  },
+  {
+    id: 'miracolato',
+    label: 'Miracolato',
+    description: 'Rientra in partita grazie alla Legge Ivan e vince il match.',
+  },
+  {
+    id: 'ivano',
+    label: 'Ivano',
+    description: 'Rientra in partita grazie alla Legge Ivan e perde comunque la partita.',
+  },
+  {
+    id: 'sarto',
+    label: 'Sarto',
+    description: 'Realizza un Cappotto chiudendo una mano a 21 punti.',
+  },
+  {
+    id: 'bastonato',
+    label: 'Bastonato',
+    description:
+      'Prende l’Asso di Bastoni vincendo la presa con una carta inferiore al Fante (4, 5, 6 o 7).',
+  },
+  {
+    id: 're_dei_boschi',
+    label: 'Re dei Boschi',
+    description: 'Prende più Assi di Bastoni di tutti nel corso della partita.',
+  },
+  {
+    id: 'serpiente',
+    label: 'Serpiente',
+    description: 'Scarica l’Asso di Bastoni su un avversario su un seme diverso.',
+  },
+  {
+    id: 'spazzino',
+    label: 'Spazzino',
+    description: 'Subisce uno Sciacquone con almeno 4 punti di resto all’ultima presa.',
+  },
+  {
+    id: 'intoccabile',
+    label: 'Intoccabile',
+    description: 'Chiude un’intera mano a 0 punti senza fare Cappotto.',
+  },
+];
+
 export interface TressetteMatchState {
   gameType: 'tressette_perdere';
   rules: TressetteRules;
@@ -135,6 +229,7 @@ export interface TressetteMatchState {
   winnerIds: string[];
   /** The unique player with the highest final score >= targetScore on GAME_OVER (null before GAME_OVER). */
   loserId: string | null;
+  awardEvents?: TressetteAwardEvent[];
   premoves: TressettePremove[];
 }
 
@@ -161,6 +256,7 @@ export interface TressetteStandingRow {
   cappottiSuffered: number;
   handsPlayed: number;
   avgPointsPerHand: number;
+  awards: TressetteAward[];
 }
 
 export interface TressetteMatchPlayerStatsRow {
@@ -539,6 +635,24 @@ export function scoreTressetteHand(params: {
   };
 }
 
+export function detectTressetteHandArmadioKinds(
+  hand: readonly CardInstance[]
+): ('armadio' | 'armadio_a_parete')[] {
+  if (hand.length < 3) return [];
+  const kinds: ('armadio' | 'armadio_a_parete')[] = [];
+  for (const suit of ALL_SUITS) {
+    const ranks = new Set(hand.filter((c) => c.suit === suit).map((c) => c.rank));
+    if (ranks.has(10) && ranks.has(9) && ranks.has(8)) {
+      if (ranks.has(7) || ranks.has(1)) {
+        kinds.push('armadio_a_parete');
+      } else {
+        kinds.push('armadio');
+      }
+    }
+  }
+  return kinds;
+}
+
 export function dealTressetteHand(
   state: TressetteMatchState,
   rng: () => number = Math.random
@@ -549,10 +663,15 @@ export function dealTressetteHand(
     rng
   );
 
+  const handNumber = state.roundIndex + 1;
+  const dealAwards: TressetteAwardEvent[] = [];
   let cursor = 0;
   const players: TressettePlayerState[] = state.players.map((p) => {
     const dealt = deck.slice(cursor, cursor + cardsPerPlayer);
     cursor += cardsPerPlayer;
+    for (const kind of detectTressetteHandArmadioKinds(dealt)) {
+      dealAwards.push({ kind, playerId: p.id, roundNumber: handNumber });
+    }
     return {
       ...p,
       hand: dealt,
@@ -579,6 +698,7 @@ export function dealTressetteHand(
     knownVoidSuitsByPlayer: {},
     lastTrickWinnerId: null,
     lastTrickMessage: null,
+    awardEvents: [...(state.awardEvents ?? []), ...dealAwards],
     premoves: [],
   };
 }
@@ -637,6 +757,7 @@ export function createTressetteMatch(
     history: [],
     winnerIds: [],
     loserId: null,
+    awardEvents: [],
     premoves: [],
   };
 
@@ -720,7 +841,39 @@ export function playTressetteCard(
   const winnerIndex = players.findIndex((p) => p.id === winnerPlay.playerId);
   const winnerPlayer = players[winnerIndex];
   const trickThirds = getTressetteTrickThirds(tableTrick);
-  const hasAssoBastoni = tableTrick.some((t) => isAssoDiBastoni(t.card));
+  const assoPlay = tableTrick.find((t) => isAssoDiBastoni(t.card));
+  const hasAssoBastoni = Boolean(assoPlay);
+
+  const trickAwardEvents: TressetteAwardEvent[] = [];
+  if (assoPlay) {
+    const handNumber = state.roundIndex + 1;
+    trickAwardEvents.push({
+      kind: 'asso_bastoni_taken',
+      playerId: winnerPlayer.id,
+      roundNumber: handNumber,
+      trickIndex: state.trickIndex,
+      targetPlayerId: assoPlay.playerId,
+    });
+    if (tableTrick[0].card.suit !== 'bastoni' && assoPlay.playerId !== winnerPlayer.id) {
+      trickAwardEvents.push({
+        kind: 'serpiente',
+        playerId: assoPlay.playerId,
+        roundNumber: handNumber,
+        trickIndex: state.trickIndex,
+        targetPlayerId: winnerPlayer.id,
+      });
+    }
+    const winRank = winnerPlay.card.rank;
+    if (winRank === 4 || winRank === 5 || winRank === 6 || winRank === 7) {
+      trickAwardEvents.push({
+        kind: 'bastonato',
+        playerId: winnerPlayer.id,
+        roundNumber: handNumber,
+        trickIndex: state.trickIndex,
+        targetPlayerId: assoPlay.playerId,
+      });
+    }
+  }
 
   let lastTrickMessage = `${winnerPlayer.name} prende la presa`;
   if (hasAssoBastoni) {
@@ -741,6 +894,9 @@ export function playTressetteCard(
     turnIndex: winnerIndex,
     lastTrickWinnerId: winnerPlayer.id,
     lastTrickMessage,
+    ...(trickAwardEvents.length > 0
+      ? { awardEvents: [...(state.awardEvents ?? []), ...trickAwardEvents] }
+      : {}),
     premoves,
   };
 }
@@ -966,25 +1122,71 @@ export function computeTressetteStandings(
   state: TressetteMatchState
 ): TressetteStandingRow[] {
   const handsPlayed = state.history.length;
-  const cappottiMadeById = new Map<string, number>();
-  const cappottiSufferedById = new Map<string, number>();
+  const statsById = new Map<
+    string,
+    {
+      cappottiMade: number;
+      cappottiSuffered: number;
+      revivedByIvan: boolean;
+      armadioCount: number;
+      armadioPareteCount: number;
+      bastonatoCount: number;
+      serpienteCount: number;
+      assoTakenCount: number;
+      spazzinoCount: number;
+      intoccabileCount: number;
+    }
+  >();
+
+  for (const p of state.players) {
+    statsById.set(p.id, {
+      cappottiMade: 0,
+      cappottiSuffered: 0,
+      revivedByIvan: false,
+      armadioCount: 0,
+      armadioPareteCount: 0,
+      bastonatoCount: 0,
+      serpienteCount: 0,
+      assoTakenCount: 0,
+      spazzinoCount: 0,
+      intoccabileCount: 0,
+    });
+  }
+
+  for (const ev of state.awardEvents ?? []) {
+    const s = statsById.get(ev.playerId);
+    if (!s) continue;
+    if (ev.kind === 'armadio') s.armadioCount += 1;
+    else if (ev.kind === 'armadio_a_parete') s.armadioPareteCount += 1;
+    else if (ev.kind === 'bastonato') s.bastonatoCount += 1;
+    else if (ev.kind === 'serpiente') s.serpienteCount += 1;
+    else if (ev.kind === 'asso_bastoni_taken') s.assoTakenCount += 1;
+  }
 
   for (const h of state.history) {
-    if (!h.cappottoPlayerId) continue;
-    cappottiMadeById.set(
-      h.cappottoPlayerId,
-      (cappottiMadeById.get(h.cappottoPlayerId) ?? 0) + 1
-    );
     for (const r of h.results) {
-      if (r.sufferedCappotto) {
-        cappottiSufferedById.set(
-          r.playerId,
-          (cappottiSufferedById.get(r.playerId) ?? 0) + 1
-        );
+      const s = statsById.get(r.playerId);
+      if (!s) continue;
+      if (r.isCappottoMaker) s.cappottiMade += 1;
+      if (r.sufferedCappotto) s.cappottiSuffered += 1;
+      if (r.revivedByLeggeIvan) s.revivedByIvan = true;
+      if (
+        !h.cappottoPlayerId &&
+        r.wonLastTrick &&
+        h.sciacquonePoints - r.rawCardPoints >= 4
+      ) {
+        s.spazzinoCount += 1;
+      }
+      if (r.pointsDelta === 0 && !r.isCappottoMaker) {
+        s.intoccabileCount += 1;
       }
     }
   }
 
+  const maxAssoTaken = Math.max(
+    0,
+    ...Array.from(statsById.values()).map((s) => s.assoTakenCount)
+  );
   const winnerSet = new Set(state.winnerIds);
   const isOver = state.phase === 'GAME_OVER';
 
@@ -997,21 +1199,132 @@ export function computeTressetteStandings(
     const rank = idx === 0 ? 1 : isTie ? prevRank : idx + 1;
     prevRank = rank;
 
+    const s = statsById.get(p.id)!;
+    const isWinner = isOver && winnerSet.has(p.id);
+    const isLast = isOver && state.loserId === p.id;
+    const awards: TressetteAward[] = [];
+
+    if (isWinner && !s.revivedByIvan) {
+      awards.push({
+        id: 're_dei_pirati',
+        label: 'Re dei Pirati',
+        description: 'Vince senza usare la Legge Ivan',
+      });
+    }
+    if (isWinner && handsPlayed >= 1 && p.score < 2 * handsPlayed) {
+      awards.push({
+        id: 'divinita',
+        label: 'Divinità',
+        description: 'Vince con una media inferiore a 2 punti a mano',
+      });
+    }
+    if (s.armadioCount > 0) {
+      awards.push({
+        id: 'armadio',
+        label: 'Armadio',
+        description: `Tutte e tre le figure dello stesso seme (${s.armadioCount}x)`,
+        count: s.armadioCount,
+      });
+    }
+    if (s.armadioPareteCount > 0) {
+      awards.push({
+        id: 'armadio_a_parete',
+        label: 'ARMADIO',
+        description: `Figure concatenate con 7 o Asso dello stesso seme (${s.armadioPareteCount}x)`,
+        count: s.armadioPareteCount,
+      });
+    }
+    if (isWinner && s.revivedByIvan) {
+      awards.push({
+        id: 'miracolato',
+        label: 'Miracolato',
+        description: 'Rientrato con la Legge Ivan e poi vincitore',
+      });
+    }
+    if (!isWinner && s.revivedByIvan && isLast) {
+      awards.push({
+        id: 'ivano',
+        label: 'Ivano',
+        description: 'Rientrato con la Legge Ivan e poi perdente finale',
+      });
+    }
+    if (s.cappottiMade > 0) {
+      awards.push({
+        id: 'sarto',
+        label: 'Sarto',
+        description: 'Realizza un Cappotto chiudendo una mano a 21 punti',
+      });
+    }
+    if (s.bastonatoCount > 0) {
+      awards.push({
+        id: 'bastonato',
+        label: 'Bastonato',
+        description: `Prende l’Asso di Bastoni con 4, 5, 6 o 7 (${s.bastonatoCount}x)`,
+        count: s.bastonatoCount,
+      });
+    }
+    if (maxAssoTaken >= 1 && s.assoTakenCount === maxAssoTaken) {
+      awards.push({
+        id: 're_dei_boschi',
+        label: 'Re dei Boschi',
+        description: `Prende più Assi di Bastoni di tutti (${s.assoTakenCount})`,
+      });
+    }
+    if (s.serpienteCount > 0) {
+      awards.push({
+        id: 'serpiente',
+        label: 'Serpiente',
+        description: `Scarica l’Asso di Bastoni su un seme diverso (${s.serpienteCount}x)`,
+        count: s.serpienteCount,
+      });
+    }
+    if (s.spazzinoCount > 0) {
+      awards.push({
+        id: 'spazzino',
+        label: 'Spazzino',
+        description: `Subisce uno Sciacquone con almeno 4 pt di resto (${s.spazzinoCount}x)`,
+        count: s.spazzinoCount,
+      });
+    }
+    if (s.intoccabileCount > 0) {
+      awards.push({
+        id: 'intoccabile',
+        label: 'Intoccabile',
+        description: `Chiude una mano a 0 punti senza Cappotto (${s.intoccabileCount}x)`,
+        count: s.intoccabileCount,
+      });
+    }
+
     return {
       rank,
       playerId: p.id,
       name: p.name,
       isBot: p.isBot,
       score: p.score,
-      isWinner: isOver && winnerSet.has(p.id),
-      isLast: isOver && state.loserId === p.id,
-      cappottiMade: cappottiMadeById.get(p.id) ?? 0,
-      cappottiSuffered: cappottiSufferedById.get(p.id) ?? 0,
+      isWinner,
+      isLast,
+      cappottiMade: s.cappottiMade,
+      cappottiSuffered: s.cappottiSuffered,
       handsPlayed,
       avgPointsPerHand:
         handsPlayed > 0 ? Number((p.score / handsPlayed).toFixed(2)) : 0,
+      awards,
     };
   });
+}
+
+export function getTressetteFinalStandingsAwardSuffix(award: TressetteAward): string | null {
+  if (
+    (award.id === 'bastonato' ||
+      award.id === 'serpiente' ||
+      award.id === 'spazzino' ||
+      award.id === 'intoccabile') &&
+    typeof award.count === 'number' &&
+    award.count > 1
+  ) {
+    return `x${award.count}`;
+  }
+  return null;
 }
 
 /**
@@ -1021,17 +1334,24 @@ export function buildTressetteMatchPlayerStats(
   state: TressetteMatchState
 ): TressetteMatchPlayerStatsRow[] {
   const standings = computeTressetteStandings(state);
-  return standings.map((row) => ({
-    playerId: row.playerId,
-    rank: row.rank,
-    isWinner: row.isWinner,
-    tressette: {
-      handsPlayed: row.handsPlayed,
-      pointsTotal: row.score,
-      cappottiMade: row.cappottiMade,
-      cappottiSuffered: row.cappottiSuffered,
-      isLast: row.isLast,
-    },
-    badges: {},
-  }));
+  return standings.map((row) => {
+    const badges: Record<string, number> = {};
+    for (const award of row.awards) {
+      const qty = Math.max(1, Math.floor(award.count ?? 1));
+      badges[award.id] = (badges[award.id] ?? 0) + qty;
+    }
+    return {
+      playerId: row.playerId,
+      rank: row.rank,
+      isWinner: row.isWinner,
+      tressette: {
+        handsPlayed: row.handsPlayed,
+        pointsTotal: row.score,
+        cappottiMade: row.cappottiMade,
+        cappottiSuffered: row.cappottiSuffered,
+        isLast: row.isLast,
+      },
+      badges,
+    };
+  });
 }

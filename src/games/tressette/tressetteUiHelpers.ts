@@ -39,10 +39,10 @@ export function formatTressetteSciacquoneCopy(params: {
   const resto = Math.max(0, params.sciacquonePoints - params.rawCardPoints);
   if (resto > 0) {
     const ptsWord = params.rawCardPoints === 1 ? 'punto' : 'punti';
-    return `${params.playerName} totalizza ${params.rawCardPoints} ${ptsWord} + ${resto} di resto`;
+    return `${params.playerName} totalizza ${params.rawCardPoints} ${ptsWord} + ${resto} di resto!`;
   }
   const totalWord = params.sciacquonePoints === 1 ? 'punto' : 'punti';
-  return `${params.playerName} totalizza ${params.sciacquonePoints} ${totalWord}`;
+  return `${params.playerName} totalizza ${params.sciacquonePoints} ${totalWord}!`;
 }
 
 export function sortTressetteDisplayHand(

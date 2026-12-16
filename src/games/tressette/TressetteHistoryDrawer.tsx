@@ -89,7 +89,7 @@ export const TressetteHistoryDrawer: React.FC<TressetteHistoryDrawerProps> = Rea
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                       <span className="font-display font-bold text-[#e7c97f]">
-                        Mano {entry.handNumber} · {entry.cardsPerPlayer} carte
+                        Mano {entry.handNumber}
                       </span>
                       {entry.exposedRemovedCard && (
                         <span

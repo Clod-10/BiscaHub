@@ -22,6 +22,7 @@ import {
   PIRATE_AWARD_DEFINITIONS,
   type BotDifficulty,
 } from '../games/bisca/biscaEngine';
+import { TRESSETTE_AWARD_DEFINITIONS } from '../games/tressette/tressetteEngine';
 import { getEloTier } from '../games/elo';
 import {
   ALL_GAME_TYPES,
@@ -1175,8 +1176,13 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
                     </div>
                   </section>
 
-                  {/* Pirate Badges (Bisca only) */}
-                  {selectedGame === 'bisca' && (
+                  {/* Pirate Badges (Bisca & Tressette) */}
+                  {(selectedGame === 'bisca' || selectedGame === 'tressette_perdere') && (() => {
+                    const awardDefs =
+                      selectedGame === 'tressette_perdere'
+                        ? TRESSETTE_AWARD_DEFINITIONS
+                        : PIRATE_AWARD_DEFINITIONS;
+                    return (
                     <section className="space-y-2.5">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[#d4a74a]">
@@ -1207,7 +1213,7 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
                         </div>
                       </div>
                       <div className="grid grid-cols-2 gap-2">
-                        {PIRATE_AWARD_DEFINITIONS.map((def) => {
+                        {awardDefs.map((def) => {
                           const onCount = gameSection.online.badges[def.id] ?? 0;
                           const offCount = gameSection.offlineBadges[def.id] ?? 0;
                           const count =
@@ -1239,7 +1245,8 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
                         })}
                       </div>
                     </section>
-                  )}
+                    );
+                  })()}
                 </>
               )}
 

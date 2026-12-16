@@ -512,6 +512,18 @@ export const PIRATE_QUICK_REACTIONS: readonly PirateQuickReaction[] = [
   { emoji: '😢', text: 'Gni gni gni' },
 ];
 
+export const TRESSETTE_QUICK_REACTIONS: readonly PirateQuickReaction[] = [
+  { emoji: '🚪', text: 'Busso' },
+  { emoji: '🦅', text: 'Volo' },
+  { emoji: '🔩', text: 'Piombo' },
+  { emoji: '😊', text: 'Godo!' },
+  { emoji: '😏', text: 'Lo zì...' },
+  { emoji: '😭', text: 'Stai a fa il bambino' },
+  { emoji: '🤬', text: 'JAMOOOO' },
+  { emoji: '🍺', text: 'Beers?' },
+  { emoji: '😢', text: 'Gni gni gni' },
+];
+
 export interface OpponentGridSlot {
   gridClass: string;
   popoverAlign: 'left' | 'center' | 'right';

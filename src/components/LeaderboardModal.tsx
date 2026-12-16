@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { ArrowDown, ArrowUp, ArrowUpDown, RefreshCw, Trophy, X } from 'lucide-react';
 import { PIRATE_AWARD_DEFINITIONS } from '../games/bisca/biscaEngine';
+import { TRESSETTE_AWARD_DEFINITIONS } from '../games/tressette/tressetteEngine';
 import {
   ALL_GAME_TYPES,
   GAME_CATALOG,
@@ -44,12 +45,19 @@ const BADGE_SHORT_LABELS: Record<string, string> = {
   piccionato: 'Piccion.',
   serpiente: 'Serpiente',
   marraffa: 'Marraffa',
+  armadio: 'Armadio',
+  armadio_a_parete: 'ARMADIO',
   kamikaze: 'Kamikaze',
   vile: 'Vile',
   miracolato: 'Miracol.',
   ivano: 'Ivano',
   all_in: 'All-In',
   termopili: 'Termopili',
+  sarto: 'Sarto',
+  bastonato: 'Baston.',
+  re_dei_boschi: 'Re Boschi',
+  spazzino: 'Spazzino',
+  intoccabile: 'Intocc.',
 };
 
 function getColumnsForGame(gameType: GameType): SortColumnDef[] {
@@ -80,6 +88,12 @@ function getColumnsForGame(gameType: GameType): SortColumnDef[] {
   }
 
   if (gameType === 'tressette_perdere') {
+    const tressetteBadgeCols: SortColumnDef[] = TRESSETTE_AWARD_DEFINITIONS.map((def) => ({
+      key: `badge:${def.id}`,
+      label: BADGE_SHORT_LABELS[def.id] ?? def.label,
+      title: `${def.label}: ${def.description}`,
+      render: (e) => String(e.tressette?.badges?.[def.id] ?? 0),
+    }));
     return [
       ...common,
       {
@@ -109,6 +123,7 @@ function getColumnsForGame(gameType: GameType): SortColumnDef[] {
         defaultDir: 'asc',
         render: (e) => String(e.tressette?.timesLast ?? 0),
       },
+      ...tressetteBadgeCols,
     ];
   }
 

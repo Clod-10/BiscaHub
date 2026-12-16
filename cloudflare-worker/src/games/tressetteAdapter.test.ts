@@ -954,4 +954,67 @@ describe('Tressette server adapter & multi-game room lifecycle', () => {
     assert.equal(afterRevive.history[0].leggeIvanTriggered, true);
     assert.equal(afterRevive.history[0].leggeIvanReviveScore, 45);
   });
+
+  it('hides secret armadio deal events before GAME_OVER and includes earned badges in scoring summary', () => {
+    const t0 = 1_700_000_000_000;
+    const { state } = createInitialRoomState({
+      roomCode: 'ARMBAD',
+      hostUid: 'pirate_p1_0001',
+      hostName: 'Claudio',
+      gameType: 'tressette_perdere',
+      nowMs: t0,
+    });
+    const connected = new Set(['pirate_p1_0001']);
+    for (let i = 0; i < 3; i++) {
+      applyClientAction({
+        state,
+        uid: 'pirate_p1_0001',
+        msg: { type: 'add_bot' },
+        connectedUids: connected,
+        nowMs: t0 + 10 + i,
+      });
+    }
+    applyClientAction({
+      state,
+      uid: 'pirate_p1_0001',
+      msg: { type: 'start_match' },
+      connectedUids: connected,
+      nowMs: t0 + 30,
+    });
+
+    const m = asTressetteMatch(state);
+    m.awardEvents = [
+      { kind: 'armadio', playerId: m.players[1].id, roundNumber: 1 },
+      { kind: 'armadio_a_parete', playerId: m.players[2].id, roundNumber: 1 },
+      { kind: 'serpiente', playerId: m.players[0].id, roundNumber: 1, trickIndex: 2, targetPlayerId: m.players[1].id },
+    ];
+
+    // Hidden during PLAYING, TRICK_COMPLETE, ROUND_SUMMARY
+    for (const phase of ['PLAYING', 'TRICK_COMPLETE', 'ROUND_SUMMARY'] as const) {
+      m.phase = phase;
+      const view = sanitizeTressetteMatchForViewer(m, 'pirate_p1_0001');
+      assert.equal(
+        view.awardEvents?.some((ev) => ev.kind === 'armadio' || ev.kind === 'armadio_a_parete'),
+        false
+      );
+      assert.equal(view.awardEvents?.some((ev) => ev.kind === 'serpiente'), true);
+    }
+
+    // Revealed on GAME_OVER and carried into extractMatchScoreSummary
+    m.phase = 'GAME_OVER';
+    m.winnerIds = [m.players[0].id];
+    m.loserId = m.players[1].id;
+    const gameOverView = sanitizeTressetteMatchForViewer(m, 'pirate_p1_0001');
+    assert.equal(
+      gameOverView.awardEvents?.some((ev) => ev.kind === 'armadio'),
+      true
+    );
+
+    const summary = tressetteServerAdapter.extractMatchScoreSummary(m);
+    const hostSummary = summary.find((s) => s.playerId === m.players[0].id)!;
+    assert.equal(hostSummary.badges.re_dei_pirati, 1);
+    assert.equal(hostSummary.badges.serpiente, 1);
+    const bot1Summary = summary.find((s) => s.playerId === m.players[1].id)!;
+    assert.equal(bot1Summary.badges.armadio, 1);
+  });
 });

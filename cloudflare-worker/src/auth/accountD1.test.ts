@@ -644,6 +644,16 @@ function createMockD1() {
       const uid = String(args[0]);
       return { results: Array.from(badges.values()).filter((b) => b.user_id === uid) };
     }
+    if (q.startsWith('SELECT badge_id, count FROM user_badges WHERE user_id = ? AND game_type = ? AND mode = ?')) {
+      const uid = String(args[0]);
+      const gameType = String(args[1]);
+      const mode = String(args[2]);
+      return {
+        results: Array.from(badges.values())
+          .filter((b) => b.user_id === uid && b.game_type === gameType && b.mode === mode)
+          .map((b) => ({ badge_id: b.badge_id, count: b.count })),
+      };
+    }
     if (q.startsWith('SELECT COUNT(*) AS cnt FROM user_game_stats s JOIN users u')) {
       const gameType = String(args[0]);
       const minGames = Number(args[1]);
@@ -1877,6 +1887,10 @@ describe('D1 account, stats, ranking parity, and HTTP rate-limit regressions', (
               cappottiSuffered: 0,
               isLast: false,
             },
+            badges: {
+              re_dei_pirati: 1,
+              sarto: 1,
+            },
           },
           {
             accountUserId: p2.id,
@@ -1953,5 +1967,16 @@ describe('D1 account, stats, ranking parity, and HTTP rate-limit regressions', (
     const tresSec3 = profile3?.games.tressette_perdere;
     assert.equal(tresSec3?.online.tressette?.cappottiSuffered, 1);
     assert.equal(tresSec3?.online.tressette?.timesLast, 1);
+    assert.equal(tresSec1?.online.badges.sarto, 1);
+    assert.equal(tresSec1?.online.badges.re_dei_pirati, 1);
+
+    // Self entry in getLeaderboard exposes Tressette online badges & supports sorting by badge:<id>
+    const tresBoard = await getLeaderboard(db, {
+      gameType: 'tressette_perdere',
+      sortBy: 'badge:sarto',
+      sortDir: 'desc',
+      viewerUserId: p1.id,
+    });
+    assert.equal(tresBoard.selfEntry?.tressette?.badges?.sarto, 1);
   });
 });

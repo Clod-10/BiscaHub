@@ -262,7 +262,7 @@ export interface LeaderboardEntry {
   winRate: number; // 0..100
   bestWinStreak: number;
   bisca?: BiscaStatsDetails & { badges: Record<string, number> };
-  tressette?: TressetteStatsDetails;
+  tressette?: TressetteStatsDetails & { badges?: Record<string, number> };
   briscola?: BriscolaStatsDetails;
 }
 

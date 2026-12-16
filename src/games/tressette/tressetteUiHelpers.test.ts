@@ -362,7 +362,7 @@ describe('tressetteUiHelpers — premove confirmation, keyboard, and ranked summ
       rawCardPoints: 3,
       sciacquonePoints: 5,
     });
-    assert.equal(withResto, 'Capitano totalizza 3 punti + 2 di resto');
+    assert.equal(withResto, 'Capitano totalizza 3 punti + 2 di resto!');
     assert.equal(withResto.includes('('), false);
 
     const singlePtResto = formatTressetteSciacquoneCopy({
@@ -370,20 +370,20 @@ describe('tressetteUiHelpers — premove confirmation, keyboard, and ranked summ
       rawCardPoints: 1,
       sciacquonePoints: 4,
     });
-    assert.equal(singlePtResto, 'Mozzo totalizza 1 punto + 3 di resto');
+    assert.equal(singlePtResto, 'Mozzo totalizza 1 punto + 3 di resto!');
 
     const zeroRaw = formatTressetteSciacquoneCopy({
       playerName: 'Spazzino',
       rawCardPoints: 0,
       sciacquonePoints: 1,
     });
-    assert.equal(zeroRaw, 'Spazzino totalizza 0 punti + 1 di resto');
+    assert.equal(zeroRaw, 'Spazzino totalizza 0 punti + 1 di resto!');
 
     const exact = formatTressetteSciacquoneCopy({
       playerName: 'Esatto',
       rawCardPoints: 6,
       sciacquonePoints: 6,
     });
-    assert.equal(exact, 'Esatto totalizza 6 punti');
+    assert.equal(exact, 'Esatto totalizza 6 punti!');
   });
 });

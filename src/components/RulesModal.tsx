@@ -8,6 +8,7 @@ import {
 } from '../games/bisca/biscaEngine';
 import {
   DEFAULT_TRESSETTE_RULES,
+  TRESSETTE_AWARD_DEFINITIONS,
   type TressetteRules,
 } from '../games/tressette/tressetteEngine';
 import {
@@ -75,7 +76,7 @@ const TRESSETTE_DECK_ROWS: ReadonlyArray<{ players: string; cards: string; note:
 ];
 
 type BiscaRulesChapterId = 'gioco' | 'speciali' | 'elo' | 'badge';
-type TressetteRulesChapterId = 'gioco' | 'speciali' | 'elo';
+type TressetteRulesChapterId = 'gioco' | 'speciali' | 'elo' | 'badge';
 type RulesChapterId = BiscaRulesChapterId | TressetteRulesChapterId;
 
 const BISCA_RULES_CHAPTERS: ReadonlyArray<{
@@ -101,6 +102,7 @@ const TRESSETTE_RULES_CHAPTERS: ReadonlyArray<{
   { id: 'gioco', num: '1', label: 'Regole di Gioco', shortLabel: 'Gioco', Icon: BookOpen },
   { id: 'speciali', num: '2', label: 'Regole Speciali', shortLabel: 'Speciali', Icon: Sparkles },
   { id: 'elo', num: '3', label: 'Classifica & ELO', shortLabel: 'ELO', Icon: Trophy },
+  { id: 'badge', num: '4', label: 'Badge Pirata', shortLabel: 'Badge', Icon: Award },
 ];
 
 interface RulesModalProps {
@@ -233,9 +235,7 @@ export const RulesModal: React.FC<RulesModalProps> = ({
         <div
           role="tablist"
           aria-label="Capitoli del regolamento"
-          className={`grid ${
-            isTressette ? 'grid-cols-3' : 'grid-cols-2 sm:grid-cols-4'
-          } gap-1.5 py-2.5 sm:py-3 border-b border-white/10 shrink-0`}
+          className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 py-2.5 sm:py-3 border-b border-white/10 shrink-0"
         >
           {activeChapters.map(({ id, num, label, shortLabel, Icon }) => {
             const isActive = activeChapter === id;
@@ -1006,7 +1006,7 @@ export const RulesModal: React.FC<RulesModalProps> = ({
                   si entra nella{' '}
                   <span className="font-semibold text-[#f5d078]">Classifica Globale</span> di
                   Tressette a perdere, ordinabile per ELO, media punti a mano, Cappotti fatti/subiti,
-                  vittorie e volte ultimo.
+                  vittorie, volte ultimo e storico dei badge conquistati.
                 </p>
               </section>
 
@@ -1053,6 +1053,48 @@ export const RulesModal: React.FC<RulesModalProps> = ({
                       </span>
                     </div>
                   ))}
+                </div>
+              </section>
+            </>
+          )}
+
+          {isTressette && activeChapter === 'badge' && (
+            <>
+              <section>
+                <h3 className="font-display text-base font-semibold text-[#e7c97f] mb-1.5">
+                  4.1 Come Funzionano
+                </h3>
+                <p className="text-[#cbbba0]">
+                  Al termine della partita, nella classifica finale vengono assegnati dei{' '}
+                  <span className="font-semibold text-[#f5d078]">badge speciali</span> che celebrano
+                  imprese, rimonte e beffe avvenute al tavolo. I badge vengono salvati nelle
+                  statistiche dell’account e, quando un’impresa riesce più volte nella stessa
+                  partita, mostrano anche il relativo{' '}
+                  <span className="font-semibold text-[#f5d078]">moltiplicatore</span> (a eccezione
+                  dei riconoscimenti unici o per mano).
+                </p>
+              </section>
+
+              <hr className="border-white/10" />
+
+              <section className="space-y-2.5">
+                <h3 className="font-display text-base font-semibold text-[#e7c97f]">
+                  4.2 Legenda Completa
+                </h3>
+                <div className="rounded-lg bg-[#110c09] border border-white/10 p-3.5 space-y-2">
+                  <dl className="space-y-1.5 text-xs leading-relaxed">
+                    {TRESSETTE_AWARD_DEFINITIONS.map((def) => (
+                      <div
+                        key={def.id}
+                        className="flex flex-col sm:flex-row sm:items-baseline gap-0.5 sm:gap-2"
+                      >
+                        <dt className="font-semibold text-[#f5d078] shrink-0 sm:min-w-[118px]">
+                          {def.label}
+                        </dt>
+                        <dd className="text-[#cbbba0]">{def.description}</dd>
+                      </div>
+                    ))}
+                  </dl>
                 </div>
               </section>
             </>

@@ -6,7 +6,6 @@ import {
   Eye,
   Lock,
   Minus,
-  Skull,
   Sparkles,
   TrendingDown,
   TrendingUp,
@@ -52,6 +51,7 @@ import {
   getCardFlightOrigin,
   getCenterTrickDragUiState,
   getCounterClockwiseOpponentLayout,
+  TRESSETTE_QUICK_REACTIONS,
   triggerMobileVibration,
   type BoxRectLike,
   type Point2D,
@@ -72,12 +72,14 @@ import {
   computeTressetteStandings,
   getExecutableTressettePremove,
   getLegalCardsForTressettePlay,
+  getTressetteFinalStandingsAwardSuffix,
   getTressetteHandReactionKey,
   getTressetteIntegerPoints,
   isAssoDiBastoni,
   playTressetteCard,
   resolveTressetteTrickWinner,
   startNextTressetteHand,
+  TRESSETTE_AWARD_DEFINITIONS,
   type TressetteMatchState,
   type TressettePlayedCard,
   type TressettePremove,
@@ -539,6 +541,23 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
     () => getTressetteTrickTimings(match.tableTrick, isFinalTrickOfHand),
     [match.tableTrick, isFinalTrickOfHand]
   );
+
+  const trickEvents = useMemo(() => {
+    if (match.phase !== 'TRICK_COMPLETE') return [];
+    const curHandNum = match.roundIndex + 1;
+    const playerNameById = new Map(match.players.map((p) => [p.id, p.name]));
+    return (match.awardEvents ?? [])
+      .filter(
+        (ev) =>
+          ev.roundNumber === curHandNum &&
+          ev.trickIndex === match.trickIndex &&
+          (ev.kind === 'bastonato' || ev.kind === 'serpiente')
+      )
+      .map((ev) => ({
+        kind: ev.kind as 'bastonato' | 'serpiente',
+        playerName: playerNameById.get(ev.playerId) ?? 'Pirata',
+      }));
+  }, [match.phase, match.roundIndex, match.trickIndex, match.awardEvents, match.players]);
 
   // Reset match-scoped trackers when a fresh match starts
   const isAtFreshMatchStart =
@@ -2111,15 +2130,31 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
                     <div className="animate-winner-pulse text-sm sm:text-base font-display font-bold text-[#f5d078]">
                       {resolvedTrickMessage}
                     </div>
-                    {trickTimings.hasAssoDiBastoni && (
-                      <div className="flex items-center justify-center">
-                        <span
-                          data-testid="tressette-asso-bastoni-stamp"
-                          className="animate-event-stamp inline-flex items-center gap-1.5 rounded-md bg-[#2c1210] border border-[#f87171]/80 px-2.5 py-0.5 text-[11px] sm:text-xs font-bold text-[#fca5a5] shadow-md"
-                        >
-                          <SuitEmblem suit="bastoni" className="w-3.5 h-3.5 shrink-0" />
-                          <span>Asso di Bastoni! +11 pt</span>
-                        </span>
+                    {(trickTimings.hasAssoDiBastoni || trickEvents.length > 0) && (
+                      <div className="flex flex-wrap items-center justify-center gap-1.5">
+                        {trickTimings.hasAssoDiBastoni && (
+                          <span
+                            data-testid="tressette-asso-bastoni-stamp"
+                            className="animate-event-stamp inline-flex items-center gap-1.5 rounded-md bg-[#2c1210] border border-[#f87171]/80 px-2.5 py-0.5 text-[11px] sm:text-xs font-bold text-[#fca5a5] shadow-md"
+                          >
+                            <SuitEmblem suit="bastoni" className="w-3.5 h-3.5 shrink-0" />
+                            <span>Asso di Bastoni! +11 pt</span>
+                          </span>
+                        )}
+                        {trickEvents.map((ev, idx) => (
+                          <span
+                            key={`${ev.kind}-${ev.playerName}-${idx}`}
+                            data-testid={`tressette-${ev.kind}-stamp`}
+                            className={`animate-event-stamp inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10px] sm:text-xs font-bold border shadow-md ${
+                              ev.kind === 'serpiente'
+                                ? 'bg-[#0f291c] border-[#34d399]/70 text-[#6ee7b7]'
+                                : 'bg-[#2c1210] border-[#f87171]/70 text-[#fca5a5]'
+                            }`}
+                          >
+                            {ev.kind === 'serpiente' ? '🐍 Serpiente!' : '🪵 Bastonato!'}{' '}
+                            {ev.playerName}
+                          </span>
+                        ))}
                       </div>
                     )}
                   </div>
@@ -2289,6 +2324,7 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
             <ReactionsDrawer
               remaining={remainingReactionsThisHand}
               maxPerHand={maxReactionsPerHand}
+              reactions={TRESSETTE_QUICK_REACTIONS}
               onPick={handlePickReaction}
             />
           )}
@@ -2752,8 +2788,7 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
                     Riepilogo punti
                   </h2>
                   <p className="text-xs text-[#cbbba0] mt-0.5">
-                    Mano {latestSummaryEntry.handNumber} · {latestSummaryEntry.cardsPerPlayer} carte
-                    {' · '}Soglia {match.rules.targetScore} pt
+                    Mano {latestSummaryEntry.handNumber} · Soglia {match.rules.targetScore} pt
                   </p>
                 </div>
                 {latestSummaryEntry.exposedRemovedCard && (
@@ -2840,8 +2875,8 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
                     >
                       <strong className="text-[#f5d078]">Sciacquone:</strong>{' '}
                       <strong className="text-[#fdf8ec]">{lastWinner.name}</strong> totalizza{' '}
-                      <strong className="font-mono-num text-[#f5d078]">
-                        {lastWinner.rawCardPoints} {ptsWord}
+                      <strong className="text-[#f5d078]">
+                        <span className="font-mono-num">{lastWinner.rawCardPoints}</span> {ptsWord}
                       </strong>
                       {extraPts > 0 && (
                         <>
@@ -2850,6 +2885,7 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
                           resto
                         </>
                       )}
+                      !
                     </div>
                   );
                 })()}
@@ -2888,10 +2924,11 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
                         match.rules.targetScore
                       );
                       const scoreClass = getTressetteScoreTextClass(scoreTone);
+                      const hasRowStatus = Boolean(r.revivedByLeggeIvan || r.isCappottoMaker);
                       return (
                         <div
                           key={r.playerId}
-                          className={`rounded-lg border px-3 sm:px-4 py-2.5 text-sm flex items-center justify-between gap-2 ${
+                          className={`rounded-lg border px-3 sm:px-4 py-2.5 text-sm grid grid-cols-[minmax(0,1fr)_5.75rem_3.75rem] sm:grid-cols-[minmax(0,1fr)_7.5rem_4.25rem] gap-x-1.5 sm:gap-x-3 gap-y-1 items-center ${
                             isRowCreator
                               ? 'bg-gradient-to-r from-[#22170d] via-[#17100a] to-[#110c09] border-[#e7b952]/65'
                               : r.isCappottoMaker
@@ -2899,75 +2936,89 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
                                 : 'bg-[#110c09] border-white/10'
                           }`}
                         >
-                          <div className="min-w-0 flex-1 flex flex-col gap-0.5">
-                            <div className="flex items-center gap-1.5 min-w-0">
-                              <span className="font-mono-num font-bold text-[#d4a74a] shrink-0">
-                                #{rank}
+                          <div className="col-start-1 flex items-center gap-1.5 min-w-0">
+                            <span className="font-mono-num font-bold text-[#d4a74a] shrink-0">
+                              #{rank}
+                            </span>
+                            <span
+                              className={`truncate ${
+                                isRowCreator
+                                  ? 'font-semibold text-[#f5d078]'
+                                  : 'font-medium text-[#fdf8ec]'
+                              }`}
+                            >
+                              {r.name}
+                            </span>
+                            {(isRowCreator ||
+                              playerTitlesByUid?.[r.playerId] ||
+                              verifiedAccountsByUid?.[r.playerId]) && (
+                              <span className="shrink-0 inline-flex items-center">
+                                <PlayerIdentityBadge
+                                  isCreator={isRowCreator}
+                                  titleCode={playerTitlesByUid?.[r.playerId]}
+                                  verified={Boolean(verifiedAccountsByUid?.[r.playerId])}
+                                  size="xs"
+                                />
                               </span>
-                              <span
-                                className={`truncate ${
-                                  isRowCreator
-                                    ? 'font-semibold text-[#f5d078]'
-                                    : 'font-medium text-[#fdf8ec]'
-                                }`}
-                              >
-                                {r.name}
-                              </span>
-                              {(isRowCreator ||
-                                playerTitlesByUid?.[r.playerId] ||
-                                verifiedAccountsByUid?.[r.playerId]) && (
-                                <span className="shrink-0 inline-flex items-center">
-                                  <PlayerIdentityBadge
-                                    isCreator={isRowCreator}
-                                    titleCode={playerTitlesByUid?.[r.playerId]}
-                                    verified={Boolean(verifiedAccountsByUid?.[r.playerId])}
-                                    size="xs"
-                                  />
+                            )}
+                          </div>
+
+                          {hasRowStatus && (
+                            <div
+                              data-testid={`round-summary-status-${r.playerId}`}
+                              className="col-start-2 flex flex-wrap items-center justify-center gap-x-1.5 text-center min-w-0 leading-none"
+                            >
+                              {r.revivedByLeggeIvan && (
+                                <span
+                                  data-testid={`legge-ivan-label-${r.playerId}`}
+                                  className="text-[11px] sm:text-xs font-medium text-[#34d399] whitespace-nowrap"
+                                >
+                                  Legge Ivan
                                 </span>
                               )}
                               {r.isCappottoMaker && (
-                                <span className="rounded bg-[#0f291c] border border-[#34d399]/60 px-1.5 py-0.5 text-[10px] font-semibold text-[#6ee7b7] shrink-0">
+                                <span className="text-[11px] sm:text-xs font-semibold text-[#6ee7b7] whitespace-nowrap">
                                   Cappotto!
                                 </span>
                               )}
                             </div>
-                            {(r.wonLastTrick || r.revivedByLeggeIvan) && (
-                              <div className="pl-6 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px]">
-                                {r.wonLastTrick && (
-                                  <span className="text-[#f5d078] font-medium">Ultima presa</span>
-                                )}
-                                {r.revivedByLeggeIvan && (
-                                  <span className="text-[#34d399] font-medium">Legge Ivan</span>
-                                )}
-                              </div>
-                            )}
-                          </div>
+                          )}
 
-                          <div className="flex items-center gap-3 font-mono-num text-xs shrink-0">
+                          {r.wonLastTrick && (
                             <span
-                              className={
-                                r.isCappottoMaker
-                                  ? 'text-[#6ee7b7] font-semibold'
-                                  : r.pointsDelta === 0
-                                    ? 'text-[#a6957a]'
-                                    : r.pointsDelta >= 11
-                                      ? 'text-[#f87171] font-semibold'
-                                      : 'text-[#f87171]'
-                              }
+                              className={`col-start-1 ${
+                                hasRowStatus ? 'row-start-2' : ''
+                              } pl-6 text-[11px] font-medium text-[#f5d078] whitespace-nowrap`}
                             >
-                              {r.pointsDelta === 0 ? '0 pt' : `+${r.pointsDelta} pt`}
+                              Ultima presa
                             </span>
-                            <span
-                              className={`min-w-[3.75rem] text-right ${
-                                r.revivedByLeggeIvan ? 'text-[#6ee7b7] font-semibold' : scoreClass
-                              }`}
-                            >
-                              {r.totalScoreAfter}
-                              <span className="text-[#8f7f67] font-normal">
-                                /{match.rules.targetScore}
-                              </span>
-                            </span>
-                          </div>
+                          )}
+
+                          <span
+                            className={`col-start-2 ${
+                              hasRowStatus ? 'row-start-2' : 'row-start-1'
+                            } text-center font-mono-num text-xs whitespace-nowrap ${
+                              r.isCappottoMaker
+                                ? 'text-[#6ee7b7] font-semibold'
+                                : r.pointsDelta === 0
+                                  ? 'text-[#a6957a]'
+                                  : r.pointsDelta >= 11
+                                    ? 'text-[#f87171] font-semibold'
+                                    : 'text-[#f87171]'
+                            }`}
+                          >
+                            {r.pointsDelta === 0 ? '0 pt' : `+${r.pointsDelta} pt`}
+                          </span>
+
+                          <span
+                            className={`col-start-3 ${
+                              hasRowStatus ? 'row-start-2' : 'row-start-1'
+                            } text-right font-mono-num text-xs whitespace-nowrap ${
+                              r.revivedByLeggeIvan ? 'text-[#6ee7b7] font-semibold' : scoreClass
+                            }`}
+                          >
+                            {r.totalScoreAfter} pt
+                          </span>
                         </div>
                       );
                     })}
@@ -3020,16 +3071,12 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
           <div className="relative z-50 w-full max-w-xl max-h-[90dvh] overflow-y-auto rounded-xl bg-[#19120d] border border-[#d4a74a]/50 p-5 sm:p-6 text-center space-y-4 animate-modal-panel">
             <div>
               <div className="text-xs uppercase tracking-widest text-[#d4a74a] font-semibold">
-                Tressette a perdere · Partita Conclusa
+                Partita Conclusa
               </div>
               <h2 className="font-display text-2xl sm:text-3xl font-bold text-[#fdf8ec] mt-1">
                 {match.winnerIds.includes(humanPlayer.id)
-                  ? match.winnerIds.length > 1
-                    ? 'Vittoria ex aequo!'
-                    : 'Hai domato il Tressette!'
-                  : match.loserId === humanPlayer.id
-                    ? 'Sotto chiglia! Hai superato il limite'
-                    : 'Salvo per un soffio!'}
+                  ? 'Sei il re dei piccioni'
+                  : "Cent'anni sull'Olandese per te"}
               </h2>
               <div className="text-sm text-[#cbbba0] mt-1.5 space-y-0.5">
                 <p>
@@ -3047,10 +3094,7 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
                     if (!loser) return null;
                     return (
                       <p className="text-xs text-[#fca5a5]">
-                        Perdente:{' '}
-                        <strong>
-                          {loser.name} ({loser.score} pt)
-                        </strong>
+                        Perdente: <strong>{loser.name}</strong>
                       </p>
                     );
                   })()}
@@ -3070,13 +3114,12 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
               onLeave={onLeave}
             />
 
-            {/* Final Standings */}
+            {/* Standings & Pirate Badges */}
             <div className="text-left space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-[#d4a74a]">
                   <Award className="w-3.5 h-3.5" />
-                  Classifica Finale ({match.history.length}{' '}
-                  {match.history.length === 1 ? 'mano' : 'mani'})
+                  Classifica
                 </div>
                 {isOnline && isRankedMatch && (
                   <span className="text-[10px] font-semibold uppercase tracking-wider text-[#e7c97f]/85">
@@ -3138,12 +3181,6 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
                               />
                             ))}
                           {s.isBot && <span className="text-[10px] text-[#9e8d73]">Bot</span>}
-                          {s.isLast && (
-                            <span className="inline-flex items-center gap-0.5 rounded bg-[#3b1514] border border-[#f87171]/50 px-1.5 py-0.5 text-[10px] font-semibold text-[#fca5a5] shrink-0">
-                              <Skull className="w-2.5 h-2.5 shrink-0" />
-                              Perdente
-                            </span>
-                          )}
                         </div>
 
                         <div className="flex items-center gap-2 shrink-0">
@@ -3207,23 +3244,56 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
                         </div>
                       </div>
 
-                      <div className="flex flex-wrap items-center gap-2 mt-1 text-[10px] text-[#a6957a] font-mono-num">
-                        <span>Media: {s.avgPointsPerHand.toFixed(1)} pt/mano</span>
-                        {s.cappottiMade > 0 && (
-                          <span className="rounded bg-[#0f291c] border border-[#34d399]/50 px-1.5 py-0.5 text-[#6ee7b7] font-semibold">
-                            Cappotto ×{s.cappottiMade}
-                          </span>
-                        )}
-                        {s.cappottiSuffered > 0 && (
-                          <span className="rounded bg-[#2c1512] border border-[#f87171]/40 px-1.5 py-0.5 text-[#fca5a5]">
-                            Subìto Cappotto ×{s.cappottiSuffered}
-                          </span>
-                        )}
-                      </div>
+                      {s.awards.length > 0 && (
+                        <div className="flex flex-wrap gap-1.5 mt-1.5">
+                          {s.awards.map((award) => {
+                            const countSuffix = getTressetteFinalStandingsAwardSuffix(award);
+                            return (
+                              <span
+                                key={award.id}
+                                title={award.description}
+                                data-testid={`final-award-${s.playerId}-${award.id}`}
+                                className="inline-flex items-center rounded bg-[#261b12] border border-[#d4a74a]/35 px-2 py-0.5 text-[10px] font-medium text-[#f5d078]"
+                              >
+                                {countSuffix ? `${award.label} ${countSuffix}` : award.label}
+                              </span>
+                            );
+                          })}
+                        </div>
+                      )}
                     </div>
                   );
                 })}
               </div>
+            </div>
+
+            {/* Complete Pirate Badges Legend (all 12 badges, assigned or unassigned) */}
+            <div className="text-left rounded-lg bg-[#110c09] border border-white/10 p-3.5 space-y-2">
+              <div className="text-[11px] font-semibold uppercase tracking-wider text-[#d4a74a]">
+                Legenda Badge Pirata
+              </div>
+              <dl className="space-y-1.5 text-[11px] leading-relaxed">
+                {TRESSETTE_AWARD_DEFINITIONS.map((def) => {
+                  const isAssigned = standings.some((st) =>
+                    st.awards.some((a) => a.id === def.id)
+                  );
+                  return (
+                    <div
+                      key={def.id}
+                      className="flex flex-col sm:flex-row sm:items-baseline gap-0.5 sm:gap-2"
+                    >
+                      <dt
+                        className={`font-semibold shrink-0 sm:min-w-[110px] ${
+                          isAssigned ? 'text-[#f5d078]' : 'text-[#cbbba0]'
+                        }`}
+                      >
+                        {def.label}
+                      </dt>
+                      <dd className="text-[#9e8d73]">{def.description}</dd>
+                    </div>
+                  );
+                })}
+              </dl>
             </div>
           </div>
         </div>

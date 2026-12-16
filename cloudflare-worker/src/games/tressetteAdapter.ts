@@ -87,6 +87,8 @@ function pruneIllegalActivePremove(match: TressetteMatchState): TressetteMatchSt
  * - Viewer receives only their own real hand; every other seat's hand is masked
  *   while preserving exact `hand.length`.
  * - Other players' premove card IDs are masked (preserving playerId only).
+ * - Secret `armadio` / `armadio_a_parete` deal events are withheld until `GAME_OVER`
+ *   so inspecting network payloads never leaks opponent hand composition.
  * - Public deck/round metadata (`exposedRemovedCard` in 7p, `removedCards`,
  *   `knownVoidSuitsByPlayer`, `tableTrick`, `lastTrick`, `playedInRound`, `history`,
  *   `leggeIvanUsed`) stays intact for every viewer.
@@ -95,8 +97,19 @@ export function sanitizeTressetteMatchForViewer(
   match: TressetteMatchState,
   viewerUid: string
 ): TressetteMatchState {
-  if (match.phase === 'GAME_OVER' || match.phase === 'ROUND_SUMMARY') {
+  if (match.phase === 'GAME_OVER') {
     return match;
+  }
+
+  const sanitizedAwardEvents = (match.awardEvents ?? []).filter(
+    (ev) => ev.kind !== 'armadio' && ev.kind !== 'armadio_a_parete'
+  );
+
+  if (match.phase === 'ROUND_SUMMARY') {
+    return {
+      ...match,
+      awardEvents: sanitizedAwardEvents,
+    };
   }
 
   const maskedPlayers = match.players.map((player, pIdx) => {
@@ -121,6 +134,7 @@ export function sanitizeTressetteMatchForViewer(
   return {
     ...match,
     players: maskedPlayers,
+    awardEvents: sanitizedAwardEvents,
     premoves: maskedPremoves,
   };
 }
