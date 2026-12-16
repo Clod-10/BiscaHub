@@ -15,6 +15,7 @@ const MAX_STEPS_PER_ROUND = 512;
 /**
  * Simulates the remainder of a Bisca match where only bots remain alive,
  * starting from `ROUND_SUMMARY` until `GAME_OVER`.
+ * Preserves full round history and all 12 pirate badges accurately.
  * Uses lightweight tactical AI (`intermedio` when room is `difficile`) only inside
  * decision lookups so Worker CPU limits and mobile responsiveness stay safe without
  * mutating `rules.botDifficulty` on the actual match state.

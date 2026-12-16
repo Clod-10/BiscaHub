@@ -195,7 +195,7 @@ export function evaluateTressetteBotTrickReaction(params: {
 }
 
 /**
- * Evaluates a pirate quick reaction at the end of a Tressette hand (ROUND_SUMMARY):
+ * Evaluates a pirate quick reaction at the end of a Tressette hand (`ROUND_SUMMARY`):
  * - Cappotto (+21 to everyone else, 0 to maker)
  * - Heavy Sciacquone (last-trick winner absorbs >= 4 extra Sciacquone points beyond raw card points)
  */

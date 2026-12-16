@@ -19,35 +19,16 @@ import {
   type TressettePlayedCard,
 } from './tressetteEngine';
 
-export type TressetteHandSortMode = 'suit' | 'power' | 'deal';
+export type TressetteHandSortMode = 'deal' | 'suit';
 
-export const TRESSETTE_SORT_CYCLE: readonly TressetteHandSortMode[] = ['suit', 'power', 'deal'];
+export const TRESSETTE_SORT_CYCLE: readonly TressetteHandSortMode[] = ['deal', 'suit'];
 
 export function getNextTressetteSortMode(current: TressetteHandSortMode): TressetteHandSortMode {
-  const idx = TRESSETTE_SORT_CYCLE.indexOf(current);
-  return TRESSETTE_SORT_CYCLE[(idx + 1) % TRESSETTE_SORT_CYCLE.length];
+  return current === 'deal' ? 'suit' : 'deal';
 }
 
 export function getTressetteSortLabel(mode: TressetteHandSortMode): string {
-  switch (mode) {
-    case 'suit':
-      return 'Per seme';
-    case 'power':
-      return 'Per forza';
-    case 'deal':
-      return 'Pescata';
-  }
-}
-
-export function getTressetteSortShortLabel(mode: TressetteHandSortMode): string {
-  switch (mode) {
-    case 'suit':
-      return 'Seme';
-    case 'power':
-      return 'Forza';
-    case 'deal':
-      return 'Pescata';
-  }
+  return mode === 'suit' ? 'Per seme e forza' : 'Ordine pescata';
 }
 
 export function formatTressetteSciacquoneCopy(params: {
@@ -283,11 +264,11 @@ export function getTressetteScoreTextClass(tone: TressetteScoreTone): string {
     case 'danger':
       return 'text-[#f87171] font-bold';
     case 'warning':
-      return 'text-[#fb923c] font-semibold';
+      return 'text-[#fca5a5] font-semibold';
     case 'caution':
       return 'text-[#f5d078]';
     case 'safe':
-      return 'text-[#6ee7b7]';
+      return 'text-[#f5d078]';
   }
 }
 

@@ -130,22 +130,8 @@ export function sanitizeBiscaMatchForViewer(
   match: BiscaMatchState,
   viewerUid: string
 ): BiscaMatchState {
-  // Never leak hidden dealt-hand badges (armadio / armadio_a_parete) before GAME_OVER
-  const sanitizedAwards =
-    match.phase === 'GAME_OVER'
-      ? match.awardEvents
-      : (match.awardEvents ?? []).filter(
-          (ev) => ev.kind !== 'armadio' && ev.kind !== 'armadio_a_parete'
-        );
-
-  if (match.phase === 'GAME_OVER') {
+  if (match.phase === 'GAME_OVER' || match.phase === 'ROUND_SUMMARY') {
     return match;
-  }
-  if (match.phase === 'ROUND_SUMMARY') {
-    return {
-      ...match,
-      awardEvents: sanitizedAwards,
-    };
   }
 
   const cardsCount = getCardsForRound(match.roundIndex, match.roundSequence);
@@ -199,7 +185,6 @@ export function sanitizeBiscaMatchForViewer(
     ...match,
     players: maskedPlayers,
     premoves: maskedPremoves,
-    awardEvents: sanitizedAwards,
   };
 }
 

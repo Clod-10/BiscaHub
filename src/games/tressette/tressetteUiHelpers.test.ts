@@ -11,8 +11,8 @@ import {
   getTressetteOpponentDesktopOverlapClass,
   getTressetteOpponentMobileOverlapClass,
   getTressettePlayConstraintHint,
+  getTressetteScoreTextClass,
   getTressetteScoreTone,
-  getTressetteSortShortLabel,
   getTressetteTrickTimings,
   resolveTressettePremoveConfirmationTransition,
   resolveTressetteTableKeyAction,
@@ -84,21 +84,26 @@ describe('tressetteUiHelpers — responsive 1..10 card hand layouts', () => {
 });
 
 describe('tressetteUiHelpers — sorting, hints, timings, and score tones', () => {
-  it('cycles sort modes suit -> power -> deal and sorts by Tressette power (3 > 2 > A > Re ... > 4)', () => {
-    assert.equal(getNextTressetteSortMode('suit'), 'power');
-    assert.equal(getNextTressetteSortMode('power'), 'deal');
+  it('cycles sort modes deal <-> suit like Bisca and sorts strongest-to-weakest within each suit', () => {
     assert.equal(getNextTressetteSortMode('deal'), 'suit');
+    assert.equal(getNextTressetteSortMode('suit'), 'deal');
 
-    const hand = [card('denari', 4), card('denari', 1), card('denari', 3), card('denari', 10)];
-    const byPower = sortTressetteDisplayHand(hand, 'power');
+    const hand = [
+      card('bastoni', 4),
+      card('denari', 4),
+      card('denari', 1),
+      card('denari', 3),
+      card('denari', 10),
+    ];
+    const bySuit = sortTressetteDisplayHand(hand, 'suit');
     assert.deepEqual(
-      byPower.map((c) => c.rank),
-      [3, 1, 10, 4]
+      bySuit.map((c) => c.id),
+      ['denari-3', 'denari-1', 'denari-10', 'denari-4', 'bastoni-4']
     );
     const byDeal = sortTressetteDisplayHand(hand, 'deal');
     assert.deepEqual(
-      byDeal.map((c) => c.rank),
-      [4, 1, 3, 10]
+      byDeal.map((c) => c.id),
+      ['bastoni-4', 'denari-4', 'denari-1', 'denari-3', 'denari-10']
     );
   });
 
@@ -346,10 +351,11 @@ describe('tressetteUiHelpers — premove confirmation, keyboard, and ranked summ
     );
   });
 
-  it('formats Sciacquone copy without parentheses and provides compact mobile sort short labels', () => {
-    assert.equal(getTressetteSortShortLabel('suit'), 'Seme');
-    assert.equal(getTressetteSortShortLabel('power'), 'Forza');
-    assert.equal(getTressetteSortShortLabel('deal'), 'Pescata');
+  it('formats Sciacquone copy without parentheses and aligns score colors with Bisca', () => {
+    assert.equal(getTressetteScoreTextClass('safe'), 'text-[#f5d078]');
+    assert.equal(getTressetteScoreTextClass('caution'), 'text-[#f5d078]');
+    assert.equal(getTressetteScoreTextClass('warning'), 'text-[#fca5a5] font-semibold');
+    assert.equal(getTressetteScoreTextClass('danger'), 'text-[#f87171] font-bold');
 
     const withResto = formatTressetteSciacquoneCopy({
       playerName: 'Capitano',

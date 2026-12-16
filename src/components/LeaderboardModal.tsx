@@ -44,8 +44,6 @@ const BADGE_SHORT_LABELS: Record<string, string> = {
   piccionato: 'Piccion.',
   serpiente: 'Serpiente',
   marraffa: 'Marraffa',
-  armadio: 'Armadio',
-  armadio_a_parete: 'ARMADIO',
   kamikaze: 'Kamikaze',
   vile: 'Vile',
   miracolato: 'Miracol.',

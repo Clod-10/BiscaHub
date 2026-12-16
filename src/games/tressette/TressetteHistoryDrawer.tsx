@@ -179,11 +179,13 @@ export const TressetteHistoryDrawer: React.FC<TressetteHistoryDrawerProps> = Rea
                             <div className="flex items-center gap-2.5 font-mono-num shrink-0">
                               <span
                                 className={
-                                  r.pointsDelta === 0
+                                  r.isCappottoMaker
                                     ? 'text-[#6ee7b7] font-semibold'
-                                    : r.pointsDelta >= 11
-                                      ? 'text-[#f87171] font-semibold'
-                                      : 'text-[#e6dac3]'
+                                    : r.pointsDelta === 0
+                                      ? 'text-[#a6957a]'
+                                      : r.pointsDelta >= 11
+                                        ? 'text-[#f87171] font-semibold'
+                                        : 'text-[#f87171]'
                                 }
                               >
                                 {r.pointsDelta === 0 ? '0 pt' : `+${r.pointsDelta} pt`}

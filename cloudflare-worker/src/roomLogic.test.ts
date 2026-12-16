@@ -949,7 +949,7 @@ describe('Anti-cheat projection & full server-authoritative match flow', () => {
     assert.equal(valid.project_id, 'biscahub-prod');
   });
 
-  it('prevents seat hijacking without reclaimSecret, preserves turn timer on premove, hides armadio before GAME_OVER, and enforces convert_to_bot', () => {
+  it('prevents seat hijacking without reclaimSecret, preserves turn timer on premove, and enforces convert_to_bot', () => {
     const t0 = 1_700_000_000_000;
     const hostSecret = 'a'.repeat(48);
     const guestSecret = 'b'.repeat(48);
@@ -1011,10 +1011,6 @@ describe('Anti-cheat projection & full server-authoritative match flow', () => {
       nowMs: t0 + 200,
     });
     assert.ok(state.match);
-    // Inject an armadio award event mid-match and verify sanitizer hides it until GAME_OVER
-    state.match.awardEvents.push({ kind: 'armadio', playerId: 'pirate_host_0001', roundNumber: 1 });
-    const midSnap = sanitizeMatchForViewer(state.match, 'pirate_guest_0002');
-    assert.equal(midSnap.awardEvents.some((e) => e.kind === 'armadio'), false);
 
     // Complete bidding for both humans
     const b1 = state.match.players[state.match.turnIndex].id;
@@ -1081,11 +1077,6 @@ describe('Anti-cheat projection & full server-authoritative match flow', () => {
     const convertedView = sanitizeMatchForViewer(state.match, 'pirate_guest_0002');
     const guestInView = convertedView.players.find((p) => p.id === 'pirate_guest_0002')!;
     assert.equal(guestInView.hand.every((c) => c.id.startsWith('hidden-')), true);
-
-    // On GAME_OVER, armadio award event is revealed cleanly
-    state.match.phase = 'GAME_OVER';
-    const endSnap = sanitizeMatchForViewer(state.match, 'pirate_host_0001');
-    assert.equal(endSnap.awardEvents.some((e) => e.kind === 'armadio'), true);
   });
 
   it('allows up to 3 human quick reactions per round and supports Suona la Campana (nudge_turn) with 10s delay and 10s cooldown', () => {

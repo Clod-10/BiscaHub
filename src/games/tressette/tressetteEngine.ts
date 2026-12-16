@@ -379,7 +379,7 @@ export function sortTressetteHand(
   copy.sort((a, b) => {
     const suitDiff = SUIT_SORT_ORDER[a.suit] - SUIT_SORT_ORDER[b.suit];
     if (suitDiff !== 0) return suitDiff;
-    return TRESSETTE_RANK_POWER[a.rank] - TRESSETTE_RANK_POWER[b.rank];
+    return TRESSETTE_RANK_POWER[b.rank] - TRESSETTE_RANK_POWER[a.rank];
   });
   return copy;
 }

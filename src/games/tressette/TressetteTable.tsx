@@ -100,8 +100,6 @@ import {
   getTressettePlayConstraintHint,
   getTressetteScoreTextClass,
   getTressetteScoreTone,
-  getTressetteSortLabel,
-  getTressetteSortShortLabel,
   getTressetteTrickTimings,
   resolveTressettePremoveConfirmationTransition,
   resolveTressetteTableKeyAction,
@@ -277,7 +275,7 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
   const [driverRetryTick, setDriverRetryTick] = useState(0);
   const [beersCycleTick, setBeersCycleTick] = useState(0);
   const [selectedCardId, setSelectedCardId] = useState<string | null>(null);
-  const [sortMode, setSortMode] = useState<TressetteHandSortMode>('suit');
+  const [sortMode, setSortMode] = useState<TressetteHandSortMode>('deal');
   const [confirmBotId, setConfirmBotId] = useState<string | null>(null);
   const [botMenuOppId, setBotMenuOppId] = useState<string | null>(null);
   const [pendingAbandonTarget, setPendingAbandonTarget] = useState<{
@@ -2089,8 +2087,8 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
                         data-testid="tressette-constraint-hint"
                         className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[10px] sm:text-xs font-medium border shadow-md ${
                           playConstraintHint.kind === 'bastoni_blocked'
-                            ? 'bg-[#2a170e]/90 border-[#fb923c]/65 text-[#fed7aa]'
-                            : 'bg-[#121f18]/90 border-[#34d399]/55 text-[#a7f3d0]'
+                            ? 'bg-[#2c1512]/90 border-[#f87171]/65 text-[#fecaca]'
+                            : 'bg-[#271b0d]/90 border-[#d4a74a]/65 text-[#f5d078]'
                         }`}
                       >
                         <SuitEmblem suit={playConstraintHint.suit} className="w-3 h-3 shrink-0" />
@@ -2409,21 +2407,17 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
                       soundFx.playCardSelect();
                       setSortMode((m) => getNextTressetteSortMode(m));
                     }}
-                    aria-label={`Ordinamento mano: ${getTressetteSortLabel(sortMode)} (clicca per cambiare)`}
-                    title={`Ordina mano: ${getTressetteSortLabel(sortMode)} → ${getTressetteSortLabel(
-                      getNextTressetteSortMode(sortMode)
-                    )}`}
-                    className={`inline-flex items-center gap-1 sm:gap-1.5 px-2 py-2 sm:px-2.5 sm:py-2.5 rounded-xl border text-[11px] sm:text-xs font-medium transition-colors shrink-0 whitespace-nowrap touch-manipulation cursor-pointer ${
+                    aria-label={
+                      sortMode === 'suit' ? 'Ordine pescata' : 'Ordina per seme e forza'
+                    }
+                    title={sortMode === 'suit' ? 'Ordine pescata' : 'Ordina per seme e forza'}
+                    className={`inline-flex items-center justify-center p-2 sm:p-2.5 rounded-xl border text-xs font-medium transition-colors shrink-0 touch-manipulation cursor-pointer ${
                       sortMode === 'suit'
                         ? 'bg-[#2a1d14] border-[#d4a74a] text-[#f5d078]'
-                        : sortMode === 'power'
-                          ? 'bg-[#10261c] border-[#34d399]/75 text-[#6ee7b7]'
-                          : 'bg-[#110c09] border-white/12 text-[#cbbba0] hover:border-[#d4a74a]/50 hover:text-[#fdf8ec]'
+                        : 'bg-[#110c09] border-white/12 text-[#cbbba0] hover:border-[#d4a74a]/50 hover:text-[#fdf8ec]'
                     }`}
                   >
-                    <ArrowUpDown className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
-                    <span className="sm:hidden">{getTressetteSortShortLabel(sortMode)}</span>
-                    <span className="hidden sm:inline">{getTressetteSortLabel(sortMode)}</span>
+                    <ArrowUpDown className="w-4 h-4 shrink-0" />
                   </button>
                 )}
 
@@ -2869,9 +2863,9 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
                   return (
                     <div
                       data-testid="tressette-overtime-banner"
-                      className="rounded-lg bg-[#2c1512] border border-[#f87171]/65 px-3.5 py-2.5 text-xs text-[#fecaca] flex items-start gap-2"
+                      className="rounded-lg bg-[#271b0d] border border-[#d4a74a]/55 px-3.5 py-2.5 text-xs text-[#f5d078] flex items-start gap-2"
                     >
-                      <AlertTriangle className="w-4 h-4 text-[#f87171] shrink-0 mt-0.5" />
+                      <AlertTriangle className="w-4 h-4 text-[#d4a74a] shrink-0 mt-0.5" />
                       <span>
                         <strong>Spareggio al limite:</strong>{' '}
                         {tiedNames.length > 0 ? tiedNames.join(', ') : 'Più giocatori'} hanno
@@ -2901,7 +2895,7 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
                             isRowCreator
                               ? 'bg-gradient-to-r from-[#22170d] via-[#17100a] to-[#110c09] border-[#e7b952]/65'
                               : r.isCappottoMaker
-                                ? 'bg-[#102418] border-[#34d399]/55'
+                                ? 'bg-[#110c09] border-[#34d399]/60'
                                 : 'bg-[#110c09] border-white/10'
                           }`}
                         >
@@ -2952,11 +2946,13 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
                           <div className="flex items-center gap-3 font-mono-num text-xs shrink-0">
                             <span
                               className={
-                                r.pointsDelta === 0
+                                r.isCappottoMaker
                                   ? 'text-[#6ee7b7] font-semibold'
-                                  : r.pointsDelta >= 11
-                                    ? 'text-[#f87171] font-semibold'
-                                    : 'text-[#e6dac3]'
+                                  : r.pointsDelta === 0
+                                    ? 'text-[#a6957a]'
+                                    : r.pointsDelta >= 11
+                                      ? 'text-[#f87171] font-semibold'
+                                      : 'text-[#f87171]'
                               }
                             >
                               {r.pointsDelta === 0 ? '0 pt' : `+${r.pointsDelta} pt`}
@@ -3100,9 +3096,7 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
                           ? 'bg-gradient-to-r from-[#24190d] via-[#1b130a] to-[#110c09] border-[#e7b952]/70 shadow-[0_0_14px_rgba(212,167,74,0.12)]'
                           : s.isWinner
                             ? 'bg-[#1c1a0f] border-[#d4a74a]/50'
-                            : s.isLast
-                              ? 'bg-[#221110] border-[#f87171]/45'
-                              : 'bg-[#110c09] border-white/10'
+                            : 'bg-[#110c09] border-white/10'
                       }`}
                     >
                       <div className="flex items-center justify-between gap-2.5">
@@ -3155,11 +3149,7 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
                         <div className="flex items-center gap-2 shrink-0">
                           <span
                             className={`font-mono-num font-bold ${
-                              s.isLast
-                                ? 'text-[#f87171]'
-                                : s.isWinner
-                                  ? 'text-[#6ee7b7]'
-                                  : 'text-[#f5d078]'
+                              s.isLast ? 'text-[#f87171]' : 'text-[#f5d078]'
                             }`}
                           >
                             {s.score} pt

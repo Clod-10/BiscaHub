@@ -11,9 +11,7 @@ import {
   computeRoundSummaryRows,
   convertPlayerToBot,
   createMatch,
-  dealRound,
   DEFAULT_BISCA_RULES,
-  detectHandArmadioKinds,
   getBiscaHandReactionKey,
   getEffectiveInitialCards,
   getFinalStandingsAwardSuffix,
@@ -650,7 +648,7 @@ test('convertPlayerToBot transfers human seat cleanly and computeMatchStandings 
   assert.ok(!miracleLuca?.awards.some((a) => a.id === 're_dei_pirati'));
   assert.ok(!miracleLuca?.awards.some((a) => a.id === 'divinita'));
 
-  assert.equal(PIRATE_AWARD_DEFINITIONS.length, 14);
+  assert.equal(PIRATE_AWARD_DEFINITIONS.length, 12);
   assert.deepEqual(
     PIRATE_AWARD_DEFINITIONS.map((d) => d.id),
     [
@@ -660,8 +658,6 @@ test('convertPlayerToBot transfers human seat cleanly and computeMatchStandings 
       'piccionato',
       'serpiente',
       'marraffa',
-      'armadio',
-      'armadio_a_parete',
       'kamikaze',
       'vile',
       'miracolato',
@@ -1325,75 +1321,6 @@ test('buildRandomizedBotRoster replaces Tia Dalma/Elizabeth/Barbanera and keeps 
     const ragettiIdx = roster.findIndex((b) => b.name === 'Ragetti');
     assert.ok(pintelIdx >= 0 && ragettiIdx >= 0);
     assert.equal(Math.abs(pintelIdx - ragettiIdx), 1);
-  }
-});
-
-test('detectHandArmadioKinds and computeMatchStandings award Armadio and ARMADIO badges accurately', () => {
-  // 10, 9, 8 of Spade -> Armadio
-  assert.deepEqual(
-    detectHandArmadioKinds([
-      { id: 'spade-10', suit: 'spade', rank: 10 },
-      { id: 'spade-9', suit: 'spade', rank: 9 },
-      { id: 'spade-8', suit: 'spade', rank: 8 },
-      { id: 'coppe-4', suit: 'coppe', rank: 4 },
-    ]),
-    ['armadio']
-  );
-
-  // 10, 9, 8, 6 of Spade (gap at 7) -> still Armadio, NOT Armadio a parete
-  assert.deepEqual(
-    detectHandArmadioKinds([
-      { id: 'spade-10', suit: 'spade', rank: 10 },
-      { id: 'spade-9', suit: 'spade', rank: 9 },
-      { id: 'spade-8', suit: 'spade', rank: 8 },
-      { id: 'spade-6', suit: 'spade', rank: 6 },
-    ]),
-    ['armadio']
-  );
-
-  // 10, 9, 8, 7 of Spade -> Armadio a parete (and also 10,9,8,7,6 -> still single armadio_a_parete per suit)
-  assert.deepEqual(
-    detectHandArmadioKinds([
-      { id: 'spade-10', suit: 'spade', rank: 10 },
-      { id: 'spade-9', suit: 'spade', rank: 9 },
-      { id: 'spade-8', suit: 'spade', rank: 8 },
-      { id: 'spade-7', suit: 'spade', rank: 7 },
-      { id: 'spade-6', suit: 'spade', rank: 6 },
-    ]),
-    ['armadio_a_parete']
-  );
-
-  // Verify dealRound records events when a dealt hand qualifies and computeMatchStandings builds awards
-  const base = createMatch(
-    [
-      { id: 'p1', name: 'Jack', isBot: false },
-      { id: 'p2', name: 'Barbossa', isBot: true },
-    ],
-    { ...DEFAULT_BISCA_RULES, initialCards: 4 }
-  );
-  const finishedWithArmadio = {
-    ...base,
-    phase: 'GAME_OVER' as const,
-    winnerIds: ['p1'],
-    awardEvents: [
-      { kind: 'armadio' as const, playerId: 'p1', roundNumber: 1 },
-      { kind: 'armadio_a_parete' as const, playerId: 'p2', roundNumber: 1 },
-    ],
-  };
-  const standings = computeMatchStandings(finishedWithArmadio);
-  const p1Awards = standings.find((s) => s.playerId === 'p1')?.awards ?? [];
-  const p2Awards = standings.find((s) => s.playerId === 'p2')?.awards ?? [];
-  assert.equal(p1Awards.some((a) => a.id === 'armadio' && a.label === 'Armadio'), true);
-  assert.equal(p2Awards.some((a) => a.id === 'armadio_a_parete' && a.label === 'ARMADIO'), true);
-
-  // Verify dealRound actually emits armadio / armadio_a_parete events across deterministic RNG deals or direct hand check
-  const sampleRound = dealRound({ ...base, awardEvents: [] }, () => 0.12);
-  for (const pl of sampleRound.players) {
-    const expectedKinds = detectHandArmadioKinds(pl.hand);
-    const recordedKinds = (sampleRound.awardEvents ?? [])
-      .filter((ev) => ev.playerId === pl.id)
-      .map((ev) => ev.kind);
-    assert.deepEqual(recordedKinds, expectedKinds);
   }
 });
 
@@ -2382,12 +2309,12 @@ test('computeMatchStandings exposes count and getFinalStandingsAwardSuffix rende
   assert.equal(getFinalStandingsAwardSuffix(barbossaAttonnato!), 'x2');
   assert.equal(barbossaPiccionato?.count, 2);
   assert.equal(getFinalStandingsAwardSuffix(barbossaPiccionato!), 'x2');
-  // Other badges (e.g. armadio) do not render xN suffix
+  // Other badges (e.g. kamikaze) do not render xN suffix
   assert.equal(
     getFinalStandingsAwardSuffix({
-      id: 'armadio',
-      label: 'Armadio',
-      description: 'Tutte le 3 figure dello stesso seme (2x)',
+      id: 'kamikaze',
+      label: 'Kamikaze',
+      description: 'Media dichiarazioni più alta (2x)',
       count: 2,
     }),
     null

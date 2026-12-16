@@ -87,8 +87,6 @@ export interface MatchAwardEvent {
     | 'piccionato'
     | 'serpente'
     | 'marraffa'
-    | 'armadio'
-    | 'armadio_a_parete'
     | 'emote'
     | 'ping'
     | 'offline';
@@ -131,7 +129,7 @@ export function boundMatchAwardEventsForFirestore(
     }
   }
 
-  // Never discard real game awards (attonnato, piccionato, serpente, marraffa, armadio, armadio_a_parete):
+  // Never discard real game awards (attonnato, piccionato, serpente, marraffa):
   // dropping them breaks final badge counts and live trap stamp tracking in long matches.
   const keptReal = realAwards;
   let remaining = Math.max(0, maxLen - keptReal.length);
@@ -537,25 +535,6 @@ export function createMatch(
   return dealRound(initial, rng);
 }
 
-export function detectHandArmadioKinds(
-  hand: readonly CardInstance[]
-): ('armadio' | 'armadio_a_parete')[] {
-  if (hand.length < 3) return [];
-  const suits: EngineSuit[] = ['denari', 'coppe', 'spade', 'bastoni'];
-  const kinds: ('armadio' | 'armadio_a_parete')[] = [];
-  for (const suit of suits) {
-    const ranks = new Set(hand.filter((c) => c.suit === suit).map((c) => c.rank));
-    if (ranks.has(10) && ranks.has(9) && ranks.has(8)) {
-      if (ranks.has(7)) {
-        kinds.push('armadio_a_parete');
-      } else {
-        kinds.push('armadio');
-      }
-    }
-  }
-  return kinds;
-}
-
 export function dealRound(
   state: BiscaMatchState,
   rng: () => number = Math.random
@@ -573,15 +552,6 @@ export function dealRound(
     return { ...p, hand, declaration: null, tricksWon: 0 };
   });
 
-  const roundNumber = state.roundIndex + 1;
-  const dealAwards: MatchAwardEvent[] = [];
-  for (const p of players) {
-    if (p.eliminated) continue;
-    for (const kind of detectHandArmadioKinds(p.hand)) {
-      dealAwards.push({ kind, playerId: p.id, roundNumber });
-    }
-  }
-
   const firstSpeaker = getNextAliveIndex(players, state.dealerIndex);
 
   return {
@@ -594,7 +564,7 @@ export function dealRound(
     playedInRound: [],
     lastTrickWinnerId: null,
     lastTrickMessage: null,
-    awardEvents: [...(state.awardEvents ?? []), ...dealAwards],
+    awardEvents: state.awardEvents ?? [],
     premoves: [],
   };
 }
@@ -1305,8 +1275,6 @@ export type PirateAwardId =
   | 'piccionato'
   | 'serpiente'
   | 'marraffa'
-  | 'armadio'
-  | 'armadio_a_parete'
   | 'kamikaze'
   | 'vile'
   | 'miracolato'
@@ -1355,16 +1323,6 @@ export const PIRATE_AWARD_DEFINITIONS: PirateAward[] = [
     label: 'Marraffa',
     description:
       'Ha piccionato un altro giocatore con l’Asso di Denari senza perdere vite nel round.',
-  },
-  {
-    id: 'armadio',
-    label: 'Armadio',
-    description: 'Tutte e tre le figure dello stesso seme in una mano.',
-  },
-  {
-    id: 'armadio_a_parete',
-    label: 'ARMADIO',
-    description: 'Tutte le figure più almeno il 7 in ordine dello stesso seme.',
   },
   {
     id: 'kamikaze',
@@ -1479,8 +1437,6 @@ export function computeMatchStandings(state: BiscaMatchState): PlayerStanding[] 
       piccionatoCount: number;
       serpenteCount: number;
       marraffaCount: number;
-      armadioCount: number;
-      armadioPareteCount: number;
       allInCount: number;
       termopiliCount: number;
     }
@@ -1503,8 +1459,6 @@ export function computeMatchStandings(state: BiscaMatchState): PlayerStanding[] 
       piccionatoCount: 0,
       serpenteCount: 0,
       marraffaCount: 0,
-      armadioCount: 0,
-      armadioPareteCount: 0,
       allInCount: 0,
       termopiliCount: 0,
     });
@@ -1579,10 +1533,6 @@ export function computeMatchStandings(state: BiscaMatchState): PlayerStanding[] 
         if (killerResult && killerResult.livesDelta < 0) continue;
       }
       s.marraffaCount += 1;
-    } else if (ev.kind === 'armadio') {
-      s.armadioCount += 1;
-    } else if (ev.kind === 'armadio_a_parete') {
-      s.armadioPareteCount += 1;
     }
   }
 
@@ -1679,22 +1629,6 @@ export function computeMatchStandings(state: BiscaMatchState): PlayerStanding[] 
         label: 'Marraffa',
         description: `Ha piccionato con l’Asso di Denari (${s.marraffaCount}x)`,
         count: s.marraffaCount,
-      });
-    }
-    if (s.armadioCount > 0) {
-      awards.push({
-        id: 'armadio',
-        label: 'Armadio',
-        description: `Tutte le 3 figure dello stesso seme (${s.armadioCount}x)`,
-        count: s.armadioCount,
-      });
-    }
-    if (s.armadioPareteCount > 0) {
-      awards.push({
-        id: 'armadio_a_parete',
-        label: 'ARMADIO',
-        description: `Armadio + scala dello stesso seme (${s.armadioPareteCount}x)`,
-        count: s.armadioPareteCount,
       });
     }
     const declaredRate =

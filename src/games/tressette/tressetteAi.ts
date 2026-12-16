@@ -15,7 +15,6 @@ import {
   getTressetteIntegerPoints,
   getTressetteRankPower,
   isAssoDiBastoni,
-  sortTressetteHand,
   TRESSETTE_HAND_TOTAL_POINTS,
   type TressetteMatchState,
 } from './tressetteEngine';
@@ -1747,6 +1746,14 @@ function choosePrincipiantePlay(
 // PUBLIC ENTRY POINT
 // ============================================================================
 
+function canonicalizeBotHand(hand: readonly CardInstance[]): CardInstance[] {
+  return [...hand].sort((a, b) => {
+    const suitDiff = SUIT_TO_IDX[a.suit] - SUIT_TO_IDX[b.suit];
+    if (suitDiff !== 0) return suitDiff;
+    return getTressetteRankPower(a.rank) - getTressetteRankPower(b.rank);
+  });
+}
+
 /**
  * Selects a legal Tressette a perdere card for `botId` at the requested difficulty tier
  * calibrated to BiscaHub's official ELO ladder (`BOT_DIFFICULTY_ELO`):
@@ -1769,7 +1776,7 @@ export function chooseTressetteBotPlay(
     throw new Error(`Bot ${botId} non trovato nella partita di Tressette.`);
   }
   const bot = state.players[botIdx];
-  const orderedBotHand = sortTressetteHand(bot.hand, 'suit');
+  const orderedBotHand = canonicalizeBotHand(bot.hand);
   const legalCards = getLegalCardsForTressettePlay({
     hand: orderedBotHand,
     tableTrick: state.tableTrick,

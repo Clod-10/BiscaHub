@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Award, BookOpen, Calculator, Sparkles, Trophy, X } from 'lucide-react';
+import { Award, BookOpen, Sparkles, Trophy, X } from 'lucide-react';
 import {
   buildRoundSequence,
   DEFAULT_BISCA_RULES,
@@ -75,7 +75,7 @@ const TRESSETTE_DECK_ROWS: ReadonlyArray<{ players: string; cards: string; note:
 ];
 
 type BiscaRulesChapterId = 'gioco' | 'speciali' | 'elo' | 'badge';
-type TressetteRulesChapterId = 'gioco' | 'punti' | 'elo';
+type TressetteRulesChapterId = 'gioco' | 'speciali' | 'elo';
 type RulesChapterId = BiscaRulesChapterId | TressetteRulesChapterId;
 
 const BISCA_RULES_CHAPTERS: ReadonlyArray<{
@@ -98,8 +98,8 @@ const TRESSETTE_RULES_CHAPTERS: ReadonlyArray<{
   shortLabel: string;
   Icon: React.ComponentType<{ className?: string }>;
 }> = [
-  { id: 'gioco', num: '1', label: 'Regole & Gerarchia', shortLabel: 'Gioco', Icon: BookOpen },
-  { id: 'punti', num: '2', label: 'Punti, Sciacquone & Cappotto', shortLabel: 'Punti', Icon: Calculator },
+  { id: 'gioco', num: '1', label: 'Regole di Gioco', shortLabel: 'Gioco', Icon: BookOpen },
+  { id: 'speciali', num: '2', label: 'Regole Speciali', shortLabel: 'Speciali', Icon: Sparkles },
   { id: 'elo', num: '3', label: 'Classifica & ELO', shortLabel: 'ELO', Icon: Trophy },
 ];
 
@@ -728,18 +728,19 @@ export const RulesModal: React.FC<RulesModalProps> = ({
             <>
               <section className="space-y-2.5">
                 <h3 className="font-display text-base font-semibold text-[#e7c97f]">
-                  1.1 Obiettivo e Distribuzione Carte (4–8 giocatori)
+                  1.1 Obiettivo e Distribuzione delle Carte
                 </h3>
                 <p className="text-[#cbbba0]">
                   A <span className="font-semibold text-[#f5d078]">Tressette a perdere</span> gioca
                   ognuno per sé da <span className="font-semibold text-[#f5d078]">4 a 8 pirati</span>.
-                  L’obiettivo è <span className="font-semibold text-[#f5d078]">fare meno punti possibili</span>{' '}
-                  evitando di superare per ultimo la soglia scelta in lobby (31, 51, 71 o 101;
-                  attualmente{' '}
+                  L’obiettivo è totalizzare{' '}
+                  <span className="font-semibold text-[#f5d078]">meno punti possibile</span>{' '}
+                  evitando di chiudere al primo posto in classifica punti (il punteggio più alto)
+                  una volta raggiunta la soglia scelta di{' '}
                   <span className="font-semibold text-[#f5d078]">
                     {tressetteRules.targetScore} punti
-                  </span>
-                  ). Il mazzo viene diviso in parti uguali:
+                  </span>{' '}
+                  (31, 51, 71 o 101). Il mazzo da 40 carte viene diviso in parti uguali:
                 </p>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
                   {TRESSETTE_DECK_ROWS.map((row) => (
@@ -761,19 +762,19 @@ export const RulesModal: React.FC<RulesModalProps> = ({
 
               <hr className="border-white/10" />
 
-              <section className="space-y-2.5">
+              <section className="space-y-3">
                 <h3 className="font-display text-base font-semibold text-[#e7c97f]">
-                  1.2 Senso di Gioco e Gerarchia delle Carte
+                  1.2 Gerarchia e Valore delle Carte
                 </h3>
                 <p className="text-[#cbbba0]">
-                  Si gioca in <span className="font-semibold text-[#f5d078]">senso antiorario</span>;
-                  apre la prima presa chi sta alla destra del mazziere (che ruota a ogni mano).
-                  Non esiste briscola né seme dominante: vince la presa chi gioca la carta più alta
-                  del <span className="font-semibold text-[#f5d078]">seme d’uscita</span>.
+                  Si gioca in <span className="font-semibold text-[#f5d078]">senso antiorario</span>:
+                  apre la prima presa chi siede alla destra del mazziere (che ruota a ogni mano).
+                  Non esiste briscola né gerarchia tra i semi: vince la presa chi cala la carta più
+                  alta del <span className="font-semibold text-[#f5d078]">seme d’uscita</span>.
                 </p>
                 <div>
                   <div className="text-xs text-[#b4a489] mb-2">
-                    Ordine di forza a Tressette (dalla più debole alla più forte):
+                    Ordine di forza nello stesso seme (dalla più debole alla più forte):
                   </div>
                   <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
                     {TRESSETTE_STRENGTH_ORDER.map((r, idx) => (
@@ -791,46 +792,18 @@ export const RulesModal: React.FC<RulesModalProps> = ({
                     ))}
                   </div>
                 </div>
-              </section>
-
-              <hr className="border-white/10" />
-
-              <section>
-                <h3 className="font-display text-base font-semibold text-[#e7c97f] mb-1.5">
-                  1.3 Risposta al Seme e Prima Presa
-                </h3>
-                <p className="text-[#cbbba0]">
-                  È sempre <span className="font-semibold text-[#f5d078]">obbligatorio rispondere al seme d’uscita</span>{' '}
-                  se ne possiedi almeno una carta; altrimenti scarti qualsiasi carta legale. Nella{' '}
-                  <span className="font-semibold text-[#f5d078]">prima presa di ogni mano</span>{' '}
-                  nessuno può giocare carte di{' '}
-                  <span className="font-semibold text-[#f5d078]">Bastoni</span> (né in uscita, né in
-                  risposta né in scarto), a meno che non abbia esclusivamente Bastoni in mano. Sono
-                  esclusi accuse/napoli e segnali (busso/striscio/volo).
-                </p>
-              </section>
-            </>
-          )}
-
-          {isTressette && activeChapter === 'punti' && (
-            <>
-              <section className="space-y-2.5">
-                <h3 className="font-display text-base font-semibold text-[#e7c97f]">
-                  2.1 Valore delle Carte
-                </h3>
                 <div className="flex flex-col sm:flex-row sm:items-center gap-3 rounded-lg bg-[#110c09] border border-[#f87171]/35 p-3">
                   <div className="shrink-0 flex justify-center">
                     <PirateCard suit="bastoni" rank={1} size="xs" badgeText="+11" />
                   </div>
                   <p className="text-[#cbbba0] text-xs leading-relaxed">
                     L’<span className="font-semibold text-[#fca5a5]">Asso di Bastoni vale 11 punti</span>{' '}
-                    da solo! Gli altri tre Assi (Denari, Coppe, Spade) valgono{' '}
+                    da solo. Gli altri tre Assi (Denari, Coppe, Spade) valgono{' '}
                     <span className="font-semibold text-[#f5d078]">1 punto</span>; le figure (Re,
                     Cavallo, Fante), il Due e il Tre valgono{' '}
                     <span className="font-semibold text-[#f5d078]">⅓ di punto</span>; 7, 6, 5 e 4
-                    valgono <span className="font-semibold text-[#6ee7b7]">0</span>. I terzi che
-                    avanzano a fine mano per ciascun giocatore vengono scartati (a video vedi solo
-                    punti interi).
+                    valgono <span className="font-semibold text-[#f5d078]">0</span>. A fine mano i
+                    terzi avanzati di ciascun giocatore si troncano e si contano solo i punti interi.
                   </p>
                 </div>
               </section>
@@ -839,73 +812,73 @@ export const RulesModal: React.FC<RulesModalProps> = ({
 
               <section>
                 <h3 className="font-display text-base font-semibold text-[#e7c97f] mb-1.5">
-                  2.2 Lo Sciacquone (Ultima Presa)
+                  1.3 Obbligo al Seme e Prima Presa
                 </h3>
                 <p className="text-[#cbbba0]">
-                  Chi vince l’<span className="font-semibold text-[#f5d078]">ultima presa</span> non
-                  riceve semplicemente +1, ma assorbe tutti i punti rimanenti della mano:{' '}
+                  In ogni presa è{' '}
                   <span className="font-semibold text-[#f5d078]">
-                    21 − la somma dei punti interi degli altri giocatori
+                    obbligatorio rispondere al seme d’uscita
+                  </span>{' '}
+                  se possiedi almeno una carta legale di quel seme; se non ne hai puoi scartare
+                  qualsiasi altra carta legale. Nella{' '}
+                  <span className="font-semibold text-[#f5d078]">prima presa di ogni mano</span>{' '}
+                  nessuno può giocare carte di{' '}
+                  <span className="font-semibold text-[#f5d078]">Bastoni</span> (né in uscita, né in
+                  risposta, né in scarto), a meno che non possieda solo Bastoni in mano. Non sono
+                  previste accuse/napoli né segnali (busso, striscio o volo).
+                </p>
+              </section>
+
+              <hr className="border-white/10" />
+
+              <section>
+                <h3 className="font-display text-base font-semibold text-[#e7c97f] mb-1.5">
+                  1.4 Sciacquone, Fine Partita e Spareggio Finale
+                </h3>
+                <p className="text-[#cbbba0]">
+                  Chi conquista l’<span className="font-semibold text-[#f5d078]">ultima presa</span>{' '}
+                  della mano prende lo{' '}
+                  <span className="font-semibold text-[#f5d078]">Sciacquone</span>: invece del solo
+                  punto finale assorbe tutti i punti rimanenti della mano (
+                  <span className="font-semibold text-[#f5d078]">
+                    21 − somma dei punti interi degli altri
                   </span>
-                  . In questo modo ogni mano distribuisce sempre esattamente 21 punti complessivi.
-                </p>
-              </section>
-
-              <hr className="border-white/10" />
-
-              <section>
-                <h3 className="font-display text-base font-semibold text-[#e7c97f] mb-1.5">
-                  2.3 Il Cappotto
-                </h3>
-                <p className="text-[#cbbba0]">
-                  Se un pirata chiude la mano totalizzando{' '}
-                  <span className="font-semibold text-[#6ee7b7]">21 punti</span> (tutti gli altri a
-                  0 punti interi dopo gli arrotondamenti), scatta il{' '}
-                  <span className="font-semibold text-[#6ee7b7]">Cappotto</span>: lui segna{' '}
-                  <span className="font-semibold text-[#6ee7b7]">0 punti</span> e ciascuno degli altri
-                  giocatori incassa <span className="font-semibold text-[#fca5a5]">+21 punti</span>!
-                </p>
-              </section>
-
-              <hr className="border-white/10" />
-
-              <section>
-                <h3 className="font-display text-base font-semibold text-[#e7c97f] mb-1.5">
-                  2.4 Fine Partita e Spareggio
-                </h3>
-                <p className="text-[#cbbba0]">
-                  Al termine della mano, se almeno un giocatore ha raggiunto o superato la soglia
-                  fissata (attualmente{' '}
+                  ), così ogni mano assegna sempre 21 punti esatti. Al termine della mano, se
+                  almeno un pirata raggiunge o supera la soglia di{' '}
                   <span className="font-semibold text-[#f5d078]">
                     {tressetteRules.targetScore} punti
-                  </span>
-                  ) <span className="font-semibold text-[#f5d078]">e</span> c’è un{' '}
-                  <span className="font-semibold text-[#f5d078]">unico giocatore</span> col punteggio
-                  più alto, quello ha perso e la partita termina. Vince chi ha il punteggio più
-                  basso (ammessi vincitori <span className="font-semibold text-[#f5d078]">ex aequo</span>
-                  ). Se due o più giocatori sono a pari merito in coda oltre soglia, si gioca
-                  un’altra mano completa con tutto il tavolo finché non emerge un unico perdente.
+                  </span>{' '}
+                  e c’è un unico giocatore in coda con il punteggio più alto, quello perde e la
+                  partita termina (vince chi ha meno punti, ammessi vincitori ex aequo). Se due o più
+                  giocatori pareggiano al massimo oltre soglia, si gioca una mano extra finché non
+                  emerge un unico perdente.
                 </p>
               </section>
+            </>
+          )}
 
-              <hr className="border-white/10" />
-
+          {isTressette && activeChapter === 'speciali' && (
+            <>
               <section>
                 <h3 className="font-display text-base font-semibold text-[#e7c97f] mb-1.5">
-                  2.5 Legge Ivan (opzionale)
+                  2.1 Legge Ivan (opzionale)
                 </h3>
                 <p className="text-[#cbbba0]">
-                  Se attivata in lobby, la prima volta in cui uno o più giocatori raggiungono o
-                  superano la soglia di sconfitta tornano in partita invece di terminare il match:
-                  a soglia <span className="font-semibold text-[#f5d078]">31</span> rientrano a{' '}
+                  Se attivata nelle opzioni della stanza, la{' '}
+                  <span className="font-semibold text-[#f5d078]">
+                    prima volta che uno o più giocatori raggiungono o superano la soglia di sconfitta
+                  </span>{' '}
+                  rientrano immediatamente in gioco: a soglia{' '}
+                  <span className="font-semibold text-[#f5d078]">31</span> ripartono da{' '}
                   <span className="font-semibold text-[#f5d078]">25</span> punti, a{' '}
-                  <span className="font-semibold text-[#f5d078]">51</span> a{' '}
+                  <span className="font-semibold text-[#f5d078]">51</span> da{' '}
                   <span className="font-semibold text-[#f5d078]">45</span>, a{' '}
-                  <span className="font-semibold text-[#f5d078]">71</span> a{' '}
+                  <span className="font-semibold text-[#f5d078]">71</span> da{' '}
                   <span className="font-semibold text-[#f5d078]">65</span> e a{' '}
-                  <span className="font-semibold text-[#f5d078]">101</span> a{' '}
-                  <span className="font-semibold text-[#f5d078]">95</span>. Dopodiché la legge si
-                  consuma per il resto della partita.
+                  <span className="font-semibold text-[#f5d078]">101</span> da{' '}
+                  <span className="font-semibold text-[#f5d078]">95</span>. Questa regola vale{' '}
+                  <span className="font-semibold text-[#f5d078]">una sola volta per partita</span>:
+                  dopodiché chi supera nuovamente la soglia determina normalmente la fine del match.
                 </p>
               </section>
 
@@ -913,13 +886,57 @@ export const RulesModal: React.FC<RulesModalProps> = ({
 
               <section>
                 <h3 className="font-display text-base font-semibold text-[#e7c97f] mb-1.5">
-                  2.6 Personalità dei Bot
+                  2.2 Il Cappotto
                 </h3>
                 <p className="text-[#cbbba0]">
-                  Quando attiva nelle opzioni della stanza, i pirati AI mantengono stili e battute
-                  coerenti anche a Tressette (caccia all’Asso di Bastoni, creazione di tagli,
-                  tentativi/difesa sul Cappotto e taciturnità di Cotton).
+                  Se un pirata chiude l’intera mano totalizzando tutti i{' '}
+                  <span className="font-semibold text-[#6ee7b7]">21 punti</span> (mentre tutti gli
+                  altri restano a 0 punti interi), realizza un{' '}
+                  <span className="font-semibold text-[#6ee7b7]">Cappotto</span>: il punteggio si
+                  ribalta, assegnando{' '}
+                  <span className="font-semibold text-[#6ee7b7]">0 punti</span> all’autore del
+                  Cappotto e <span className="font-semibold text-[#fca5a5]">+21 punti</span> a
+                  ciascun altro giocatore al tavolo.
                 </p>
+              </section>
+
+              <hr className="border-white/10" />
+
+              <section>
+                <h3 className="font-display text-base font-semibold text-[#e7c97f] mb-1.5">
+                  2.3 Personalità dei Bot
+                </h3>
+                <p className="text-[#cbbba0] mb-2.5">
+                  Quando attiva nelle opzioni della stanza, ogni pirata della ciurma AI gioca con
+                  uno stile riconoscibile nella gestione di tagli, carichi, Cappotti e reazioni al
+                  tavolo (senza modificare le regole del gioco):
+                </p>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+                  <div className="rounded-lg bg-[#110c09] border border-white/10 px-3 py-2">
+                    <span className="font-semibold text-[#f5d078]">Jack Sparrow · Imprevedibile:</span>{' '}
+                    <span className="text-[#cbbba0]">apre tagli creativi, osa tentativi di Cappotto e varia le uscite al limite.</span>
+                  </div>
+                  <div className="rounded-lg bg-[#110c09] border border-white/10 px-3 py-2">
+                    <span className="font-semibold text-[#f5d078]">Davy Jones · Aggressivo:</span>{' '}
+                    <span className="text-[#cbbba0]">attacca sui semi lunghi per forzare gli scarti e mettere pressione ai leader.</span>
+                  </div>
+                  <div className="rounded-lg bg-[#110c09] border border-white/10 px-3 py-2">
+                    <span className="font-semibold text-[#f5d078]">Barbossa · Spietato:</span>{' '}
+                    <span className="text-[#cbbba0]">colpisce chi è vicino alla soglia scaricando l’Asso di Bastoni e spezzando i Cappotti.</span>
+                  </div>
+                  <div className="rounded-lg bg-[#110c09] border border-white/10 px-3 py-2">
+                    <span className="font-semibold text-[#f5d078]">Will Turner · Impulsivo:</span>{' '}
+                    <span className="text-[#cbbba0]">libera subito le carte alte rischiose e risponde d’istinto sugli scarti.</span>
+                  </div>
+                  <div className="rounded-lg bg-[#110c09] border border-white/10 px-3 py-2">
+                    <span className="font-semibold text-[#f5d078]">Pintel &amp; Ragetti · Guardingo:</span>{' '}
+                    <span className="text-[#cbbba0]">evita prese inutili, protegge le carte basse e rifugge ogni rischio di Cappotto.</span>
+                  </div>
+                  <div className="rounded-lg bg-[#110c09] border border-white/10 px-3 py-2">
+                    <span className="font-semibold text-[#f5d078]">Cotton · Opportunista:</span>{' '}
+                    <span className="text-[#cbbba0]">legge i vuoti al tavolo mirando chi rischia la sconfitta e parla di rado.</span>
+                  </div>
+                </div>
               </section>
             </>
           )}
@@ -928,22 +945,30 @@ export const RulesModal: React.FC<RulesModalProps> = ({
             <>
               <section>
                 <h3 className="font-display text-base font-semibold text-[#e7c97f] mb-1.5">
-                  3.1 Partite Classificate a Tressette
+                  3.1 Partite Classificate
                 </h3>
                 <p className="text-[#cbbba0]">
-                  Le partite online di Tressette a perdere (da 4 a 8 giocatori) sono valide per l’ELO
-                  dedicato quando al tavolo siedono almeno{' '}
-                  <span className="font-semibold text-[#f5d078]">2 giocatori loggati</span> oppure{' '}
+                  Una partita online di Tressette a perdere (da 4 a 8 giocatori) è valida per
+                  l’ELO e le statistiche classificate quando al tavolo ci sono{' '}
+                  <span className="font-semibold text-[#f5d078]">
+                    almeno 2 giocatori loggati
+                  </span>
+                  , oppure{' '}
                   <span className="font-semibold text-[#f5d078]">
                     1 giocatore loggato contro almeno {RANKED_SOLO_MIN_BOTS} bot
                   </span>
-                  ; gli eventuali bot devono essere sempre di livello{' '}
+                  . Se nella stanza sono presenti bot, devono essere tutti di livello{' '}
                   <span className="font-semibold text-[#f5d078]">
                     Avanzato (valutati {ADVANCED_BOT_ELO} ELO)
                   </span>
-                  . In caso di abbandono di un giocatore loggato sostituito da un bot, l’host
-                  sceglie tra <span className="font-semibold text-[#f5d078]">Sconfitta</span> e{' '}
-                  <span className="font-semibold text-[#f5d078]">Non conta</span>.
+                  ; le partite online con bot non Avanzati o con un solo giocatore loggato contro
+                  soli ospiti anonimi non incidono sull’ELO e vengono registrate nelle statistiche
+                  offline. Se un giocatore loggato si disconnette durante una partita classificata
+                  e l’host lo affida a un bot, l’host sceglie il verdetto:{' '}
+                  <span className="font-semibold text-[#f5d078]">Sconfitta</span> (ultimo posto ai
+                  fini ELO senza alterare le proprie statistiche col gioco del bot) oppure{' '}
+                  <span className="font-semibold text-[#f5d078]">Non conta</span> (escluso dal
+                  calcolo ELO della partita).
                 </p>
               </section>
 
@@ -951,17 +976,37 @@ export const RulesModal: React.FC<RulesModalProps> = ({
 
               <section>
                 <h3 className="font-display text-base font-semibold text-[#e7c97f] mb-1.5">
-                  3.2 Calcolo ELO e Classifica Separata
+                  3.2 Calcolo dell’ELO e Calibrazione
                 </h3>
                 <p className="text-[#cbbba0]">
-                  Tressette ha un punteggio ELO indipendente da Bisca (si parte da{' '}
-                  <span className="font-semibold text-[#f5d078]">{INITIAL_ELO} ELO</span> e si entra
-                  nella <span className="font-semibold text-[#f5d078]">Classifica Globale</span>{' '}
-                  dopo <span className="font-semibold text-[#f5d078]">{LEADERBOARD_MIN_GAMES} partite</span>{' '}
-                  valide). Il piazzamento finale confronta i punteggi totali dal più basso al più alto
-                  (con ex aequo come pareggi) e pesa in proporzione alla soglia scelta (31–101), con
-                  lo stesso tetto anti-sfortuna e calibrazione progressiva delle prime{' '}
-                  <span className="font-semibold text-[#f5d078]">{ELO_PLACEMENT_GAMES} partite</span>.
+                  Ogni nuovo account parte da{' '}
+                  <span className="font-semibold text-[#f5d078]">{INITIAL_ELO} ELO</span> su una
+                  graduatoria dedicata: il piazzamento finale confronta i punteggi dal più basso al
+                  più alto (con ex aequo trattati come pareggi) e pesa in proporzione alla soglia
+                  scelta (31–101 punti). Nelle prime{' '}
+                  <span className="font-semibold text-[#f5d078]">
+                    {ELO_PLACEMENT_GAMES} partite classificate
+                  </span>{' '}
+                  le fluttuazioni di rating partono più ampie e si stabilizzano gradualmente fino
+                  alla ventesima partita, con lo stesso tetto massimo anti-sfortuna alle perdite.
+                </p>
+              </section>
+
+              <hr className="border-white/10" />
+
+              <section>
+                <h3 className="font-display text-base font-semibold text-[#e7c97f] mb-1.5">
+                  3.3 Classifica Globale
+                </h3>
+                <p className="text-[#cbbba0]">
+                  Dopo{' '}
+                  <span className="font-semibold text-[#f5d078]">
+                    {LEADERBOARD_MIN_GAMES} partite online valide
+                  </span>{' '}
+                  si entra nella{' '}
+                  <span className="font-semibold text-[#f5d078]">Classifica Globale</span> di
+                  Tressette a perdere, ordinabile per ELO, media punti a mano, Cappotti fatti/subiti,
+                  vittorie e volte ultimo.
                 </p>
               </section>
 
@@ -969,11 +1014,16 @@ export const RulesModal: React.FC<RulesModalProps> = ({
 
               <section className="space-y-3">
                 <h3 className="font-display text-base font-semibold text-[#e7c97f]">
-                  3.3 Gradi Pirata e Titoli a Vita
+                  3.4 Gradi Pirata e Titoli a Vita
                 </h3>
                 <p className="text-[#cbbba0]">
-                  I gradi dinamici e i titoli permanenti sul picco ELO (1800+ F7, 2200+ AMM, 2600+
-                  IMP, 3000+ GDR) seguono gli stessi traguardi della flotta:
+                  Ogni account ha un grado pirata legato al proprio ELO e i relativi titoli
+                  permanenti a vita sbloccati sul picco massimo raggiunto (gli account verificati
+                  mostrano la spunta dorata{' '}
+                  <span className="inline-flex items-center align-middle mx-0.5">
+                    <VerifiedAccountBadge size="xs" />
+                  </span>{' '}
+                  in lobby, al tavolo e in chat):
                 </p>
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                   {RULES_BASE_RANKS.map((rank) => (

@@ -143,11 +143,11 @@ test('card values (thirds), rank hierarchy 3 > 2 > A > Re > Cavallo > Fante > 7.
   ]);
   assert.equal(winnerSameSuit.playerId, 'p3');
 
-  // Hand sort orders suits denari..bastoni and rank 4..7,8,9,10,A,2,3
+  // Hand sort orders suits denari..bastoni and rank strongest-to-weakest (3 > 2 > A > Re ... > 4)
   const sorted = sortTressetteHand([c('bastoni', 3), c('denari', 2), c('denari', 10), c('denari', 1), c('denari', 4)]);
   assert.deepEqual(
     sorted.map((card) => card.id),
-    ['denari-4', 'denari-10', 'denari-1', 'denari-2', 'bastoni-3']
+    ['denari-2', 'denari-1', 'denari-10', 'denari-4', 'bastoni-3']
   );
 });
 

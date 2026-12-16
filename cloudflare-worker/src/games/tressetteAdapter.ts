@@ -87,8 +87,9 @@ function pruneIllegalActivePremove(match: TressetteMatchState): TressetteMatchSt
  * - Viewer receives only their own real hand; every other seat's hand is masked
  *   while preserving exact `hand.length`.
  * - Other players' premove card IDs are masked (preserving playerId only).
- * - Public deck metadata (`exposedRemovedCard` in 7p, `removedCards`, `knownVoidSuitsByPlayer`,
- *   `tableTrick`, `lastTrick`, `playedInRound`, `history`) stays intact for every viewer.
+ * - Public deck/round metadata (`exposedRemovedCard` in 7p, `removedCards`,
+ *   `knownVoidSuitsByPlayer`, `tableTrick`, `lastTrick`, `playedInRound`, `history`,
+ *   `leggeIvanUsed`) stays intact for every viewer.
  */
 export function sanitizeTressetteMatchForViewer(
   match: TressetteMatchState,
