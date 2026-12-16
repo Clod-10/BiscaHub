@@ -2755,7 +2755,7 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
               <div className="flex flex-wrap items-start justify-between gap-2">
                 <div>
                   <h2 className="font-display text-2xl font-bold text-[#fdf8ec]">
-                    Riepilogo
+                    Riepilogo punti
                   </h2>
                   <p className="text-xs text-[#cbbba0] mt-0.5">
                     Mano {latestSummaryEntry.handNumber} · {latestSummaryEntry.cardsPerPlayer} carte
