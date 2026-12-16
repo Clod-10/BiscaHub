@@ -292,7 +292,6 @@ export default function App() {
   const [rulesOpen, setRulesOpen] = useState(false);
   const [privacyOpen, setPrivacyOpen] = useState(false);
   const [leaderboardOpen, setLeaderboardOpen] = useState(false);
-  const [leaderboardInitialGame, setLeaderboardInitialGame] = useState<GameType>('bisca');
   const [profileModalUserId, setProfileModalUserId] = useState<string | null>(null);
   const [friendsOpen, setFriendsOpen] = useState(false);
   const [friendsData, setFriendsData] = useState<FriendsListResponse>({
@@ -2143,9 +2142,41 @@ export default function App() {
                   {shouldShowGameSelector() && (
                     <div
                       data-testid="homepage-multigame-subtitle"
-                      className="text-[11px] sm:text-xs font-mono-num uppercase tracking-[0.16em] text-[#d4a74a]"
+                      className="flex items-start justify-between gap-2 max-w-md w-full pt-0.5 text-[#d4a74a]"
                     >
-                      Bisca · Tressette · Briscola
+                      <div className="flex flex-col items-center min-w-0">
+                        <span className="text-[11px] sm:text-xs font-mono-num uppercase tracking-[0.12em] sm:tracking-[0.15em] leading-tight whitespace-nowrap">
+                          Bisca
+                        </span>
+                      </div>
+                      <span
+                        aria-hidden="true"
+                        className="text-[11px] sm:text-xs font-mono-num leading-tight text-[#d4a74a]/75 select-none shrink-0"
+                      >
+                        ·
+                      </span>
+                      <div className="flex flex-col items-center min-w-0">
+                        <span className="text-[11px] sm:text-xs font-mono-num uppercase tracking-[0.12em] sm:tracking-[0.15em] leading-tight whitespace-nowrap">
+                          Tressette
+                        </span>
+                        <span className="text-[8.5px] sm:text-[9.5px] font-mono-num uppercase tracking-[0.1em] text-[#cbbba0]/85 leading-tight mt-0.5 whitespace-nowrap">
+                          a perdere
+                        </span>
+                      </div>
+                      <span
+                        aria-hidden="true"
+                        className="text-[11px] sm:text-xs font-mono-num leading-tight text-[#d4a74a]/75 select-none shrink-0"
+                      >
+                        ·
+                      </span>
+                      <div className="flex flex-col items-center min-w-0">
+                        <span className="text-[11px] sm:text-xs font-mono-num uppercase tracking-[0.12em] sm:tracking-[0.15em] leading-tight whitespace-nowrap">
+                          Briscola
+                        </span>
+                        <span className="text-[8.5px] sm:text-[9.5px] font-mono-num uppercase tracking-[0.1em] text-[#cbbba0]/85 leading-tight mt-0.5 whitespace-nowrap">
+                          a 5
+                        </span>
+                      </div>
                     </div>
                   )}
                   <p className="text-sm sm:text-base text-[#cbbba0] max-w-md leading-relaxed">
@@ -2408,10 +2439,7 @@ export default function App() {
                   <button
                     type="button"
                     data-testid="homepage-leaderboard-btn"
-                    onClick={() => {
-                      setLeaderboardInitialGame(DEFAULT_GAME_TYPE);
-                      setLeaderboardOpen(true);
-                    }}
+                    onClick={() => setLeaderboardOpen(true)}
                     className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-lg bg-[#120d09] border border-white/12 text-xs font-semibold text-[#e7c97f] hover:border-[#d4a74a]/55 hover:bg-[#1d150e] transition-colors cursor-pointer"
                   >
                     <Trophy className="w-3.5 h-3.5 text-[#d4a74a]" />
@@ -2714,7 +2742,7 @@ export default function App() {
         <Suspense fallback={null}>
           <LeaderboardModal
             isOpen={leaderboardOpen}
-            initialGameType={leaderboardInitialGame}
+            initialGameType={DEFAULT_GAME_TYPE}
             currentUserId={accountAuth.user?.id ?? null}
             isLoggedIn={accountAuth.isLoggedIn}
             onSignIn={() => {

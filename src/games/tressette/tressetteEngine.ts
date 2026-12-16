@@ -190,7 +190,7 @@ export const TRESSETTE_AWARD_DEFINITIONS: readonly TressetteAward[] = [
   {
     id: 'spazzino',
     label: 'Spazzino',
-    description: 'Subisce uno Sciacquone con almeno 4 punti di resto all’ultima presa.',
+    description: 'Subisce uno Sciacquone con almeno 3 punti di resto oltre alle proprie carte.',
   },
   {
     id: 'intoccabile',
@@ -1173,7 +1173,7 @@ export function computeTressetteStandings(
       if (
         !h.cappottoPlayerId &&
         r.wonLastTrick &&
-        h.sciacquonePoints - r.rawCardPoints >= 4
+        h.sciacquonePoints - r.rawCardPoints >= 3
       ) {
         s.spazzinoCount += 1;
       }
@@ -1282,7 +1282,7 @@ export function computeTressetteStandings(
       awards.push({
         id: 'spazzino',
         label: 'Spazzino',
-        description: `Subisce uno Sciacquone con almeno 4 pt di resto (${s.spazzinoCount}x)`,
+        description: `Subisce uno Sciacquone con almeno 3 pt di resto (${s.spazzinoCount}x)`,
         count: s.spazzinoCount,
       });
     }
@@ -1315,7 +1315,9 @@ export function computeTressetteStandings(
 
 export function getTressetteFinalStandingsAwardSuffix(award: TressetteAward): string | null {
   if (
-    (award.id === 'bastonato' ||
+    (award.id === 'armadio' ||
+      award.id === 'armadio_a_parete' ||
+      award.id === 'bastonato' ||
       award.id === 'serpiente' ||
       award.id === 'spazzino' ||
       award.id === 'intoccabile') &&

@@ -90,7 +90,7 @@ export const TRESSETTE_IMPATIENT_PHRASES = [
   'Lo zì...',
 ] as const;
 
-export const TRESSETTE_HEAVY_SCIACQUONE_EXTRA_THRESHOLD = 4;
+export const TRESSETTE_HEAVY_SCIACQUONE_EXTRA_THRESHOLD = 3;
 
 /**
  * Evaluates a pirate quick reaction after a Tressette trick completes:

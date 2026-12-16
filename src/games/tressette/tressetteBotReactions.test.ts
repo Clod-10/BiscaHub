@@ -116,7 +116,7 @@ test('evaluateTressetteBotTrickReaction reacts to Asso di Bastoni dumped, eaten,
   assert.equal(beers.reaction.text, 'Beers?');
 });
 
-test('evaluateTressetteBotHandSummaryReaction reacts to Cappotto and heavy Sciacquone (>= 4 extra pts)', () => {
+test('evaluateTressetteBotHandSummaryReaction reacts to Cappotto and heavy Sciacquone (>= 3 extra pts)', () => {
   const players: TressettePlayerState[] = [
     makePlayer('h1', 'Claudio', false),
     makePlayer('b1', 'Barbossa', true),

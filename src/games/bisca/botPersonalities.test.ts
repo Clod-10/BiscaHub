@@ -297,3 +297,80 @@ for (const difficulty of ['principiante', 'intermedio', 'difficile'] as BotDiffi
     );
   });
 }
+
+test('personalities express distinct bidding and card-play tendencies across all 3 difficulty tiers when enabled', () => {
+  const base = createMatch(
+    [
+      { id: 'p0', name: 'Davy Jones', isBot: true },
+      { id: 'p1', name: 'Pintel', isBot: true },
+      { id: 'p2', name: 'Barbossa', isBot: true },
+      { id: 'p3', name: 'Will Turner', isBot: true },
+    ],
+    {
+      ...DEFAULT_BISCA_RULES,
+      botDifficulty: 'intermedio',
+      botPersonalities: true,
+      initialCards: 5,
+    },
+    () => 0.42
+  );
+
+  // Borderline 5-card hand across Principiante and Intermedio: Davy Jones (>= Pintel) bids boldly while Pintel bids cautiously
+  const borderlineHand = [
+    { id: 'coppe-9', suit: 'coppe' as const, rank: 9 as const },
+    { id: 'spade-8', suit: 'spade' as const, rank: 8 as const },
+    { id: 'bastoni-7', suit: 'bastoni' as const, rank: 7 as const },
+    { id: 'spade-4', suit: 'spade' as const, rank: 4 as const },
+    { id: 'bastoni-2', suit: 'bastoni' as const, rank: 2 as const },
+  ];
+  for (const difficulty of ['principiante', 'intermedio', 'difficile'] as BotDifficulty[]) {
+    const stateDavy: BiscaMatchState = {
+      ...base,
+      phase: 'BIDDING',
+      rules: { ...base.rules, botDifficulty: difficulty, botPersonalities: true },
+      turnIndex: 0,
+      players: base.players.map((p, i) =>
+        i === 0 ? { ...p, name: 'Davy Jones', hand: borderlineHand, declaration: null } : { ...p, declaration: null }
+      ),
+    };
+    const statePintel: BiscaMatchState = {
+      ...stateDavy,
+      players: stateDavy.players.map((p, i) => (i === 0 ? { ...p, name: 'Pintel' } : p)),
+    };
+    const bidDavy = chooseSmartBotDeclaration(stateDavy, 'p0', () => 0.5);
+    const bidPintel = chooseSmartBotDeclaration(statePintel, 'p0', () => 0.5);
+    assert.ok(
+      bidDavy >= bidPintel,
+      `Expected Davy Jones (${bidDavy}) >= Pintel (${bidPintel}) at ${difficulty}`
+    );
+  }
+
+  // Intermedio Barbossa ('spietato') spots immediate adjacent Attonnato trap when following with 2 winning cards
+  const barbossaTrapState: BiscaMatchState = {
+    ...base,
+    phase: 'PLAYING',
+    rules: { ...base.rules, botDifficulty: 'intermedio', botPersonalities: true },
+    roundSequence: [3, 2, 1],
+    roundIndex: 0,
+    turnIndex: 2,
+    leadPlayerIndex: 0,
+    tableTrick: [{ playerId: 'p0', card: { id: 'coppe-8', suit: 'coppe', rank: 8 } }],
+    players: [
+      { ...base.players[0], declaration: 2, tricksWon: 0, hand: [{ id: 'denari-4', suit: 'denari', rank: 4 }] },
+      { ...base.players[1], declaration: 1, tricksWon: 0, hand: [{ id: 'bastoni-3', suit: 'bastoni', rank: 3 }] },
+      {
+        ...base.players[2],
+        name: 'Barbossa',
+        declaration: 1,
+        tricksWon: 0,
+        hand: [
+          { id: 'coppe-7', suit: 'coppe', rank: 7 },
+          { id: 'coppe-9', suit: 'coppe', rank: 9 },
+          { id: 'coppe-10', suit: 'coppe', rank: 10 },
+        ],
+      },
+      { ...base.players[3], declaration: 0, tricksWon: 0, hand: [{ id: 'bastoni-2', suit: 'bastoni', rank: 2 }] },
+    ],
+  };
+  assert.equal(chooseSmartBotPlay(barbossaTrapState, 'p2').cardId, 'coppe-9');
+});

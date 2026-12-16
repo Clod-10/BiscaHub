@@ -341,9 +341,7 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
           return;
         }
         if (editingNick) {
-          setSelectedGame(isPlayableGameType(initialGameTypeRef.current) ? initialGameTypeRef.current : 'bisca');
-      setBadgeScope('all');
-      setEditingNick(false);
+          setEditingNick(false);
           return;
         }
         onClose();

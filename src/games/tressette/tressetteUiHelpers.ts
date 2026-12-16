@@ -1,9 +1,9 @@
 import { SUIT_LABELS } from '../../data/deck';
 import {
+  buildMobileHandRows,
   getDesktopFanMetrics,
-  getMobileFanMetrics,
   type DesktopFanItemStyle,
-  type MobileFanStyle,
+  type MobileHandRow,
 } from '../../utils/handHelpers';
 import type { CardInstance, EngineSuit } from '../bisca/biscaEngine';
 import {
@@ -55,46 +55,19 @@ export function sortTressetteDisplayHand(
   return sortTressetteHand(hand, mode);
 }
 
-export interface TressetteMobileHandRow {
-  cards: CardInstance[];
-  metrics: {
-    overlapPx: number;
-    items: MobileFanStyle[];
-  };
-}
+export type TressetteMobileHandRow = MobileHandRow;
 
 /**
  * Mobile hand layout tailored for 1..10 cards:
- * - 1..8 cards: single compact curved fan (identical comfort to Bisca)
- * - 9..10 cards (4-player Tressette start): 2 balanced curved rows (5+4 or 5+5)
- *   so every card remains spacious and easy to tap on 360px smartphones.
+ * - 1..5 cards: single spacious curved fan
+ * - 6..10 cards: 2 balanced curved rows (3+3, 4+3, 4+4, 5+4, 5+5)
+ *   so every card remains spacious and easy to tap on smartphones.
  */
 export function buildTressetteMobileHandRows(
   hand: readonly CardInstance[],
   maxWidthPx: number = 326
 ): TressetteMobileHandRow[] {
-  if (hand.length === 0) return [];
-  if (hand.length <= 8) {
-    return [
-      {
-        cards: [...hand],
-        metrics: getMobileFanMetrics(hand.length, maxWidthPx),
-      },
-    ];
-  }
-  const topCount = Math.ceil(hand.length / 2);
-  const topRow = hand.slice(0, topCount);
-  const bottomRow = hand.slice(topCount);
-  return [
-    {
-      cards: topRow,
-      metrics: getMobileFanMetrics(topRow.length, maxWidthPx),
-    },
-    {
-      cards: bottomRow,
-      metrics: getMobileFanMetrics(bottomRow.length, maxWidthPx),
-    },
-  ];
+  return buildMobileHandRows(hand, maxWidthPx);
 }
 
 export interface TressetteDesktopHandLayout {

@@ -24,21 +24,32 @@ function card(suit: EngineSuit, rank: EngineRank): CardInstance {
 }
 
 describe('tressetteUiHelpers — responsive 1..10 card hand layouts', () => {
-  it('keeps 1..8 cards in a single mobile fan row and splits 9..10 cards into 2 balanced rows', () => {
-    const eightCards: CardInstance[] = [
+  it('keeps 1..5 cards in a single mobile fan row and splits 6..10 cards into 2 balanced rows', () => {
+    const fiveCards: CardInstance[] = [
       card('denari', 3),
       card('denari', 2),
       card('denari', 1),
       card('coppe', 10),
       card('coppe', 7),
-      card('spade', 6),
-      card('bastoni', 5),
-      card('bastoni', 4),
     ];
+    const rows5 = buildTressetteMobileHandRows(fiveCards, 320);
+    assert.equal(rows5.length, 1);
+    assert.equal(rows5[0].cards.length, 5);
+    assert.equal(rows5[0].metrics.items.length, 5);
+
+    const sixCards = [...fiveCards, card('spade', 6)];
+    const rows6 = buildTressetteMobileHandRows(sixCards, 320);
+    assert.equal(rows6.length, 2);
+    assert.equal(rows6[0].cards.length, 3);
+    assert.equal(rows6[1].cards.length, 3);
+    assert.equal(rows6[0].metrics.overlapPx, 0);
+
+    const eightCards = [...sixCards, card('bastoni', 5), card('bastoni', 4)];
     const rows8 = buildTressetteMobileHandRows(eightCards, 320);
-    assert.equal(rows8.length, 1);
-    assert.equal(rows8[0].cards.length, 8);
-    assert.equal(rows8[0].metrics.items.length, 8);
+    assert.equal(rows8.length, 2);
+    assert.equal(rows8[0].cards.length, 4);
+    assert.equal(rows8[1].cards.length, 4);
+    assert.ok(rows8[0].metrics.overlapPx <= 24);
 
     const nineCards = [...eightCards, card('spade', 3)];
     const rows9 = buildTressetteMobileHandRows(nineCards, 320);

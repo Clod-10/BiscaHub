@@ -123,71 +123,71 @@ const TRESSETTE_PERSONALITY_MAP: Readonly<Record<BotPersonalityId, TressettePers
     personalityId: 'imprevedibile',
     bastoniHuntBonus: 1.08,
     worstOpponentTargetWeight: 1.1,
-    proactiveShedBias: 0.2,
+    proactiveShedBias: 0.25,
     defensiveGuardBias: 0.85,
-    cappottoThresholdShift: -0.09,
-    voidCreationBonus: 1.32,
+    cappottoThresholdShift: -0.11,
+    voidCreationBonus: 1.55,
     endgameOpportunismWeight: 1.0,
-    closeCallVariance: 0.65,
+    closeCallVariance: 0.95,
   },
   // Davy Jones: relentless Asso di Bastoni hunter & aggressive point dumper
   aggressivo: {
     personalityId: 'aggressivo',
-    bastoniHuntBonus: 1.48,
-    worstOpponentTargetWeight: 1.15,
-    proactiveShedBias: 0.4,
-    defensiveGuardBias: 0.78,
-    cappottoThresholdShift: -0.05,
-    voidCreationBonus: 1.15,
+    bastoniHuntBonus: 1.75,
+    worstOpponentTargetWeight: 1.18,
+    proactiveShedBias: 0.65,
+    defensiveGuardBias: 0.72,
+    cappottoThresholdShift: -0.06,
+    voidCreationBonus: 1.2,
     endgameOpportunismWeight: 1.0,
     closeCallVariance: 0.0,
   },
   // Barbossa: ruthless leader/loser targeting & Cappotto breaking
   spietato: {
     personalityId: 'spietato',
-    bastoniHuntBonus: 1.35,
-    worstOpponentTargetWeight: 2.5,
-    proactiveShedBias: 0.1,
+    bastoniHuntBonus: 1.45,
+    worstOpponentTargetWeight: 3.2,
+    proactiveShedBias: 0.15,
     defensiveGuardBias: 1.0,
     cappottoThresholdShift: 0.0,
-    voidCreationBonus: 1.1,
-    endgameOpportunismWeight: 1.35,
+    voidCreationBonus: 1.15,
+    endgameOpportunismWeight: 1.45,
     closeCallVariance: 0.0,
   },
   // Will Turner: impulsive early shedding of mid-high cards over passive guard-holding
   impulsivo: {
     personalityId: 'impulsivo',
-    bastoniHuntBonus: 1.15,
+    bastoniHuntBonus: 1.18,
     worstOpponentTargetWeight: 0.9,
-    proactiveShedBias: 0.9,
-    defensiveGuardBias: 0.62,
-    cappottoThresholdShift: -0.04,
-    voidCreationBonus: 1.22,
+    proactiveShedBias: 1.35,
+    defensiveGuardBias: 0.58,
+    cappottoThresholdShift: -0.05,
+    voidCreationBonus: 1.28,
     endgameOpportunismWeight: 0.9,
-    closeCallVariance: 0.25,
+    closeCallVariance: 0.4,
   },
   // Pintel & Ragetti: extra cautious, guards high cards, avoids taking leads/Cappotto risks
   guardingo: {
     personalityId: 'guardingo',
-    bastoniHuntBonus: 0.68,
+    bastoniHuntBonus: 0.55,
     worstOpponentTargetWeight: 0.9,
-    proactiveShedBias: -0.5,
-    defensiveGuardBias: 1.65,
-    cappottoThresholdShift: 0.12,
-    voidCreationBonus: 0.82,
-    endgameOpportunismWeight: 1.12,
+    proactiveShedBias: -0.75,
+    defensiveGuardBias: 1.85,
+    cappottoThresholdShift: 0.14,
+    voidCreationBonus: 0.8,
+    endgameOpportunismWeight: 1.15,
     closeCallVariance: 0.0,
   },
   // Cotton: quiet table reader with heightened match-score & Sciacquone endgame sensitivity
   opportunista: {
     personalityId: 'opportunista',
-    bastoniHuntBonus: 1.12,
-    worstOpponentTargetWeight: 1.55,
+    bastoniHuntBonus: 1.15,
+    worstOpponentTargetWeight: 1.85,
     proactiveShedBias: 0.0,
-    defensiveGuardBias: 1.18,
+    defensiveGuardBias: 1.25,
     cappottoThresholdShift: 0.0,
-    voidCreationBonus: 1.12,
-    endgameOpportunismWeight: 1.75,
+    voidCreationBonus: 1.15,
+    endgameOpportunismWeight: 2.1,
     closeCallVariance: 0.0,
   },
 };
@@ -527,7 +527,7 @@ function scoreCandidatePenalty(params: {
     shootCappotto = strongCount >= Math.max(2, Math.ceil(myHandFast.length * thresholdFrac));
   }
 
-  const endgameMult = isAdvanced ? traits.endgameOpportunismWeight : 1.0;
+  const endgameMult = traits.endgameOpportunismWeight;
 
   // ==================== CASE 1: LEADING THE TRICK ====================
   if (!trick) {
@@ -598,7 +598,6 @@ function scoreCandidatePenalty(params: {
     // Void creation strategy: when holding vulnerable Asso di Bastoni or 2/3 Bastoni,
     // leading a singleton or doubleton non-Bastoni low card empties the suit fast for a free discard!
     if (
-      isAdvanced &&
       suit !== BASTONI_SUIT_IDX &&
       (holdingVulnerableAssoBastoni || holdingVulnerableHighBastoni)
     ) {
@@ -622,8 +621,8 @@ function scoreCandidatePenalty(params: {
     }
 
     // Early proactive shedding (Will Turner / Davy Jones): slightly favor shedding mid-high cards on safe leads
-    if (isAdvanced && info.cardsLeftInHand >= 4 && card.power >= 4 && card.power <= 6 && winProb < 0.35) {
-      penalty -= traits.proactiveShedBias * 0.7;
+    if (info.cardsLeftInHand >= 4 && card.power >= 4 && card.power <= 6 && winProb < 0.35) {
+      penalty -= traits.proactiveShedBias * 0.85;
     }
 
     // Penalize leading a suit with 0 unseen cards left (we'll auto-win and give everyone free discards!)
@@ -676,19 +675,18 @@ function scoreCandidatePenalty(params: {
 
       // Emptying a suit on discard (creating a new void) is very valuable, especially on Trick 1
       // when holding Asso di Bastoni (cannot throw Bastoni on Trick 1, so create another void!)
-      if (isAdvanced && suitLen === 1) {
+      if (suitLen === 1) {
         discardValue += (holdingVulnerableAssoBastoni ? 3.5 : 1.5) * traits.voidCreationBonus;
       }
     }
 
-    // Match-score targeting in Avanzato: extra value when dumping points onto the worst opponent (Barbossa / Cotton shine here!)
+    // Match-score targeting: extra value when dumping points onto the worst opponent (Barbossa / Cotton shine here!)
     if (
-      isAdvanced &&
       info.remainingAfterMe === 0 &&
       trick.winningPlayerIdx === info.worstOpponentIdx &&
       card.thirds > 0
     ) {
-      discardValue += (card.thirds / 3) * 0.45 * traits.worstOpponentTargetWeight;
+      discardValue += (card.thirds / 3) * 0.55 * traits.worstOpponentTargetWeight;
     }
 
     // Shooting Cappotto exception: keep our strongest winners instead of throwing them away
@@ -730,12 +728,11 @@ function scoreCandidatePenalty(params: {
     // Otherwise duck with the HIGHEST losing card to shed maximum future danger safely!
     let shedBonus = card.power * 1.25 + (card.thirds / 3) * 1.85;
     if (
-      isAdvanced &&
       isLastToPlay &&
       trick.winningPlayerIdx === info.worstOpponentIdx &&
       card.thirds > 0
     ) {
-      shedBonus += (card.thirds / 3) * 0.35 * traits.worstOpponentTargetWeight;
+      shedBonus += (card.thirds / 3) * 0.45 * traits.worstOpponentTargetWeight;
     }
     return -10 - shedBonus;
   }
@@ -1704,32 +1701,71 @@ function simulateHandRollout(
 
 function choosePrincipiantePlay(
   legalFast: readonly FastCard[],
+  myHandFast: readonly FastCard[],
+  state: TressetteMatchState,
+  botIdx: number,
   trick: ReturnType<typeof getCurrentTrickState>,
+  traits: TressettePersonalityTraits,
   rng: () => number
 ): FastCard {
-  // Beginner avoids the most obvious blunders (e.g. taking Asso di Bastoni right in front of them,
-  // or keeping Asso di Bastoni on a free discard) with realistic casual noise so empirical strength
-  // sits cleanly at ~1000 ELO (~500 below Intermedio, ~1000 below Avanzato).
+  // Beginner avoids only the most obvious blunders with realistic casual noise so empirical
+  // strength sits cleanly at ~1000 ELO (~500 below Intermedio, ~1000 below Avanzato), while
+  // still expressing optional crew personality tendencies.
+  let worstOpponentIdx = -1;
+  let worstScore = -1;
+  for (let i = 0; i < state.players.length; i++) {
+    if (i !== botIdx && state.players[i].score > worstScore) {
+      worstScore = state.players[i].score;
+      worstOpponentIdx = i;
+    }
+  }
+  const hasLowBastoni = myHandFast.some((c) => c.suitIdx === BASTONI_SUIT_IDX && c.power <= 6);
+  const hasPersonalities = traits.personalityId !== 'neutral';
+
   let best = legalFast[0];
   let bestScore = Infinity;
 
   for (const fc of legalFast) {
-    let penalty = rng() * 14.2; // casual beginner noise calibrated to ~1000 ELO
+    let penalty = rng() * 17.5; // casual beginner noise calibrated to ~1000 ELO
 
     if (!trick) {
-      // Casual lead: mildly prefers lower cards, unaware of Bastoni hunting, voids, or Sciacquone
-      penalty += fc.power * 0.45 + (fc.isAssoBastoni ? 8.0 : 0);
+      // Casual lead: mildly prefers lower cards, unaware of advanced hunting/Sciacquone
+      penalty += fc.power * 0.4 + (fc.isAssoBastoni ? 6.8 : 0);
+      if (hasPersonalities) {
+        penalty -= fc.power * traits.proactiveShedBias * 0.45;
+        if (fc.power >= 6) {
+          penalty += (traits.defensiveGuardBias - 1) * 1.5;
+        }
+        if (
+          state.trickIndex > 0 &&
+          fc.suitIdx === BASTONI_SUIT_IDX &&
+          fc.power <= 5 &&
+          !fc.isAssoBastoni &&
+          !hasLowBastoni
+        ) {
+          penalty -= (traits.bastoniHuntBonus - 1) * 2.2;
+        }
+      }
     } else if (fc.suitIdx !== trick.leadSuitIdx) {
-      // Discard: notices Asso di Bastoni often, otherwise loosely sheds higher cards
-      penalty -= fc.isAssoBastoni ? 14.5 : fc.power * 0.45 + fc.thirds * 0.3;
+      // Discard: notices Asso di Bastoni most of the time, otherwise loosely sheds higher cards
+      penalty -= fc.isAssoBastoni ? 10.2 : fc.power * 0.35 + fc.thirds * 0.25;
+      if (hasPersonalities) {
+        penalty -= fc.power * traits.proactiveShedBias * 0.35;
+        if (trick.winningPlayerIdx === worstOpponentIdx && fc.thirds > 0) {
+          penalty -= (traits.worstOpponentTargetWeight - 1) * 1.6;
+        }
+      }
     } else {
       // Follow suit: loosely tries to duck when points are visible on table
       const beats = fc.power > trick.winningPower;
       if (beats) {
-        penalty += 3.6 + (trick.hasAssoBastoni ? 10.5 : trick.trickThirds * 0.45);
-        if (fc.isAssoBastoni) penalty += 10.5;
+        penalty += 2.8 + (trick.hasAssoBastoni ? 7.8 : trick.trickThirds * 0.35);
+        if (fc.isAssoBastoni) penalty += 7.5;
+        if (hasPersonalities) {
+          penalty += (traits.defensiveGuardBias - 1) * 1.8 - traits.proactiveShedBias * 0.45;
+        }
       } else {
-        penalty -= fc.isAssoBastoni ? 14.5 : 1.5;
+        penalty -= fc.isAssoBastoni ? 10.5 : 1.1;
       }
     }
 
@@ -1790,17 +1826,17 @@ export function chooseTressetteBotPlay(
   }
 
   const legalFast = legalCards.map(toFastCard);
+  const myHandFast = orderedBotHand.map(toFastCard);
   const trick = getCurrentTrickState(state);
+  const traits = getTressettePersonalityTraits(bot.name, Boolean(state.rules.botPersonalities));
 
   // 1. Principiante (~1000 ELO)
   if (difficulty === 'principiante') {
-    const chosen = choosePrincipiantePlay(legalFast, trick, rng);
+    const chosen = choosePrincipiantePlay(legalFast, myHandFast, state, botIdx, trick, traits, rng);
     return legalCards.find((c) => c.id === chosen.id) ?? legalCards[0];
   }
 
   const info = buildPublicKnowledge(state, botIdx);
-  const myHandFast = orderedBotHand.map(toFastCard);
-  const traits = getTressettePersonalityTraits(bot.name, Boolean(state.rules.botPersonalities));
 
   // 2. Intermedio (~1500 ELO)
   if (difficulty === 'intermedio') {
@@ -1818,7 +1854,7 @@ export function chooseTressetteBotPlay(
         traits,
       });
       // Moderate tactical noise centers Intermedio right around ~1500 ELO (midway between 1000 and 2000)
-      const jitter = (rng() - 0.5) * 2.95;
+      const jitter = (rng() - 0.5) * 1.95;
       const total = base + jitter;
       if (total < bestPenalty) {
         bestPenalty = total;
@@ -1897,13 +1933,16 @@ export function chooseTressetteBotPlay(
   // Blend exact rollout/endgame expectation with adaptive Stage-1 heuristic prior:
   // - Tiny weight in exact low-unseen endgames so exact Sciacquone/Cappotto math dominates
   // - Slightly stronger heuristic regularization when many opponent cards are still unseen (6-8p early tricks)
-  const heuristicWeight = useExactEndgame
+  // - Light personality nudge when botPersonalities is ON so Avanzato bots still show style on close decisions
+  const baseHeuristicWeight = useExactEndgame
     ? info.unseenCards.length <= 10
       ? 0.04
       : 0.1
     : info.playerCount >= 6
       ? 0.22
       : 0.13;
+  const heuristicWeight =
+    baseHeuristicWeight + (traits.personalityId !== 'neutral' ? 0.09 : 0);
   const combinedScores = new Float64Array(candidates.length);
   let bestCombined = Infinity;
   let bestIdx = 0;

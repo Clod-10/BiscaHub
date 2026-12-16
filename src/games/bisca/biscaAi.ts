@@ -1722,6 +1722,9 @@ export function chooseSmartBotDeclaration(
     }
     if (personality) {
       rawEst += personality.bidAggressionBias * 3.5;
+      if (!disallowZeroForAce && personality.zeroBidBias !== 0 && rawEst < 0.95) {
+        rawEst -= personality.zeroBidBias * 2.5;
+      }
       if (personality.bidVariance > 0) {
         rawEst += (simRng() - 0.5) * 2 * personality.bidVariance * 3.0;
       }
@@ -2051,8 +2054,9 @@ export function chooseSmartBotDeclaration(
     let bestBid = baseBestBid;
     let bestCombined = -Infinity;
     for (const item of scoredFinalists) {
+      const styleGain = bestBaseScore - item.baseCombined <= 0.32 ? 2.2 : 1.0;
       const combined =
-        item.baseCombined + computeBidStyleAdjustment(item.bid, baseBestBid, simRng);
+        item.baseCombined + computeBidStyleAdjustment(item.bid, baseBestBid, simRng) * styleGain;
       if (combined > bestCombined) {
         bestCombined = combined;
         bestBid = item.bid;
@@ -2074,7 +2078,7 @@ export function chooseSmartBotDeclaration(
     const combined =
       cand.rlScore +
       clubNoise +
-      computeBidStyleAdjustment(cand.bid, baseBestBid, simRng);
+      computeBidStyleAdjustment(cand.bid, baseBestBid, simRng) * 4.0;
     if (combined > bestCombined) {
       bestCombined = combined;
       bestBid = cand.bid;
@@ -2798,6 +2802,7 @@ export function chooseSmartBotPlay(
   const simRng = createMulberry32(hashSeed(seedStr));
 
   if (difficulty === 'principiante') {
+    const personality = state.rules.botPersonalities ? getBotPersonalityForName(bot.name) : null;
     const nonAce = legal.filter((c) => !isAceDenari(c));
     const ace = legal.find((c) => isAceDenari(c));
     const mustWinAll = declared - bot.tricksWon >= legal.length;
@@ -2811,7 +2816,8 @@ export function chooseSmartBotPlay(
         { card: ace, aceChoice: preferredChoice },
         unseen
       );
-      if (sab.sabotageCount > 0 && (sab.sabotageCount >= 2 || legal.length <= 2 || simRng() < 0.7)) {
+      const sabProb = personality && personality.sabotageMultiplier > 1.2 ? 0.95 : 0.7;
+      if (sab.sabotageCount > 0 && (sab.sabotageCount >= 2 || legal.length <= 2 || simRng() < sabProb)) {
         return { cardId: ace.id, aceChoice: preferredChoice };
       }
     }
@@ -2827,14 +2833,36 @@ export function chooseSmartBotPlay(
       ace && nonAce.length > 0 && !mustWinAll && !mustDuckWithAce ? nonAce : legal;
     const sortedPool = [...pool].sort((a, b) => cardScore(a, 'max') - cardScore(b, 'max'));
 
+    let remainingOppNeedPri = 0;
+    if (personality?.id === 'opportunista') {
+      for (let p = 0; p < state.players.length; p++) {
+        if (p !== botIdx && !state.players[p].eliminated && state.players[p].declaration !== null) {
+          remainingOppNeedPri += Math.max(0, state.players[p].declaration! - state.players[p].tricksWon);
+        }
+      }
+    }
+    const saturatedPri = remainingOppNeedPri > legal.length;
+
     let chosenCard = sortedPool[0];
     if (needsTricks) {
       if (state.tableTrick.length === 0) {
-        // Beginners often lead their biggest non-Ace card or an erratic card
-        chosenCard =
-          simRng() < 0.41
-            ? sortedPool[sortedPool.length - 1]
-            : sortedPool[Math.floor(simRng() * sortedPool.length)];
+        if (personality && personality.proactiveMidPlayBias >= 0.18 && sortedPool.length >= 3 && simRng() < 0.55) {
+          chosenCard = sortedPool[Math.floor(sortedPool.length / 2)];
+        } else {
+          const topLeadProb = personality
+            ? personality.earlyLeadTempoBias > 0.0005
+              ? 0.58
+              : personality.earlyLeadTempoBias < -0.0004
+                ? 0.25
+                : personality.id === 'opportunista' && !saturatedPri
+                  ? 0.52
+                  : 0.41
+            : 0.41;
+          chosenCard =
+            simRng() < topLeadProb
+              ? sortedPool[sortedPool.length - 1]
+              : sortedPool[Math.floor(simRng() * sortedPool.length)];
+        }
       } else {
         const beating = sortedPool.filter((c) => cardScore(c, 'max') > currentBestScore);
         if (beating.length > 0) {
@@ -2852,8 +2880,12 @@ export function chooseSmartBotPlay(
       }
     } else {
       if (state.tableTrick.length === 0) {
+        const lowLeadProb =
+          personality && (personality.earlyLeadTempoBias < -0.0004 || (personality.id === 'opportunista' && saturatedPri))
+            ? 0.62
+            : 0.43;
         chosenCard =
-          simRng() < 0.43
+          simRng() < lowLeadProb
             ? sortedPool[0]
             : sortedPool[Math.floor(simRng() * sortedPool.length)];
       } else {
@@ -2895,7 +2927,8 @@ export function chooseSmartBotPlay(
         { card: ace, aceChoice: preferredChoice },
         unseen
       );
-      if (sab.sabotageCount > 0 && (sab.sabotageCount >= 2 || legal.length <= 2 || sab.immediateBonus >= 1.5)) {
+      const minBonusThresh = personality && personality.sabotageMultiplier > 1.2 ? 1.1 : 1.5;
+      if (sab.sabotageCount > 0 && (sab.sabotageCount >= 2 || legal.length <= 2 || sab.immediateBonus >= minBonusThresh)) {
         return { cardId: ace.id, aceChoice: preferredChoice };
       }
     }
@@ -2904,6 +2937,16 @@ export function chooseSmartBotPlay(
     const pool = ace && nonAce.length > 0 && !mustWinAll ? nonAce : legal;
     const sortedPool = [...pool].sort((a, b) => cardScore(a, 'max') - cardScore(b, 'max'));
 
+    let remainingOppNeedInt = 0;
+    if (personality?.id === 'opportunista') {
+      for (let p = 0; p < state.players.length; p++) {
+        if (p !== botIdx && !state.players[p].eliminated && state.players[p].declaration !== null) {
+          remainingOppNeedInt += Math.max(0, state.players[p].declaration! - state.players[p].tricksWon);
+        }
+      }
+    }
+    const saturatedInt = remainingOppNeedInt > legal.length;
+
     // Occasional natural club-player tactical imprecision on non-trivial multi-card tricks
     const isSharpClubMove = legal.length <= 2 || simRng() < 0.55;
     let chosenCard = sortedPool[0];
@@ -2911,10 +2954,17 @@ export function chooseSmartBotPlay(
     if (needsTricks) {
       if (state.tableTrick.length === 0) {
         const topCard = sortedPool[sortedPool.length - 1];
+        const highThresh = personality && personality.earlyLeadTempoBias < -0.0004 ? 308 : 406;
+        const skipConserveDavy =
+          personality && personality.earlyLeadTempoBias > 0.0005 && simRng() < 0.5;
         const conserveTopMaster =
-          !mustWinAll && sortedPool.length >= 3 && tricksNeeded < sortedPool.length && cardScore(topCard, 'max') >= 406;
+          !mustWinAll &&
+          !skipConserveDavy &&
+          sortedPool.length >= 3 &&
+          tricksNeeded < sortedPool.length &&
+          cardScore(topCard, 'max') >= highThresh;
         if (conserveTopMaster) {
-          // Club player conserves a high Denari master early and probes with a lower/mid card
+          // Club player conserves a high master early and probes with a lower/mid card
           chosenCard = isSharpClubMove
             ? sortedPool[Math.floor((sortedPool.length - 1) / 2)]
             : sortedPool[0];
@@ -2930,13 +2980,36 @@ export function chooseSmartBotPlay(
       } else {
         const beating = sortedPool.filter((c) => cardScore(c, 'max') > currentBestScore);
         if (beating.length > 0) {
+          // Barbossa ('spietato') also spots immediate adjacent Attonnato strikes among winning cards
+          let trapPick: CardInstance | null = null;
+          if (personality && personality.sabotageMultiplier > 1.2) {
+            const earlierHier = new Set<number>(
+              (state.playedInRound ?? [])
+                .filter((c) => !state.tableTrick.some((t) => t.card.id === c.id))
+                .map((c) => getAiCardHierarchyIndex(c))
+            );
+            for (const candWin of beating) {
+              const candH = getAiCardHierarchyIndex(candWin);
+              for (const tp of state.tableTrick) {
+                const opp = state.players.find((pl) => pl.id === tp.playerId);
+                if (opp && !opp.eliminated && opp.declaration !== null && opp.tricksWon < opp.declaration) {
+                  if (isAttonnatoAdjacentRemaining(getAiCardHierarchyIndex(tp.card, tp.aceChoice), candH, 'up', earlierHier)) {
+                    trapPick = candWin;
+                    break;
+                  }
+                }
+              }
+              if (trapPick) break;
+            }
+          }
           // Always play minimal winning card when conserving a high Denari master on partial follows
           const highTop = beating[beating.length - 1];
           const shouldConserveHigh = beating.length >= 2 && cardScore(highTop, 'max') >= 406;
           chosenCard =
-            isSharpClubMove || shouldConserveHigh
+            trapPick ??
+            (isSharpClubMove || shouldConserveHigh
               ? beating[0]
-              : beating[Math.min(beating.length - 1, 1)];
+              : beating[Math.min(beating.length - 1, 1)]);
         } else {
           chosenCard = isSharpClubMove
             ? sortedPool[0]
@@ -2945,9 +3018,15 @@ export function chooseSmartBotPlay(
       }
     } else {
       if (state.tableTrick.length === 0) {
-        chosenCard = isSharpClubMove
-          ? sortedPool[0]
-          : sortedPool[Math.min(sortedPool.length - 1, 1)];
+        if (personality?.id === 'opportunista' && !saturatedInt && sortedPool.length >= 3) {
+          chosenCard = sortedPool[Math.floor(sortedPool.length / 2)];
+        } else if (personality && personality.earlyLeadTempoBias < -0.0004) {
+          chosenCard = sortedPool[0];
+        } else {
+          chosenCard = isSharpClubMove
+            ? sortedPool[0]
+            : sortedPool[Math.min(sortedPool.length - 1, 1)];
+        }
       } else {
         const losing = sortedPool.filter((c) => cardScore(c, 'max') < currentBestScore);
         if (losing.length > 0) {

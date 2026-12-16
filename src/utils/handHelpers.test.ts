@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   AUTO_BID_REACTIONS,
   BID_BALANCE_BANNER_DURATION_MS,
+  buildMobileHandRows,
   getCounterClockwiseOpponentLayout,
   getMobileFanMetrics,
   getOpponentVisibleHand,
@@ -94,6 +95,43 @@ test('getMobileFanMetrics fits 8 cards cleanly within 328px mobile dock width an
   assert.ok(m3.items[0].rotateDeg < 0);
   assert.equal(m3.items[1].rotateDeg, 0);
   assert.ok(m3.items[2].rotateDeg > 0);
+});
+
+test('buildMobileHandRows keeps 1..5 cards in one curved row and splits 6..10 cards into 2 balanced rows', () => {
+  const mkHand = (n: number): CardInstance[] =>
+    Array.from({ length: n }, (_, i) => ({
+      id: `coppe-${(i % 10) + 1}`,
+      suit: 'coppe',
+      rank: ((i % 10) + 1) as CardInstance['rank'],
+    }));
+
+  for (let n = 1; n <= 5; n++) {
+    const rows = buildMobileHandRows(mkHand(n), 324);
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].cards.length, n);
+    assert.ok(rows[0].metrics.overlapPx <= 42);
+  }
+
+  const expectedSplits: Record<number, [number, number]> = {
+    6: [3, 3],
+    7: [4, 3],
+    8: [4, 4],
+    9: [5, 4],
+    10: [5, 5],
+  };
+  for (const [nStr, [topLen, bottomLen]] of Object.entries(expectedSplits)) {
+    const n = Number(nStr);
+    const rows360 = buildMobileHandRows(mkHand(n), 324);
+    assert.equal(rows360.length, 2);
+    assert.equal(rows360[0].cards.length, topLen);
+    assert.equal(rows360[1].cards.length, bottomLen);
+    assert.ok(rows360[0].metrics.overlapPx <= 42);
+    assert.ok(rows360[1].metrics.overlapPx <= 42);
+
+    // Wider phones (412px -> maxWidthPx=376) benefit from even looser spacing
+    const rows412 = buildMobileHandRows(mkHand(n), 376);
+    assert.ok(rows412[0].metrics.overlapPx <= rows360[0].metrics.overlapPx);
+  }
 });
 
 test('getSwipeTowardCenterOffset steers left cards right-up and right cards left-up toward table center', () => {

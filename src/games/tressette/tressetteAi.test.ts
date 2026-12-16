@@ -590,23 +590,67 @@ test('3-tier strength ladder holds cleanly (Avanzato > Intermedio > Principiante
   });
 
   assert.ok(
-    intVsPri.avgPairwiseScore > 0.62,
-    `Intermedio vs Principiante pairwise should exceed 0.62 (got ${intVsPri.avgPairwiseScore.toFixed(3)})`
+    intVsPri.avgPairwiseScore > 0.70,
+    `Intermedio vs Principiante pairwise should exceed 0.70 (got ${intVsPri.avgPairwiseScore.toFixed(3)})`
   );
   assert.ok(
-    advVsInt.avgPairwiseScore > 0.58,
-    `Avanzato vs Intermedio pairwise should exceed 0.58 (got ${advVsInt.avgPairwiseScore.toFixed(3)})`
+    advVsInt.avgPairwiseScore > 0.62,
+    `Avanzato vs Intermedio pairwise should exceed 0.62 (got ${advVsInt.avgPairwiseScore.toFixed(3)})`
   );
   assert.ok(
-    advVsPri.avgPairwiseScore > 0.74,
-    `Avanzato vs Principiante pairwise should exceed 0.74 (got ${advVsPri.avgPairwiseScore.toFixed(3)})`
+    advVsPri.avgPairwiseScore > 0.82,
+    `Avanzato vs Principiante pairwise should exceed 0.82 (got ${advVsPri.avgPairwiseScore.toFixed(3)})`
   );
   assert.ok(
-    adv7p.avgPairwiseScore > 0.65,
-    `Avanzato vs Principiante (7p) pairwise should exceed 0.65 (got ${adv7p.avgPairwiseScore.toFixed(3)})`
+    adv7p.avgPairwiseScore > 0.68,
+    `Avanzato vs Principiante (7p) pairwise should exceed 0.68 (got ${adv7p.avgPairwiseScore.toFixed(3)})`
   );
   assert.ok(
     advVsInt.msPerHeroMove < 10,
     `Avanzato decision time must stay fast for Workers (got ${advVsInt.msPerHeroMove.toFixed(2)} ms/move)`
   );
+});
+
+test('Tressette bot personalities diverge cleanly across Principiante, Intermedio, and Difficile when enabled', () => {
+  const base = createTressetteMatch(
+    makePlayers(4, ['Will Turner', 'Davy Jones', 'Barbossa', 'Pintel']),
+    { targetScore: 71, botDifficulty: 'principiante', botPersonalities: false },
+    makeSeededRng(909)
+  );
+  const setupState: TressetteMatchState = {
+    ...base,
+    trickIndex: 2,
+    turnIndex: 0,
+    leadPlayerIndex: 0,
+    phase: 'PLAYING',
+    tableTrick: [],
+    players: [
+      { ...base.players[0], hand: [c('denari', 4), c('denari', 5), c('denari', 10), c('coppe', 7)] },
+      { ...base.players[1], score: 62 },
+      { ...base.players[2], score: 10 },
+      { ...base.players[3], score: 15 },
+    ],
+  };
+
+  for (const diff of ['principiante', 'intermedio', 'difficile'] as BotDifficulty[]) {
+    let anyDiff = false;
+    for (let s = 0; s < 25; s++) {
+      const willState: TressetteMatchState = {
+        ...setupState,
+        rules: { ...setupState.rules, botDifficulty: diff, botPersonalities: true },
+        players: setupState.players.map((p, idx) => (idx === 0 ? { ...p, name: 'Will Turner' } : p)),
+      };
+      const pintelState: TressetteMatchState = {
+        ...willState,
+        players: willState.players.map((p, idx) => (idx === 0 ? { ...p, name: 'Pintel' } : p)),
+      };
+      const willCard = chooseTressetteBotPlay(willState, 'p1', diff, makeSeededRng(100 + s));
+      const pintelCard = chooseTressetteBotPlay(pintelState, 'p1', diff, makeSeededRng(100 + s));
+      if (willCard.id !== pintelCard.id) {
+        anyDiff = true;
+        break;
+      }
+    }
+    assert.ok(anyDiff, `Expected Will Turner vs Pintel personality divergence at ${diff}`);
+  }
 });

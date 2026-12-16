@@ -31,7 +31,7 @@ import { LobbyGameSelector } from './LobbyGameSelector';
 import { RoomLiveChat } from './RoomLiveChat';
 import { PlayerIdentityBadge } from './VerifiedAccountBadge';
 import type { PirateTitleCode } from '../games/elo';
-import type { FriendEntry } from '../services/accountProtocol';
+import { BOT_DIFFICULTY_ELO, type FriendEntry } from '../services/accountProtocol';
 import { AccountApiError, inviteFriendToRoom } from '../services/accountService';
 
 import {
@@ -873,23 +873,40 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
                 </span>
               </div>
               <div className="grid grid-cols-3 gap-2">
-                {DIFFICULTY_OPTIONS.map((opt) => (
-                  <button
-                    key={opt.value}
-                    type="button"
-                    disabled={!canEditBotDifficulty}
-                    onClick={() => onUpdateRules({ ...sharedRules, botDifficulty: opt.value })}
-                    className={`py-2 px-1 rounded-lg text-[11px] sm:text-xs font-semibold transition-colors whitespace-nowrap ${
-                      !hasBots
-                        ? 'bg-[#110c09]/50 border border-white/5 text-[#6f624e] cursor-not-allowed'
-                        : sharedRules.botDifficulty === opt.value
-                          ? 'bg-[#d4a74a] text-[#140e09]'
-                          : 'bg-[#110c09] border border-white/10 text-[#d6cbb8] hover:border-white/25'
-                    } ${!canEdit && hasBots ? 'opacity-75 cursor-default' : canEditBotDifficulty ? 'cursor-pointer' : ''}`}
-                  >
-                    {opt.label}
-                  </button>
-                ))}
+                {DIFFICULTY_OPTIONS.map((opt) => {
+                  const isSelected = hasBots && sharedRules.botDifficulty === opt.value;
+                  return (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      data-testid={`bot-difficulty-${opt.value}`}
+                      disabled={!canEditBotDifficulty}
+                      onClick={() => onUpdateRules({ ...sharedRules, botDifficulty: opt.value })}
+                      className={`py-1.5 sm:py-2 px-1 rounded-lg transition-colors flex flex-col items-center justify-center gap-0.5 whitespace-nowrap ${
+                        !hasBots
+                          ? 'bg-[#110c09]/50 border border-white/5 text-[#6f624e] cursor-not-allowed'
+                          : isSelected
+                            ? 'bg-[#d4a74a] text-[#140e09]'
+                            : 'bg-[#110c09] border border-white/10 text-[#d6cbb8] hover:border-white/25'
+                      } ${!canEdit && hasBots ? 'opacity-75 cursor-default' : canEditBotDifficulty ? 'cursor-pointer' : ''}`}
+                    >
+                      <span className="text-[11px] sm:text-xs font-semibold leading-tight">
+                        {opt.label}
+                      </span>
+                      <span
+                        className={`text-[9.5px] sm:text-[10px] font-mono-num leading-tight ${
+                          !hasBots
+                            ? 'text-[#5a4f3f]'
+                            : isSelected
+                              ? 'text-[#140e09]/80 font-semibold'
+                              : 'text-[#9e8d73]'
+                        }`}
+                      >
+                        {BOT_DIFFICULTY_ELO[opt.value]} ELO
+                      </span>
+                    </button>
+                  );
+                })}
               </div>
             </div>
 

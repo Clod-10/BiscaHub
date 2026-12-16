@@ -87,13 +87,13 @@ import { shouldShowRoomLiveChat } from '../../utils/liveChat';
 import { soundFx } from '../../utils/sound';
 import {
   BID_BALANCE_BANNER_DURATION_MS,
+  buildMobileHandRows,
   computeTrickCollectionVector,
   getCardFlightOrigin,
   getCenterTrickDragUiState,
   getCounterClockwiseOpponentLayout,
   getDesktopFanMetrics,
   getDesktopHandContainerClass,
-  getMobileFanMetrics,
   getOpponentVisibleHand,
   getTrickCompleteTimings,
   PARROT_FLIGHT_DURATION_MS,
@@ -2148,10 +2148,10 @@ export const GameTable: React.FC<GameTableProps> = ({
     return () => window.removeEventListener('keydown', listener);
   }, []);
 
-  const mobileFanMaxWidth = Math.min(326, Math.max(256, viewportWidth - 44));
-  const mobileFanMetrics = useMemo(
-    () => getMobileFanMetrics(displayedHand.length, mobileFanMaxWidth),
-    [displayedHand.length, mobileFanMaxWidth]
+  const mobileFanMaxWidth = Math.min(540, Math.max(256, viewportWidth - 36));
+  const mobileHandRows = useMemo(
+    () => buildMobileHandRows(displayedHand, mobileFanMaxWidth),
+    [displayedHand, mobileFanMaxWidth]
   );
   const desktopFanMetrics = useMemo(
     () => getDesktopFanMetrics(displayedHand.length),
@@ -3275,55 +3275,70 @@ export const GameTable: React.FC<GameTableProps> = ({
                 </div>
               )}
 
-              {/* Mobile fan layout */}
-              <div data-testid="mobile-hand" className="flex sm:hidden items-end justify-center w-full pt-4 pb-1">
-                {displayedHand.map((card, idx) => {
-                  const isInteractive = canHumanPlayNow
-                    ? legalHumanCards.has(card.id)
-                    : canHumanPremoveNow;
-                  const isSelected = isInteractive && selectedCardId === card.id;
-                  const isDimmed = canHumanPlayNow && !legalHumanCards.has(card.id);
-                  const fan = mobileFanMetrics.items[idx] ?? {
-                    overlapPx: 0,
-                    rotateDeg: 0,
-                    archPx: 0,
-                  };
+              {/* Mobile fan layout (1 row for <= 5 cards, 2 balanced overlapping curved rows for 6..8 cards) */}
+              <div data-testid="mobile-hand" className="flex sm:hidden flex-col items-center justify-center w-full pt-2 pb-1">
+                {mobileHandRows.map((row, rowIdx) => {
+                  const rowHasSelected = row.cards.some((c) => {
+                    const interactive = canHumanPlayNow ? legalHumanCards.has(c.id) : canHumanPremoveNow;
+                    return interactive && selectedCardId === c.id;
+                  });
                   return (
                     <div
-                      key={`${match.roundIndex}-${card.id}`}
-                      className="transition-transform duration-150 origin-bottom"
-                      style={{
-                        marginLeft: idx === 0 ? 0 : `-${fan.overlapPx}px`,
-                        transform: isSelected
-                          ? 'translateY(-4px) rotate(0deg)'
-                          : `rotate(${fan.rotateDeg}deg) translateY(${fan.archPx}px)`,
-                        zIndex: isSelected ? 40 : idx + 1,
-                      }}
+                      key={`mobile-row-${rowIdx}`}
+                      className={`relative flex items-end justify-center w-full pt-1 ${
+                        rowIdx > 0 ? '-mt-9' : ''
+                      } ${rowHasSelected ? 'z-30' : rowIdx === 0 ? 'z-10' : 'z-20'}`}
                     >
-                      <div
-                        className="animate-card-deal"
-                        style={{ animationDelay: `${idx * 40}ms` }}
-                      >
-                        <PirateCard
-                          suit={card.suit}
-                          rank={card.rank}
-                          size="md"
-                          faceDown={isBlindRound}
-                          highlight={
-                            isSelected
-                              ? 'selected'
-                              : isInteractive
-                                ? 'playable'
-                                : isDimmed
-                                  ? 'dimmed'
-                                  : 'none'
-                          }
-                          disabled={!isInteractive}
-                          onClick={isInteractive ? () => handleCardTap(card.id) : undefined}
-                          onSwipePlay={isInteractive ? () => handleCardSwipe(card.id) : undefined}
-                          onDragStateChange={handleCardDragStateChange}
-                        />
-                      </div>
+                      {row.cards.map((card, idx) => {
+                        const isInteractive = canHumanPlayNow
+                          ? legalHumanCards.has(card.id)
+                          : canHumanPremoveNow;
+                        const isSelected = isInteractive && selectedCardId === card.id;
+                        const isDimmed = canHumanPlayNow && !legalHumanCards.has(card.id);
+                        const fan = row.metrics.items[idx] ?? {
+                          overlapPx: 0,
+                          rotateDeg: 0,
+                          archPx: 0,
+                        };
+                        return (
+                          <div
+                            key={`${match.roundIndex}-${card.id}`}
+                            className="transition-transform duration-150 origin-bottom"
+                            style={{
+                              marginLeft: idx === 0 ? 0 : `-${fan.overlapPx}px`,
+                              transform: isSelected
+                                ? 'translateY(-4px) rotate(0deg)'
+                                : `rotate(${fan.rotateDeg}deg) translateY(${fan.archPx}px)`,
+                              zIndex: isSelected ? 50 : idx + 1,
+                            }}
+                          >
+                            <div
+                              className="animate-card-deal"
+                              style={{ animationDelay: `${(rowIdx * 5 + idx) * 36}ms` }}
+                            >
+                              <PirateCard
+                                suit={card.suit}
+                                rank={card.rank}
+                                size="md"
+                                faceDown={isBlindRound}
+                                highlight={
+                                  isSelected
+                                    ? 'selected'
+                                    : isInteractive
+                                      ? 'playable'
+                                      : isDimmed
+                                        ? 'dimmed'
+                                        : 'none'
+                                }
+                                disabled={!isInteractive}
+                                onClick={isInteractive ? () => handleCardTap(card.id) : undefined}
+                                onSwipePlay={isInteractive ? () => handleCardSwipe(card.id) : undefined}
+                                onDragStateChange={handleCardDragStateChange}
+                              />
+                            </div>
+                          </div>
+                        );
+                      })}
                     </div>
                   );
                 })}

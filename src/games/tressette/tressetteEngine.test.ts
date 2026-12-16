@@ -795,7 +795,7 @@ test('all 12 Tressette official badges calculate accurately across tricks, hands
   assert.equal(s2.awardEvents?.some((e) => e.kind === 'asso_bastoni_taken' && e.playerId === 'p1'), true);
 
   // 2. End-of-match: Re dei Pirati, Divinità (< 2 pt/hand strictly), Miracolato, Ivano, Sarto (NO xN even on 2 Cappotti!),
-  // Re dei Boschi (ties shared), Spazzino (>= 4 extra), Intoccabile (0 pt non-Cappotto), Armadio & ARMADIO.
+  // Re dei Boschi (ties shared), Spazzino (>= 3 extra), Intoccabile (0 pt non-Cappotto), Armadio & ARMADIO.
   const fullBadgeMatch: TressetteMatchState = {
     ...base,
     phase: 'GAME_OVER',
@@ -804,6 +804,7 @@ test('all 12 Tressette official badges calculate accurately across tricks, hands
     loserId: 'p4',
     awardEvents: [
       { kind: 'armadio', playerId: 'p1', roundNumber: 1 },
+      { kind: 'armadio', playerId: 'p1', roundNumber: 2 },
       { kind: 'armadio_a_parete', playerId: 'p2', roundNumber: 2 },
       { kind: 'bastonato', playerId: 'p2', roundNumber: 1, trickIndex: 2 },
       { kind: 'bastonato', playerId: 'p2', roundNumber: 2, trickIndex: 3 },
@@ -862,6 +863,7 @@ test('all 12 Tressette official badges calculate accurately across tricks, hands
     rowP1.awards.map((a) => a.id),
     ['re_dei_pirati', 'divinita', 'armadio', 'intoccabile']
   );
+  assert.equal(getTressetteFinalStandingsAwardSuffix(rowP1.awards.find((a) => a.id === 'armadio')!), 'x2');
   assert.equal(getTressetteFinalStandingsAwardSuffix(rowP1.awards.find((a) => a.id === 'intoccabile')!), 'x2');
 
   assert.ok(rowP2.awards.some((a) => a.id === 'armadio_a_parete'));
@@ -895,6 +897,6 @@ test('all 12 Tressette official badges calculate accurately across tricks, hands
   const statsP1 = statsRows.find((r) => r.playerId === 'p1')!;
   assert.equal(statsP1.badges.re_dei_pirati, 1);
   assert.equal(statsP1.badges.divinita, 1);
-  assert.equal(statsP1.badges.armadio, 1);
+  assert.equal(statsP1.badges.armadio, 2);
   assert.equal(statsP1.badges.intoccabile, 2);
 });

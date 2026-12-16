@@ -4,6 +4,7 @@ import { PIRATE_AWARD_DEFINITIONS } from '../games/bisca/biscaEngine';
 import { TRESSETTE_AWARD_DEFINITIONS } from '../games/tressette/tressetteEngine';
 import {
   ALL_GAME_TYPES,
+  DEFAULT_GAME_TYPE,
   GAME_CATALOG,
   isPlayableGameType,
   type GameType,
@@ -164,7 +165,7 @@ function getColumnsForGame(gameType: GameType): SortColumnDef[] {
 
 export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
   isOpen,
-  initialGameType = 'bisca',
+  initialGameType = DEFAULT_GAME_TYPE,
   currentUserId,
   isLoggedIn,
   onSignIn,
@@ -179,10 +180,21 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
   const [error, setError] = useState<string | null>(null);
   const requestSeqRef = React.useRef(0);
 
+  const handleClose = useCallback(() => {
+    requestSeqRef.current += 1;
+    setGameType(DEFAULT_GAME_TYPE);
+    setSortBy('elo');
+    setSortDir('desc');
+    setData(null);
+    setError(null);
+    setLoading(false);
+    onClose();
+  }, [onClose]);
+
   useEffect(() => {
     if (!isOpen) {
       requestSeqRef.current += 1;
-      setGameType(initialGameType);
+      setGameType(DEFAULT_GAME_TYPE);
       setSortBy('elo');
       setSortDir('desc');
       setData(null);
@@ -191,6 +203,8 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
       return;
     }
     setGameType(initialGameType);
+    setSortBy('elo');
+    setSortDir('desc');
   }, [isOpen, initialGameType]);
 
   const activeGameMeta = GAME_CATALOG[gameType];
@@ -234,11 +248,11 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
   useEffect(() => {
     if (!isOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') handleClose();
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isOpen, onClose]);
+  }, [isOpen, handleClose]);
 
   if (!isOpen) return null;
 
@@ -259,7 +273,7 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
       aria-labelledby="leaderboard-modal-title"
       data-testid="leaderboard-modal"
       onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
+        if (e.target === e.currentTarget) handleClose();
       }}
     >
       <div className="w-full max-w-5xl max-h-[92dvh] flex flex-col rounded-xl bg-[#19120d] border border-[#d4a74a]/45 shadow-2xl text-[#f5ecd8] overflow-hidden animate-modal-panel">
@@ -282,7 +296,7 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
           </div>
           <button
             type="button"
-            onClick={onClose}
+            onClick={handleClose}
             aria-label="Chiudi classifica"
             className="p-2 rounded-lg text-[#cbbba0] hover:text-white hover:bg-white/10 cursor-pointer shrink-0"
           >

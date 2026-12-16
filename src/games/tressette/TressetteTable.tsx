@@ -1638,7 +1638,7 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
     return () => window.removeEventListener('keydown', listener);
   }, []);
 
-  const mobileFanMaxWidth = Math.min(326, Math.max(256, viewportWidth - 44));
+  const mobileFanMaxWidth = Math.min(540, Math.max(256, viewportWidth - 36));
   const mobileHandRows = useMemo(
     () => buildTressetteMobileHandRows(displayedHand, mobileFanMaxWidth),
     [displayedHand, mobileFanMaxWidth]
@@ -2512,7 +2512,7 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
                   </div>
                 )}
 
-              {/* Mobile Hand (1 row for <= 8 cards, 2 compact overlapping curved rows for 9-10 cards) */}
+              {/* Mobile Hand (1 row for <= 5 cards, 2 balanced overlapping curved rows for 6-10 cards) */}
               <div
                 data-testid="mobile-hand"
                 className="flex sm:hidden flex-col items-center justify-center w-full pt-2 pb-1"

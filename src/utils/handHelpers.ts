@@ -90,16 +90,16 @@ export function getMobileFanMetrics(
     };
   }
 
-  // Fit comfortably inside 360px phones (~326px inner dock width) while keeping cards tappable.
+  // Fit comfortably inside phones while keeping 4-5 card rows uncluttered and 6+ fallback compact.
   const overlapMap: Record<number, number> = {
-    4: 24,
-    5: 40,
     6: 50,
     7: 58,
     8: 64,
   };
-  const baseOverlap = overlapMap[count] ?? requiredOverlap;
-  const overlapPx = Math.min(72, Math.max(baseOverlap, requiredOverlap));
+  const overlapPx =
+    count <= 5
+      ? Math.min(72, requiredOverlap)
+      : Math.min(72, Math.max(overlapMap[count] ?? requiredOverlap, requiredOverlap));
   const maxAngle = count >= 7 ? 3.5 : 3;
   const center = (count - 1) / 2;
 
@@ -113,6 +113,48 @@ export function getMobileFanMetrics(
   });
 
   return { overlapPx, items };
+}
+
+export interface MobileHandRow {
+  cards: CardInstance[];
+  metrics: {
+    overlapPx: number;
+    items: MobileFanStyle[];
+  };
+}
+
+/**
+ * Splits mobile hand into balanced curved rows across all card counts:
+ * - 1..5 cards: single spacious curved fan row
+ * - 6..10 cards: 2 balanced overlapping rows (3+3, 4+3, 4+4, 5+4, 5+5)
+ *   so cards remain easy to read and tap on Android apps and mobile browsers.
+ */
+export function buildMobileHandRows(
+  hand: readonly CardInstance[],
+  maxWidthPx: number = 326
+): MobileHandRow[] {
+  if (hand.length === 0) return [];
+  if (hand.length <= 5) {
+    return [
+      {
+        cards: [...hand],
+        metrics: getMobileFanMetrics(hand.length, maxWidthPx),
+      },
+    ];
+  }
+  const topCount = Math.ceil(hand.length / 2);
+  const topRow = hand.slice(0, topCount);
+  const bottomRow = hand.slice(topCount);
+  return [
+    {
+      cards: topRow,
+      metrics: getMobileFanMetrics(topRow.length, maxWidthPx),
+    },
+    {
+      cards: bottomRow,
+      metrics: getMobileFanMetrics(bottomRow.length, maxWidthPx),
+    },
+  ];
 }
 
 export interface SwipeDragResult {
