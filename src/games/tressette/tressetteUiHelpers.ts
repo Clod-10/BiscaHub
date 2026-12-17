@@ -193,7 +193,7 @@ export function getTressettePlayConstraintHint(params: {
  * Trick completion timing aligned with server `tressetteAdapter.ts`:
  * - Normal trick: 800ms collect, 1150ms advance
  * - Trick containing Asso di Bastoni (+11): 1450ms collect, 1850ms advance
- * - Final trick of the hand: >= 4650ms collect, >= 5000ms advance
+ * - Final trick of the hand: >= 1650ms collect, >= 2000ms advance
  */
 export function getTressetteTrickTimings(
   tableTrick: readonly TressettePlayedCard[],
@@ -217,8 +217,8 @@ export function getTressetteTrickTimings(
 
   return {
     hasAssoDiBastoni,
-    collectDelayMs: Math.max(4650, baseCollect),
-    advanceDelayMs: Math.max(5000, baseAdvance),
+    collectDelayMs: Math.max(1650, baseCollect),
+    advanceDelayMs: Math.max(2000, baseAdvance),
   };
 }
 

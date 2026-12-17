@@ -158,19 +158,19 @@ test('getSwipeTowardCenterOffset steers left cards right-up and right cards left
   assert.ok(rightCardDrag.rot < 0);
 });
 
-test('getTrickCompleteTimings adds 2000ms pause when live stamps appear on the trick and enforces >=5000ms on final trick of round', () => {
+test('getTrickCompleteTimings adds 2000ms pause when live stamps appear on the trick and enforces >=2000ms on final trick of round', () => {
   const normal = getTrickCompleteTimings(false);
   const withStamps = getTrickCompleteTimings(true);
   assert.equal(withStamps.collectDelayMs - normal.collectDelayMs, 2000);
   assert.equal(withStamps.advanceDelayMs - normal.advanceDelayMs, 2000);
 
   const finalNormal = getTrickCompleteTimings(false, true);
-  assert.equal(finalNormal.advanceDelayMs, 5000);
-  assert.equal(finalNormal.collectDelayMs, 4650);
+  assert.equal(finalNormal.advanceDelayMs, 2000);
+  assert.equal(finalNormal.collectDelayMs, 1650);
 
   const finalWithStamps = getTrickCompleteTimings(true, true);
-  assert.equal(finalWithStamps.advanceDelayMs, 5000);
-  assert.equal(finalWithStamps.collectDelayMs, 4650);
+  assert.equal(finalWithStamps.advanceDelayMs, 3150);
+  assert.equal(finalWithStamps.collectDelayMs, 2800);
 });
 
 test('shouldPlayCountdownTick ticks once per second on human turn during final 5..1 seconds only', () => {

@@ -73,7 +73,7 @@ describe('Tressette server adapter & multi-game room lifecycle', () => {
     assert.equal(state.rules.targetScore, 71);
     assert.equal(state.rules.turnTimerSeconds, 0);
     assert.equal(state.rules.botDifficulty, 'intermedio');
-    assert.equal(state.rules.botPersonalities, true);
+    assert.equal(state.rules.botPersonalities, false);
 
     // Update Tressette rules (valid targetScore 51)
     const updRes = applyClientAction({
@@ -135,7 +135,7 @@ describe('Tressette server adapter & multi-game room lifecycle', () => {
     assert.ok(isBiscaRules(state.rules));
     assert.equal(state.rules.turnTimerSeconds, 0);
     assert.equal(state.rules.botDifficulty, 'intermedio');
-    assert.equal(state.rules.botPersonalities, true);
+    assert.equal(state.rules.botPersonalities, false);
 
     // Switch back to Tressette resets rules to Tressette defaults & adds 3rd bot -> start_match succeeds!
     applyClientAction({
@@ -149,7 +149,7 @@ describe('Tressette server adapter & multi-game room lifecycle', () => {
     assert.equal(state.rules.targetScore, 71);
     assert.equal(state.rules.turnTimerSeconds, 0);
     assert.equal(state.rules.botDifficulty, 'intermedio');
-    assert.equal(state.rules.botPersonalities, true);
+    assert.equal(state.rules.botPersonalities, false);
     assert.equal(state.rules.leggeIvanEnabled, false);
     applyClientAction({
       state,
@@ -952,8 +952,8 @@ describe('Tressette server adapter & multi-game room lifecycle', () => {
     assert.equal(asTressetteMatch(state).phase, 'TRICK_COMPLETE');
     assert.equal(
       state.trickAdvanceAt,
-      stepNow + 5_000,
-      'Final trick of Tressette hand must wait 5000ms before ROUND_SUMMARY, matching Bisca'
+      stepNow + 2_000,
+      'Final trick of Tressette hand must wait 2000ms before ROUND_SUMMARY, matching Bisca'
     );
 
     const advanceAt = (state.trickAdvanceAt ?? stepNow) + 5;

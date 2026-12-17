@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createMatch, DEFAULT_BISCA_RULES, type BiscaMatchState } from './biscaEngine';
-import { chooseSmartBotPlay, evaluateDifficileTrapOpportunity } from './biscaAi';
+import { chooseSmartBotDeclaration, chooseSmartBotPlay, evaluateDifficileTrapOpportunity } from './biscaAi';
 
 function buildDifficileMatch(overrides: Partial<BiscaMatchState>): BiscaMatchState {
   const base = createMatch(
@@ -752,6 +752,134 @@ test('leading with [Asso di Denari, non-Ace] and 1 trick needed saves Asso di De
     'coppe-7',
     'Leading non-Ace guarantees exact 1 trick via Asso di Denari (min if coppe-7 wins, max if coppe-7 loses)'
   );
+});
+
+test('Maestro Bisca AI is strictly non-clairvoyant on both blind 1-card bids and multi-card rounds', () => {
+  // 1. Blind 1-card bid: mutating bot own hidden card MUST NOT alter declaration!
+  const blindBase = buildDifficileMatch({
+    rules: { ...DEFAULT_BISCA_RULES, botDifficulty: 'maestro', initialCards: 1, initialLives: 3 },
+    roundSequence: [1],
+    roundIndex: 0,
+    phase: 'BIDDING',
+    turnIndex: 0,
+    leadPlayerIndex: 0,
+    dealerIndex: 2,
+    players: [
+      {
+        id: 'bot-1',
+        name: 'Bot1',
+        isBot: true,
+        lives: 3,
+        eliminated: false,
+        declaration: null,
+        tricksWon: 0,
+        hand: [{ id: 'denari-1', suit: 'denari', rank: 1 }],
+      },
+      {
+        id: 'p2',
+        name: 'Opp2',
+        isBot: false,
+        lives: 3,
+        eliminated: false,
+        declaration: null,
+        tricksWon: 0,
+        hand: [{ id: 'coppe-9', suit: 'coppe', rank: 9 }],
+      },
+      {
+        id: 'p3',
+        name: 'Opp3',
+        isBot: true,
+        lives: 3,
+        eliminated: false,
+        declaration: null,
+        tricksWon: 0,
+        hand: [{ id: 'bastoni-2', suit: 'bastoni', rank: 2 }],
+      },
+    ],
+  });
+  const blindBidAce = chooseSmartBotDeclaration(blindBase, 'bot-1', () => 0.25);
+  const blindMutated: BiscaMatchState = {
+    ...blindBase,
+    players: blindBase.players.map((p, idx) =>
+      idx === 0 ? { ...p, hand: [{ id: 'bastoni-3', suit: 'bastoni', rank: 3 }] } : p
+    ),
+  };
+  const blindBidWeak = chooseSmartBotDeclaration(blindMutated, 'bot-1', () => 0.25);
+  assert.equal(blindBidAce, blindBidWeak);
+
+  // 2. Multi-card bid & play: swapping opponent hands MUST NOT change Maestro choice!
+  const multiBidBase = buildDifficileMatch({
+    rules: { ...DEFAULT_BISCA_RULES, botDifficulty: 'maestro', initialCards: 3, initialLives: 3 },
+    roundSequence: [3, 2, 1],
+    roundIndex: 0,
+    phase: 'BIDDING',
+    turnIndex: 0,
+    leadPlayerIndex: 0,
+    dealerIndex: 2,
+    players: [
+      {
+        id: 'bot-1',
+        name: 'Bot1',
+        isBot: true,
+        lives: 3,
+        eliminated: false,
+        declaration: null,
+        tricksWon: 0,
+        hand: [
+          { id: 'denari-10', suit: 'denari', rank: 10 },
+          { id: 'coppe-5', suit: 'coppe', rank: 5 },
+          { id: 'bastoni-2', suit: 'bastoni', rank: 2 },
+        ],
+      },
+      {
+        id: 'p2',
+        name: 'Opp2',
+        isBot: false,
+        lives: 3,
+        eliminated: false,
+        declaration: null,
+        tricksWon: 0,
+        hand: [
+          { id: 'denari-1', suit: 'denari', rank: 1 },
+          { id: 'denari-9', suit: 'denari', rank: 9 },
+          { id: 'denari-8', suit: 'denari', rank: 8 },
+        ],
+      },
+      {
+        id: 'p3',
+        name: 'Opp3',
+        isBot: true,
+        lives: 3,
+        eliminated: false,
+        declaration: null,
+        tricksWon: 0,
+        hand: [
+          { id: 'bastoni-3', suit: 'bastoni', rank: 3 },
+          { id: 'spade-4', suit: 'spade', rank: 4 },
+          { id: 'coppe-2', suit: 'coppe', rank: 2 },
+        ],
+      },
+    ],
+  });
+  const bidA = chooseSmartBotDeclaration(multiBidBase, 'bot-1', () => 0.4);
+  const multiBidSwapped: BiscaMatchState = {
+    ...multiBidBase,
+    players: [multiBidBase.players[0], { ...multiBidBase.players[1], hand: multiBidBase.players[2].hand }, { ...multiBidBase.players[2], hand: multiBidBase.players[1].hand }],
+  };
+  const bidB = chooseSmartBotDeclaration(multiBidSwapped, 'bot-1', () => 0.4);
+  assert.equal(bidA, bidB);
+
+  const playBase: BiscaMatchState = {
+    ...multiBidBase,
+    phase: 'PLAYING',
+    players: multiBidBase.players.map((p) => ({ ...p, declaration: 1 })),
+  };
+  const playSwapped: BiscaMatchState = {
+    ...multiBidSwapped,
+    phase: 'PLAYING',
+    players: multiBidSwapped.players.map((p) => ({ ...p, declaration: 1 })),
+  };
+  assert.deepEqual(chooseSmartBotPlay(playBase, 'bot-1'), chooseSmartBotPlay(playSwapped, 'bot-1'));
 });
 
 

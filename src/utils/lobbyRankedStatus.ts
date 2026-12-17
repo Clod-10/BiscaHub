@@ -1,6 +1,9 @@
 import type { BotDifficulty } from '../games/bisca/biscaEngine';
 import { DEFAULT_GAME_TYPE, GAME_CATALOG, type GameType } from '../games/gameTypes';
-import { RANKED_SOLO_MIN_BOTS } from '../services/accountProtocol';
+import {
+  RANKED_SOLO_MIN_BOTS,
+  isRankedBotDifficulty,
+} from '../services/accountProtocol';
 import type { LobbyPlayer } from '../services/realtimeProtocol';
 
 export interface LobbyRankedStatusInput {
@@ -23,8 +26,8 @@ export interface LobbyRankedStatus {
  * - Offline matches are never ranked (recorded in offline stats only).
  * - Online matches are ranked when:
  *   1. Table has 2..8 players.
- *   2. If any bots are present, bot difficulty is Avanzato ('difficile').
- *   3. At least 2 logged-in humans are seated, OR 1 logged-in human vs >= RANKED_SOLO_MIN_BOTS (3) Avanzato bots.
+ *   2. If any bots are present, bot difficulty is Avanzato ('difficile') or Maestro ('maestro').
+ *   3. At least 2 logged-in humans are seated, OR 1 logged-in human vs >= RANKED_SOLO_MIN_BOTS (3) Avanzato/Maestro bots.
  */
 export function evaluateLobbyRankedStatus(input: LobbyRankedStatusInput): LobbyRankedStatus {
   const {
@@ -63,7 +66,8 @@ export function evaluateLobbyRankedStatus(input: LobbyRankedStatusInput): LobbyR
   }
 
   const hasBots = botCount > 0;
-  const botsAreAdvanced = !hasBots || botDifficulty === 'difficile';
+  const botsAreAdvanced = !hasBots || isRankedBotDifficulty(botDifficulty);
+  const botTierText = botDifficulty === 'maestro' ? 'Maestro' : 'Avanzati';
   const gameMeta = GAME_CATALOG[gameType] ?? GAME_CATALOG[DEFAULT_GAME_TYPE];
   const enoughPlayers =
     players.length >= gameMeta.minPlayers && players.length <= gameMeta.maxPlayers;
@@ -77,9 +81,9 @@ export function evaluateLobbyRankedStatus(input: LobbyRankedStatusInput): LobbyR
     if (verifiedHumanCount >= 2 && !hasBots) {
       detail = 'Valida per ELO e classifica globale.';
     } else if (verifiedHumanCount >= 2) {
-      detail = 'Valida per ELO e classifica globale (con bot Avanzati).';
+      detail = `Valida per ELO e classifica globale (con bot ${botTierText}).`;
     } else {
-      detail = `Valida per ELO e classifica globale (1 giocatore loggato contro ${botCount} bot Avanzati).`;
+      detail = `Valida per ELO e classifica globale (1 giocatore loggato contro ${botCount} bot ${botTierText}).`;
     }
 
     if (currentUserId && !isCurrentUserVerified) {
@@ -97,7 +101,7 @@ export function evaluateLobbyRankedStatus(input: LobbyRankedStatusInput): LobbyR
     return {
       isRanked: false,
       label: 'Partita non classificata',
-      detail: `Serve almeno un giocatore loggato (almeno 2 loggati, oppure 1 loggato con almeno ${RANKED_SOLO_MIN_BOTS} bot Avanzati).`,
+      detail: `Serve almeno un giocatore loggato (almeno 2 loggati, oppure 1 loggato con almeno ${RANKED_SOLO_MIN_BOTS} bot Avanzati o Maestro).`,
     };
   }
 
@@ -106,13 +110,13 @@ export function evaluateLobbyRankedStatus(input: LobbyRankedStatusInput): LobbyR
       return {
         isRanked: false,
         label: 'Partita non classificata',
-        detail: `Imposta i bot su Avanzato e aggiungi almeno ${RANKED_SOLO_MIN_BOTS} bot (oppure un altro giocatore loggato).`,
+        detail: `Imposta i bot su Avanzato o Maestro e aggiungi almeno ${RANKED_SOLO_MIN_BOTS} bot (oppure un altro giocatore loggato).`,
       };
     }
     return {
       isRanked: false,
       label: 'Partita non classificata',
-      detail: 'Imposta la difficoltà dei bot su Avanzato per renderla classificata (altrimenti conta nelle statistiche offline).',
+      detail: 'Imposta la difficoltà dei bot su Avanzato o Maestro per renderla classificata (altrimenti conta nelle statistiche offline).',
     };
   }
 
@@ -122,14 +126,14 @@ export function evaluateLobbyRankedStatus(input: LobbyRankedStatusInput): LobbyR
       return {
         isRanked: false,
         label: 'Partita non classificata',
-        detail: `Invita almeno un altro giocatore loggato oppure aggiungi almeno ${RANKED_SOLO_MIN_BOTS} bot Avanzati.`,
+        detail: `Invita almeno un altro giocatore loggato oppure aggiungi almeno ${RANKED_SOLO_MIN_BOTS} bot Avanzati o Maestro.`,
       };
     }
 
     return {
       isRanked: false,
       label: 'Partita non classificata',
-      detail: `Da solo servono almeno ${RANKED_SOLO_MIN_BOTS} bot Avanzati (${missingBots === 1 ? 'ne manca 1' : `ne mancano ${missingBots}`}) oppure un altro giocatore loggato.`,
+      detail: `Da solo servono almeno ${RANKED_SOLO_MIN_BOTS} bot Avanzati o Maestro (${missingBots === 1 ? 'ne manca 1' : `ne mancano ${missingBots}`}) oppure un altro giocatore loggato.`,
     };
   }
 
@@ -137,7 +141,7 @@ export function evaluateLobbyRankedStatus(input: LobbyRankedStatusInput): LobbyR
     return {
       isRanked: false,
       label: 'Partita non classificata',
-      detail: `Servono almeno ${gameMeta.minPlayers} giocatori o bot Avanzati per iniziare una partita classificata di ${gameMeta.fullTitle}.`,
+      detail: `Servono almeno ${gameMeta.minPlayers} giocatori o bot Avanzati/Maestro per iniziare una partita classificata di ${gameMeta.fullTitle}.`,
     };
   }
 

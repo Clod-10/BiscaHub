@@ -654,3 +654,52 @@ test('Tressette bot personalities diverge cleanly across Principiante, Intermedi
     assert.ok(anyDiff, `Expected Will Turner vs Pintel personality divergence at ${diff}`);
   }
 });
+
+test('Maestro Tressette AI is strictly non-clairvoyant (ignores hidden opponent hands and hidden 7p removed 5)', () => {
+  const rng = makeSeededRng(777);
+  const match7 = createTressetteMatch(
+    makePlayers(7),
+    { targetScore: 71, botDifficulty: 'maestro', botPersonalities: false },
+    rng
+  );
+  // Advance a couple cards legally so tableTrick & trickHistory have state
+  let cur = match7;
+  for (let i = 0; i < 3; i++) {
+    const p = cur.players[cur.turnIndex];
+    const legal = getLegalCardsForTressettePlay({
+      hand: p.hand,
+      tableTrick: cur.tableTrick,
+      trickIndex: cur.trickIndex,
+    });
+    cur = playTressetteCard(cur, p.id, legal[0].id);
+  }
+  const actor = cur.players[cur.turnIndex];
+  const baseChoice = chooseTressetteBotPlay(cur, actor.id, 'maestro', makeSeededRng(1234));
+
+  // Mutate opponents' hands (permuting hidden cards across opponents) AND swap hidden removed 5!
+  const opponents = cur.players
+    .map((p, idx) => ({ p, idx }))
+    .filter(({ idx }) => idx !== cur.turnIndex);
+  const oppHandsSwapped = cur.players.map((p) => ({ ...p, hand: [...p.hand] }));
+  const opp0Cards = oppHandsSwapped[opponents[0].idx].hand;
+  const opp1Cards = oppHandsSwapped[opponents[1].idx].hand;
+  if (opp0Cards.length > 0 && opp1Cards.length > 0) {
+    const tmp = opp0Cards[0];
+    opp0Cards[0] = opp1Cards[0];
+    opp1Cards[0] = tmp;
+  }
+  // Also tamper unexposed removedCards (if exposed is e.g. coppe-5, swap unexposed in removedCards!)
+  const tamperedRemoved = cur.removedCards.map((rc) =>
+    rc.id !== cur.exposedRemovedCard?.id && rc.rank === 5
+      ? { ...rc, suit: 'bastoni' as const, id: 'bastoni-5' }
+      : rc
+  );
+
+  const mutated: TressetteMatchState = {
+    ...cur,
+    players: oppHandsSwapped,
+    removedCards: tamperedRemoved,
+  };
+  const mutatedChoice = chooseTressetteBotPlay(mutated, actor.id, 'maestro', makeSeededRng(1234));
+  assert.equal(mutatedChoice.id, baseChoice.id);
+});

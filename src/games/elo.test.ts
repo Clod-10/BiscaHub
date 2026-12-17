@@ -21,10 +21,13 @@ import {
   formatEloMilestoneMessage,
   getEloTier,
   getHighestPirateTitleCode,
+  getBotDifficultyElo,
   getLifetimePirateTitle,
   getPirateTitleByCode,
   GOD_BOT_THEORETICAL_ELO,
   INITIAL_ELO,
+  isRankedBotDifficulty,
+  MAESTRO_BOT_ELO_BY_GAME,
   PIRATE_TITLES,
   resolvePlayerBaseKFactor,
   resolvePlayerMaxSingleMatchLoss,
@@ -632,4 +635,23 @@ test('computeMatchLuckWeight scales Tressette targetScore cleanly around default
       computeMatchLuckWeight({ tressetteTargetScore: 71 }) <
         computeMatchLuckWeight({ tressetteTargetScore: 101 })
   );
+});
+
+test('Maestro difficulty is ranked-eligible and uses calibrated per-game ELO anchors', () => {
+  assert.ok(BOT_DIFFICULTY_ELO.maestro > ADVANCED_BOT_ELO);
+  assert.equal(getBotDifficultyElo('principiante', 'bisca'), 1000);
+  assert.equal(getBotDifficultyElo('intermedio', 'tressette_perdere'), 1500);
+  assert.equal(getBotDifficultyElo('difficile', 'bisca'), ADVANCED_BOT_ELO);
+  assert.equal(getBotDifficultyElo('maestro', 'bisca'), MAESTRO_BOT_ELO_BY_GAME.bisca);
+  assert.equal(
+    getBotDifficultyElo('maestro', 'tressette_perdere'),
+    MAESTRO_BOT_ELO_BY_GAME.tressette_perdere
+  );
+  assert.ok(MAESTRO_BOT_ELO_BY_GAME.bisca > ADVANCED_BOT_ELO);
+  assert.ok(MAESTRO_BOT_ELO_BY_GAME.tressette_perdere > ADVANCED_BOT_ELO);
+
+  assert.equal(isRankedBotDifficulty('principiante'), false);
+  assert.equal(isRankedBotDifficulty('intermedio'), false);
+  assert.equal(isRankedBotDifficulty('difficile'), true);
+  assert.equal(isRankedBotDifficulty('maestro'), true);
 });

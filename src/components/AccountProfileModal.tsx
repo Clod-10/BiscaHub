@@ -82,6 +82,7 @@ const BOT_DIFFICULTY_ROWS: { key: BotDifficulty; label: string }[] = [
   { key: 'principiante', label: 'Principiante' },
   { key: 'intermedio', label: 'Intermedio' },
   { key: 'difficile', label: 'Avanzato' },
+  { key: 'maestro', label: 'Maestro' },
 ];
 
 function formatItalianDate(tsMs: number): string {
@@ -1127,9 +1128,14 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
                       <Bot className="w-3.5 h-3.5" />
                       Statistiche Offline
                     </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                       {BOT_DIFFICULTY_ROWS.map(({ key, label }) => {
-                        const off = gameSection.offlineByDifficulty[key];
+                        const off = gameSection.offlineByDifficulty[key] ?? {
+                          gamesPlayed: 0,
+                          wins: 0,
+                          winRate: 0,
+                          bestWinStreak: 0,
+                        };
                         return (
                           <div
                             key={key}
@@ -1315,8 +1321,6 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
                           type="button"
                           disabled={busy}
                           onClick={() => {
-                            setSelectedGame(isPlayableGameType(initialGameTypeRef.current) ? initialGameTypeRef.current : 'bisca');
-                            setBadgeScope('online');
                             setEditingNick(false);
                             setNickError(null);
                           }}
@@ -1408,8 +1412,6 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
                         disabled={busy || isInOnlineRoom}
                         data-testid="profile-delete-btn"
                         onClick={() => {
-                          setSelectedGame(isPlayableGameType(initialGameTypeRef.current) ? initialGameTypeRef.current : 'bisca');
-                          setBadgeScope('online');
                           setEditingNick(false);
                           setDeleteError(null);
                           setConfirmDeleteOpen(true);

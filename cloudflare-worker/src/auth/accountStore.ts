@@ -43,7 +43,12 @@ const MAX_PUSH_TOKENS_PER_USER = 5;
 const SESSION_TTL_MS = 90 * 24 * 60 * 60 * 1000; // 90 days
 const SESSION_TOUCH_INTERVAL_MS = 60 * 60 * 1000; // Refresh last_used_at at most hourly
 const EXCHANGE_CODE_TTL_MS = 60 * 1000; // 60 seconds single-use
-const BOT_DIFFICULTIES: readonly BotDifficulty[] = ['principiante', 'intermedio', 'difficile'];
+const BOT_DIFFICULTIES: readonly BotDifficulty[] = [
+  'principiante',
+  'intermedio',
+  'difficile',
+  'maestro',
+];
 
 interface UserRow {
   id: string;

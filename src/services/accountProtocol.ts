@@ -23,11 +23,29 @@ export const RANKED_SOLO_MIN_BOTS = 3;
 export const INITIAL_ELO = 1000;
 export const ADVANCED_BOT_ELO = 2000;
 export const GOD_BOT_THEORETICAL_ELO = 3000;
+export const MAESTRO_BOT_ELO_BY_GAME: Readonly<Record<GameType, number>> = {
+  bisca: 2050,
+  tressette_perdere: 2080,
+  briscola_chiamata: 2200,
+};
 export const BOT_DIFFICULTY_ELO: Readonly<Record<BotDifficulty, number>> = {
   principiante: 1000,
   intermedio: 1500,
   difficile: ADVANCED_BOT_ELO,
+  maestro: MAESTRO_BOT_ELO_BY_GAME.bisca,
 };
+export function getBotDifficultyElo(
+  difficulty: BotDifficulty,
+  gameType: GameType = 'bisca'
+): number {
+  if (difficulty === 'maestro') {
+    return MAESTRO_BOT_ELO_BY_GAME[gameType] ?? BOT_DIFFICULTY_ELO.maestro;
+  }
+  return BOT_DIFFICULTY_ELO[difficulty];
+}
+export function isRankedBotDifficulty(difficulty: BotDifficulty): boolean {
+  return difficulty === 'difficile' || difficulty === 'maestro';
+}
 
 const ALLOWED_NICKNAME_RE = /^[\p{L}\p{N}_\- .]+$/u;
 

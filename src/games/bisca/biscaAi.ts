@@ -23,6 +23,7 @@ import {
   BASELINE_BOT_TABLE_ADAPT_STRENGTH,
   getBotPersonalityForName,
 } from './botPersonalities';
+import { chooseBiscaMaestroDeclaration, chooseBiscaMaestroPlay } from './biscaMaestroAi';
 
 const SUIT_WEIGHTS: Record<EngineSuit, number> = {
   denari: 4,
@@ -31,7 +32,7 @@ const SUIT_WEIGHTS: Record<EngineSuit, number> = {
   bastoni: 1,
 };
 
-const FULL_DECK_CATALOG: CardInstance[] = (() => {
+export const FULL_DECK_CATALOG: CardInstance[] = (() => {
   const suits: EngineSuit[] = ['bastoni', 'spade', 'coppe', 'denari'];
   const ranks: EngineRank[] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
   const out: CardInstance[] = [];
@@ -49,16 +50,16 @@ const FULL_DECK_CATALOG: CardInstance[] = (() => {
   return out;
 })();
 
-const CARD_ID_TO_DECK_IDX = new Map<string, number>(
+export const CARD_ID_TO_DECK_IDX = new Map<string, number>(
   FULL_DECK_CATALOG.map((c, idx) => [c.id, idx])
 );
-const DECK_SCORES = FULL_DECK_CATALOG.map((c) =>
+export const DECK_SCORES = FULL_DECK_CATALOG.map((c) =>
   c.suit === 'denari' && c.rank === 1
     ? 10000
     : SUIT_WEIGHTS[c.suit] * 100 + c.rank
 );
 
-function buildUnseenWinProbTable(
+export function buildUnseenWinProbTable(
   unseenSortedAsc: CardInstance[],
   numOpps: number
 ): Float64Array {
@@ -76,14 +77,14 @@ function buildUnseenWinProbTable(
   return table;
 }
 
-interface SimBaseContext {
+export interface SimBaseContext {
   eliminated: boolean[];
   activeTotal: number;
   baseSeenMask: Uint8Array;
   baseTrickScores: { playerIdx: number; score: number }[];
 }
 
-function buildSimBaseContext(state: BiscaMatchState): SimBaseContext {
+export function buildSimBaseContext(state: BiscaMatchState): SimBaseContext {
   const eliminated = state.players.map((p) => p.eliminated);
   let activeTotal = 0;
   for (let i = 0; i < eliminated.length; i++) {
@@ -108,7 +109,7 @@ function buildSimBaseContext(state: BiscaMatchState): SimBaseContext {
   return { eliminated, activeTotal, baseSeenMask, baseTrickScores };
 }
 
-function sortHandAscInPlace(hand: CardInstance[]): void {
+export function sortHandAscInPlace(hand: CardInstance[]): void {
   // Insertion sort is fastest for tiny 1..8 card hands (zero comparator closure overhead)
   for (let i = 1; i < hand.length; i++) {
     const cur = hand[i];
@@ -122,22 +123,22 @@ function sortHandAscInPlace(hand: CardInstance[]): void {
   }
 }
 
-function isAceDenari(card: CardInstance): boolean {
+export function isAceDenari(card: CardInstance): boolean {
   return card.suit === 'denari' && card.rank === 1;
 }
 
-function cardScore(card: CardInstance, aceChoice: AceDenariChoice = 'max'): number {
+export function cardScore(card: CardInstance, aceChoice: AceDenariChoice = 'max'): number {
   if (isAceDenari(card)) {
     return aceChoice === 'max' ? 10000 : -10000;
   }
   return SUIT_WEIGHTS[card.suit] * 100 + card.rank;
 }
 
-function getCardsForCurrentRound(state: BiscaMatchState): number {
+export function getCardsForCurrentRound(state: BiscaMatchState): number {
   return state.roundSequence[state.roundIndex % state.roundSequence.length];
 }
 
-function getNextAliveIdx(eliminatedFlags: boolean[], fromIndex: number): number {
+export function getNextAliveIdx(eliminatedFlags: boolean[], fromIndex: number): number {
   const n = eliminatedFlags.length;
   for (let step = 1; step <= n; step++) {
     const idx = (fromIndex - step + n) % n;
@@ -167,7 +168,7 @@ function createMulberry32(seed: number): () => number {
   };
 }
 
-function getUnseenCards(state: BiscaMatchState, excludeCards: CardInstance[]): CardInstance[] {
+export function getUnseenCards(state: BiscaMatchState, excludeCards: CardInstance[]): CardInstance[] {
   const seenIds = new Set<string>(excludeCards.map((c) => c.id));
   for (const c of state.playedInRound ?? []) {
     seenIds.add(c.id);
@@ -178,7 +179,7 @@ function getUnseenCards(state: BiscaMatchState, excludeCards: CardInstance[]): C
   return FULL_DECK_CATALOG.filter((c) => !seenIds.has(c.id));
 }
 
-function pickNearestValidBid(
+export function pickNearestValidBid(
   rawEstimate: number,
   cardsCount: number,
   forbidden: number | null
@@ -196,7 +197,7 @@ function pickNearestValidBid(
   return Math.min(cardsCount, upper);
 }
 
-function getForbiddenBid(state: BiscaMatchState, playerIndex: number): number | null {
+export function getForbiddenBid(state: BiscaMatchState, playerIndex: number): number | null {
   const activePlayers = state.players.filter((p) => !p.eliminated);
   const cardsCount = getCardsForCurrentRound(state);
   if (cardsCount === 1 || playerIndex !== state.dealerIndex) {
@@ -213,7 +214,7 @@ function getForbiddenBid(state: BiscaMatchState, playerIndex: number): number | 
   return forbidden >= 0 && forbidden <= cardsCount ? forbidden : null;
 }
 
-function getSeatOffsetFromLeader(
+export function getSeatOffsetFromLeader(
   players: BiscaMatchState['players'],
   leadIndex: number,
   targetIdx: number
@@ -230,7 +231,7 @@ function getSeatOffsetFromLeader(
   return offset;
 }
 
-function scoreBidWithRlNet(
+export function scoreBidWithRlNet(
   hand: CardInstance[],
   cardsCount: number,
   activePlayers: number,
@@ -347,7 +348,7 @@ function sampleOpponentHands(
  * Infer soft upper-bound card scores for opponents who already played in the current trick
  * and failed to overtake the table best despite still needing tricks.
  */
-function inferTableTrickUpperBounds(
+export function inferTableTrickUpperBounds(
   state: BiscaMatchState,
   botIdx: number
 ): Map<number, number> {
@@ -389,7 +390,7 @@ function inferTableTrickUpperBounds(
  * winning candidates + `(m - k)` lower/mid ducking cards (instead of `m` mediocre cards),
  * and softly respects current-trick upper-bound evidence.
  */
-function sampleOpponentHandsAvanzato(
+export function sampleOpponentHandsAvanzato(
   state: BiscaMatchState,
   botIdx: number,
   unseenSortedAsc: CardInstance[],
@@ -529,12 +530,12 @@ function sampleOpponentHandsAvanzato(
   return { hands, usedPureUniform: usePureUniform };
 }
 
-interface SimCandidate {
+export interface SimCandidate {
   card: CardInstance;
   aceChoice?: AceDenariChoice;
 }
 
-function listCandidateActions(hand: CardInstance[]): SimCandidate[] {
+export function listCandidateActions(hand: CardInstance[]): SimCandidate[] {
   const candidates: SimCandidate[] = [];
   for (const card of hand) {
     if (isAceDenari(card)) {
@@ -758,7 +759,7 @@ function pickPlayoutMove(
  * improves dangerous-card shedding while opponents still want tricks,
  * 2-card endgame tempo control, and 1vs1 lead discipline.
  */
-function pickPlayoutMoveAvanzato(
+export function pickPlayoutMoveAvanzato(
   hand: CardInstance[],
   declaration: number,
   tricksWon: number,
@@ -1021,7 +1022,7 @@ function pickPlayoutMoveAvanzato(
   return { card: nonAce[0] ?? sorted[0] };
 }
 
-function computeWorldLikelihood(
+export function computeWorldLikelihood(
   state: BiscaMatchState,
   botIdx: number,
   hands: CardInstance[][],
@@ -1062,7 +1063,7 @@ function computeWorldLikelihood(
   return Math.max(0.05, Math.exp(logLik));
 }
 
-function estimateImplicitDeclarationsFast(
+export function estimateImplicitDeclarationsFast(
   state: BiscaMatchState,
   hands: CardInstance[][],
   unseenSortedAsc: CardInstance[],
@@ -1108,7 +1109,7 @@ function estimateImplicitDeclarationsFast(
   });
 }
 
-function maxUnseenOpponentScore(
+export function maxUnseenOpponentScore(
   seenMask: Uint8Array,
   actorHand: CardInstance[]
 ): number {
@@ -1132,7 +1133,7 @@ function maxUnseenOpponentScore(
   return maxScore;
 }
 
-function simulateRestOfRound(
+export function simulateRestOfRound(
   state: BiscaMatchState,
   actorIdx: number,
   evalBotIdx: number,
@@ -1413,7 +1414,7 @@ function scoreRoundOutcome(
  * values avoiding low-life danger, strongly rewards eliminating rivals,
  * and scales pressure cleanly between bidding and playing.
  */
-function scoreMatchAwareOutcome(
+export function scoreMatchAwareOutcome(
   botWon: number,
   botDecl: number,
   botLives: number,
@@ -1450,7 +1451,7 @@ function scoreMatchAwareOutcome(
  * uses only opponents' visible forehead cards and public declarations to compute
  * the posterior distribution over the bot's own hidden card, plus Bonus Balù utility.
  */
-function chooseBlindDeclarationAvanzato(
+export function chooseBlindDeclarationAvanzato(
   state: BiscaMatchState,
   bot: BiscaMatchState['players'][number],
   alivePlayers: BiscaMatchState['players'],
@@ -1596,6 +1597,10 @@ export function chooseSmartBotDeclaration(
   const botIdx = state.players.findIndex((p) => p.id === botId);
   const bot = state.players[botIdx];
   if (!bot) return 0;
+
+  if (difficulty === 'maestro') {
+    return chooseBiscaMaestroDeclaration(state, botId, rng);
+  }
 
   const cardsCount = getCardsForCurrentRound(state);
   const forbidden = getForbiddenBid(state, botIdx);
@@ -2088,7 +2093,7 @@ export function chooseSmartBotDeclaration(
   return bestBid;
 }
 
-function scoreCandidatesWithDmcQNet(
+export function scoreCandidatesWithDmcQNet(
   state: BiscaMatchState,
   botIdx: number,
   candidates: SimCandidate[],
@@ -2146,7 +2151,7 @@ function scoreCandidatesWithDmcQNet(
  * finishes Trick 1, records whether bot won or lost Trick 1, and returns the round score
  * for EVERY legal Trick-2 continuation so the caller averages across worlds BEFORE taking max!
  */
-function evaluateInfoSetTrick2Branches(
+export function evaluateInfoSetTrick2Branches(
   state: BiscaMatchState,
   botIdx: number,
   initialHands: CardInstance[][],
@@ -2623,7 +2628,7 @@ interface AceSabotageEval {
  *   - As 'max': steal a trick that 1+ opponents on the table committed to / desperately need.
  *   - As 'min': duck beneath an already-satisfied opponent so they are forced to take an unwanted trick.
  */
-function evaluateAceDenariEndgameSabotage(
+export function evaluateAceDenariEndgameSabotage(
   state: BiscaMatchState,
   botIdx: number,
   cand: { card: CardInstance; aceChoice?: AceDenariChoice },
@@ -2782,6 +2787,10 @@ export function chooseSmartBotPlay(
       return { cardId: only.id, aceChoice: needsTricks ? 'max' : 'min' };
     }
     return { cardId: only.id };
+  }
+
+  if (difficulty === 'maestro') {
+    return chooseBiscaMaestroPlay(state, botId);
   }
 
   const candidates = listCandidateActions(legal);

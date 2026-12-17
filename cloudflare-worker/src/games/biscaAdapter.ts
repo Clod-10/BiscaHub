@@ -50,7 +50,7 @@ export const PREMOVE_ACTION_DELAY_MS = 140;
 const VALID_LIVES = new Set([1, 2, 3, 5]);
 const VALID_CARDS = new Set([3, 4, 5, 6, 8]);
 const VALID_TIMERS = new Set([0, 15, 20, 30]);
-const VALID_DIFFICULTIES = new Set(['principiante', 'intermedio', 'difficile']);
+const VALID_DIFFICULTIES = new Set(['principiante', 'intermedio', 'difficile', 'maestro']);
 
 const BISCA_ACTION_TYPES = new Set<ClientWsMessage['type']>([
   'bid',
@@ -105,7 +105,7 @@ function getTrickCompleteAdvanceMs(
 ): number {
   const extraPauseMs = hasLiveStamps ? 2_000 : 0;
   const baseAdvanceMs = 1_150 + extraPauseMs;
-  return isFinalTrickOfRound ? Math.max(5_000, baseAdvanceMs) : baseAdvanceMs;
+  return isFinalTrickOfRound ? Math.max(2_000, baseAdvanceMs) : baseAdvanceMs;
 }
 
 function countLiveTrapAwards(match: BiscaMatchState): number {
@@ -400,7 +400,7 @@ export const biscaServerAdapter: ServerGameAdapter<BiscaRules, BiscaMatchState> 
   },
 
   isBotDifficultyRanked(rules: BiscaRules): boolean {
-    return rules.botDifficulty === 'difficile';
+    return rules.botDifficulty === 'difficile' || rules.botDifficulty === 'maestro';
   },
 
   getMatchLuckContext(rules: BiscaRules): MatchLuckContext {

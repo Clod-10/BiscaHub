@@ -38,7 +38,7 @@ export const DEFAULT_TRESSETTE_RULES: TressetteRules = {
   targetScore: DEFAULT_TRESSETTE_TARGET_SCORE,
   turnTimerSeconds: 0,
   botDifficulty: 'intermedio',
-  botPersonalities: true,
+  botPersonalities: false,
   leggeIvanEnabled: false,
 };
 
@@ -215,6 +215,7 @@ export interface TressetteMatchState {
   phase: TressettePhase;
   tableTrick: TressettePlayedCard[];
   lastTrick: TressettePlayedCard[];
+  trickHistory?: TressettePlayedCard[][];
   playedInRound: CardInstance[];
   /** All cards removed from the 40-card deck for this hand (four 4s in 6p; four 4s + random 5 in 7p). */
   removedCards: CardInstance[];
@@ -277,7 +278,12 @@ export interface TressetteMatchPlayerStatsRow {
 const ALL_SUITS: readonly EngineSuit[] = ['denari', 'coppe', 'spade', 'bastoni'];
 const ALL_RANKS: readonly EngineRank[] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
 const ALLOWED_TIMERS = new Set([0, 15, 20, 30]);
-const ALLOWED_DIFFICULTIES = new Set<BotDifficulty>(['principiante', 'intermedio', 'difficile']);
+const ALLOWED_DIFFICULTIES = new Set<BotDifficulty>([
+  'principiante',
+  'intermedio',
+  'difficile',
+  'maestro',
+]);
 const ALLOWED_TARGETS = new Set<number>(TRESSETTE_TARGET_SCORE_OPTIONS);
 
 /**
@@ -696,6 +702,7 @@ export function dealTressetteHand(
     phase: 'PLAYING',
     tableTrick: [],
     lastTrick: [],
+    trickHistory: [],
     playedInRound: [],
     removedCards,
     exposedRemovedCard,
@@ -751,6 +758,7 @@ export function createTressetteMatch(
     phase: 'PLAYING',
     tableTrick: [],
     lastTrick: [],
+    trickHistory: [],
     playedInRound: [],
     removedCards: [],
     exposedRemovedCard: null,
@@ -940,6 +948,7 @@ export function advanceAfterTressetteTrick(
       leadPlayerIndex: winnerIndex,
       turnIndex: winnerIndex,
       lastTrick: [...state.tableTrick],
+      trickHistory: [...(state.trickHistory ?? []), [...state.tableTrick]],
       tableTrick: [],
       lastTrickMessage: null,
     };

@@ -7,6 +7,9 @@ import {
   BOT_DIFFICULTY_ELO,
   GOD_BOT_THEORETICAL_ELO,
   INITIAL_ELO,
+  MAESTRO_BOT_ELO_BY_GAME,
+  getBotDifficultyElo,
+  isRankedBotDifficulty,
 } from '../services/accountProtocol';
 
 export interface EloParticipant {
@@ -576,4 +579,7 @@ export {
   BOT_DIFFICULTY_ELO,
   GOD_BOT_THEORETICAL_ELO,
   INITIAL_ELO,
+  MAESTRO_BOT_ELO_BY_GAME,
+  getBotDifficultyElo,
+  isRankedBotDifficulty,
 };

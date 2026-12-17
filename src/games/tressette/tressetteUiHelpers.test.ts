@@ -175,8 +175,8 @@ describe('tressetteUiHelpers — sorting, hints, timings, and score tones', () =
       [{ playerId: 'p1', card: card('coppe', 3) }],
       true
     );
-    assert.equal(finalTrick.collectDelayMs, 4650);
-    assert.equal(finalTrick.advanceDelayMs, 5000);
+    assert.equal(finalTrick.collectDelayMs, 1650);
+    assert.equal(finalTrick.advanceDelayMs, 2000);
   });
 
   it('classifies cumulative score tones relative to targetScore', () => {

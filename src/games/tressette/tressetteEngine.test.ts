@@ -588,7 +588,7 @@ test('normalizeTressetteRules clamps invalid targetScore, timer, and botDifficul
       targetScore: 101,
       turnTimerSeconds: 20,
       botDifficulty: 'difficile',
-      botPersonalities: true,
+      botPersonalities: false,
       leggeIvanEnabled: false,
     }
   );

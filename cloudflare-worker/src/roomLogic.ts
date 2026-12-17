@@ -11,8 +11,8 @@ import {
   type PirateTitleCode,
 } from '../../src/games/elo';
 import {
-  ADVANCED_BOT_ELO,
   RANKED_SOLO_MIN_BOTS,
+  getBotDifficultyElo,
   isSpecialRuleId,
   type AbandonVerdict,
   type SpecialRuleId,
@@ -2124,7 +2124,7 @@ export function buildOnlineMatchScoringPayload(
       bots.push({
         id: s.playerId,
         rank: s.rank,
-        elo: ADVANCED_BOT_ELO,
+        elo: getBotDifficultyElo(state.rules.botDifficulty, adapter.gameType),
       });
       continue;
     }

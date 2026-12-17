@@ -63,7 +63,7 @@ test('online solo logged-in player requires at least 3 Avanzato bots', () => {
     ],
   });
   assert.equal(withThreeIntermediateBots.isRanked, false);
-  assert.match(withThreeIntermediateBots.detail, /Avanzato/i);
+  assert.match(withThreeIntermediateBots.detail, /Avanzato o Maestro/i);
 });
 
 test('online match with 2 logged-in humans is ranked without bots or with Avanzato bots, unranked with non-Avanzato bots', () => {
@@ -193,6 +193,21 @@ test('tressette_perdere ranked status enforces 4..8 seats and Avanzato bots clea
     ],
   });
   assert.equal(soloThreeIntermediateBots.isRanked, false);
-  assert.match(soloThreeIntermediateBots.detail, /Avanzato/i);
+  assert.match(soloThreeIntermediateBots.detail, /Avanzato o Maestro/i);
+
+  const soloThreeMaestroBots = evaluateLobbyRankedStatus({
+    isOnline: true,
+    gameType: 'tressette_perdere',
+    botDifficulty: 'maestro',
+    currentUserId: 'u1',
+    verifiedAccountsByUid: { u1: 'acc-1' },
+    players: [
+      { id: 'u1', isBot: false },
+      { id: 'bot-1', isBot: true },
+      { id: 'bot-2', isBot: true },
+      { id: 'bot-3', isBot: true },
+    ],
+  });
+  assert.equal(soloThreeMaestroBots.isRanked, true);
 });
 

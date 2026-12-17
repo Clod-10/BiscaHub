@@ -92,6 +92,7 @@ const DIFFICULTY_OPTIONS: { value: BotDifficulty; label: string }[] = [
   { value: 'principiante', label: 'Principiante' },
   { value: 'intermedio', label: 'Intermedio' },
   { value: 'difficile', label: 'Avanzato' },
+  { value: 'maestro', label: 'Maestro' },
 ];
 
 export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
@@ -874,7 +875,7 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
                     : DIFFICULTY_OPTIONS.find((o) => o.value === sharedRules.botDifficulty)?.label ?? 'Intermedio'}
                 </span>
               </div>
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                 {DIFFICULTY_OPTIONS.map((opt) => {
                   const isSelected = hasBots && sharedRules.botDifficulty === opt.value;
                   return (
@@ -904,7 +905,7 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
                               : 'text-[#9e8d73]'
                         }`}
                       >
-                        {BOT_DIFFICULTY_ELO[opt.value]} ELO
+                        {opt.value === 'maestro' ? 'max teorico' : `${BOT_DIFFICULTY_ELO[opt.value]} ELO`}
                       </span>
                     </button>
                   );

@@ -564,12 +564,12 @@ export const RulesModal: React.FC<RulesModalProps> = ({
                     1 giocatore loggato contro almeno {RANKED_SOLO_MIN_BOTS} bot
                   </span>
                   . Se nella stanza sono presenti bot, devono essere tutti di livello{' '}
-                  <span className="font-semibold text-[#f5d078]">
-                    Avanzato (valutati {ADVANCED_BOT_ELO} ELO)
-                  </span>
-                  ; le partite online con bot non Avanzati, con un solo giocatore loggato contro
-                  soli ospiti anonimi oppure con meno di {RANKED_SOLO_MIN_BOTS} bot Avanzati in
-                  solitaria non incidono sull’ELO e vengono registrate nelle statistiche offline. Se
+                    <span className="font-semibold text-[#f5d078]">
+                      Avanzato (valutati {ADVANCED_BOT_ELO} ELO) o Maestro (max teorico)
+                    </span>
+                    ; le partite online con bot Principiante o Intermedio, con un solo giocatore loggato contro
+                    soli ospiti anonimi oppure con meno di {RANKED_SOLO_MIN_BOTS} bot Avanzati o Maestro in
+                    solitaria non incidono sull’ELO e vengono registrate nelle statistiche offline. Se
                   un giocatore loggato si disconnette durante una partita classificata e l’host lo
                   affida a un bot, l’host sceglie il verdetto:{' '}
                   <span className="font-semibold text-[#f5d078]">Sconfitta</span> (ultimo posto ai
@@ -974,12 +974,12 @@ export const RulesModal: React.FC<RulesModalProps> = ({
                     1 giocatore loggato contro almeno {RANKED_SOLO_MIN_BOTS} bot
                   </span>
                   . Se nella stanza sono presenti bot, devono essere tutti di livello{' '}
-                  <span className="font-semibold text-[#f5d078]">
-                    Avanzato (valutati {ADVANCED_BOT_ELO} ELO)
-                  </span>
-                  ; le partite online con bot non Avanzati, con un solo giocatore loggato contro
-                  soli ospiti anonimi oppure con meno di {RANKED_SOLO_MIN_BOTS} bot Avanzati in
-                  solitaria non incidono sull’ELO e vengono registrate nelle statistiche offline. Se
+                    <span className="font-semibold text-[#f5d078]">
+                      Avanzato (valutati {ADVANCED_BOT_ELO} ELO) o Maestro (max teorico)
+                    </span>
+                    ; le partite online con bot Principiante o Intermedio, con un solo giocatore loggato contro
+                    soli ospiti anonimi oppure con meno di {RANKED_SOLO_MIN_BOTS} bot Avanzati o Maestro in
+                    solitaria non incidono sull’ELO e vengono registrate nelle statistiche offline. Se
                   un giocatore loggato si disconnette durante una partita classificata e l’host lo
                   affida a un bot, l’host sceglie il verdetto:{' '}
                   <span className="font-semibold text-[#f5d078]">Sconfitta</span> (ultimo posto ai

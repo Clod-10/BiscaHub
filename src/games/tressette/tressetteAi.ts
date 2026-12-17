@@ -18,6 +18,7 @@ import {
   TRESSETTE_HAND_TOTAL_POINTS,
   type TressetteMatchState,
 } from './tressetteEngine';
+import { chooseTressetteMaestroPlay } from './tressetteMaestroAi';
 
 const ALL_SUITS: readonly EngineSuit[] = ['denari', 'coppe', 'spade', 'bastoni'];
 const ALL_RANKS: readonly EngineRank[] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
@@ -29,7 +30,7 @@ const SUIT_TO_IDX: Readonly<Record<EngineSuit, number>> = {
 };
 const BASTONI_SUIT_IDX = 3;
 
-interface FastCard {
+export interface FastCard {
   id: string;
   suitIdx: number; // 0=denari, 1=coppe, 2=spade, 3=bastoni
   suit: EngineSuit;
@@ -65,7 +66,7 @@ const FAST_DECK: readonly FastCard[] = (() => {
 
 const CARD_ID_TO_FAST = new Map<string, FastCard>(FAST_DECK.map((c) => [c.id, c]));
 
-function toFastCard(card: CardInstance): FastCard {
+export function toFastCard(card: CardInstance): FastCard {
   const found = CARD_ID_TO_FAST.get(card.id);
   if (found) return found;
   const suitIdx = SUIT_TO_IDX[card.suit];
@@ -207,7 +208,7 @@ export function getTressettePersonalityTraits(
 // PUBLIC KNOWLEDGE & HYPERGEOMETRIC PROBABILITY
 // ============================================================================
 
-interface PublicTableKnowledge {
+export interface PublicTableKnowledge {
   playerCount: number;
   botIdx: number;
   remainingAfterMe: number;
@@ -235,7 +236,7 @@ interface PublicTableKnowledge {
   myPointsToThreshold: number;
 }
 
-function buildPublicKnowledge(state: TressetteMatchState, botIdx: number): PublicTableKnowledge {
+export function buildPublicKnowledge(state: TressetteMatchState, botIdx: number): PublicTableKnowledge {
   const playerCount = state.players.length;
   const bot = state.players[botIdx];
   const seenDeckMask = new Uint8Array(40);
@@ -342,7 +343,7 @@ function buildPublicKnowledge(state: TressetteMatchState, botIdx: number): Publi
   };
 }
 
-function getCurrentTrickState(state: TressetteMatchState): {
+export function getCurrentTrickState(state: TressetteMatchState): {
   leadSuitIdx: number;
   winningPower: number;
   winningPlayerId: string;
@@ -488,7 +489,7 @@ function computeHypergeometricWinProb(
  * Evaluates a candidate legal move heuristically (LOWER penalty score = BETTER move).
  * Used at full strength by `difficile` (Stage 1 + light tie-breaker) and at moderate depth by `intermedio`.
  */
-function scoreCandidatePenalty(params: {
+export function scoreCandidatePenalty(params: {
   card: FastCard;
   legalFast: readonly FastCard[];
   myHandFast: readonly FastCard[];
@@ -817,7 +818,7 @@ function scoreCandidatePenalty(params: {
  * retries + augmenting 1-step repair swaps so known voids are NEVER violated whenever a
  * valid assignment exists.
  */
-function sampleDeterminizedHands(
+export function sampleDeterminizedHands(
   state: TressetteMatchState,
   info: PublicTableKnowledge,
   rng: () => number
@@ -1023,7 +1024,7 @@ export function sampleConsistentTressetteHands(
 /**
  * Detects if any player currently threatens Cappotto inside a rollout (only player with >= 10 integer pts).
  */
-function findRolloutCappottoThreat(handThirds: Int32Array, n: number): number {
+export function findRolloutCappottoThreat(handThirds: Int32Array, n: number): number {
   let scorers = 0;
   let onlyIdx = -1;
   let onlyPts = 0;
@@ -1043,7 +1044,7 @@ function findRolloutCappottoThreat(handThirds: Int32Array, n: number): number {
  * Includes Trick-1 Bastoni legality, Asso di Bastoni hunting, void creation when holding Asso,
  * Sciacquone penultimate-trick awareness, and live Cappotto defense/offense.
  */
-function pickFastRolloutCard(
+export function pickFastRolloutCard(
   hand: FastCard[],
   playerIdx: number,
   leadSuitIdx: number, // -1 if leading
@@ -1265,7 +1266,7 @@ function pickFastRolloutCard(
  * Computes final hand penalty (including truncation, Sciacquone, Cappotto, match outcome,
  * and subtle personality target shaping) from terminal `handThirds` and `lastTrickWinnerIdx`.
  */
-function scoreTerminalHand(
+export function scoreTerminalHand(
   state: TressetteMatchState,
   info: PublicTableKnowledge,
   handThirds: Int32Array,
@@ -1345,7 +1346,7 @@ function scoreTerminalHand(
 /**
  * Returns legal indices inside `hand` for fast rollout/endgame recursion.
  */
-function getFastLegalIndices(
+export function getFastLegalIndices(
   hand: readonly FastCard[],
   leadSuitIdx: number,
   trickIndex: number
@@ -1429,7 +1430,7 @@ function evalForcedFinalTrickForPlayer(
  * Exact opponent best-response for the last-to-play opponent on the penultimate trick (`hand.length === 2`),
  * where both choices immediately lead to the 100% forced final trick!
  */
-function pickExactPenultimateLastOpponentCard(
+export function pickExactPenultimateLastOpponentCard(
   hands: FastCard[][],
   handThirds: Int32Array,
   playerIdx: number,
@@ -1476,7 +1477,7 @@ function pickExactPenultimateLastOpponentCard(
  * When `exactEndgame` is true and `hands[botIdx].length <= 3`, every future bot turn branches
  * over ALL legal cards and takes the exact minimum penalty (catching every Sciacquone & Cappotto line).
  */
-function simulateFromMidTrick(
+export function simulateFromMidTrick(
   state: TressetteMatchState,
   info: PublicTableKnowledge,
   hands: FastCard[][],
@@ -1617,7 +1618,7 @@ function simulateFromMidTrick(
 /**
  * Simulates one full remaining hand from the current state after playing `candidateCard`.
  */
-function simulateHandRollout(
+export function simulateHandRollout(
   state: TressetteMatchState,
   info: PublicTableKnowledge,
   baseHands: FastCard[][],
@@ -1719,7 +1720,7 @@ function choosePrincipiantePlay(
       worstOpponentIdx = i;
     }
   }
-  const hasLowBastoni = myHandFast.some((c) => c.suitIdx === BASTONI_SUIT_IDX && c.power <= 6);
+  const hasHighBastoni = myHandFast.some((c) => c.suitIdx === BASTONI_SUIT_IDX && c.power > 7);
   const hasPersonalities = traits.personalityId !== 'neutral';
 
   let best = legalFast[0];
@@ -1741,7 +1742,7 @@ function choosePrincipiantePlay(
           fc.suitIdx === BASTONI_SUIT_IDX &&
           fc.power <= 5 &&
           !fc.isAssoBastoni &&
-          !hasLowBastoni
+          !hasHighBastoni
         ) {
           penalty -= (traits.bastoniHuntBonus - 1) * 2.2;
         }
@@ -1782,7 +1783,7 @@ function choosePrincipiantePlay(
 // PUBLIC ENTRY POINT
 // ============================================================================
 
-function canonicalizeBotHand(hand: readonly CardInstance[]): CardInstance[] {
+export function canonicalizeBotHand(hand: readonly CardInstance[]): CardInstance[] {
   return [...hand].sort((a, b) => {
     const suitDiff = SUIT_TO_IDX[a.suit] - SUIT_TO_IDX[b.suit];
     if (suitDiff !== 0) return suitDiff;
@@ -1823,6 +1824,10 @@ export function chooseTressetteBotPlay(
   }
   if (legalCards.length === 1) {
     return legalCards[0];
+  }
+
+  if (difficulty === 'maestro') {
+    return chooseTressetteMaestroPlay(state, botId, rng);
   }
 
   const legalFast = legalCards.map(toFastCard);

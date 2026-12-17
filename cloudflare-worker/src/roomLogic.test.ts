@@ -1,6 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { DEFAULT_BISCA_RULES } from '../../src/games/bisca/biscaEngine';
+import { getBotDifficultyElo } from '../../src/services/accountProtocol';
 import {
   applyClientAction,
   applyRecordedMatchEloUpdates,
@@ -2773,5 +2774,84 @@ describe('Server game adapter & registry', () => {
     assert.ok(scoring !== null);
     assert.equal(scoring!.humans.length, 1);
     assert.equal(scoring!.bots.length, 3);
+  });
+
+  it('marks Maestro bot rooms ranked and assigns calibrated per-game Maestro bot ELO', () => {
+    const t0 = 2_000_000;
+    for (const gameType of ['bisca', 'tressette_perdere'] as const) {
+      const hostUid = 'pirate_host_maestro';
+      const { state } = createInitialRoomState({
+        roomCode: gameType === 'bisca' ? 'MSTBSC' : 'MSTTRS',
+        hostUid,
+        hostName: 'Claudio',
+        accountUserId: 'usr_claudio',
+        nowMs: t0,
+      });
+      const connected = new Set([hostUid]);
+      if (gameType === 'tressette_perdere') {
+        const sw = applyClientAction({
+          state,
+          uid: hostUid,
+          msg: { type: 'set_game_type', gameType: 'tressette_perdere' },
+          connectedUids: connected,
+          nowMs: t0 + 10,
+        });
+        assert.equal(sw.ok, true);
+      }
+
+      for (const botName of ['Barbossa', 'Davy Jones', 'Jack Sparrow']) {
+        const add = applyClientAction({
+          state,
+          uid: hostUid,
+          msg: { type: 'add_bot', botName },
+          connectedUids: connected,
+          nowMs: t0 + 20,
+        });
+        assert.equal(add.ok, true);
+      }
+
+      const upd = applyClientAction({
+        state,
+        uid: hostUid,
+        msg: { type: 'update_rules', rules: { ...state.rules, botDifficulty: 'maestro' } },
+        connectedUids: connected,
+        nowMs: t0 + 30,
+      });
+      assert.equal(upd.ok, true);
+
+      const start = applyClientAction({
+        state,
+        uid: hostUid,
+        msg: { type: 'start_match' },
+        connectedUids: connected,
+        nowMs: t0 + 40,
+      });
+      assert.equal(start.ok, true);
+      assert.equal(state.matchRanked, true);
+      assert.ok(state.match);
+
+      state.match.phase = 'GAME_OVER';
+      state.match.winnerIds = [hostUid];
+      if (gameType === 'bisca') {
+        const m = state.match as import('../../src/games/bisca/biscaEngine').BiscaMatchState;
+        m.players = m.players.map((p) => ({
+          ...p,
+          eliminated: p.id !== hostUid,
+          lives: p.id === hostUid ? 2 : 0,
+        }));
+      } else {
+        const m = state.match as import('../../src/games/tressette/tressetteEngine').TressetteMatchState;
+        m.players = m.players.map((p, idx) => ({
+          ...p,
+          score: p.id === hostUid ? 10 : 60 + idx * 5,
+        }));
+      }
+
+      const payload = buildOnlineMatchScoringPayload(state);
+      assert.ok(payload !== null);
+      assert.equal(payload.bots.length, 3);
+      const expectedElo = getBotDifficultyElo('maestro', gameType);
+      assert.ok(payload.bots.every((b) => b.elo === expectedElo));
+    }
   });
 });

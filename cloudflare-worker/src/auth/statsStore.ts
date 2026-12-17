@@ -11,7 +11,12 @@ import { isGameType, type GameType } from '../../../src/games/gameTypes';
 import type { OfflineMatchStatsRequest } from '../../../src/services/accountProtocol';
 import type { RealtimePlayerEloDelta } from '../../../src/services/realtimeProtocol';
 
-const VALID_BOT_DIFFICULTIES = new Set<BotDifficulty>(['principiante', 'intermedio', 'difficile']);
+const VALID_BOT_DIFFICULTIES = new Set<BotDifficulty>([
+  'principiante',
+  'intermedio',
+  'difficile',
+  'maestro',
+]);
 const VALID_BADGE_ID_RE = /^[a-z0-9_]{2,40}$/;
 
 export interface RankedHumanScoreInput {

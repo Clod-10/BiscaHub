@@ -9,7 +9,7 @@ export interface CardInstance {
   rank: EngineRank;
 }
 
-export type BotDifficulty = 'principiante' | 'intermedio' | 'difficile';
+export type BotDifficulty = 'principiante' | 'intermedio' | 'difficile' | 'maestro';
 
 export interface BiscaRules {
   initialLives: number; // 1 | 2 | 3 | 5
@@ -28,7 +28,7 @@ export const DEFAULT_BISCA_RULES: BiscaRules = {
   botDifficulty: 'intermedio',
   bonusLifeOnBlindWin: false,
   ghostViewOnEliminated: true,
-  botPersonalities: true,
+  botPersonalities: false,
 };
 
 export type AceDenariChoice = 'max' | 'min';
@@ -159,6 +159,7 @@ export interface BiscaMatchState {
   leadPlayerIndex: number;
   phase: MatchPhase;
   tableTrick: PlayedCard[];
+  roundTrickHistory?: PlayedCard[][];
   playedInRound: CardInstance[];
   lastTrickWinnerId: string | null;
   lastTrickMessage: string | null;
@@ -524,6 +525,7 @@ export function createMatch(
     leadPlayerIndex: firstSpeaker,
     phase: 'BIDDING',
     tableTrick: [],
+    roundTrickHistory: [],
     playedInRound: [],
     lastTrickWinnerId: null,
     lastTrickMessage: null,
@@ -564,6 +566,7 @@ export function dealRound(
     leadPlayerIndex: firstSpeaker,
     phase: 'BIDDING',
     tableTrick: [],
+    roundTrickHistory: [],
     playedInRound: [],
     lastTrickWinnerId: null,
     lastTrickMessage: null,
@@ -922,6 +925,10 @@ export function advanceAfterTrick(state: BiscaMatchState): BiscaMatchState {
     return {
       ...state,
       tableTrick: [],
+      roundTrickHistory:
+        state.tableTrick.length > 0
+          ? [...(state.roundTrickHistory ?? []), [...state.tableTrick]]
+          : state.roundTrickHistory ?? [],
       premoves: validPremoves,
       phase: 'PLAYING',
       turnIndex: nextLead,
