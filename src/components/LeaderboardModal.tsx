@@ -67,11 +67,17 @@ function getColumnsForGame(gameType: GameType): SortColumnDef[] {
     { key: 'gamesPlayed', label: 'Partite', title: 'Partite valide', render: (e) => String(e.gamesPlayed) },
     { key: 'wins', label: 'Vitt.', title: 'Vittorie', render: (e) => String(e.wins) },
     { key: 'winRate', label: '% Vitt.', title: 'Percentuale vittorie', render: (e) => `${e.winRate}%` },
-    { key: 'bestWinStreak', label: 'Serie', title: 'Serie di vittorie migliore', render: (e) => String(e.bestWinStreak) },
   ];
+  const streakCol: SortColumnDef = {
+    key: 'bestWinStreak',
+    label: 'Serie',
+    title: 'Serie di vittorie migliore',
+    render: (e) => String(e.bestWinStreak),
+  };
 
   if (gameType === 'bisca') {
     const biscaCols: SortColumnDef[] = [
+      streakCol,
       {
         key: 'exactBidRate',
         label: '% Esatte',
@@ -119,8 +125,8 @@ function getColumnsForGame(gameType: GameType): SortColumnDef[] {
       },
       {
         key: 'timesLast',
-        label: 'Ultimo',
-        title: 'Volte ultimo',
+        label: 'Sconfitte',
+        title: 'Sconfitte',
         defaultDir: 'asc',
         render: (e) => String(e.tressette?.timesLast ?? 0),
       },
@@ -130,6 +136,7 @@ function getColumnsForGame(gameType: GameType): SortColumnDef[] {
 
   return [
     ...common,
+    streakCol,
     {
       key: 'auctionsWon',
       label: 'Aste',

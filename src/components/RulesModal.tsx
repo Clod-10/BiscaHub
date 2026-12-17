@@ -354,25 +354,20 @@ export const RulesModal: React.FC<RulesModalProps> = ({
 
               <hr className="border-white/10" />
 
-              <section className="space-y-3">
-                <h3 className="font-display text-base font-semibold text-[#e7c97f]">
+              <section>
+                <h3 className="font-display text-base font-semibold text-[#e7c97f] mb-1.5">
                   1.3 Carta Chiave: Asso di Denari
                 </h3>
-                <div className="flex flex-col sm:flex-row sm:items-center gap-3 rounded-lg bg-[#110c09] border border-[#d4a74a]/35 p-3">
-                  <div className="shrink-0 flex justify-center">
-                    <PirateCard suit="denari" rank={1} size="xs" />
-                  </div>
-                  <p className="text-[#cbbba0] text-xs leading-relaxed">
-                    Chi gioca l’<span className="font-semibold text-[#f5d078]">Asso di Denari</span>{' '}
-                    decide al momento della giocata se attribuirgli valore{' '}
-                    <span className="font-semibold text-[#f5d078]">Massimo</span> — vincendo la
-                    presa contro qualsiasi altra carta — oppure{' '}
-                    <span className="font-semibold text-[#f5d078]">Minimo</span> — cedendo la presa
-                    anche alla carta più debole sul tavolo. Anche nel{' '}
-                    <span className="font-semibold text-[#f5d078]">round alla cieca</span> è
-                    permesso scegliere tra valore Massimo e Minimo.
-                  </p>
-                </div>
+                <p className="text-[#cbbba0]">
+                  Chi gioca l’<span className="font-semibold text-[#f5d078]">Asso di Denari</span>{' '}
+                  decide al momento della giocata se attribuirgli valore{' '}
+                  <span className="font-semibold text-[#f5d078]">Massimo</span> — vincendo la
+                  presa contro qualsiasi altra carta — oppure{' '}
+                  <span className="font-semibold text-[#f5d078]">Minimo</span> — cedendo la presa
+                  anche alla carta più debole sul tavolo. Anche nel{' '}
+                  <span className="font-semibold text-[#f5d078]">round alla cieca</span> è permesso
+                  scegliere tra valore Massimo e Minimo.
+                </p>
               </section>
 
               <hr className="border-white/10" />
@@ -1027,9 +1022,9 @@ export const RulesModal: React.FC<RulesModalProps> = ({
                   </span>{' '}
                   si entra nella{' '}
                   <span className="font-semibold text-[#f5d078]">Classifica Globale</span> di
-                  Tressette a perdere, ordinabile per ELO, partite, vittorie, % vittorie, serie
-                  massima, media punti a mano, Cappotti fatti/subiti, volte ultimo e storico
-                  completo dei badge pirata conquistati.
+                  Tressette a perdere, ordinabile per ELO, partite, vittorie, % vittorie, media
+                  punti a mano, Cappotti fatti/subiti, sconfitte e storico completo dei badge pirata
+                  conquistati.
                 </p>
               </section>
 

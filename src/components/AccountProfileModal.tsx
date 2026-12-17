@@ -1075,7 +1075,9 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
                     </div>
                     <div
                       className={`grid grid-cols-2 ${
-                        selectedGame === 'bisca' ? 'sm:grid-cols-4' : 'sm:grid-cols-3'
+                        selectedGame === 'bisca' || selectedGame === 'tressette_perdere'
+                          ? 'sm:grid-cols-4'
+                          : 'sm:grid-cols-3'
                       } gap-2.5`}
                     >
                       <StatTile label="Partite" value={String(gameSection.online.gamesPlayed)} />
@@ -1083,15 +1085,17 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
                         label="Vittorie"
                         value={`${gameSection.online.wins} (${gameSection.online.winRate}%)`}
                       />
-                      <StatTile
-                        label="Serie vittorie max"
-                        value={String(gameSection.online.bestWinStreak)}
-                        sub={
-                          gameSection.online.currentWinStreak > 0
-                            ? `Attuale: ${gameSection.online.currentWinStreak}`
-                            : undefined
-                        }
-                      />
+                      {selectedGame !== 'tressette_perdere' && (
+                        <StatTile
+                          label="Serie vittorie max"
+                          value={String(gameSection.online.bestWinStreak)}
+                          sub={
+                            gameSection.online.currentWinStreak > 0
+                              ? `Attuale: ${gameSection.online.currentWinStreak}`
+                              : undefined
+                          }
+                        />
+                      )}
                       {selectedGame === 'bisca' && gameSection.online.bisca && (
                         <StatTile
                           label="Dichiarazioni esatte"
@@ -1109,12 +1113,7 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
                             }`}
                           />
                           <StatTile
-                            label="Cappotti"
-                            value={`${gameSection.online.tressette.cappottiMade} fatti`}
-                            sub={`${gameSection.online.tressette.cappottiSuffered} subiti`}
-                          />
-                          <StatTile
-                            label="Volte ultimo"
+                            label="Sconfitte"
                             value={String(gameSection.online.tressette.timesLast)}
                           />
                         </>
@@ -1154,10 +1153,12 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
                                   {off.wins} ({off.winRate}%)
                                 </span>
                               </div>
-                              <div className="flex justify-between">
-                                <span className="text-[#9e8d73]">Serie max</span>
-                                <span className="text-[#fdf8ec]">{off.bestWinStreak}</span>
-                              </div>
+                              {selectedGame !== 'tressette_perdere' && (
+                                <div className="flex justify-between">
+                                  <span className="text-[#9e8d73]">Serie max</span>
+                                  <span className="text-[#fdf8ec]">{off.bestWinStreak}</span>
+                                </div>
+                              )}
                               {selectedGame === 'bisca' && off.bisca && (
                                 <div className="flex justify-between">
                                   <span className="text-[#9e8d73]">Dich. esatte</span>
@@ -1173,13 +1174,7 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
                                     </span>
                                   </div>
                                   <div className="flex justify-between">
-                                    <span className="text-[#9e8d73]">Cappotti</span>
-                                    <span className="text-[#fdf8ec]">
-                                      +{off.tressette.cappottiMade} / -{off.tressette.cappottiSuffered}
-                                    </span>
-                                  </div>
-                                  <div className="flex justify-between">
-                                    <span className="text-[#9e8d73]">Volte ultimo</span>
+                                    <span className="text-[#9e8d73]">Sconfitte</span>
                                     <span className="text-[#fdf8ec]">{off.tressette.timesLast}</span>
                                   </div>
                                 </>
