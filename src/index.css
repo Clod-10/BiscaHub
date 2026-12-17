@@ -81,11 +81,13 @@
 }
 
 .homepage-games-sub {
-  font-size: 6.5px;
-  line-height: 0.95;
-  letter-spacing: 0.08em;
-  margin-right: -0.08em;
+  font-size: 5px;
+  line-height: 1;
+  letter-spacing: 0.07em;
+  margin-right: -0.07em;
+  margin-top: 1px;
   color: inherit;
+  opacity: 0.9;
 }
 
 @media (min-width: 640px) {
@@ -100,7 +102,7 @@
   }
 
   .homepage-games-sub {
-    font-size: 7px;
+    font-size: 5.5px;
   }
 }
 

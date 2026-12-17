@@ -38,7 +38,7 @@ export const DEFAULT_TRESSETTE_RULES: TressetteRules = {
   targetScore: DEFAULT_TRESSETTE_TARGET_SCORE,
   turnTimerSeconds: 0,
   botDifficulty: 'intermedio',
-  botPersonalities: false,
+  botPersonalities: true,
   leggeIvanEnabled: false,
 };
 
@@ -154,7 +154,7 @@ export const TRESSETTE_AWARD_DEFINITIONS: readonly TressetteAward[] = [
     id: 'armadio_a_parete',
     label: 'ARMADIO',
     description:
-      'Tutte e tre le figure dello stesso seme concatenate con almeno il 7 o l’Asso (ed eventualmente oltre) dello stesso seme.',
+      'Tutte e tre le figure concatenate con almeno il 7 o l’Asso dello stesso seme in una mano.',
   },
   {
     id: 'miracolato',
@@ -169,7 +169,8 @@ export const TRESSETTE_AWARD_DEFINITIONS: readonly TressetteAward[] = [
   {
     id: 'sarto',
     label: 'Sarto',
-    description: 'Realizza un Cappotto chiudendo una mano a 21 punti.',
+    description:
+      'Realizza un Cappotto (nessun altro giocatore supera i ⅔ di punto nella mano).',
   },
   {
     id: 'bastonato',
@@ -195,7 +196,7 @@ export const TRESSETTE_AWARD_DEFINITIONS: readonly TressetteAward[] = [
   {
     id: 'intoccabile',
     label: 'Intoccabile',
-    description: 'Chiude un’intera mano a 0 punti senza fare Cappotto.',
+    description: 'Chiude un’intera mano a 0 punti (no Cappotto).',
   },
 ];
 
@@ -335,7 +336,10 @@ export function normalizeTressetteRules(
     targetScore,
     turnTimerSeconds,
     botDifficulty,
-    botPersonalities: Boolean(raw?.botPersonalities),
+    botPersonalities:
+      raw?.botPersonalities === undefined
+        ? Boolean(DEFAULT_TRESSETTE_RULES.botPersonalities)
+        : Boolean(raw.botPersonalities),
     leggeIvanEnabled: Boolean(raw?.leggeIvanEnabled),
   };
 }
@@ -875,12 +879,12 @@ export function playTressetteCard(
     }
   }
 
-  let lastTrickMessage = `${winnerPlayer.name} prende la presa`;
+  let lastTrickMessage = `Prende ${winnerPlayer.name}!`;
   if (hasAssoBastoni) {
     lastTrickMessage = `${winnerPlayer.name} si prende l’Asso di Bastoni! (+11)`;
   } else if (trickThirds >= 6) {
     const pts = getTressetteIntegerPoints(trickThirds);
-    lastTrickMessage = `${winnerPlayer.name} prende la presa (+${pts} pt)`;
+    lastTrickMessage = `Prende ${winnerPlayer.name}! (+${pts} pt)`;
   }
 
   return {
@@ -1230,7 +1234,7 @@ export function computeTressetteStandings(
       awards.push({
         id: 'armadio_a_parete',
         label: 'ARMADIO',
-        description: `Figure concatenate con 7 o Asso dello stesso seme (${s.armadioPareteCount}x)`,
+        description: `Tutte e tre le figure concatenate con almeno il 7 o l’Asso dello stesso seme in una mano (${s.armadioPareteCount}x)`,
         count: s.armadioPareteCount,
       });
     }
@@ -1252,7 +1256,8 @@ export function computeTressetteStandings(
       awards.push({
         id: 'sarto',
         label: 'Sarto',
-        description: 'Realizza un Cappotto chiudendo una mano a 21 punti',
+        description:
+          'Realizza un Cappotto (nessun altro giocatore supera i ⅔ di punto nella mano)',
       });
     }
     if (s.bastonatoCount > 0) {
@@ -1290,7 +1295,7 @@ export function computeTressetteStandings(
       awards.push({
         id: 'intoccabile',
         label: 'Intoccabile',
-        description: `Chiude una mano a 0 punti senza Cappotto (${s.intoccabileCount}x)`,
+        description: `Chiude una mano a 0 punti (no Cappotto) (${s.intoccabileCount}x)`,
         count: s.intoccabileCount,
       });
     }

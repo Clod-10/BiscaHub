@@ -52,7 +52,7 @@ function getTrickCompleteAdvanceMs(
   isFinalTrickOfHand: boolean
 ): number {
   const baseAdvanceMs = hasAssoDiBastoni ? 1_850 : 1_150;
-  return isFinalTrickOfHand ? Math.max(2_000, baseAdvanceMs) : baseAdvanceMs;
+  return isFinalTrickOfHand ? Math.max(5_000, baseAdvanceMs) : baseAdvanceMs;
 }
 
 function computeTressetteTurnKey(match: TressetteMatchState): string {

@@ -2,9 +2,10 @@ import type { BotDifficulty } from '../../../src/games/bisca/biscaEngine';
 import {
   getHighestPirateTitleCode,
   getLifetimePirateTitle,
+  getPirateTitleByCode,
   type PirateTitleCode,
 } from '../../../src/games/elo';
-import { ALL_GAME_TYPES, type GameType } from '../../../src/games/gameTypes';
+import { ALL_GAME_TYPES, isGameType, type GameType } from '../../../src/games/gameTypes';
 import {
   INITIAL_ELO,
   isSpecialRuleId,
@@ -119,8 +120,10 @@ function toAuthUserSummary(
   row: UserRow,
   specialRules: SpecialRuleId[],
   isCreator: boolean = false,
-  titleCode: PirateTitleCode | null = null
+  titleCode: PirateTitleCode | null = null,
+  titlesByGame?: Partial<Record<GameType, PirateTitleCode>>
 ): AuthUserSummary {
+  const hasPerGameTitles = Boolean(titlesByGame && Object.keys(titlesByGame).length > 0);
   return {
     id: row.id,
     nickname: row.nickname,
@@ -130,6 +133,7 @@ function toAuthUserSummary(
     specialRules,
     ...(isCreator ? { isCreator: true } : {}),
     ...(titleCode ? { titleCode } : {}),
+    ...(hasPerGameTitles ? { titlesByGame } : {}),
     createdAt: row.created_at,
   };
 }
@@ -292,46 +296,89 @@ export async function getSpecialRulesForUserIds(
   return out;
 }
 
+function pickHighestTitleCodeFromMap(
+  map: Partial<Record<GameType, PirateTitleCode>> | undefined
+): PirateTitleCode | null {
+  if (!map) return null;
+  let best: PirateTitleCode | null = null;
+  let bestMinElo = -1;
+  for (const code of Object.values(map)) {
+    if (!code) continue;
+    const minElo = getPirateTitleByCode(code)?.minElo ?? 0;
+    if (minElo > bestMinElo) {
+      bestMinElo = minElo;
+      best = code;
+    }
+  }
+  return best;
+}
+
 /**
- * Resolves the highest permanent lifetime pirate title (F7/AMM/IMP/GDR) for a batch of users.
+ * Resolves independent permanent lifetime pirate titles (F7/AMM/IMP/GDR) per game for a batch of users.
  * Safely falls back to current `elo` if migration 0002 (`peak_elo`) has not been applied yet.
  */
-export async function getLifetimeTitlesForUserIds(
+export async function getLifetimeTitlesByGameForUserIds(
   db: D1Database,
   userIds: readonly string[]
-): Promise<Record<string, PirateTitleCode>> {
+): Promise<Record<string, Partial<Record<GameType, PirateTitleCode>>>> {
   const uniqueIds = Array.from(
     new Set(userIds.filter((id) => typeof id === 'string' && id.trim().length > 0))
   );
   if (uniqueIds.length === 0) return {};
   const placeholders = uniqueIds.map(() => '?').join(', ');
-  let rows: Array<{ user_id: string; elo: number; peak_elo?: number | null }> = [];
+  let rows: Array<{
+    user_id: string;
+    game_type?: string;
+    elo: number;
+    peak_elo?: number | null;
+  }> = [];
   try {
     const res = await db
-      .prepare(`SELECT user_id, elo, peak_elo FROM user_game_stats WHERE user_id IN (${placeholders})`)
+      .prepare(
+        `SELECT user_id, game_type, elo, peak_elo FROM user_game_stats WHERE user_id IN (${placeholders})`
+      )
       .bind(...uniqueIds)
-      .all<{ user_id: string; elo: number; peak_elo?: number | null }>();
+      .all<{ user_id: string; game_type: string; elo: number; peak_elo?: number | null }>();
     rows = res.results ?? [];
   } catch {
     try {
       const fallback = await db
-        .prepare(`SELECT user_id, elo FROM user_game_stats WHERE user_id IN (${placeholders})`)
+        .prepare(
+          `SELECT user_id, game_type, elo FROM user_game_stats WHERE user_id IN (${placeholders})`
+        )
         .bind(...uniqueIds)
-        .all<{ user_id: string; elo: number }>();
+        .all<{ user_id: string; game_type: string; elo: number }>();
       rows = fallback.results ?? [];
     } catch {
       rows = [];
     }
   }
-  const peaksByUser = new Map<string, number[]>();
+  const out: Record<string, Partial<Record<GameType, PirateTitleCode>>> = {};
   for (const row of rows) {
-    const list = peaksByUser.get(row.user_id) ?? [];
-    list.push(resolveEffectivePeakElo(row));
-    peaksByUser.set(row.user_id, list);
+    if (!row.game_type || !isGameType(row.game_type)) continue;
+    const title = getLifetimePirateTitle(resolveEffectivePeakElo(row));
+    if (!title) continue;
+    const existing = out[row.user_id] ?? {};
+    existing[row.game_type] = title.code;
+    out[row.user_id] = existing;
   }
+  return out;
+}
+
+/**
+ * Resolves permanent lifetime pirate titles for a batch of users.
+ * When `gameType` is provided, returns ONLY the title earned in that specific game.
+ * When omitted, returns the highest title unlocked across all games.
+ */
+export async function getLifetimeTitlesForUserIds(
+  db: D1Database,
+  userIds: readonly string[],
+  gameType?: GameType
+): Promise<Record<string, PirateTitleCode>> {
+  const byGame = await getLifetimeTitlesByGameForUserIds(db, userIds);
   const out: Record<string, PirateTitleCode> = {};
-  for (const [uid, peaks] of peaksByUser.entries()) {
-    const code = getHighestPirateTitleCode(peaks);
+  for (const [uid, map] of Object.entries(byGame)) {
+    const code = gameType ? (map[gameType] ?? null) : pickHighestTitleCodeFromMap(map);
     if (code) {
       out[uid] = code;
     }
@@ -339,11 +386,27 @@ export async function getLifetimeTitlesForUserIds(
   return out;
 }
 
-export async function getLifetimeTitleForUserId(
+export async function getLifetimeTitleSummaryForUserId(
   db: D1Database,
   userId: string
+): Promise<{
+  highestTitleCode: PirateTitleCode | null;
+  titlesByGame: Partial<Record<GameType, PirateTitleCode>>;
+}> {
+  const byGame = await getLifetimeTitlesByGameForUserIds(db, [userId]);
+  const titlesByGame = byGame[userId] ?? {};
+  return {
+    highestTitleCode: pickHighestTitleCodeFromMap(titlesByGame),
+    titlesByGame,
+  };
+}
+
+export async function getLifetimeTitleForUserId(
+  db: D1Database,
+  userId: string,
+  gameType?: GameType
 ): Promise<PirateTitleCode | null> {
-  const map = await getLifetimeTitlesForUserIds(db, [userId]);
+  const map = await getLifetimeTitlesForUserIds(db, [userId], gameType);
   return map[userId] ?? null;
 }
 
@@ -599,11 +662,11 @@ export async function upsertUserByGoogleSub(
     };
   }
 
-  const [{ specialRules, isCreator }, titleCode] = await Promise.all([
+  const [{ specialRules, isCreator }, { highestTitleCode, titlesByGame }] = await Promise.all([
     getProfileFlagsForGoogleSub(db, googleSub),
-    getLifetimeTitleForUserId(db, userRow.id),
+    getLifetimeTitleSummaryForUserId(db, userRow.id),
   ]);
-  return toAuthUserSummary(userRow, specialRules, isCreator, titleCode);
+  return toAuthUserSummary(userRow, specialRules, isCreator, highestTitleCode, titlesByGame);
 }
 
 export async function createSession(
@@ -653,11 +716,11 @@ export async function resolveSessionUser(
       .run();
   }
 
-  const [{ specialRules, isCreator }, titleCode] = await Promise.all([
+  const [{ specialRules, isCreator }, { highestTitleCode, titlesByGame }] = await Promise.all([
     getProfileFlagsForGoogleSub(db, row.google_sub),
-    getLifetimeTitleForUserId(db, row.id),
+    getLifetimeTitleSummaryForUserId(db, row.id),
   ]);
-  return toAuthUserSummary(row, specialRules, isCreator, titleCode);
+  return toAuthUserSummary(row, specialRules, isCreator, highestTitleCode, titlesByGame);
 }
 
 export async function revokeSession(db: D1Database, rawToken: string): Promise<void> {
@@ -699,11 +762,11 @@ export async function consumeExchangeCode(
   await db.prepare('DELETE FROM auth_exchange_codes WHERE code_hash = ?').bind(codeHash).run();
   if (!row || row.code_expires_at <= nowMs) return null;
 
-  const [{ specialRules, isCreator }, titleCode] = await Promise.all([
+  const [{ specialRules, isCreator }, { highestTitleCode, titlesByGame }] = await Promise.all([
     getProfileFlagsForGoogleSub(db, row.google_sub),
-    getLifetimeTitleForUserId(db, row.id),
+    getLifetimeTitleSummaryForUserId(db, row.id),
   ]);
-  return toAuthUserSummary(row, specialRules, isCreator, titleCode);
+  return toAuthUserSummary(row, specialRules, isCreator, highestTitleCode, titlesByGame);
 }
 
 export type SetNicknameResult =
@@ -742,11 +805,14 @@ export async function setUserNickname(
 
   const isFirstChoice = !current.nickname;
   if (!isFirstChoice && current.nickname_key === validation.nicknameKey && current.nickname === validation.nickname) {
-    const [{ specialRules, isCreator }, titleCode] = await Promise.all([
+    const [{ specialRules, isCreator }, { highestTitleCode, titlesByGame }] = await Promise.all([
       getProfileFlagsForGoogleSub(db, current.google_sub),
-      getLifetimeTitleForUserId(db, current.id),
+      getLifetimeTitleSummaryForUserId(db, current.id),
     ]);
-    return { ok: true, user: toAuthUserSummary(current, specialRules, isCreator, titleCode) };
+    return {
+      ok: true,
+      user: toAuthUserSummary(current, specialRules, isCreator, highestTitleCode, titlesByGame),
+    };
   }
 
   if (!isFirstChoice && current.nickname_changed_at) {
@@ -800,11 +866,14 @@ export async function setUserNickname(
     nickname_changed_at: nextChangedAt,
     updated_at: nowMs,
   };
-  const [{ specialRules, isCreator }, titleCode] = await Promise.all([
+  const [{ specialRules, isCreator }, { highestTitleCode, titlesByGame }] = await Promise.all([
     getProfileFlagsForGoogleSub(db, current.google_sub),
-    getLifetimeTitleForUserId(db, current.id),
+    getLifetimeTitleSummaryForUserId(db, current.id),
   ]);
-  return { ok: true, user: toAuthUserSummary(updated, specialRules, isCreator, titleCode) };
+  return {
+    ok: true,
+    user: toAuthUserSummary(updated, specialRules, isCreator, highestTitleCode, titlesByGame),
+  };
 }
 
 export async function deleteUserAccount(db: D1Database, userId: string): Promise<boolean> {

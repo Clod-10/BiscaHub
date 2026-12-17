@@ -2424,6 +2424,93 @@ describe('Server game adapter & registry', () => {
     assert.equal(upgradedSnap.playerTitlesByUid?.['pirate_p2_0002'], 'AMM');
   });
 
+  it('scopes room pirate titles strictly to the active gameType and updates them live on set_game_type', () => {
+    const t0 = 1_700_000_000_000;
+    const { state } = createInitialRoomState({
+      roomCode: 'GAMET1',
+      hostUid: 'pirate_host_0001',
+      hostName: 'BiscaAdmiral',
+      gameType: 'bisca',
+      accountUserId: 'usr_admiral',
+      titlesByGame: { bisca: 'AMM' },
+      nowMs: t0,
+    });
+    const joinRes = joinOrRejoinRoom({
+      state,
+      uid: 'pirate_p2_0002',
+      playerName: 'TresEmperor',
+      accountUserId: 'usr_tres',
+      titlesByGame: { tressette_perdere: 'IMP' },
+      nowMs: t0 + 10,
+    });
+    assert.equal(joinRes.ok, true);
+
+    const connected = new Set(['pirate_host_0001', 'pirate_p2_0002']);
+    // In Bisca lobby: host shows AMM, guest has NO title in Bisca
+    const biscaSnap = buildClientRoomSnapshot(state, 'pirate_host_0001', connected, t0 + 15);
+    assert.equal(biscaSnap.playerTitlesByUid?.['pirate_host_0001'], 'AMM');
+    assert.equal(biscaSnap.playerTitlesByUid?.['pirate_p2_0002'], undefined);
+    assert.equal(
+      state.lobbyPlayers.find((p) => p.id === 'pirate_host_0001')?.titleCode,
+      'AMM'
+    );
+    assert.equal(
+      state.lobbyPlayers.find((p) => p.id === 'pirate_p2_0002')?.titleCode,
+      undefined
+    );
+
+    // Switching room to Tressette immediately hides host's Bisca AMM and shows guest's Tressette IMP!
+    const switchToTres = applyClientAction({
+      state,
+      uid: 'pirate_host_0001',
+      msg: { type: 'set_game_type', gameType: 'tressette_perdere' },
+      connectedUids: connected,
+      nowMs: t0 + 20,
+    });
+    assert.equal(switchToTres.ok, true);
+    const tresSnap = buildClientRoomSnapshot(state, 'pirate_host_0001', connected, t0 + 25);
+    assert.equal(tresSnap.playerTitlesByUid?.['pirate_host_0001'], undefined);
+    assert.equal(tresSnap.playerTitlesByUid?.['pirate_p2_0002'], 'IMP');
+    assert.equal(
+      state.lobbyPlayers.find((p) => p.id === 'pirate_host_0001')?.titleCode,
+      undefined
+    );
+    assert.equal(
+      state.lobbyPlayers.find((p) => p.id === 'pirate_p2_0002')?.titleCode,
+      'IMP'
+    );
+
+    // Host unlocking F7 in Tressette promotes Tressette to F7 while preserving AMM in Bisca
+    state.matchRanked = true;
+    state.matchParticipants = {
+      pirate_host_0001: { accountUserId: 'usr_admiral', isInitialBot: false },
+      pirate_p2_0002: { accountUserId: 'usr_tres', isInitialBot: false },
+    };
+    applyRecordedMatchEloUpdates(state, {
+      usr_admiral: {
+        oldElo: 1790,
+        newElo: 1815,
+        delta: 25,
+        unlockedTitleCode: 'F7',
+        reachedMilestoneElo: 1800,
+      },
+    });
+    assert.equal(state.playerTitlesByUid?.['pirate_host_0001'], 'F7');
+
+    // Switching back to Bisca restores host's AMM and hides guest's Tressette IMP
+    const switchBack = applyClientAction({
+      state,
+      uid: 'pirate_host_0001',
+      msg: { type: 'set_game_type', gameType: 'bisca' },
+      connectedUids: connected,
+      nowMs: t0 + 30,
+    });
+    assert.equal(switchBack.ok, true);
+    const backSnap = buildClientRoomSnapshot(state, 'pirate_host_0001', connected, t0 + 35);
+    assert.equal(backSnap.playerTitlesByUid?.['pirate_host_0001'], 'AMM');
+    assert.equal(backSnap.playerTitlesByUid?.['pirate_p2_0002'], undefined);
+  });
+
   it('rejects duplicate Google account seats, blocks convert_to_bot on eliminated/GAME_OVER targets, and enforces solo-bot minimum after ignore verdicts', () => {
     const t0 = 1_700_000_000_000;
     const { state } = createInitialRoomState({

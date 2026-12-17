@@ -97,8 +97,10 @@ export interface AuthUserSummary {
   needsNickname: boolean;
   specialRules: SpecialRuleId[];
   isCreator?: boolean;
-  /** Highest permanent lifetime title unlocked (F7 / AMM / IMP / GDR), null/undefined below 1800 peak ELO. */
+  /** Highest permanent lifetime title unlocked across all games (used on homepage), null/undefined below 1800 peak ELO. */
   titleCode?: PirateTitleCode | null;
+  /** Independent permanent lifetime title unlocked per game (used in game lobbies, tables, chat, standings). */
+  titlesByGame?: Partial<Record<GameType, PirateTitleCode>>;
   createdAt: number;
 }
 

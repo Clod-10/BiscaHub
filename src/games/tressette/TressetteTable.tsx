@@ -529,7 +529,7 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
     if (match.lastTrickMessage) return match.lastTrickMessage;
     if (match.phase === 'TRICK_COMPLETE' && resolvedTrickWinnerId) {
       const winner = match.players.find((p) => p.id === resolvedTrickWinnerId);
-      return winner ? `${winner.name} prende la presa` : null;
+      return winner ? `Prende ${winner.name}!` : null;
     }
     return null;
   }, [match.lastTrickMessage, match.phase, resolvedTrickWinnerId, match.players]);
@@ -2130,17 +2130,8 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
                     <div className="animate-winner-pulse text-sm sm:text-base font-display font-bold text-[#f5d078]">
                       {resolvedTrickMessage}
                     </div>
-                    {(trickTimings.hasAssoDiBastoni || trickEvents.length > 0) && (
+                    {trickEvents.length > 0 && (
                       <div className="flex flex-wrap items-center justify-center gap-1.5">
-                        {trickTimings.hasAssoDiBastoni && (
-                          <span
-                            data-testid="tressette-asso-bastoni-stamp"
-                            className="animate-event-stamp inline-flex items-center gap-1.5 rounded-md bg-[#2c1210] border border-[#f87171]/80 px-2.5 py-0.5 text-[11px] sm:text-xs font-bold text-[#fca5a5] shadow-md"
-                          >
-                            <SuitEmblem suit="bastoni" className="w-3.5 h-3.5 shrink-0" />
-                            <span>Asso di Bastoni! +11 pt</span>
-                          </span>
-                        )}
                         {trickEvents.map((ev, idx) => (
                           <span
                             key={`${ev.kind}-${ev.playerName}-${idx}`}
@@ -3177,18 +3168,6 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
                         </div>
 
                         <div className="flex items-center gap-2 shrink-0">
-                          <span
-                            className={`font-mono-num font-bold ${
-                              s.isWinner
-                                ? 'text-[#34d399]'
-                                : s.isLast
-                                  ? 'text-[#f87171]'
-                                  : 'text-[#f5d078]'
-                            }`}
-                          >
-                            {s.score} pt
-                          </span>
-
                           {(() => {
                             const formattedElo =
                               isOnline && isRankedMatch
@@ -3238,6 +3217,19 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
                               </span>
                             );
                           })()}
+
+                          <span
+                            data-testid={`final-score-${s.playerId}`}
+                            className={`font-mono-num tabular-nums font-bold min-w-[3.25rem] text-right ${
+                              s.isWinner
+                                ? 'text-[#34d399]'
+                                : s.isLast
+                                  ? 'text-[#f87171]'
+                                  : 'text-[#f5d078]'
+                            }`}
+                          >
+                            {s.score} pt
+                          </span>
                         </div>
                       </div>
 

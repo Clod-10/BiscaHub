@@ -1275,28 +1275,30 @@ export default function App() {
     return undefined;
   }, [isOnline, onlineRoom?.creatorUids, accountAuth.user, activeHumanId]);
 
-  const activePlayerTitlesByUid = useMemo<Record<string, PirateTitleCode> | undefined>(() => {
+  const activePlayerTitlesByUid = useMemo<Record<string, PirateTitleCode>>(() => {
     if (isOnline) {
-      return onlineRoom?.playerTitlesByUid;
+      return onlineRoom?.playerTitlesByUid ?? {};
     }
-    if (accountAuth.user?.titleCode && !accountAuth.user.needsNickname) {
-      return { [activeHumanId]: accountAuth.user.titleCode };
-    }
-    return undefined;
-  }, [isOnline, onlineRoom?.playerTitlesByUid, accountAuth.user, activeHumanId]);
+    const gameTitle =
+      accountAuth.user && !accountAuth.user.needsNickname
+        ? accountAuth.user.titlesByGame?.[activeGameType] ?? null
+        : null;
+    return gameTitle ? { [activeHumanId]: gameTitle } : {};
+  }, [isOnline, onlineRoom?.playerTitlesByUid, accountAuth.user, activeGameType, activeHumanId]);
 
   const lastTitleSyncKeyRef = useRef<string | null>(null);
   useEffect(() => {
     const unlockedTitle = onlineRoom?.matchEloUpdates?.[activeHumanId]?.unlockedTitleCode;
     if (!unlockedTitle || !accountAuth.user) return;
-    if (accountAuth.user.titleCode === unlockedTitle) return;
-    const syncKey = `${onlineRoom?.roomCode ?? 'online'}:${unlockedTitle}:${onlineRoom?.matchEloUpdates?.[activeHumanId]?.newElo ?? ''}`;
+    if (accountAuth.user.titlesByGame?.[activeGameType] === unlockedTitle) return;
+    const syncKey = `${onlineRoom?.roomCode ?? 'online'}:${activeGameType}:${unlockedTitle}:${onlineRoom?.matchEloUpdates?.[activeHumanId]?.newElo ?? ''}`;
     if (lastTitleSyncKeyRef.current === syncKey) return;
     lastTitleSyncKeyRef.current = syncKey;
     void accountAuth.refreshAccount();
   }, [
     onlineRoom?.roomCode,
     onlineRoom?.matchEloUpdates,
+    activeGameType,
     activeHumanId,
     accountAuth.user,
     accountAuth.refreshAccount,
@@ -1463,7 +1465,9 @@ export default function App() {
             ? {
                 accountUserId: accountAuth.user.id,
                 ...(accountAuth.user.isCreator ? { isCreator: true } : {}),
-                ...(accountAuth.user.titleCode ? { titleCode: accountAuth.user.titleCode } : {}),
+                ...(accountAuth.user.titlesByGame?.bisca
+                  ? { titleCode: accountAuth.user.titlesByGame.bisca }
+                  : {}),
               }
             : {}),
         },
@@ -1724,7 +1728,9 @@ export default function App() {
           ? {
               accountUserId: accountAuth.user.id,
               ...(accountAuth.user.isCreator ? { isCreator: true } : {}),
-              ...(accountAuth.user.titleCode ? { titleCode: accountAuth.user.titleCode } : {}),
+              ...(accountAuth.user.titlesByGame?.bisca
+                ? { titleCode: accountAuth.user.titlesByGame.bisca }
+                : {}),
             }
           : {}),
       },
@@ -2182,7 +2188,7 @@ export default function App() {
                     </div>
                   )}
                   <p className="text-sm sm:text-base text-[#cbbba0] max-w-md leading-relaxed">
-                    Raduna la ciurma, versa il rum e sfida altri corsari tra bluff e piccioni.
+                    Raduna la ciurma, versa il rum e sfida altri corsari tra stecchi e piccioni.
                     Segui sempre il codice dei pirati: attonnare il serpiente, ad ogni costo.
                   </p>
                 </div>

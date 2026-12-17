@@ -5,10 +5,13 @@ import {
   createSession,
   deleteUserAccount,
   getLeaderboard,
+  getLifetimeTitlesByGameForUserIds,
+  getLifetimeTitlesForUserIds,
   getPlayerProfile,
   getProfileFlagsForGoogleSub,
   getPublicCreatorIdentity,
   getPublicPerpetualIvanIdentity,
+  resolveSessionUser,
   setUserNickname,
   upsertUserByGoogleSub,
 } from './accountStore';
@@ -465,6 +468,18 @@ function createMockD1() {
       }
       return { results: [] };
     }
+    if (q.startsWith('SELECT user_id, game_type, elo, peak_elo FROM user_game_stats WHERE user_id IN (')) {
+      const wanted = new Set(args.map(String));
+      const matched = Array.from(stats.values())
+        .filter((s) => wanted.has(s.user_id))
+        .map((s) => ({
+          user_id: s.user_id,
+          game_type: s.game_type,
+          elo: s.elo,
+          peak_elo: s.peak_elo ?? s.elo,
+        }));
+      return { results: matched };
+    }
     if (q.startsWith('SELECT user_id, elo, peak_elo FROM user_game_stats WHERE user_id IN (')) {
       const wanted = new Set(args.map(String));
       const matched = Array.from(stats.values())
@@ -544,6 +559,19 @@ function createMockD1() {
     if (q.startsWith('SELECT * FROM user_game_stats WHERE user_id = ? AND game_type = ?')) {
       const row = stats.get(`${String(args[0])}:${String(args[1])}`);
       return { results: row ? [{ ...row }] : [] };
+    }
+    if (q.startsWith('SELECT user_id, game_type, elo, peak_elo FROM user_game_stats WHERE user_id IN (')) {
+      const wanted = new Set(args.map(String));
+      return {
+        results: Array.from(stats.values())
+          .filter((s) => wanted.has(s.user_id))
+          .map((s) => ({
+            user_id: s.user_id,
+            game_type: s.game_type,
+            elo: s.elo,
+            peak_elo: s.peak_elo ?? s.elo,
+          })),
+      };
     }
     if (q.startsWith('SELECT user_id, elo, peak_elo FROM user_game_stats WHERE user_id IN (')) {
       const wanted = new Set(args.map(String));
@@ -1978,5 +2006,58 @@ describe('D1 account, stats, ranking parity, and HTTP rate-limit regressions', (
       viewerUserId: p1.id,
     });
     assert.equal(tresBoard.selfEntry?.tressette?.badges?.sarto, 1);
+  });
+
+  it('keeps pirate titles independent per game while exposing the highest title on AuthUserSummary for homepage', async () => {
+    const { db, stats } = createMockD1();
+    const admiral = await upsertUserByGoogleSub(db, 'sub-admiral-split', 1000);
+    await setUserNickname(db, admiral.id, 'AmmiraglioBisca', 1001);
+
+    // Admiral in Bisca (peak 2250 -> AMM), but only 1400 peak in Tressette (no title!)
+    stats.set(`${admiral.id}:bisca`, {
+      user_id: admiral.id,
+      game_type: 'bisca',
+      elo: 2210,
+      peak_elo: 2250,
+      games_played: 20,
+      wins: 14,
+      current_win_streak: 2,
+      best_win_streak: 5,
+      bisca_rounds_played: 100,
+      bisca_exact_bids: 70,
+      bisca_lives_lost: 20,
+      updated_at: 2000,
+    });
+    stats.set(`${admiral.id}:tressette_perdere`, {
+      user_id: admiral.id,
+      game_type: 'tressette_perdere',
+      elo: 1380,
+      peak_elo: 1400,
+      games_played: 5,
+      wins: 2,
+      current_win_streak: 0,
+      best_win_streak: 2,
+      bisca_rounds_played: 0,
+      bisca_exact_bids: 0,
+      bisca_lives_lost: 0,
+      updated_at: 2000,
+    });
+
+    const token = await createSession(db, admiral.id, 3000);
+    const resolved = await resolveSessionUser(db, token, 3001);
+    assert.ok(resolved);
+    // Homepage summary displays highest title across all games (AMM)
+    assert.equal(resolved.titleCode, 'AMM');
+    // Per-game titles map is strictly independent: AMM in Bisca, absent in Tressette
+    assert.deepEqual(resolved.titlesByGame, { bisca: 'AMM' });
+    assert.equal(resolved.titlesByGame?.tressette_perdere, undefined);
+
+    const byGame = await getLifetimeTitlesByGameForUserIds(db, [admiral.id]);
+    assert.deepEqual(byGame[admiral.id], { bisca: 'AMM' });
+
+    const biscaTitles = await getLifetimeTitlesForUserIds(db, [admiral.id], 'bisca');
+    const tressetteTitles = await getLifetimeTitlesForUserIds(db, [admiral.id], 'tressette_perdere');
+    assert.equal(biscaTitles[admiral.id], 'AMM');
+    assert.equal(tressetteTitles[admiral.id], undefined);
   });
 });

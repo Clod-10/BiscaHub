@@ -662,9 +662,10 @@ export const RulesModal: React.FC<RulesModalProps> = ({
                   calcolati sul tuo <span className="font-semibold text-[#f5d078]">picco ELO</span>{' '}
                   massimo mai raggiunto: una volta conquistato, un titolo resta tuo per sempre anche
                   se il rating attuale dovesse scendere. Non esiste un tetto massimo all’ELO: puoi
-                  continuare a salire oltre i 3000 mantenendo il grado supremo di Re dei Pirati. In
-                  lobby, al tavolo, in chat e in classifica la sigla del titolo sostituisce la
-                  spunta gialla:
+                  continuare a salire oltre i 3000 mantenendo il grado supremo di Re dei Pirati. I
+                  titoli sono indipendenti per ciascun gioco (in homepage viene mostrato il più alto
+                  raggiunto); in lobby, al tavolo, in chat e in classifica la sigla del titolo del
+                  gioco attivo sostituisce la spunta gialla:
                 </p>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
@@ -1065,9 +1066,10 @@ export const RulesModal: React.FC<RulesModalProps> = ({
                   calcolati sul tuo <span className="font-semibold text-[#f5d078]">picco ELO</span>{' '}
                   massimo mai raggiunto: una volta conquistato, un titolo resta tuo per sempre anche
                   se il rating attuale dovesse scendere. Non esiste un tetto massimo all’ELO: puoi
-                  continuare a salire oltre i 3000 mantenendo il grado supremo di Re dei Pirati. In
-                  lobby, al tavolo, in chat e in classifica la sigla del titolo sostituisce la
-                  spunta gialla:
+                  continuare a salire oltre i 3000 mantenendo il grado supremo di Re dei Pirati. I
+                  titoli sono indipendenti per ciascun gioco (in homepage viene mostrato il più alto
+                  raggiunto); in lobby, al tavolo, in chat e in classifica la sigla del titolo del
+                  gioco attivo sostituisce la spunta gialla:
                 </p>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   {RULES_LIFETIME_TITLES.map((item) => (

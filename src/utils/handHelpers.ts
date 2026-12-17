@@ -207,8 +207,8 @@ export function getTrickCompleteTimings(
   }
 
   return {
-    collectDelayMs: Math.max(1650, baseCollectDelayMs),
-    advanceDelayMs: Math.max(2000, baseAdvanceDelayMs),
+    collectDelayMs: Math.max(4650, baseCollectDelayMs),
+    advanceDelayMs: Math.max(5000, baseAdvanceDelayMs),
   };
 }
 

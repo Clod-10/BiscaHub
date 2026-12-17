@@ -83,7 +83,10 @@ export function normalizeBiscaRules(raw: Partial<BiscaRules> | undefined): Bisca
     raw?.ghostViewOnEliminated === undefined
       ? Boolean(DEFAULT_BISCA_RULES.ghostViewOnEliminated)
       : Boolean(raw.ghostViewOnEliminated);
-  const botPersonalities = Boolean(raw?.botPersonalities);
+  const botPersonalities =
+    raw?.botPersonalities === undefined
+      ? Boolean(DEFAULT_BISCA_RULES.botPersonalities)
+      : Boolean(raw.botPersonalities);
 
   return {
     initialLives,
@@ -102,7 +105,7 @@ function getTrickCompleteAdvanceMs(
 ): number {
   const extraPauseMs = hasLiveStamps ? 2_000 : 0;
   const baseAdvanceMs = 1_150 + extraPauseMs;
-  return isFinalTrickOfRound ? Math.max(2_000, baseAdvanceMs) : baseAdvanceMs;
+  return isFinalTrickOfRound ? Math.max(5_000, baseAdvanceMs) : baseAdvanceMs;
 }
 
 function countLiveTrapAwards(match: BiscaMatchState): number {

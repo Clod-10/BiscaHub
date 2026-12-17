@@ -588,10 +588,11 @@ test('normalizeTressetteRules clamps invalid targetScore, timer, and botDifficul
       targetScore: 101,
       turnTimerSeconds: 20,
       botDifficulty: 'difficile',
-      botPersonalities: false,
+      botPersonalities: true,
       leggeIvanEnabled: false,
     }
   );
+  assert.equal(normalizeTressetteRules({ botPersonalities: false }).botPersonalities, false);
 });
 
 test('dealTressetteHand preserves deal order so Pescata stays distinct from Per seme sort mode', () => {
@@ -900,3 +901,131 @@ test('all 12 Tressette official badges calculate accurately across tricks, hands
   assert.equal(statsP1.badges.armadio, 2);
   assert.equal(statsP1.badges.intoccabile, 2);
 });
+
+test('playTressetteCard formats trick winner message as "Prende <name>!" with optional point suffix', () => {
+  const base = createTressetteMatch(makePlayers(4), DEFAULT_TRESSETTE_RULES, makeSeededRng(7), {
+    randomizeSeating: false,
+    randomizeDealer: false,
+  });
+
+  // Low-point trick (0..1 integer pts) -> "Prende <name>!"
+  let lowTrickState: TressetteMatchState = {
+    ...base,
+    trickIndex: 1,
+    leadPlayerIndex: 0,
+    turnIndex: 0,
+    tableTrick: [],
+    players: base.players.map((p, idx) => ({
+      ...p,
+      hand: [
+        idx === 0
+          ? c('denari', 7)
+          : idx === 1
+            ? c('denari', 5)
+            : idx === 2
+              ? c('denari', 4)
+              : c('denari', 6),
+      ],
+    })),
+  };
+  for (let i = 0; i < 4; i++) {
+    const active = lowTrickState.players[lowTrickState.turnIndex];
+    lowTrickState = playTressetteCard(lowTrickState, active.id, active.hand[0].id);
+  }
+  assert.equal(lowTrickState.phase, 'TRICK_COMPLETE');
+  assert.equal(lowTrickState.lastTrickMessage, 'Prende Pirata1!');
+
+  // Multi-point trick (>= 2 integer pts, no Asso di Bastoni) -> "Prende <name>! (+X pt)"
+  let pointsTrickState: TressetteMatchState = {
+    ...base,
+    trickIndex: 1,
+    leadPlayerIndex: 0,
+    turnIndex: 0,
+    tableTrick: [],
+    players: base.players.map((p, idx) => ({
+      ...p,
+      hand: [
+        idx === 0
+          ? c('coppe', 1) // 3 thirds
+          : idx === 1
+            ? c('coppe', 3) // 1 third (winner)
+            : idx === 2
+              ? c('spade', 1) // 3 thirds
+              : c('coppe', 4),
+      ],
+    })),
+  };
+  for (let i = 0; i < 4; i++) {
+    const active = pointsTrickState.players[pointsTrickState.turnIndex];
+    pointsTrickState = playTressetteCard(pointsTrickState, active.id, active.hand[0].id);
+  }
+  assert.equal(pointsTrickState.phase, 'TRICK_COMPLETE');
+  assert.equal(pointsTrickState.lastTrickMessage, 'Prende Pirata2! (+2 pt)');
+});
+
+test('TRESSETTE_AWARD_DEFINITIONS has updated Sarto, Intoccabile, and ARMADIO copy and Sarto triggers when opponents stay <= 2/3 pt', () => {
+  const sartoDef = TRESSETTE_AWARD_DEFINITIONS.find((d) => d.id === 'sarto');
+  const intoccabileDef = TRESSETTE_AWARD_DEFINITIONS.find((d) => d.id === 'intoccabile');
+  const armadioDef = TRESSETTE_AWARD_DEFINITIONS.find((d) => d.id === 'armadio_a_parete');
+
+  assert.equal(
+    sartoDef?.description,
+    'Realizza un Cappotto (nessun altro giocatore supera i ⅔ di punto nella mano).'
+  );
+  assert.equal(
+    intoccabileDef?.description,
+    'Chiude un’intera mano a 0 punti (no Cappotto).'
+  );
+  assert.equal(
+    armadioDef?.description,
+    'Tutte e tre le figure concatenate con almeno il 7 o l’Asso dello stesso seme in una mano.'
+  );
+
+  // Cappotto where maker has only 56 thirds (18 + 2/3 raw card pts) and wins last trick,
+  // while all 3 other players stay at 2/3 pt (<= 2 thirds each) -> Cappotto & Sarto!
+  const hand = scoreTressetteHand({
+    players: [
+      { id: 'p1', name: 'Pirata1', score: 0, tricksWon: 1, handThirds: 2 },
+      { id: 'p2', name: 'Pirata2', score: 0, tricksWon: 1, handThirds: 2 },
+      { id: 'p3', name: 'Pirata3', score: 0, tricksWon: 1, handThirds: 2 },
+      { id: 'p4', name: 'Pirata4', score: 0, tricksWon: 7, handThirds: 56 },
+    ],
+    lastTrickWinnerId: 'p4',
+  });
+  assert.equal(hand.cappottoPlayerId, 'p4');
+  assert.equal(hand.results.find((r) => r.playerId === 'p4')?.isCappottoMaker, true);
+
+  const base = createTressetteMatch(makePlayers(4), { targetScore: 31 }, makeSeededRng(11), {
+    randomizeSeating: false,
+    randomizeDealer: false,
+  });
+  const match: TressetteMatchState = {
+    ...base,
+    phase: 'GAME_OVER',
+    winnerIds: ['p4'],
+    loserId: 'p1',
+    players: [
+      { ...base.players[0], score: 31 },
+      { ...base.players[1], score: 21 },
+      { ...base.players[2], score: 21 },
+      { ...base.players[3], score: 0 },
+    ],
+    history: [
+      {
+        handNumber: 1,
+        cardsPerPlayer: 10,
+        exposedRemovedCard: null,
+        lastTrickWinnerId: 'p4',
+        sciacquonePoints: hand.sciacquonePoints,
+        cappottoPlayerId: hand.cappottoPlayerId,
+        tiebreakOvertimeTriggered: false,
+        results: hand.results,
+      },
+    ],
+  };
+  const standings = computeTressetteStandings(match);
+  const p4Awards = standings.find((r) => r.playerId === 'p4')?.awards ?? [];
+  assert.ok(p4Awards.some((a) => a.id === 'sarto'));
+});
+
+

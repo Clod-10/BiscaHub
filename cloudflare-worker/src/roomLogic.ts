@@ -123,8 +123,10 @@ export interface ServerRoomState {
   verifiedAccountsByUid?: Record<string, string>;
   /** Room uids belonging to verified Creator account(s) (purely cosmetic). */
   creatorUids?: string[];
-  /** Room uid -> permanent One Piece pirate title code (purely cosmetic). */
+  /** Room uid -> permanent One Piece pirate title code for the active room gameType (purely cosmetic). */
   playerTitlesByUid?: Record<string, PirateTitleCode>;
+  /** Server-private map of room uid -> independent pirate titles per gameType (used when switching gameType in lobby). */
+  playerTitlesByGameByUid?: Record<string, Partial<Record<GameType, PirateTitleCode>>>;
   /** Server-private snapshot of active per-profile special rules by room uid. */
   memberSpecialRulesByUid?: Record<string, SpecialRuleId[]>;
   /** Ranked-match snapshot captured at match start (decides ELO/leaderboard eligibility). */
@@ -298,6 +300,48 @@ export function refreshMatchSchedules(
   adapter.refreshMatchSchedules(match, state, nowMs, prevPhase, prevRoundIndex);
 }
 
+function resolveVerifiedTitlesByGame(
+  rawMap: Partial<Record<GameType, PirateTitleCode>> | null | undefined,
+  legacyTitleCode: PirateTitleCode | null | undefined,
+  activeGameType: GameType
+): Partial<Record<GameType, PirateTitleCode>> {
+  if (rawMap !== undefined && rawMap !== null) {
+    const clean: Partial<Record<GameType, PirateTitleCode>> = {};
+    for (const [k, v] of Object.entries(rawMap)) {
+      if (isGameType(k) && isPirateTitleCode(v)) {
+        clean[k] = v;
+      }
+    }
+    return clean;
+  }
+  if (isPirateTitleCode(legacyTitleCode)) {
+    return { [activeGameType]: legacyTitleCode };
+  }
+  return {};
+}
+
+function syncRoomTitlesForActiveGame(state: ServerRoomState): void {
+  const activeGameType = getServerGameAdapter(state.gameType).gameType;
+  const byGameByUid = state.playerTitlesByGameByUid ?? {};
+  const nextTitles: Record<string, PirateTitleCode> = {};
+  for (const uid of state.memberUids) {
+    const code = byGameByUid[uid]?.[activeGameType];
+    if (code && isPirateTitleCode(code)) {
+      nextTitles[uid] = code;
+    }
+  }
+  state.playerTitlesByUid = nextTitles;
+  state.lobbyPlayers = state.lobbyPlayers.map((p) => {
+    if (p.isBot) return p;
+    const nextTitle = nextTitles[p.id];
+    if (nextTitle) return { ...p, titleCode: nextTitle };
+    if (!p.titleCode) return p;
+    const copy = { ...p };
+    delete copy.titleCode;
+    return copy;
+  });
+}
+
 export function createInitialRoomState(params: {
   roomCode: string;
   hostUid: string;
@@ -309,6 +353,7 @@ export function createInitialRoomState(params: {
   specialRules?: readonly SpecialRuleId[] | null;
   isCreator?: boolean;
   titleCode?: PirateTitleCode | null;
+  titlesByGame?: Partial<Record<GameType, PirateTitleCode>> | null;
   nowMs?: number;
 }): { state: ServerRoomState; sessionToken: string } {
   const nowMs = params.nowMs ?? Date.now();
@@ -326,8 +371,10 @@ export function createInitialRoomState(params: {
       : undefined;
   const cleanSpecialRules = (params.specialRules ?? []).filter(isSpecialRuleId);
   const verifiedCreator = Boolean(verifiedAccountId && params.isCreator === true);
-  const verifiedTitleCode =
-    verifiedAccountId && isPirateTitleCode(params.titleCode) ? params.titleCode : undefined;
+  const verifiedTitlesMap = verifiedAccountId
+    ? resolveVerifiedTitlesByGame(params.titlesByGame, params.titleCode, adapter.gameType)
+    : undefined;
+  const verifiedTitleCode = verifiedTitlesMap?.[adapter.gameType];
 
   const state: ServerRoomState = {
     roomCode: params.roomCode,
@@ -349,6 +396,7 @@ export function createInitialRoomState(params: {
     verifiedAccountsByUid: verifiedAccountId ? { [params.hostUid]: verifiedAccountId } : {},
     creatorUids: verifiedCreator ? [params.hostUid] : [],
     playerTitlesByUid: verifiedTitleCode ? { [params.hostUid]: verifiedTitleCode } : {},
+    playerTitlesByGameByUid: verifiedTitlesMap ? { [params.hostUid]: verifiedTitlesMap } : {},
     memberSpecialRulesByUid:
       verifiedAccountId && cleanSpecialRules.length > 0
         ? { [params.hostUid]: cleanSpecialRules }
@@ -416,6 +464,7 @@ export function joinOrRejoinRoom(params: {
   specialRules?: readonly SpecialRuleId[] | null;
   isCreator?: boolean;
   titleCode?: PirateTitleCode | null;
+  titlesByGame?: Partial<Record<GameType, PirateTitleCode>> | null;
   nicknameReservedByAccount?: boolean;
   nowMs?: number;
 }): { ok: true; state: ServerRoomState; sessionToken: string } | RoomActionFailure {
@@ -427,8 +476,11 @@ export function joinOrRejoinRoom(params: {
       : undefined;
   const cleanSpecialRules = (params.specialRules ?? []).filter(isSpecialRuleId);
   const verifiedCreator = Boolean(verifiedAccountId && params.isCreator === true);
-  const verifiedTitleCode =
-    verifiedAccountId && isPirateTitleCode(params.titleCode) ? params.titleCode : undefined;
+  const activeGameType: GameType = state ? getServerGameAdapter(state.gameType).gameType : 'bisca';
+  const verifiedTitlesMap = verifiedAccountId
+    ? resolveVerifiedTitlesByGame(params.titlesByGame, params.titleCode, activeGameType)
+    : undefined;
+  const verifiedTitleCode = verifiedTitlesMap?.[activeGameType];
   if (!state) {
     return {
       ok: false,
@@ -549,6 +601,10 @@ export function joinOrRejoinRoom(params: {
         delete nextTitles[uid];
       }
       state.playerTitlesByUid = nextTitles;
+      state.playerTitlesByGameByUid = {
+        ...(state.playerTitlesByGameByUid ?? {}),
+        [uid]: verifiedTitlesMap ?? {},
+      };
       state.lobbyPlayers = state.lobbyPlayers.map((p) => {
         if (p.id !== uid || p.isBot) return p;
         const nextPlayer: LobbyPlayer = { ...p, accountUserId: verifiedAccountId };
@@ -651,6 +707,10 @@ export function joinOrRejoinRoom(params: {
         state.creatorUids = [...existingCreators, uid];
       }
     }
+    state.playerTitlesByGameByUid = {
+      ...(state.playerTitlesByGameByUid ?? {}),
+      [uid]: verifiedTitlesMap ?? {},
+    };
     if (verifiedTitleCode) {
       state.playerTitlesByUid = {
         ...(state.playerTitlesByUid ?? {}),
@@ -931,6 +991,7 @@ export function applyClientAction(params: {
         nextAdapter.normalizeRules(undefined),
         state.lobbyPlayers.length
       );
+      syncRoomTitlesForActiveGame(state);
       state.updatedAt = nowMs;
       return { ok: true, state, broadcastState: true };
     }
@@ -1018,6 +1079,9 @@ export function applyClientAction(params: {
         }
         if (state.playerTitlesByUid) {
           delete state.playerTitlesByUid[targetId];
+        }
+        if (state.playerTitlesByGameByUid) {
+          delete state.playerTitlesByGameByUid[targetId];
         }
         if (state.memberSpecialRulesByUid) {
           delete state.memberSpecialRulesByUid[targetId];
@@ -1233,6 +1297,9 @@ export function applyClientAction(params: {
       }
       if (state.playerTitlesByUid) {
         delete state.playerTitlesByUid[uid];
+      }
+      if (state.playerTitlesByGameByUid) {
+        delete state.playerTitlesByGameByUid[uid];
       }
       if (state.memberSpecialRulesByUid) {
         delete state.memberSpecialRulesByUid[uid];
@@ -2157,7 +2224,10 @@ export function applyRecordedMatchEloUpdates(
         : {}),
     };
     if (unlockedTitleCode) {
+      const activeGameType = getServerGameAdapter(state.gameType).gameType;
+      const existingMap = state.playerTitlesByGameByUid?.[roomUid] ?? {};
       const existingTitle =
+        existingMap[activeGameType] ??
         state.playerTitlesByUid?.[roomUid] ??
         state.lobbyPlayers.find((p) => p.id === roomUid && !p.isBot)?.titleCode ??
         null;
@@ -2166,6 +2236,13 @@ export function applyRecordedMatchEloUpdates(
         (getPirateTitleByCode(unlockedTitleCode)?.minElo ?? 0) >
           (getPirateTitleByCode(existingTitle)?.minElo ?? 0);
       if (shouldPromote) {
+        state.playerTitlesByGameByUid = {
+          ...(state.playerTitlesByGameByUid ?? {}),
+          [roomUid]: {
+            ...existingMap,
+            [activeGameType]: unlockedTitleCode,
+          },
+        };
         state.playerTitlesByUid = {
           ...(state.playerTitlesByUid ?? {}),
           [roomUid]: unlockedTitleCode,

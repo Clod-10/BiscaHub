@@ -520,7 +520,9 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
                           ? 'text-[#f5d078] font-semibold'
                           : 'text-[#fdf8ec] font-medium';
                         const titleCode = !p.isBot
-                          ? playerTitlesByUid?.[p.id] ?? p.titleCode ?? null
+                          ? playerTitlesByUid !== undefined
+                            ? (playerTitlesByUid[p.id] ?? null)
+                            : (p.titleCode ?? null)
                           : null;
                         const badgeEl = (
                           <PlayerIdentityBadge

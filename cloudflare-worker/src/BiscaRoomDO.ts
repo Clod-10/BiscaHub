@@ -42,7 +42,7 @@ import {
 import { sendFcmDataPush } from './fcm';
 import {
   getCreatorUserIds,
-  getLifetimeTitlesForUserIds,
+  getLifetimeTitlesByGameForUserIds,
   getSpecialRulesForUserIds,
 } from './auth/accountStore';
 import {
@@ -75,6 +75,19 @@ export interface WorkerEnv {
   GOOGLE_CLIENT_ID?: string;
   GOOGLE_CLIENT_SECRET?: string;
   AUTH_SESSION_SECRET?: string;
+}
+
+function sanitizeTitlesByGameInput(
+  raw: unknown
+): Partial<Record<GameType, PirateTitleCode>> | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const clean: Partial<Record<GameType, PirateTitleCode>> = {};
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (isGameType(k) && isPirateTitleCode(v)) {
+      clean[k] = v;
+    }
+  }
+  return clean;
 }
 
 export class BiscaRoomDO extends DurableObject<WorkerEnv> {
@@ -368,6 +381,7 @@ export class BiscaRoomDO extends DurableObject<WorkerEnv> {
         specialRules?: SpecialRuleId[];
         isCreator?: boolean;
         titleCode?: PirateTitleCode | null;
+        titlesByGame?: Partial<Record<GameType, PirateTitleCode>> | null;
       };
       const roomCode = typeof body.roomCode === 'string' ? body.roomCode : '';
       const hostUid = typeof body.hostUid === 'string' ? body.hostUid : '';
@@ -383,6 +397,7 @@ export class BiscaRoomDO extends DurableObject<WorkerEnv> {
       const specialRules = Array.isArray(body.specialRules) ? body.specialRules : null;
       const isCreator = body.isCreator === true;
       const titleCode = isPirateTitleCode(body.titleCode) ? body.titleCode : null;
+      const titlesByGame = sanitizeTitlesByGameInput(body.titlesByGame);
       if (!isValidRoomCode(roomCode) || !isValidUserId(hostUid)) {
         return this.jsonResponse({ code: 'INVALID_CODE', message: 'Parametri stanza non validi.' }, 400);
       }
@@ -397,6 +412,7 @@ export class BiscaRoomDO extends DurableObject<WorkerEnv> {
         specialRules,
         isCreator,
         titleCode,
+        ...(titlesByGame !== undefined ? { titlesByGame } : {}),
         nowMs,
       });
       await this.saveState(state);
@@ -432,6 +448,7 @@ export class BiscaRoomDO extends DurableObject<WorkerEnv> {
         specialRules?: SpecialRuleId[];
         isCreator?: boolean;
         titleCode?: PirateTitleCode | null;
+        titlesByGame?: Partial<Record<GameType, PirateTitleCode>> | null;
         nicknameReservedByAccount?: boolean;
       };
       const uid = typeof body.uid === 'string' ? body.uid : '';
@@ -441,6 +458,7 @@ export class BiscaRoomDO extends DurableObject<WorkerEnv> {
       const specialRules = Array.isArray(body.specialRules) ? body.specialRules : null;
       const isCreator = body.isCreator === true;
       const titleCode = isPirateTitleCode(body.titleCode) ? body.titleCode : null;
+      const titlesByGame = sanitizeTitlesByGameInput(body.titlesByGame);
       const nicknameReservedByAccount = body.nicknameReservedByAccount === true;
       const existingToken = extractBearerToken(request.headers.get('Authorization'));
       const result = joinOrRejoinRoom({
@@ -453,6 +471,7 @@ export class BiscaRoomDO extends DurableObject<WorkerEnv> {
         specialRules,
         isCreator,
         titleCode,
+        ...(titlesByGame !== undefined ? { titlesByGame } : {}),
         nicknameReservedByAccount,
         nowMs,
       });
@@ -760,14 +779,16 @@ export class BiscaRoomDO extends DurableObject<WorkerEnv> {
     ) {
       try {
         const accountIds = Object.values(state.verifiedAccountsByUid);
-        const [rulesByUserId, creatorAccountIds, titlesByUserId] = await Promise.all([
+        const activeGameType = getServerGameAdapter(state.gameType).gameType;
+        const [rulesByUserId, creatorAccountIds, titlesByGameByUserId] = await Promise.all([
           getSpecialRulesForUserIds(this.env.DB, accountIds),
           getCreatorUserIds(this.env.DB, accountIds),
-          getLifetimeTitlesForUserIds(this.env.DB, accountIds),
+          getLifetimeTitlesByGameForUserIds(this.env.DB, accountIds),
         ]);
         const refreshed: Record<string, SpecialRuleId[]> = {};
         const refreshedCreatorUids: string[] = [];
         const refreshedTitles: Record<string, PirateTitleCode> = {};
+        const refreshedTitlesByGame: Record<string, Partial<Record<GameType, PirateTitleCode>>> = {};
         for (const [memberUid, accountUserId] of Object.entries(state.verifiedAccountsByUid)) {
           const rules = rulesByUserId[accountUserId];
           if (rules && rules.length > 0) {
@@ -776,13 +797,16 @@ export class BiscaRoomDO extends DurableObject<WorkerEnv> {
           if (creatorAccountIds.has(accountUserId)) {
             refreshedCreatorUids.push(memberUid);
           }
-          const titleCode = titlesByUserId[accountUserId];
+          const perGame = titlesByGameByUserId[accountUserId] ?? {};
+          refreshedTitlesByGame[memberUid] = perGame;
+          const titleCode = perGame[activeGameType];
           if (titleCode) {
             refreshedTitles[memberUid] = titleCode;
           }
         }
         state.memberSpecialRulesByUid = refreshed;
         state.creatorUids = refreshedCreatorUids;
+        state.playerTitlesByGameByUid = refreshedTitlesByGame;
         state.playerTitlesByUid = refreshedTitles;
         state.lobbyPlayers = state.lobbyPlayers.map((p) => {
           if (p.isBot) return p;

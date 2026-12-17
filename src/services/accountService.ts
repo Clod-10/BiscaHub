@@ -1,6 +1,6 @@
 import { getRealtimeBaseUrl, isRealtimeConfigured } from '../config/realtime';
-import { isPirateTitleCode } from '../games/elo';
-import type { GameType } from '../games/gameTypes';
+import { isPirateTitleCode, type PirateTitleCode } from '../games/elo';
+import { isGameType, type GameType } from '../games/gameTypes';
 import { getNativeFcmPushToken } from '../utils/notifications';
 import {
   isSpecialRuleId,
@@ -119,6 +119,18 @@ function sanitizeCachedUser(raw: unknown): AuthUserSummary | null {
   const specialRules = Array.isArray(obj.specialRules)
     ? obj.specialRules.filter(isSpecialRuleId)
     : [];
+  let titlesByGame: Partial<Record<GameType, PirateTitleCode>> | undefined;
+  if (obj.titlesByGame && typeof obj.titlesByGame === 'object' && !Array.isArray(obj.titlesByGame)) {
+    const cleanMap: Partial<Record<GameType, PirateTitleCode>> = {};
+    for (const [k, v] of Object.entries(obj.titlesByGame as Record<string, unknown>)) {
+      if (isGameType(k) && isPirateTitleCode(v)) {
+        cleanMap[k] = v;
+      }
+    }
+    if (Object.keys(cleanMap).length > 0) {
+      titlesByGame = cleanMap;
+    }
+  }
   return {
     id: obj.id,
     nickname,
@@ -129,6 +141,7 @@ function sanitizeCachedUser(raw: unknown): AuthUserSummary | null {
     specialRules,
     ...(obj.isCreator === true ? { isCreator: true } : {}),
     ...(isPirateTitleCode(obj.titleCode) ? { titleCode: obj.titleCode } : {}),
+    ...(titlesByGame ? { titlesByGame } : {}),
     createdAt: typeof obj.createdAt === 'number' ? obj.createdAt : Date.now(),
   };
 }

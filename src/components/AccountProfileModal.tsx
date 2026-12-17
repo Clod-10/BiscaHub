@@ -118,7 +118,7 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
   );
   const initialGameTypeRef = useRef(initialGameType);
   initialGameTypeRef.current = initialGameType;
-  const [badgeScope, setBadgeScope] = useState<'all' | 'online' | 'offline'>('all');
+  const [badgeScope, setBadgeScope] = useState<'online' | 'offline'>('online');
 
   // Self-account management sub-states
   const [editingNick, setEditingNick] = useState(false);
@@ -237,7 +237,7 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
       setLoading(false);
       setLoadError(null);
       setSelectedGame(isPlayableGameType(initialGameTypeRef.current) ? initialGameTypeRef.current : 'bisca');
-      setBadgeScope('all');
+      setBadgeScope('online');
       setEditingNick(false);
       setConfirmDeleteOpen(false);
       setNickError(null);
@@ -260,7 +260,7 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
     }
     setProfile(null);
     setSelectedGame(isPlayableGameType(initialGameTypeRef.current) ? initialGameTypeRef.current : 'bisca');
-    setBadgeScope('all');
+    setBadgeScope('online');
     setEditingNick(false);
     setConfirmDeleteOpen(false);
     setNickError(null);
@@ -719,7 +719,7 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
                       onClick={() => {
                         if (gid === selectedGame) return;
                         setSelectedGame(gid);
-                        setBadgeScope('all');
+                        setBadgeScope('online');
                         setEloChartOpen(false);
                         setSelectedChartIdx(null);
                       }}
@@ -1201,7 +1201,6 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
                         <div className="inline-flex rounded-lg bg-[#110c09] border border-white/10 p-0.5 text-[10px]">
                           {(
                             [
-                              { id: 'all', label: 'Tutti' },
                               { id: 'online', label: 'Online' },
                               { id: 'offline', label: 'Offline' },
                             ] as const
@@ -1223,14 +1222,10 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
                       </div>
                       <div className="grid grid-cols-2 gap-2">
                         {awardDefs.map((def) => {
-                          const onCount = gameSection.online.badges[def.id] ?? 0;
-                          const offCount = gameSection.offlineBadges[def.id] ?? 0;
                           const count =
                             badgeScope === 'online'
-                              ? onCount
-                              : badgeScope === 'offline'
-                                ? offCount
-                                : onCount + offCount;
+                              ? (gameSection.online.badges[def.id] ?? 0)
+                              : (gameSection.offlineBadges[def.id] ?? 0);
                           return (
                             <div
                               key={def.id}
@@ -1321,8 +1316,8 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
                           disabled={busy}
                           onClick={() => {
                             setSelectedGame(isPlayableGameType(initialGameTypeRef.current) ? initialGameTypeRef.current : 'bisca');
-      setBadgeScope('all');
-      setEditingNick(false);
+                            setBadgeScope('online');
+                            setEditingNick(false);
                             setNickError(null);
                           }}
                           className="min-h-[40px] px-3 py-2 rounded-lg border border-white/15 text-xs font-medium text-[#cbbba0] hover:text-white hover:bg-white/5 transition-colors cursor-pointer"
@@ -1414,8 +1409,8 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
                         data-testid="profile-delete-btn"
                         onClick={() => {
                           setSelectedGame(isPlayableGameType(initialGameTypeRef.current) ? initialGameTypeRef.current : 'bisca');
-      setBadgeScope('all');
-      setEditingNick(false);
+                          setBadgeScope('online');
+                          setEditingNick(false);
                           setDeleteError(null);
                           setConfirmDeleteOpen(true);
                         }}
