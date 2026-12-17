@@ -31,7 +31,7 @@ import { LobbyGameSelector } from './LobbyGameSelector';
 import { RoomLiveChat } from './RoomLiveChat';
 import { PlayerIdentityBadge } from './VerifiedAccountBadge';
 import type { PirateTitleCode } from '../games/elo';
-import { BOT_DIFFICULTY_ELO, type FriendEntry } from '../services/accountProtocol';
+import { getBotDifficultyElo, type FriendEntry } from '../services/accountProtocol';
 import { AccountApiError, inviteFriendToRoom } from '../services/accountService';
 
 import {
@@ -905,7 +905,7 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
                               : 'text-[#9e8d73]'
                         }`}
                       >
-                        {opt.value === 'maestro' ? 'max teorico' : `${BOT_DIFFICULTY_ELO[opt.value]} ELO`}
+                        {getBotDifficultyElo(opt.value, gameType)} ELO
                       </span>
                     </button>
                   );

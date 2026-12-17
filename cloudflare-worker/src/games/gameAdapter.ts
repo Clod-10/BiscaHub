@@ -117,7 +117,7 @@ export interface ServerGameAdapter<TRules = RoomRules, TMatch = RoomMatchState> 
   adjustRulesForLobbyCount(rules: TRules, lobbyPlayerCount: number): TRules;
   validateStart(lobbyPlayers: readonly LobbyPlayer[], rules: TRules): GameStartValidation;
   resolveRulesForMatchStart(rules: TRules, lobbyPlayerCount: number): TRules;
-  /** True when the configured bot level is eligible for ranked ELO matches (Avanzato = 'difficile'). */
+  /** True when the configured bot level is eligible for ranked ELO matches (Avanzato = 'difficile' or Maestro = 'maestro'). */
   isBotDifficultyRanked(rules: TRules): boolean;
   /** Optional luck-adjusted ELO weight parameters derived from match rules (e.g. lives/cards or targetScore). */
   getMatchLuckContext?(rules: TRules): MatchLuckContext | undefined;

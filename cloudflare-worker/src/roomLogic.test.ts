@@ -2851,6 +2851,7 @@ describe('Server game adapter & registry', () => {
       assert.ok(payload !== null);
       assert.equal(payload.bots.length, 3);
       const expectedElo = getBotDifficultyElo('maestro', gameType);
+      assert.equal(expectedElo, 2200);
       assert.ok(payload.bots.every((b) => b.elo === expectedElo));
     }
   });

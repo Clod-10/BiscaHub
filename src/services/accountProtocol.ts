@@ -24,7 +24,7 @@ export const INITIAL_ELO = 1000;
 export const ADVANCED_BOT_ELO = 2000;
 export const GOD_BOT_THEORETICAL_ELO = 3000;
 export const MAESTRO_BOT_ELO_BY_GAME: Readonly<Record<GameType, number>> = {
-  bisca: 2150,
+  bisca: 2200,
   tressette_perdere: 2200,
   briscola_chiamata: 2200,
 };

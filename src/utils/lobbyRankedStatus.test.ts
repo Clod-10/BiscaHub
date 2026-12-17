@@ -211,3 +211,67 @@ test('tressette_perdere ranked status enforces 4..8 seats and Avanzato bots clea
   assert.equal(soloThreeMaestroBots.isRanked, true);
 });
 
+test('Maestro bots enable ranked matches on bisca and tressette_perdere identically to Avanzato', () => {
+  const soloTwoMaestroBisca = evaluateLobbyRankedStatus({
+    isOnline: true,
+    gameType: 'bisca',
+    botDifficulty: 'maestro',
+    currentUserId: 'u1',
+    verifiedAccountsByUid: { u1: 'acc-1' },
+    players: [
+      { id: 'u1', isBot: false },
+      { id: 'bot-1', isBot: true },
+      { id: 'bot-2', isBot: true },
+    ],
+  });
+  assert.equal(soloTwoMaestroBisca.isRanked, false);
+  assert.match(soloTwoMaestroBisca.detail, /ne manca 1/i);
+
+  const soloThreeMaestroBisca = evaluateLobbyRankedStatus({
+    isOnline: true,
+    gameType: 'bisca',
+    botDifficulty: 'maestro',
+    currentUserId: 'u1',
+    verifiedAccountsByUid: { u1: 'acc-1' },
+    players: [
+      { id: 'u1', isBot: false },
+      { id: 'bot-1', isBot: true },
+      { id: 'bot-2', isBot: true },
+      { id: 'bot-3', isBot: true },
+    ],
+  });
+  assert.equal(soloThreeMaestroBisca.isRanked, true);
+  assert.match(soloThreeMaestroBisca.detail, /3 bot Maestro/i);
+
+  const twoHumansOneMaestroBisca = evaluateLobbyRankedStatus({
+    isOnline: true,
+    gameType: 'bisca',
+    botDifficulty: 'maestro',
+    currentUserId: 'u1',
+    verifiedAccountsByUid: { u1: 'acc-1', u2: 'acc-2' },
+    players: [
+      { id: 'u1', isBot: false },
+      { id: 'u2', isBot: false },
+      { id: 'bot-1', isBot: true },
+    ],
+  });
+  assert.equal(twoHumansOneMaestroBisca.isRanked, true);
+  assert.match(twoHumansOneMaestroBisca.detail, /con bot Maestro/i);
+
+  const twoHumansTwoMaestroTressette = evaluateLobbyRankedStatus({
+    isOnline: true,
+    gameType: 'tressette_perdere',
+    botDifficulty: 'maestro',
+    currentUserId: 'u1',
+    verifiedAccountsByUid: { u1: 'acc-1', u2: 'acc-2' },
+    players: [
+      { id: 'u1', isBot: false },
+      { id: 'u2', isBot: false },
+      { id: 'bot-1', isBot: true },
+      { id: 'bot-2', isBot: true },
+    ],
+  });
+  assert.equal(twoHumansTwoMaestroTressette.isRanked, true);
+  assert.match(twoHumansTwoMaestroTressette.detail, /con bot Maestro/i);
+});
+

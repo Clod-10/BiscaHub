@@ -638,6 +638,9 @@ test('computeMatchLuckWeight scales Tressette targetScore cleanly around default
 });
 
 test('Maestro difficulty is ranked-eligible and uses calibrated per-game ELO anchors', () => {
+  assert.equal(BOT_DIFFICULTY_ELO.maestro, 2200);
+  assert.equal(MAESTRO_BOT_ELO_BY_GAME.bisca, 2200);
+  assert.equal(MAESTRO_BOT_ELO_BY_GAME.tressette_perdere, 2200);
   assert.ok(BOT_DIFFICULTY_ELO.maestro > ADVANCED_BOT_ELO);
   assert.equal(getBotDifficultyElo('principiante', 'bisca'), 1000);
   assert.equal(getBotDifficultyElo('intermedio', 'tressette_perdere'), 1500);

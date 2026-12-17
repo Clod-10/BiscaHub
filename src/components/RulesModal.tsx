@@ -27,6 +27,7 @@ import {
   ADVANCED_BOT_ELO,
   INITIAL_ELO,
   LEADERBOARD_MIN_GAMES,
+  MAESTRO_BOT_ELO_BY_GAME,
   RANKED_SOLO_MIN_BOTS,
 } from '../services/accountProtocol';
 import { ALL_RANKS, type Rank } from '../data/deck';
@@ -560,7 +561,7 @@ export const RulesModal: React.FC<RulesModalProps> = ({
                   </span>
                   . Se nella stanza sono presenti bot, devono essere tutti di livello{' '}
                     <span className="font-semibold text-[#f5d078]">
-                      Avanzato (valutati {ADVANCED_BOT_ELO} ELO) o Maestro (max teorico)
+                      Avanzato (valutati {ADVANCED_BOT_ELO} ELO) o Maestro (valutati {MAESTRO_BOT_ELO_BY_GAME.bisca} ELO)
                     </span>
                     ; le partite online con bot Principiante o Intermedio, con un solo giocatore loggato contro
                     soli ospiti anonimi oppure con meno di {RANKED_SOLO_MIN_BOTS} bot Avanzati o Maestro in
@@ -970,7 +971,7 @@ export const RulesModal: React.FC<RulesModalProps> = ({
                   </span>
                   . Se nella stanza sono presenti bot, devono essere tutti di livello{' '}
                     <span className="font-semibold text-[#f5d078]">
-                      Avanzato (valutati {ADVANCED_BOT_ELO} ELO) o Maestro (max teorico)
+                      Avanzato (valutati {ADVANCED_BOT_ELO} ELO) o Maestro (valutati {MAESTRO_BOT_ELO_BY_GAME.tressette_perdere} ELO)
                     </span>
                     ; le partite online con bot Principiante o Intermedio, con un solo giocatore loggato contro
                     soli ospiti anonimi oppure con meno di {RANKED_SOLO_MIN_BOTS} bot Avanzati o Maestro in
