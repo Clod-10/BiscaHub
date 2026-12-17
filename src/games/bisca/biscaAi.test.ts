@@ -1,7 +1,32 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createMatch, DEFAULT_BISCA_RULES, type BiscaMatchState } from './biscaEngine';
-import { chooseSmartBotDeclaration, chooseSmartBotPlay, evaluateDifficileTrapOpportunity } from './biscaAi';
+import {
+  buildUnseenWinProbTable,
+  chooseSmartBotDeclaration,
+  chooseSmartBotPlay,
+  evaluateDifficileTrapOpportunity,
+  getCardsForCurrentRound,
+  getForbiddenBid,
+  getNextAliveIdx,
+  getSeatOffsetFromLeader,
+  getUnseenCards,
+  inferTableTrickUpperBounds,
+  listCandidateActions,
+} from './biscaAi';
+import { decodeQuantizedMlp } from '../rlMlp';
+import {
+  MAESTRO_BID_FEATURE_DIM,
+  MAESTRO_PLAY_Q_FEATURE_DIM,
+  extractMaestroBidFeatures,
+  extractMaestroPlayQFeatures,
+  scoreMaestroBidsWithNet,
+  scoreMaestroPlayCandidatesWithQNet,
+} from './biscaMaestroRlFeatures';
+import {
+  MAESTRO_BID_WEIGHTS,
+  MAESTRO_PLAY_Q_WEIGHTS,
+} from './biscaMaestroRlWeights';
 
 function buildDifficileMatch(overrides: Partial<BiscaMatchState>): BiscaMatchState {
   const base = createMatch(
@@ -880,6 +905,170 @@ test('Maestro Bisca AI is strictly non-clairvoyant on both blind 1-card bids and
     players: multiBidSwapped.players.map((p) => ({ ...p, declaration: 1 })),
   };
   assert.deepEqual(chooseSmartBotPlay(playBase, 'bot-1'), chooseSmartBotPlay(playSwapped, 'bot-1'));
+});
+
+test('Bisca Maestro RL weights decode cleanly with finite outputs and strictly non-clairvoyant features', () => {
+  const bidNet = decodeQuantizedMlp(MAESTRO_BID_WEIGHTS);
+  const playNet = decodeQuantizedMlp(MAESTRO_PLAY_Q_WEIGHTS);
+
+  const base = buildDifficileMatch({
+    rules: { ...DEFAULT_BISCA_RULES, botDifficulty: 'maestro', initialCards: 4, initialLives: 3 },
+    roundSequence: [4, 3, 2, 1],
+    roundIndex: 0,
+    phase: 'BIDDING',
+    turnIndex: 0,
+    leadPlayerIndex: 0,
+    dealerIndex: 2,
+    players: [
+      {
+        id: 'bot-1',
+        name: 'Bot1',
+        isBot: true,
+        lives: 3,
+        eliminated: false,
+        declaration: null,
+        tricksWon: 0,
+        hand: [
+          { id: 'denari-10', suit: 'denari', rank: 10 },
+          { id: 'coppe-7', suit: 'coppe', rank: 7 },
+          { id: 'spade-4', suit: 'spade', rank: 4 },
+          { id: 'bastoni-2', suit: 'bastoni', rank: 2 },
+        ],
+      },
+      {
+        id: 'p2',
+        name: 'Opp2',
+        isBot: false,
+        lives: 2,
+        eliminated: false,
+        declaration: null,
+        tricksWon: 0,
+        hand: [
+          { id: 'denari-1', suit: 'denari', rank: 1 },
+          { id: 'denari-9', suit: 'denari', rank: 9 },
+          { id: 'spade-8', suit: 'spade', rank: 8 },
+          { id: 'bastoni-3', suit: 'bastoni', rank: 3 },
+        ],
+      },
+      {
+        id: 'p3',
+        name: 'Opp3',
+        isBot: true,
+        lives: 1,
+        eliminated: false,
+        declaration: null,
+        tricksWon: 0,
+        hand: [
+          { id: 'coppe-10', suit: 'coppe', rank: 10 },
+          { id: 'coppe-2', suit: 'coppe', rank: 2 },
+          { id: 'bastoni-5', suit: 'bastoni', rank: 5 },
+          { id: 'spade-6', suit: 'spade', rank: 6 },
+        ],
+      },
+    ],
+  });
+
+  const swapped: BiscaMatchState = {
+    ...base,
+    players: [
+      base.players[0],
+      { ...base.players[1], hand: base.players[2].hand },
+      { ...base.players[2], hand: base.players[1].hand },
+    ],
+  };
+
+  const cardsCount = getCardsForCurrentRound(base);
+  const forbidden = getForbiddenBid(base, 0);
+  const unseen = getUnseenCards(base, base.players[0].hand);
+  const winProb = buildUnseenWinProbTable(unseen, 2);
+  const seatOffset = getSeatOffsetFromLeader(base.players, base.leadPlayerIndex, 0);
+
+  const bidScores = scoreMaestroBidsWithNet(
+    bidNet,
+    { state: base, botIdx: 0, cardsCount, seatOffsetFromLeader: seatOffset, isDealer: false, forbidden, unseenPool: unseen, winProbTable: winProb },
+    [0, 1, 2, 3, 4]
+  );
+  assert.equal(bidScores.length, 5);
+  for (let i = 0; i < bidScores.length; i++) {
+    assert.ok(Number.isFinite(bidScores[i]), `Expected finite bid score, got ${bidScores[i]}`);
+  }
+
+  const bidVecBase = extractMaestroBidFeatures({
+    state: base,
+    botIdx: 0,
+    cardsCount,
+    seatOffsetFromLeader: seatOffset,
+    isDealer: false,
+    forbidden,
+    candidateBid: 1,
+    unseenPool: unseen,
+    winProbTable: winProb,
+  });
+  const bidVecSwap = extractMaestroBidFeatures({
+    state: swapped,
+    botIdx: 0,
+    cardsCount,
+    seatOffsetFromLeader: seatOffset,
+    isDealer: false,
+    forbidden,
+    candidateBid: 1,
+  });
+  assert.equal(bidVecBase.length, MAESTRO_BID_FEATURE_DIM);
+  assert.deepEqual(Array.from(bidVecSwap), Array.from(bidVecBase));
+
+  const playBase: BiscaMatchState = {
+    ...base,
+    phase: 'PLAYING',
+    players: base.players.map((p) => ({ ...p, declaration: 1 })),
+  };
+  const playSwapped: BiscaMatchState = {
+    ...swapped,
+    phase: 'PLAYING',
+    players: swapped.players.map((p) => ({ ...p, declaration: 1 })),
+  };
+  const cands = listCandidateActions(playBase.players[0].hand);
+  const playScores = scoreMaestroPlayCandidatesWithQNet(playNet, playBase, 0, cands);
+  assert.equal(playScores.length, cands.length);
+  for (let i = 0; i < playScores.length; i++) {
+    assert.ok(Number.isFinite(playScores[i]), `Expected finite play score, got ${playScores[i]}`);
+  }
+
+  const upper = inferTableTrickUpperBounds(playBase, 0);
+  const playVecBase = extractMaestroPlayQFeatures(
+    {
+      state: playBase,
+      botIdx: 0,
+      unseenSorted: unseen,
+      winProbTable: winProb,
+      upperBounds: upper,
+      currentBestScore: -20000,
+      currentBestDeckIdx: -1,
+      currentBestIsAceMin: false,
+      currentBestIsAceMax: false,
+      tableWinnerIdx: -1,
+    },
+    cands[0],
+    new Float32Array(MAESTRO_PLAY_Q_FEATURE_DIM),
+    cands
+  );
+  const playVecSwap = extractMaestroPlayQFeatures(
+    {
+      state: playSwapped,
+      botIdx: 0,
+      unseenSorted: getUnseenCards(playSwapped, playSwapped.players[0].hand),
+      winProbTable: buildUnseenWinProbTable(getUnseenCards(playSwapped, playSwapped.players[0].hand), 2),
+      upperBounds: inferTableTrickUpperBounds(playSwapped, 0),
+      currentBestScore: -20000,
+      currentBestDeckIdx: -1,
+      currentBestIsAceMin: false,
+      currentBestIsAceMax: false,
+      tableWinnerIdx: -1,
+    },
+    cands[0],
+    new Float32Array(MAESTRO_PLAY_Q_FEATURE_DIM),
+    cands
+  );
+  assert.deepEqual(Array.from(playVecSwap), Array.from(playVecBase));
 });
 
 

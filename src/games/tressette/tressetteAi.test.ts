@@ -11,10 +11,21 @@ import {
   type TressetteMatchState,
 } from './tressetteEngine';
 import {
+  buildPublicKnowledge,
   chooseTressetteBotPlay,
+  getCurrentTrickState,
   getTressettePersonalityTraits,
   sampleConsistentTressetteHands,
+  toFastCard,
 } from './tressetteAi';
+import { buildTressetteBayesianProfile } from './tressetteMaestroAi';
+import {
+  TRESSETTE_Q_FEATURE_DIM,
+  decodeQuantizedMlp,
+  extractTressetteQFeatures,
+  scoreTressetteCandidatesWithQNet,
+} from './tressetteRlFeatures';
+import { TRESSETTE_Q_WEIGHTS } from './tressetteRlWeights';
 
 function c(suit: EngineSuit, rank: EngineRank): CardInstance {
   return { id: `${suit}-${rank}`, suit, rank };
@@ -702,4 +713,102 @@ test('Maestro Tressette AI is strictly non-clairvoyant (ignores hidden opponent 
   };
   const mutatedChoice = chooseTressetteBotPlay(mutated, actor.id, 'maestro', makeSeededRng(1234));
   assert.equal(mutatedChoice.id, baseChoice.id);
+});
+
+test('TRESSETTE_Q_WEIGHTS decodes cleanly with finite outputs and strictly non-clairvoyant features', () => {
+  const net = decodeQuantizedMlp(TRESSETTE_Q_WEIGHTS);
+  const rng = makeSeededRng(888);
+  const match = createTressetteMatch(
+    makePlayers(4),
+    { targetScore: 71, botDifficulty: 'maestro', botPersonalities: false },
+    rng
+  );
+  let cur = match;
+  for (let i = 0; i < 2; i++) {
+    const p = cur.players[cur.turnIndex];
+    const legal = getLegalCardsForTressettePlay({
+      hand: p.hand,
+      tableTrick: cur.tableTrick,
+      trickIndex: cur.trickIndex,
+    });
+    cur = playTressetteCard(cur, p.id, legal[0].id);
+  }
+  const actorIdx = cur.turnIndex;
+  const actor = cur.players[actorIdx];
+  const legal = getLegalCardsForTressettePlay({
+    hand: actor.hand,
+    tableTrick: cur.tableTrick,
+    trickIndex: cur.trickIndex,
+  });
+  const legalFast = legal.map(toFastCard);
+  const myHandFast = actor.hand.map(toFastCard);
+  const trick = getCurrentTrickState(cur);
+  const rawInfo = buildPublicKnowledge(cur, actorIdx);
+  const profile = buildTressetteBayesianProfile(cur, rawInfo);
+
+  const qScores = scoreTressetteCandidatesWithQNet(net, {
+    state: cur,
+    info: profile.enrichedInfo,
+    profile,
+    myHandFast,
+    legalFast,
+    trick,
+  });
+  assert.equal(qScores.length, legalFast.length);
+  for (let i = 0; i < qScores.length; i++) {
+    assert.ok(Number.isFinite(qScores[i]), `Expected finite Q-score, got ${qScores[i]}`);
+  }
+
+  const baseFeats = extractTressetteQFeatures(
+    {
+      state: cur,
+      info: profile.enrichedInfo,
+      profile,
+      myHandFast,
+      legalFast,
+      trick,
+    },
+    legalFast[0]
+  );
+  assert.equal(baseFeats.length, TRESSETTE_Q_FEATURE_DIM);
+
+  // Swap hidden opponent hands -> extracted Q features MUST stay bit-for-bit identical
+  const oppIndices = [0, 1, 2, 3].filter((idx) => idx !== actorIdx);
+  const swappedHands = cur.players.map((p) => ({ ...p, hand: [...p.hand] }));
+  const tmp = swappedHands[oppIndices[0]].hand;
+  swappedHands[oppIndices[0]].hand = swappedHands[oppIndices[1]].hand;
+  swappedHands[oppIndices[1]].hand = tmp;
+  const mutated: TressetteMatchState = { ...cur, players: swappedHands };
+  const rawInfoMut = buildPublicKnowledge(mutated, actorIdx);
+  const profileMut = buildTressetteBayesianProfile(mutated, rawInfoMut);
+  const mutFeats = extractTressetteQFeatures(
+    {
+      state: mutated,
+      info: profileMut.enrichedInfo,
+      profile: profileMut,
+      myHandFast,
+      legalFast,
+      trick: getCurrentTrickState(mutated),
+    },
+    legalFast[0]
+  );
+  assert.deepEqual(Array.from(mutFeats), Array.from(baseFeats));
+});
+
+test('Tressette Maestro decisively dominates Intermedio within fast move latency budget', () => {
+  const maeVsInt = runTierMatchSeries({
+    heroDifficulty: 'maestro',
+    oppDifficulty: 'intermedio',
+    playerCount: 4,
+    matches: 20,
+    seedBase: 55000,
+  });
+  assert.ok(
+    maeVsInt.avgPairwiseScore > 0.68,
+    `Maestro vs Intermedio pairwise should exceed 0.68 (got ${maeVsInt.avgPairwiseScore.toFixed(3)})`
+  );
+  assert.ok(
+    maeVsInt.msPerHeroMove < 12,
+    `Maestro move latency must stay fast (got ${maeVsInt.msPerHeroMove.toFixed(2)} ms/move)`
+  );
 });

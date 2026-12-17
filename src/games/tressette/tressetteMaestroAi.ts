@@ -21,14 +21,28 @@ import {
   type FastCard,
   type PublicTableKnowledge,
 } from './tressetteAi';
+import {
+  decodeQuantizedMlp,
+  scoreTressetteCandidatesWithQNet,
+  type DecodedMlp,
+} from './tressetteRlFeatures';
+import { TRESSETTE_Q_WEIGHTS } from './tressetteRlWeights';
 
 const BASTONI_IDX = 3;
+
+let cachedDecodedQNet: DecodedMlp | null = null;
+function getDecodedTressetteQNet(): DecodedMlp {
+  if (!cachedDecodedQNet) {
+    cachedDecodedQNet = decodeQuantizedMlp(TRESSETTE_Q_WEIGHTS);
+  }
+  return cachedDecodedQNet;
+}
 
 function isCloudflareWorkerRuntime(): boolean {
   return typeof navigator !== 'undefined' && navigator.userAgent === 'Cloudflare-Workers';
 }
 
-interface TressetteBayesianProfile {
+export interface TressetteBayesianProfile {
   enrichedInfo: PublicTableKnowledge;
   noAssoBastoniLikely: boolean[];
   overtakeLowCeiling: { suitIdx: number; maxLowPower: number }[][];
@@ -41,7 +55,7 @@ interface TressetteBayesianProfile {
  * - Asso di Bastoni likelihood signals (discarding non-Asso or failing to dump under 3/2 Bastoni)
  * - Last-seat overtakes implying absence of lower cards in that suit
  */
-function buildTressetteBayesianProfile(
+export function buildTressetteBayesianProfile(
   state: TressetteMatchState,
   info: PublicTableKnowledge
 ): TressetteBayesianProfile {
@@ -183,7 +197,7 @@ function computeWorldBayesianWeight(
  * - Full pairwise rank standing utility if match ends (`maxScore >= targetScore`)
  * - Nonlinear score-proximity risk multiplier
  */
-function scoreMaestroTerminalHand(
+export function scoreMaestroTerminalHand(
   state: TressetteMatchState,
   info: PublicTableKnowledge,
   handThirds: Int32Array,
@@ -739,9 +753,22 @@ function evaluateTressetteInfoSet2PlyBranches(
   return { infoKey, branches };
 }
 
+export interface TressetteMaestroTuneParams {
+  qWeightEarly?: number;
+  qWeightMid?: number;
+  heurWeight4p?: number;
+  heurWeight6p?: number;
+  qEndgameTieWeight?: number;
+  ply2Blend?: number;
+  workerBudgetMs?: number;
+  workerStage1Scale?: number;
+  workerPly2Target?: number;
+}
+
 /**
  * Tressette Maestro Engine (100% fair / non-clairvoyant):
  * - Full public `trickHistory` Bayesian void + Asso di Bastoni + overtake likelihood weighting
+ * - Self-Play Counterfactual Q-Network (`TRESSETTE_Q_WEIGHTS`) blended adaptively by hand depth
  * - Exact endgame solver (<= 2 cards direct, 3 cards via bias-free 2-ply Information-Set Expectimax)
  * - Bias-free `(trick1WinnerIdx, t2LeadSuit)` 2-Ply Expectimax on finalists in 4..8 card mid-game
  * - Match-equity terminal evaluator (`scoreMaestroTerminalHand`) with Legge Ivan, Sciacquone & rank standing
@@ -749,7 +776,8 @@ function evaluateTressetteInfoSet2PlyBranches(
 export function chooseTressetteMaestroPlay(
   state: TressetteMatchState,
   botId: string,
-  rng: () => number = Math.random
+  rng: () => number = Math.random,
+  tune?: TressetteMaestroTuneParams
 ): CardInstance {
   const botIdx = state.players.findIndex((p) => p.id === botId);
   if (botIdx === -1) {
@@ -781,27 +809,43 @@ export function chooseTressetteMaestroPlay(
   const trick = getCurrentTrickState(state);
   const neutralTraits = getTressettePersonalityTraits('', false);
 
-  const scored = legalFast
-    .map((fc) => ({
-      fc,
-      heuristic: scoreCandidatePenalty({
-        card: fc,
-        legalFast,
-        myHandFast,
-        state,
-        info,
-        trick,
-        tier: 'difficile',
-        traits: neutralTraits,
-      }),
-    }))
-    .sort((a, b) => a.heuristic - b.heuristic);
+  const qValues = scoreTressetteCandidatesWithQNet(getDecodedTressetteQNet(), {
+    state,
+    info,
+    profile,
+    myHandFast,
+    legalFast,
+    trick,
+  });
 
-  if (scored.length >= 2 && scored[1].heuristic - scored[0].heuristic >= 28) {
-    return legalCards.find((c) => c.id === scored[0].fc.id) ?? legalCards[0];
+  const scored = legalFast.map((fc, idx) => ({
+    fc,
+    qVal: qValues[idx],
+    heuristic: scoreCandidatePenalty({
+      card: fc,
+      legalFast,
+      myHandFast,
+      state,
+      info,
+      trick,
+      tier: 'difficile',
+      traits: neutralTraits,
+    }),
+  }));
+
+  const byHeur = [...scored].sort((a, b) => a.heuristic - b.heuristic);
+  const byQ = [...scored].sort((a, b) => a.qVal - b.qVal);
+
+  // Only short-circuit on clear heuristic dominates when Q-Net agrees on top card
+  if (
+    byHeur.length >= 2 &&
+    byHeur[1].heuristic - byHeur[0].heuristic >= 28 &&
+    byHeur[0].fc.deckIdx === byQ[0].fc.deckIdx
+  ) {
+    return legalCards.find((c) => c.id === byHeur[0].fc.id) ?? legalCards[0];
   }
   if (info.cardsLeftInHand <= 1) {
-    return legalCards.find((c) => c.id === scored[0].fc.id) ?? legalCards[0];
+    return legalCards.find((c) => c.id === byHeur[0].fc.id) ?? legalCards[0];
   }
 
   const isWorker = isCloudflareWorkerRuntime();
@@ -813,24 +857,53 @@ export function chooseTressetteMaestroPlay(
   const maxCandidates = useExactEndgame
     ? scored.length
     : Math.min(scored.length, info.playerCount <= 5 ? 6 : 5);
-  const candidates = scored.slice(0, maxCandidates);
 
+  let candidates: typeof scored;
+  if (useExactEndgame || scored.length <= maxCandidates) {
+    candidates = byHeur;
+  } else {
+    // Union of top candidates from Q-Net and top candidates from heuristic
+    const picked = new Set<number>();
+    const union: typeof scored = [];
+    let qi = 0;
+    let hi = 0;
+    while (union.length < maxCandidates && (qi < byQ.length || hi < byHeur.length)) {
+      if (qi < byQ.length) {
+        const it = byQ[qi++];
+        if (!picked.has(it.fc.deckIdx)) {
+          picked.add(it.fc.deckIdx);
+          union.push(it);
+          if (union.length >= maxCandidates) break;
+        }
+      }
+      if (hi < byHeur.length) {
+        const it = byHeur[hi++];
+        if (!picked.has(it.fc.deckIdx)) {
+          picked.add(it.fc.deckIdx);
+          union.push(it);
+        }
+      }
+    }
+    candidates = union;
+  }
+
+  const workerStage1Scale = tune?.workerStage1Scale ?? 1.25;
   const stage1Rollouts =
     info.cardsLeftInHand === 3
       ? isWorker
-        ? 48
+        ? Math.round(48 * workerStage1Scale)
         : 80
       : useExactEndgame
         ? isWorker
-          ? 72
+          ? Math.round(72 * workerStage1Scale)
           : 104
         : isWorker
-          ? Math.max(56, Math.min(88, Math.floor(380 / candidates.length)))
+          ? Math.max(56, Math.min(96, Math.floor((380 * workerStage1Scale) / candidates.length)))
           : Math.max(80, Math.min(120, Math.floor(520 / candidates.length)));
 
   const rolloutWeightedSums = new Float64Array(candidates.length);
   let totalWorldWeight = 0;
-  const msBudget = isWorker ? 10 : 26;
+  const msBudget = isWorker ? (tune?.workerBudgetMs ?? 14) : 26;
   const minWorlds = useExactEndgame ? 30 : 36;
 
   for (let w = 0; w < stage1Rollouts; w++) {
@@ -856,13 +929,20 @@ export function chooseTressetteMaestroPlay(
       ? 0.03
       : 0.06
     : info.playerCount >= 6
-      ? 0.14
-      : 0.09;
+      ? (tune?.heurWeight6p ?? 0.14)
+      : (tune?.heurWeight4p ?? 0.085);
+
+  const qWeight = useExactEndgame
+    ? (tune?.qEndgameTieWeight ?? 0.04)
+    : info.cardsLeftInHand >= 7
+      ? (tune?.qWeightEarly ?? 0.30)
+      : (tune?.qWeightMid ?? 0.16);
 
   const stage1Avg = new Float64Array(candidates.length);
   const denom = Math.max(1e-6, totalWorldWeight);
   for (let cIdx = 0; cIdx < candidates.length; cIdx++) {
-    stage1Avg[cIdx] = rolloutWeightedSums[cIdx] / denom + candidates[cIdx].heuristic * heuristicWeight;
+    const pimcScore = rolloutWeightedSums[cIdx] / denom + candidates[cIdx].heuristic * heuristicWeight;
+    stage1Avg[cIdx] = qWeight * candidates[cIdx].qVal + (1 - qWeight) * pimcScore;
   }
 
   const rankedIndices = candidates.map((_, i) => i).sort((a, b) => stage1Avg[a] - stage1Avg[b]);
@@ -878,7 +958,7 @@ export function chooseTressetteMaestroPlay(
   ) {
     const finalists = rankedIndices.slice(0, Math.min(3, rankedIndices.length));
     if (stage1Avg[finalists[1]] - stage1Avg[finalists[0]] < 1.35) {
-      const ply2Target = isWorker ? 56 : 88;
+      const ply2Target = isWorker ? (tune?.workerPly2Target ?? 80) : 88;
       const buckets = finalists.map(() => new Map<string, number>());
       let ply2Weight = 0;
       const ply2Min = 24;
@@ -900,6 +980,7 @@ export function chooseTressetteMaestroPlay(
       }
 
       if (ply2Weight > 0) {
+        const ply2Blend = tune?.ply2Blend ?? 0.70;
         let best2Ply = Infinity;
         for (let fIdx = 0; fIdx < finalists.length; fIdx++) {
           const cIdx = finalists[fIdx];
@@ -912,7 +993,7 @@ export function chooseTressetteMaestroPlay(
           let sumMin = 0;
           for (const v of minByInfoKey.values()) sumMin += v;
           const avg2Ply = sumMin / Math.max(1e-6, ply2Weight);
-          const totalScore = avg2Ply * 0.7 + stage1Avg[cIdx] * 0.3;
+          const totalScore = avg2Ply * ply2Blend + stage1Avg[cIdx] * (1 - ply2Blend);
           if (totalScore < best2Ply) {
             best2Ply = totalScore;
             bestCard = candidates[cIdx].fc;
