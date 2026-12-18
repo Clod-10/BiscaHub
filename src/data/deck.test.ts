@@ -1,11 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  HOMEPAGE_CREW_CREATOR,
+  HOMEPAGE_CREW_FRIENDS,
   HOMEPAGE_SHOWCASE_POOL,
   HOMEPAGE_SHOWCASE_SLOT_SUITS,
   pickAceHomepageShowcaseCard,
+  pickAllAcesHomepageShowcaseCards,
   pickHomepageShowcaseCards,
   pickNextHomepageShowcaseCard,
+  pickShuffledHomepageCrewFriends,
   type HomepageShowcaseItem,
 } from './deck';
 
@@ -74,4 +78,38 @@ test('pickAceHomepageShowcaseCard returns the ace (rank 1) for each slot fixed s
     assert.equal(ace.suit, HOMEPAGE_SHOWCASE_SLOT_SUITS[slot]);
     assert.equal(ace.rank, 1);
   });
+});
+
+test('HOMEPAGE_CREW_FRIENDS, HOMEPAGE_CREW_CREATOR, and crew helpers stay consistent', () => {
+  assert.equal(HOMEPAGE_CREW_FRIENDS.length, 4);
+  assert.deepEqual(
+    HOMEPAGE_CREW_FRIENDS.map((c) => c.name),
+    ['Maurisio', 'Balù', 'Tortyuga', 'El Serpippiente']
+  );
+  assert.equal(HOMEPAGE_CREW_CREATOR.name, 'Clod.ai');
+  assert.equal(HOMEPAGE_CREW_CREATOR.isCreator, true);
+
+  const seenOrders = new Set<string>();
+  for (let run = 0; run < 20; run++) {
+    let seed = run * 37 + 11;
+    const rng = () => {
+      seed = (seed * 1664525 + 1013904223) % 4294967296;
+      return seed / 4294967296;
+    };
+    const shuffled = pickShuffledHomepageCrewFriends(rng);
+    assert.equal(shuffled.length, 4);
+    assert.equal(new Set(shuffled.map((c) => c.id)).size, 4);
+    seenOrders.add(shuffled.map((c) => c.id).join(','));
+  }
+  assert.ok(seenOrders.size > 1, 'expected shuffle to produce multiple permutations');
+
+  const allAces = pickAllAcesHomepageShowcaseCards();
+  assert.deepEqual(
+    allAces.map((c) => c.key),
+    ['denari-1', 'coppe-1', 'spade-1', 'bastoni-1']
+  );
+  for (const ace of allAces) {
+    assert.equal(ace.kind, 'card');
+    assert.equal(ace.rank, 1);
+  }
 });

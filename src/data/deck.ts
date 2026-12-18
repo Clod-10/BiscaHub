@@ -71,7 +71,7 @@ export const ACE_ARTWORKS: Record<Suit, string> = {
 
 export const ACE_DENARI_NO_PARROT_ARTWORK = '/src/assets/images/ace_denari_no_parrot_1796478095202.webp';
 export const COTTON_PARROT_FLYING_SPRITE = '/src/assets/images/cotton_parrot_flying.webp';
-export const LEGGE_IVAN_PIRATE_SPRITE = '/src/assets/images/legge_ivan_pirate_animated.webp';
+export const LEGGE_IVAN_PIRATE_SPRITE = '/src/assets/images/legge_ivan_pirate_sheet.webp';
 
 export const FIGURE_CHARACTERS: Record<string, CardCharacter> = {
   'denari-8': {
@@ -281,6 +281,55 @@ export function pickNextHomepageShowcaseCard(
   const slotPool = getSuitShowcaseCards(suit);
   const candidates = slotPool.filter((item) => item.key !== currentKey);
   return candidates[pickRandomIndex(candidates.length, rng)] ?? slotPool[0];
+}
+
+export interface HomepageCrewCard {
+  id: string;
+  name: string;
+  imagePath: string;
+  isCreator?: boolean;
+}
+
+export const HOMEPAGE_CREW_FRIENDS: readonly HomepageCrewCard[] = [
+  { id: 'maurisio', name: 'Maurisio', imagePath: '/src/assets/images/crew_maurisio.webp' },
+  { id: 'balu', name: 'Balù', imagePath: '/src/assets/images/crew_balu.webp' },
+  { id: 'tortyuga', name: 'Tortyuga', imagePath: '/src/assets/images/crew_tortyuga.webp' },
+  { id: 'serpippiente', name: 'El Serpippiente', imagePath: '/src/assets/images/crew_serpippiente.webp' },
+];
+
+export const HOMEPAGE_CREW_CREATOR: HomepageCrewCard = {
+  id: 'clod',
+  name: 'Clod.ai',
+  imagePath: '/src/assets/images/crew_clod.webp',
+  isCreator: true,
+};
+
+/**
+ * Returns a shuffled copy of the 4 crew friend cards shown on triple-tap in the homepage fan.
+ */
+export function pickShuffledHomepageCrewFriends(
+  rng: () => number = Math.random
+): HomepageCrewCard[] {
+  const pool = [...HOMEPAGE_CREW_FRIENDS];
+  for (let i = pool.length - 1; i > 0; i--) {
+    const j = pickRandomIndex(i + 1, rng);
+    const tmp = pool[i];
+    pool[i] = pool[j];
+    pool[j] = tmp;
+  }
+  return pool;
+}
+
+/**
+ * Returns the 4 Aces in fixed showcase slot order (denari, coppe, spade, bastoni).
+ */
+export function pickAllAcesHomepageShowcaseCards(): HomepageShowcaseItem[] {
+  return HOMEPAGE_SHOWCASE_SLOT_SUITS.map((suit) => ({
+    kind: 'card',
+    key: `${suit}-1`,
+    suit,
+    rank: 1,
+  }));
 }
 
 /**

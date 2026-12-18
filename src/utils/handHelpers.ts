@@ -348,6 +348,10 @@ export const LEGGE_IVAN_EXIT_MS = 550;
 export const LEGGE_IVAN_OVERLAY_DURATION_MS =
   LEGGE_IVAN_ENTER_MS + LEGGE_IVAN_HOLD_MS + LEGGE_IVAN_EXIT_MS;
 
+export const LEGGE_IVAN_SPRITE_FRAME_COUNT = 4;
+export const LEGGE_IVAN_SPRITE_FRAME_MS = 140;
+export const LEGGE_IVAN_SPRITE_SEQUENCE = [0, 1, 2, 3, 3, 2, 1] as const;
+
 export interface LeggeIvanPeekFrame {
   progress: number;
   phase: 'enter' | 'hold' | 'exit' | 'done';
@@ -356,6 +360,7 @@ export interface LeggeIvanPeekFrame {
   scale: number;
   rotateDeg: number;
   opacity: number;
+  spriteFrameIndex: number;
   animOffsetX: number;
   animOffsetY: number;
   animScaleX: number;
@@ -366,8 +371,8 @@ export interface LeggeIvanPeekFrame {
 /**
  * Evaluates a smooth center-screen Legge Ivan slide animation:
  * slides in from off-screen left (`enterMs`) to center viewport (`x = 0`),
- * holds steady for `holdMs` (2s) while the animated WebP sprite drives real body/arm/cutlass/wink motion
- * without whole-image cardboard swaying or squash-stretch,
+ * holds steady for `holdMs` (2s) while `spriteFrameIndex` advances through the 4x1 sprite sheet
+ * via requestAnimationFrame (driving real body/arm/cutlass/wink motion on all browsers/WebViews),
  * and slides cleanly back out left (`exitMs`).
  */
 export function evaluateLeggeIvanPeekFrame(
@@ -397,6 +402,7 @@ export function evaluateLeggeIvanPeekFrame(
       scale: 0.86,
       rotateDeg: -10,
       opacity: 0,
+      spriteFrameIndex: 0,
       animOffsetX: 0,
       animOffsetY: 0,
       animScaleX: 1,
@@ -404,6 +410,10 @@ export function evaluateLeggeIvanPeekFrame(
       animTiltDeg: 0,
     };
   }
+
+  const spriteStep =
+    Math.floor(clampedElapsed / LEGGE_IVAN_SPRITE_FRAME_MS) % LEGGE_IVAN_SPRITE_SEQUENCE.length;
+  const spriteFrameIndex = LEGGE_IVAN_SPRITE_SEQUENCE[spriteStep];
 
   if (clampedElapsed < enterMs) {
     const t = clampedElapsed / enterMs;
@@ -416,6 +426,7 @@ export function evaluateLeggeIvanPeekFrame(
       scale: Number((0.86 + 0.14 * eased).toFixed(4)),
       rotateDeg: Number((-10 * (1 - eased)).toFixed(2)),
       opacity: Number(Math.min(1, t / 0.2).toFixed(4)),
+      spriteFrameIndex,
       animOffsetX: 0,
       animOffsetY: 0,
       animScaleX: 1,
@@ -433,6 +444,7 @@ export function evaluateLeggeIvanPeekFrame(
       scale: 1,
       rotateDeg: 0,
       opacity: 1,
+      spriteFrameIndex,
       animOffsetX: 0,
       animOffsetY: 0,
       animScaleX: 1,
@@ -452,6 +464,7 @@ export function evaluateLeggeIvanPeekFrame(
     scale: Number((1 - 0.14 * eased).toFixed(4)),
     rotateDeg: Number((-10 * eased).toFixed(2)),
     opacity: Number(opacity.toFixed(4)),
+    spriteFrameIndex,
     animOffsetX: 0,
     animOffsetY: 0,
     animScaleX: 1,

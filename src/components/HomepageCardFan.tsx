@@ -1,8 +1,15 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Crown } from 'lucide-react';
 import {
   buildCardDef,
+  HOMEPAGE_CREW_CREATOR,
+  HOMEPAGE_CREW_FRIENDS,
   pickAceHomepageShowcaseCard,
+  pickAllAcesHomepageShowcaseCards,
+  pickHomepageShowcaseCards,
   pickNextHomepageShowcaseCard,
+  pickShuffledHomepageCrewFriends,
+  type HomepageCrewCard,
   type HomepageShowcaseItem,
 } from '../data/deck';
 import { PirateCard, PirateCardBack } from './PirateCard';
@@ -13,8 +20,12 @@ interface HomepageCardFanProps {
   onReplaceCard: (slotIndex: number, nextItem: HomepageShowcaseItem) => void;
 }
 
+type CrewMode = 'idle' | 'revealing' | 'shown' | 'exiting';
+type CreatorPhase = 'hidden' | 'rising' | 'shown' | 'hiding';
+
 interface CardSlotVisualState {
   frontItem: HomepageShowcaseItem | null;
+  crewCard: HomepageCrewCard | null;
   angleDeg: number;
   durationMs: number;
   easing: string;
@@ -55,9 +66,20 @@ const DESKTOP_SLOT_CLASSES = [
   'z-30 translate-y-[7px] [@media(hover:hover)]:hover:z-40 has-[:focus-visible]:z-40',
 ] as const;
 
+const CREW_CARD_SIZE_CLASSES = {
+  md: 'w-24 h-36 shrink-0',
+  xl: 'w-44 h-[264px] shrink-0',
+} as const;
+
+const TRIPLE_TAP_WINDOW_MS = 420;
+const DOUBLE_TAP_ACE_WINDOW_MS = 360;
+const CREW_EXIT_TAP_WINDOW_MS = 380;
+const CREW_DOUBLE_TAP_WAIT_MS = 270;
+
 function buildInitialSlotVisual(item: HomepageShowcaseItem): CardSlotVisualState {
   return {
     frontItem: item.kind === 'card' ? item : null,
+    crewCard: null,
     angleDeg: item.kind === 'back' ? 180 : 0,
     durationMs: 420,
     easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
@@ -66,13 +88,95 @@ function buildInitialSlotVisual(item: HomepageShowcaseItem): CardSlotVisualState
   };
 }
 
-function getCardAriaLabel(item: HomepageShowcaseItem): string {
+function getCardAriaLabel(item: HomepageShowcaseItem, crewCard: HomepageCrewCard | null): string {
+  if (crewCard) {
+    return `${crewCard.name}: doppio tap per gli Assi, triplo tap per nuove carte`;
+  }
   if (item.kind === 'back') {
     return 'Retro della carta: clicca per scoprire una nuova carta';
   }
   const def = buildCardDef(item.suit, item.rank);
   return `${def.label}: clicca per pescare una nuova carta`;
 }
+
+interface CrewCardFaceProps {
+  card: HomepageCrewCard;
+  size: 'md' | 'xl';
+}
+
+const CrewCardFace: React.FC<CrewCardFaceProps> = React.memo(({ card, size }) => {
+  const isCreator = Boolean(card.isCreator);
+  const nameLength = card.name.length;
+
+  return (
+    <div
+      role="img"
+      aria-label={card.name}
+      className={`relative select-none rounded-xl overflow-hidden border transition-transform duration-150 ${
+        CREW_CARD_SIZE_CLASSES[size]
+      } ${
+        isCreator
+          ? 'border-[#f5d078] shadow-[0_0_28px_rgba(245,208,120,0.46),0_16px_34px_rgba(0,0,0,0.74)]'
+          : 'border-[#7c5c2e]/85 shadow-[0_8px_20px_rgba(0,0,0,0.55)]'
+      }`}
+      style={{
+        background:
+          'radial-gradient(circle at 50% 45%, #f6ebd1 0%, #ead8b3 68%, #d7c090 100%)',
+      }}
+    >
+      {/* Inner parchment hairline */}
+      <div
+        className={`absolute inset-[4px] rounded-[8px] border pointer-events-none z-20 ${
+          isCreator ? 'border-[#d4a74a]/80' : 'border-[#8a6a3b]/50'
+        }`}
+      />
+
+      {/* Corner emblem */}
+      <div
+        aria-hidden="true"
+        className="absolute top-1.5 left-1.5 z-30 flex items-center justify-center leading-none text-[#7a5010]"
+        style={{ textShadow: '0 1px 0 rgba(246,235,209,0.95), 0 0 4px rgba(246,235,209,0.9)' }}
+      >
+        {isCreator ? (
+          <span className="inline-flex items-center justify-center rounded-full bg-[#1b1209]/85 border border-[#f5d078]/85 p-1 shadow-[0_2px_6px_rgba(0,0,0,0.5)]">
+            <Crown className={size === 'xl' ? 'w-4 h-4 text-[#f5d078]' : 'w-2.5 h-2.5 text-[#f5d078]'} />
+          </span>
+        ) : (
+          <span className={size === 'xl' ? 'text-base font-bold' : 'text-[10px] font-bold'}>✦</span>
+        )}
+      </div>
+
+      {/* Portrait artwork */}
+      <div className="absolute inset-[5px] rounded-[7px] overflow-hidden">
+        <img
+          src={card.imagePath}
+          alt={card.name}
+          referrerPolicy="no-referrer"
+          draggable={false}
+          decoding="async"
+          className="w-full h-full object-cover object-top pointer-events-none select-none"
+        />
+
+        {/* Vintage parchment nameplate matching figure cards */}
+        <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-[#eddab2] via-[#eddab2]/95 to-transparent pt-4 pb-1.5 px-1 text-center">
+          <div
+            className={`font-display font-bold text-[#1f1207] truncate leading-tight ${
+              size === 'xl'
+                ? nameLength > 13
+                  ? 'text-[10.5px] tracking-tight'
+                  : 'text-[11.5px]'
+                : nameLength > 13
+                  ? 'text-[7.5px] tracking-tight'
+                  : 'text-[9px]'
+            }`}
+          >
+            {card.name}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+});
 
 interface InteractiveShowcaseCardProps {
   slotIndex: number;
@@ -81,7 +185,7 @@ interface InteractiveShowcaseCardProps {
   visual: CardSlotVisualState;
   slotClassName: string;
   testId: string;
-  onFlip: (slotIndex: number) => void;
+  onCardClick: (slotIndex: number) => void;
 }
 
 const InteractiveShowcaseCard: React.FC<InteractiveShowcaseCardProps> = ({
@@ -91,7 +195,7 @@ const InteractiveShowcaseCard: React.FC<InteractiveShowcaseCardProps> = ({
   visual,
   slotClassName,
   testId,
-  onFlip,
+  onCardClick,
 }) => {
   const [tilt, setTilt] = useState<TiltState>(DEFAULT_TILT);
 
@@ -128,7 +232,7 @@ const InteractiveShowcaseCard: React.FC<InteractiveShowcaseCardProps> = ({
         {/* Fan angle */}
         <div
           data-testid={testId}
-          data-card-key={item.key}
+          data-card-key={visual.crewCard ? `crew-${visual.crewCard.id}` : item.key}
           data-flipping={visual.isFlipping ? 'true' : 'false'}
           className={TILT_CLASSES[slotIndex]}
         >
@@ -138,11 +242,11 @@ const InteractiveShowcaseCard: React.FC<InteractiveShowcaseCardProps> = ({
               if (e.detail > 0) {
                 e.currentTarget.blur();
               }
-              onFlip(slotIndex);
+              onCardClick(slotIndex);
             }}
             onPointerMove={handlePointerMove}
             onPointerLeave={handlePointerLeave}
-            aria-label={getCardAriaLabel(item)}
+            aria-label={getCardAriaLabel(item, visual.crewCard)}
             className="showcase-card-scene relative block p-0 border-0 bg-transparent rounded-xl cursor-pointer touch-manipulation select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f5d078] focus-visible:ring-offset-2 focus-visible:ring-offset-[#0f0b08]"
           >
             {/* Hover lift (desktop/pointer hover only so mobile taps never stay stuck lifted) */}
@@ -161,7 +265,7 @@ const InteractiveShowcaseCard: React.FC<InteractiveShowcaseCardProps> = ({
                       : 'rotateX(0deg) rotateY(0deg)',
                   }}
                 >
-                  {/* 3D Flipper (Front = figure/ace, Back = real PirateCardBack) */}
+                  {/* 3D Flipper (Front = figure/ace or crew portrait, Back = real PirateCardBack) */}
                   <div
                     className="showcase-card-flipper"
                     style={{
@@ -171,7 +275,9 @@ const InteractiveShowcaseCard: React.FC<InteractiveShowcaseCardProps> = ({
                   >
                     {/* Front face */}
                     <div className="showcase-card-face relative rounded-xl">
-                      {visual.frontItem && visual.frontItem.kind === 'card' ? (
+                      {visual.crewCard ? (
+                        <CrewCardFace card={visual.crewCard} size={size} />
+                      ) : visual.frontItem && visual.frontItem.kind === 'card' ? (
                         <PirateCard
                           suit={visual.frontItem.suit}
                           rank={visual.frontItem.rank}
@@ -241,14 +347,97 @@ const InteractiveShowcaseCard: React.FC<InteractiveShowcaseCardProps> = ({
   );
 };
 
+interface CenterCreatorOverlayProps {
+  size: 'md' | 'xl';
+  phase: CreatorPhase;
+  flashSeq: number;
+  onClick: () => void;
+}
+
+const CenterCreatorOverlay: React.FC<CenterCreatorOverlayProps> = ({
+  size,
+  phase,
+  flashSeq,
+  onClick,
+}) => {
+  const isVisible = phase === 'shown';
+  const isBehind = phase === 'hidden' || phase === 'rising' || phase === 'hiding';
+  const interactive = phase === 'shown';
+
+  const transformClass =
+    phase === 'shown'
+      ? size === 'xl'
+        ? '-translate-y-9 scale-[1.06] opacity-100'
+        : '-translate-y-4 scale-[1.06] opacity-100'
+      : phase === 'hiding'
+        ? 'translate-y-7 scale-[0.84] opacity-0'
+        : 'translate-y-8 scale-[0.82] opacity-0';
+
+  return (
+    <div
+      data-testid={`homepage-crew-creator-${size}`}
+      data-phase={phase}
+      className={`absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 transition-all ease-[cubic-bezier(0.22,1,0.36,1)] ${
+        isBehind ? 'z-[5] pointer-events-none' : 'z-[35]'
+      } ${phase === 'hiding' ? 'duration-300' : 'duration-500'}`}
+    >
+      <div className={`transition-all ease-[cubic-bezier(0.22,1,0.36,1)] ${phase === 'hiding' ? 'duration-300' : 'duration-500'} ${transformClass}`}>
+        <button
+          type="button"
+          tabIndex={interactive ? 0 : -1}
+          disabled={!interactive}
+          aria-hidden={!isVisible && !interactive}
+          aria-label="Clod.ai: doppio tap per gli Assi, triplo tap per nuove carte"
+          onClick={(e) => {
+            if (e.detail > 0) {
+              e.currentTarget.blur();
+            }
+            onClick();
+          }}
+          className={`relative block p-0 border-0 bg-transparent rounded-xl select-none touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f5d078] focus-visible:ring-offset-2 focus-visible:ring-offset-[#0f0b08] ${
+            interactive ? 'cursor-pointer' : 'pointer-events-none'
+          }`}
+        >
+          <div className={isVisible ? 'animate-showcase-bob' : ''}>
+            <div className="relative rounded-xl">
+              <CrewCardFace card={HOMEPAGE_CREW_CREATOR} size={size} />
+              <div className="showcase-foil-overlay" aria-hidden="true">
+                {isVisible && (
+                  <div
+                    className="showcase-foil-glint showcase-foil-glint-auto"
+                    style={{ animationDelay: '0.4s' }}
+                  />
+                )}
+                {flashSeq > 0 && (
+                  <div
+                    key={`creator-flash-${flashSeq}`}
+                    className="showcase-foil-glint animate-showcase-foil-flash"
+                  />
+                )}
+              </div>
+            </div>
+          </div>
+        </button>
+      </div>
+    </div>
+  );
+};
+
 export const HomepageCardFan: React.FC<HomepageCardFanProps> = ({ cards, onReplaceCard }) => {
   const [slotVisuals, setSlotVisuals] = useState<CardSlotVisualState[]>(() =>
     cards.map((item) => buildInitialSlotVisual(item))
   );
+  const [crewMode, setCrewMode] = useState<CrewMode>('idle');
+  const [creatorPhase, setCreatorPhase] = useState<CreatorPhase>('hidden');
+  const [creatorFlashSeq, setCreatorFlashSeq] = useState(0);
+
   const cardsRef = useRef(cards);
   cardsRef.current = cards;
   const visualsRef = useRef(slotVisuals);
   visualsRef.current = slotVisuals;
+  const crewModeRef = useRef<CrewMode>('idle');
+  crewModeRef.current = crewMode;
+
   const timersRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
 
   const lastTapAtRef = useRef<number[]>([0, 0, 0, 0]);
@@ -260,6 +449,12 @@ export const HomepageCardFan: React.FC<HomepageCardFanProps> = ({ cards, onRepla
   ]);
   const queuedAceAfterFlipRef = useRef<boolean[]>([false, false, false, false]);
 
+  // Global tap streak tracker (across any of the 4 cards) for triple-tap crew reveal
+  const normalTapStreakRef = useRef<{ count: number; lastAt: number }>({ count: 0, lastAt: 0 });
+  // Crew mode tap tracker for double-tap (Aces) vs triple-tap (random cards)
+  const crewTapStreakRef = useRef<{ count: number; lastAt: number }>({ count: 0, lastAt: 0 });
+  const crewDoubleTapTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
   const scheduleTimer = useCallback((fn: () => void, ms: number) => {
     const id = setTimeout(() => {
       timersRef.current.delete(id);
@@ -269,12 +464,33 @@ export const HomepageCardFan: React.FC<HomepageCardFanProps> = ({ cards, onRepla
     return id;
   }, []);
 
+  const clearAllScheduledTimers = useCallback(() => {
+    timersRef.current.forEach((id) => clearTimeout(id));
+    timersRef.current.clear();
+    if (crewDoubleTapTimerRef.current) {
+      clearTimeout(crewDoubleTapTimerRef.current);
+      crewDoubleTapTimerRef.current = null;
+    }
+  }, []);
+
   useEffect(() => {
-    const activeTimers = timersRef.current;
     return () => {
-      activeTimers.forEach((id) => clearTimeout(id));
-      activeTimers.clear();
+      clearAllScheduledTimers();
     };
+  }, [clearAllScheduledTimers]);
+
+  // Silently preload the 5 crew portraits during idle time so triple-tap reveals instantly
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof Image === 'undefined') return;
+    const urls = [...HOMEPAGE_CREW_FRIENDS, HOMEPAGE_CREW_CREATOR].map((c) => c.imagePath);
+    const timer = window.setTimeout(() => {
+      urls.forEach((url) => {
+        const img = new Image();
+        img.decoding = 'async';
+        img.src = url;
+      });
+    }, 1200);
+    return () => window.clearTimeout(timer);
   }, []);
 
   const launchFaceFlip = useCallback(
@@ -309,6 +525,7 @@ export const HomepageCardFan: React.FC<HomepageCardFanProps> = ({ cards, onRepla
             idx === slotIndex
               ? {
                   ...slot,
+                  crewCard: null,
                   frontItem: resolvedTarget.kind === 'card' ? resolvedTarget : slot.frontItem,
                   angleDeg: slot.angleDeg + 180,
                   durationMs: 295,
@@ -327,7 +544,7 @@ export const HomepageCardFan: React.FC<HomepageCardFanProps> = ({ cards, onRepla
           );
 
           // If a slightly slower double-tap landed during Stage 2, immediately flip to the Ace
-          if (queuedAceAfterFlipRef.current[slotIndex]) {
+          if (queuedAceAfterFlipRef.current[slotIndex] && crewModeRef.current === 'idle') {
             queuedAceAfterFlipRef.current[slotIndex] = false;
             const aceItem = pickAceHomepageShowcaseCard(slotIndex);
             if (cardsRef.current[slotIndex]?.key !== aceItem.key) {
@@ -340,16 +557,206 @@ export const HomepageCardFan: React.FC<HomepageCardFanProps> = ({ cards, onRepla
     [onReplaceCard, scheduleTimer]
   );
 
-  const handleFlipSlot = useCallback(
+  const revealCrewCards = useCallback(() => {
+    clearAllScheduledTimers();
+    pendingMidpointTargetRef.current = [null, null, null, null];
+    queuedAceAfterFlipRef.current = [false, false, false, false];
+    normalTapStreakRef.current = { count: 0, lastAt: 0 };
+    crewTapStreakRef.current = { count: 0, lastAt: 0 };
+
+    crewModeRef.current = 'revealing';
+    setCrewMode('revealing');
+    setCreatorPhase('hidden');
+    soundFx.playBlindBonusLife();
+
+    const shuffledFriends = pickShuffledHomepageCrewFriends();
+
+    shuffledFriends.forEach((friend, idx) => {
+      const delay = idx * 55;
+      scheduleTimer(() => {
+        setSlotVisuals((prev) =>
+          prev.map((slot, sIdx) => {
+            if (sIdx !== idx) return slot;
+            // Snap to next multiple of 360 + 180 so the card always lands face-down cleanly
+            const nextBackAngle = Math.ceil((slot.angleDeg + 1) / 360) * 360 - 180;
+            return {
+              ...slot,
+              angleDeg: nextBackAngle,
+              durationMs: 210,
+              easing: 'cubic-bezier(0.45, 0, 0.85, 0.55)',
+              isFlipping: true,
+            };
+          })
+        );
+
+        scheduleTimer(() => {
+          setSlotVisuals((prev) =>
+            prev.map((slot, sIdx) => {
+              if (sIdx !== idx) return slot;
+              return {
+                ...slot,
+                crewCard: friend,
+                angleDeg: slot.angleDeg + 180,
+                durationMs: 275,
+                easing: 'cubic-bezier(0.16, 1, 0.3, 1)',
+                flashSeq: slot.flashSeq + 1,
+              };
+            })
+          );
+
+          scheduleTimer(() => {
+            setSlotVisuals((prev) =>
+              prev.map((slot, sIdx) =>
+                sIdx === idx ? { ...slot, isFlipping: false } : slot
+              )
+            );
+          }, 290);
+        }, 215);
+      }, delay);
+    });
+
+    // Rise creator card from behind center right after friends start revealing
+    scheduleTimer(() => {
+      setCreatorPhase('rising');
+      scheduleTimer(() => {
+        soundFx.playCardSnap();
+        setCreatorPhase('shown');
+        setCreatorFlashSeq((n) => n + 1);
+      }, 30);
+    }, 410);
+
+    scheduleTimer(() => {
+      crewModeRef.current = 'shown';
+      setCrewMode('shown');
+    }, 960);
+  }, [clearAllScheduledTimers, scheduleTimer]);
+
+  const exitCrewCards = useCallback(
+    (mode: 'aces' | 'random') => {
+      clearAllScheduledTimers();
+      crewTapStreakRef.current = { count: 0, lastAt: 0 };
+      normalTapStreakRef.current = { count: 0, lastAt: 0 };
+      lastTapAtRef.current = [0, 0, 0, 0];
+
+      crewModeRef.current = 'exiting';
+      setCrewMode('exiting');
+      setCreatorPhase('hiding');
+      soundFx.playCardSelect();
+
+      const targets =
+        mode === 'aces' ? pickAllAcesHomepageShowcaseCards() : pickHomepageShowcaseCards();
+
+      scheduleTimer(() => {
+        targets.forEach((target, idx) => {
+          const delay = idx * 45;
+          scheduleTimer(() => {
+            onReplaceCard(idx, target);
+            setSlotVisuals((prev) =>
+              prev.map((slot, sIdx) => {
+                if (sIdx !== idx) return slot;
+                const nextBackAngle = Math.ceil((slot.angleDeg + 1) / 360) * 360 - 180;
+                return {
+                  ...slot,
+                  angleDeg: nextBackAngle,
+                  durationMs: 200,
+                  easing: 'cubic-bezier(0.45, 0, 0.85, 0.55)',
+                  isFlipping: true,
+                };
+              })
+            );
+
+            scheduleTimer(() => {
+              setSlotVisuals((prev) =>
+                prev.map((slot, sIdx) => {
+                  if (sIdx !== idx) return slot;
+                  return {
+                    ...slot,
+                    crewCard: null,
+                    frontItem: target.kind === 'card' ? target : slot.frontItem,
+                    angleDeg: slot.angleDeg + 180,
+                    durationMs: 270,
+                    easing: 'cubic-bezier(0.16, 1, 0.3, 1)',
+                    flashSeq: slot.flashSeq + 1,
+                  };
+                })
+              );
+
+              scheduleTimer(() => {
+                setSlotVisuals((prev) =>
+                  prev.map((slot, sIdx) =>
+                    sIdx === idx ? { ...slot, isFlipping: false } : slot
+                  )
+                );
+              }, 285);
+            }, 205);
+          }, delay);
+        });
+      }, 90);
+
+      scheduleTimer(() => {
+        setCreatorPhase('hidden');
+        crewModeRef.current = 'idle';
+        setCrewMode('idle');
+      }, 720);
+    },
+    [clearAllScheduledTimers, onReplaceCard, scheduleTimer]
+  );
+
+  const handleCrewModeTap = useCallback(() => {
+    if (crewModeRef.current !== 'shown') return;
+    const now = Date.now();
+    const prev = crewTapStreakRef.current;
+    const nextCount = now - prev.lastAt <= CREW_EXIT_TAP_WINDOW_MS ? prev.count + 1 : 1;
+    crewTapStreakRef.current = { count: nextCount, lastAt: now };
+
+    if (crewDoubleTapTimerRef.current) {
+      clearTimeout(crewDoubleTapTimerRef.current);
+      crewDoubleTapTimerRef.current = null;
+    }
+
+    if (nextCount >= 3) {
+      exitCrewCards('random');
+      return;
+    }
+
+    if (nextCount === 2) {
+      crewDoubleTapTimerRef.current = setTimeout(() => {
+        crewDoubleTapTimerRef.current = null;
+        if (crewModeRef.current === 'shown') {
+          exitCrewCards('aces');
+        }
+      }, CREW_DOUBLE_TAP_WAIT_MS);
+    }
+  }, [exitCrewCards]);
+
+  const handleCardClick = useCallback(
     (slotIndex: number) => {
+      if (crewModeRef.current === 'revealing' || crewModeRef.current === 'exiting') {
+        return;
+      }
+      if (crewModeRef.current === 'shown') {
+        handleCrewModeTap();
+        return;
+      }
+
+      const now = Date.now();
+      const streak = normalTapStreakRef.current;
+      const nextStreakCount =
+        now - streak.lastAt <= TRIPLE_TAP_WINDOW_MS ? streak.count + 1 : 1;
+      normalTapStreakRef.current = { count: nextStreakCount, lastAt: now };
+
+      if (nextStreakCount >= 3) {
+        revealCrewCards();
+        return;
+      }
+
       const currentVisual = visualsRef.current[slotIndex];
       const currentCards = cardsRef.current;
       const currentItem = currentCards[slotIndex];
       if (!currentVisual || !currentItem) return;
 
-      const now = Date.now();
       const prevTapAt = lastTapAtRef.current[slotIndex] ?? 0;
-      const isDoubleTap = prevTapAt > 0 && now - prevTapAt <= 360;
+      const isDoubleTap = prevTapAt > 0 && now - prevTapAt <= DOUBLE_TAP_ACE_WINDOW_MS;
       lastTapAtRef.current[slotIndex] = isDoubleTap ? 0 : now;
 
       if (isDoubleTap) {
@@ -376,16 +783,25 @@ export const HomepageCardFan: React.FC<HomepageCardFanProps> = ({ cards, onRepla
       const nextItem = pickNextHomepageShowcaseCard(currentCards, slotIndex);
       launchFaceFlip(slotIndex, nextItem);
     },
-    [launchFaceFlip, onReplaceCard]
+    [handleCrewModeTap, launchFaceFlip, onReplaceCard, revealCrewCards]
   );
 
   return (
-    <div className="lg:col-span-6 flex flex-col items-center justify-center">
+    <div
+      className="lg:col-span-6 flex flex-col items-center justify-center"
+      data-crew-mode={crewMode}
+    >
       {/* Mobile compact symmetric fan with optically level top line */}
       <div
         data-testid="homepage-showcase-mobile"
         className="relative flex sm:hidden items-center justify-center py-2"
       >
+        <CenterCreatorOverlay
+          size="md"
+          phase={creatorPhase}
+          flashSeq={creatorFlashSeq}
+          onClick={handleCrewModeTap}
+        />
         {cards.map((item, idx) => (
           <InteractiveShowcaseCard
             key={`mobile-slot-${idx}`}
@@ -395,7 +811,7 @@ export const HomepageCardFan: React.FC<HomepageCardFanProps> = ({ cards, onRepla
             visual={slotVisuals[idx] ?? buildInitialSlotVisual(item)}
             slotClassName={MOBILE_SLOT_CLASSES[idx]}
             testId="homepage-showcase-card-mobile"
-            onFlip={handleFlipSlot}
+            onCardClick={handleCardClick}
           />
         ))}
       </div>
@@ -405,6 +821,12 @@ export const HomepageCardFan: React.FC<HomepageCardFanProps> = ({ cards, onRepla
         data-testid="homepage-showcase-desktop"
         className="relative hidden sm:flex items-center justify-center py-8"
       >
+        <CenterCreatorOverlay
+          size="xl"
+          phase={creatorPhase}
+          flashSeq={creatorFlashSeq}
+          onClick={handleCrewModeTap}
+        />
         {cards.map((item, idx) => (
           <InteractiveShowcaseCard
             key={`desktop-slot-${idx}`}
@@ -414,7 +836,7 @@ export const HomepageCardFan: React.FC<HomepageCardFanProps> = ({ cards, onRepla
             visual={slotVisuals[idx] ?? buildInitialSlotVisual(item)}
             slotClassName={DESKTOP_SLOT_CLASSES[idx]}
             testId="homepage-showcase-card-desktop"
-            onFlip={handleFlipSlot}
+            onCardClick={handleCardClick}
           />
         ))}
       </div>

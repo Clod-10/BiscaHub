@@ -548,16 +548,18 @@ test('shouldAceDenariShowParrotFled keeps parrot perched while PLAYING and trigg
   );
 });
 
-test('evaluateLeggeIvanPeekFrame slides smoothly from left to center, holds steady for 2s without whole-image wobble, and exits back left', async () => {
+test('evaluateLeggeIvanPeekFrame slides smoothly from left to center, drives all 4 sprite frames during 2s hold without whole-image wobble, and exits back left', async () => {
   const {
     evaluateLeggeIvanPeekFrame,
     LEGGE_IVAN_ENTER_MS,
     LEGGE_IVAN_HOLD_MS,
     LEGGE_IVAN_EXIT_MS,
     LEGGE_IVAN_OVERLAY_DURATION_MS,
+    LEGGE_IVAN_SPRITE_FRAME_COUNT,
   } = await import('./handHelpers');
 
   assert.equal(LEGGE_IVAN_HOLD_MS, 2000);
+  assert.equal(LEGGE_IVAN_SPRITE_FRAME_COUNT, 4);
   assert.equal(
     LEGGE_IVAN_OVERLAY_DURATION_MS,
     LEGGE_IVAN_ENTER_MS + LEGGE_IVAN_HOLD_MS + LEGGE_IVAN_EXIT_MS
@@ -568,6 +570,7 @@ test('evaluateLeggeIvanPeekFrame slides smoothly from left to center, holds stea
   assert.equal(start.phase, 'enter');
   assert.ok(start.x < -300);
   assert.equal(start.opacity, 0);
+  assert.equal(start.spriteFrameIndex, 0);
   assert.equal(start.animOffsetX, 0);
   assert.equal(start.animOffsetY, 0);
   assert.equal(start.animScaleX, 1);
@@ -582,6 +585,7 @@ test('evaluateLeggeIvanPeekFrame slides smoothly from left to center, holds stea
   assert.equal(entered.rotateDeg, 0);
   assert.equal(entered.opacity, 1);
 
+  const seenFrames = new Set<number>();
   for (let ms = LEGGE_IVAN_ENTER_MS; ms <= LEGGE_IVAN_ENTER_MS + LEGGE_IVAN_HOLD_MS; ms += 16) {
     const f = evaluateLeggeIvanPeekFrame(ms, opts);
     assert.equal(f.x, 0);
@@ -589,12 +593,15 @@ test('evaluateLeggeIvanPeekFrame slides smoothly from left to center, holds stea
     assert.equal(f.scale, 1);
     assert.equal(f.rotateDeg, 0);
     assert.equal(f.opacity, 1);
+    assert.ok(f.spriteFrameIndex >= 0 && f.spriteFrameIndex < LEGGE_IVAN_SPRITE_FRAME_COUNT);
+    seenFrames.add(f.spriteFrameIndex);
     assert.equal(f.animOffsetX, 0);
     assert.equal(f.animOffsetY, 0);
     assert.equal(f.animScaleX, 1);
     assert.equal(f.animScaleY, 1);
     assert.equal(f.animTiltDeg, 0);
   }
+  assert.equal(seenFrames.size, 4, `expected all 4 sprite frames during hold, saw ${[...seenFrames].join(',')}`);
 
   const startExit = evaluateLeggeIvanPeekFrame(LEGGE_IVAN_ENTER_MS + LEGGE_IVAN_HOLD_MS + 10, opts);
   assert.equal(startExit.phase, 'exit');
@@ -620,6 +627,7 @@ test('evaluateLeggeIvanPeekFrame slides smoothly from left to center, holds stea
   assert.equal(done.progress, 1);
   assert.ok(done.x < -300);
   assert.equal(done.opacity, 0);
+  assert.equal(done.spriteFrameIndex, 0);
 });
 
 test('getLeggeIvanOverlayKey activates only on ROUND_SUMMARY when Legge Ivan triggered for any game', async () => {

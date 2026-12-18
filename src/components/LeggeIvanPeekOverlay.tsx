@@ -4,6 +4,7 @@ import {
   evaluateLeggeIvanPeekFrame,
   LEGGE_IVAN_HOLD_MS,
   LEGGE_IVAN_OVERLAY_DURATION_MS,
+  LEGGE_IVAN_SPRITE_FRAME_COUNT,
 } from '../utils/handHelpers';
 
 interface LeggeIvanPeekOverlayProps {
@@ -11,9 +12,14 @@ interface LeggeIvanPeekOverlayProps {
   onComplete: (overlayKey: string) => void;
 }
 
+const FRAME_WIDTH_PX = 542;
+const FRAME_HEIGHT_PX = 576;
+const FRAME_SHIFT_STEP_PCT = 100 / LEGGE_IVAN_SPRITE_FRAME_COUNT;
+
 /**
- * Full-screen non-interactive overlay that brings animated Pirate Ivan smoothly from off-screen left
- * to the center of the viewport for 2 seconds (driven by the animated WebP sprite with real body/cutlass/wink motion),
+ * Full-screen non-interactive overlay that brings Pirate Ivan smoothly from off-screen left
+ * to the center of the viewport for 2 seconds, advancing a 4x1 static RGBA sprite sheet frame-by-frame
+ * via requestAnimationFrame (reliable real body/arm/cutlass/wink animation on all browsers and Android WebViews),
  * then exits back left.
  */
 export const LeggeIvanPeekOverlay: React.FC<LeggeIvanPeekOverlayProps> = ({
@@ -22,6 +28,8 @@ export const LeggeIvanPeekOverlay: React.FC<LeggeIvanPeekOverlayProps> = ({
 }) => {
   const stageRef = useRef<HTMLDivElement | null>(null);
   const motionRef = useRef<HTMLDivElement | null>(null);
+  const spriteImgRef = useRef<HTMLImageElement | null>(null);
+  const lastSpriteFrameRef = useRef<number>(-1);
   const onCompleteRef = useRef(onComplete);
   onCompleteRef.current = onComplete;
 
@@ -38,6 +46,7 @@ export const LeggeIvanPeekOverlay: React.FC<LeggeIvanPeekOverlayProps> = ({
   );
 
   useEffect(() => {
+    lastSpriteFrameRef.current = -1;
     const prefersReducedMotion =
       typeof window !== 'undefined' &&
       typeof window.matchMedia === 'function' &&
@@ -60,6 +69,11 @@ export const LeggeIvanPeekOverlay: React.FC<LeggeIvanPeekOverlayProps> = ({
       if (motionEl) {
         motionEl.style.transform = 'translate3d(0px, 0px, 0) scale(1, 1) rotate(0deg)';
       }
+      const spriteEl = spriteImgRef.current;
+      if (spriteEl) {
+        // Show the peak triumphant wink + salute pose (frame 3)
+        spriteEl.style.transform = `translate3d(-${3 * FRAME_SHIFT_STEP_PCT}%, 0, 0)`;
+      }
       const timer = window.setTimeout(finish, LEGGE_IVAN_HOLD_MS);
       return () => window.clearTimeout(timer);
     }
@@ -77,6 +91,11 @@ export const LeggeIvanPeekOverlay: React.FC<LeggeIvanPeekOverlayProps> = ({
       const motionEl = motionRef.current;
       if (motionEl) {
         motionEl.style.transform = `translate3d(${frame.animOffsetX}px, ${frame.animOffsetY}px, 0) scale(${frame.animScaleX}, ${frame.animScaleY}) rotate(${frame.animTiltDeg}deg)`;
+      }
+      const spriteEl = spriteImgRef.current;
+      if (spriteEl && frame.spriteFrameIndex !== lastSpriteFrameRef.current) {
+        lastSpriteFrameRef.current = frame.spriteFrameIndex;
+        spriteEl.style.transform = `translate3d(-${frame.spriteFrameIndex * FRAME_SHIFT_STEP_PCT}%, 0, 0)`;
       }
       return frame;
     };
@@ -124,20 +143,34 @@ export const LeggeIvanPeekOverlay: React.FC<LeggeIvanPeekOverlayProps> = ({
       >
         <div
           ref={motionRef}
+          className="drop-shadow-[0_0_24px_rgba(245,208,120,0.3)] drop-shadow-[0_18px_32px_rgba(0,0,0,0.78)]"
           style={{
             willChange: 'transform',
             transformOrigin: '50% 85%',
             transform: `translate3d(${initialFrame.animOffsetX}px, ${initialFrame.animOffsetY}px, 0) scale(${initialFrame.animScaleX}, ${initialFrame.animScaleY}) rotate(${initialFrame.animTiltDeg}deg)`,
           }}
         >
-          <img
-            key={overlayKey}
-            src={LEGGE_IVAN_PIRATE_SPRITE}
-            alt=""
-            referrerPolicy="no-referrer"
-            draggable={false}
-            className="w-56 sm:w-72 md:w-80 max-w-[88vw] max-h-[64dvh] h-auto object-contain drop-shadow-[0_0_24px_rgba(245,208,120,0.3)] drop-shadow-[0_18px_32px_rgba(0,0,0,0.78)] [mask-image:linear-gradient(to_bottom,black_84%,transparent_100%)] [-webkit-mask-image:linear-gradient(to_bottom,black_84%,transparent_100%)]"
-          />
+          <div
+            className="relative overflow-hidden [mask-image:linear-gradient(to_bottom,black_84%,transparent_100%)] [-webkit-mask-image:linear-gradient(to_bottom,black_84%,transparent_100%)]"
+            style={{
+              width: `min(20rem, 88vw, calc(64dvh * ${FRAME_WIDTH_PX} / ${FRAME_HEIGHT_PX}))`,
+              aspectRatio: `${FRAME_WIDTH_PX} / ${FRAME_HEIGHT_PX}`,
+            }}
+          >
+            <img
+              ref={spriteImgRef}
+              key={overlayKey}
+              src={LEGGE_IVAN_PIRATE_SPRITE}
+              alt=""
+              referrerPolicy="no-referrer"
+              draggable={false}
+              className="block h-full w-[400%] max-w-none select-none pointer-events-none"
+              style={{
+                willChange: 'transform',
+                transform: `translate3d(-${initialFrame.spriteFrameIndex * FRAME_SHIFT_STEP_PCT}%, 0, 0)`,
+              }}
+            />
+          </div>
         </div>
       </div>
     </div>
