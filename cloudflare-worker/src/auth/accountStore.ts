@@ -39,6 +39,7 @@ export const CREATOR_RULE_ID = 'creator';
 export const CREATOR_BEER_MAX_CLICKS_24H = 3;
 export const CREATOR_BEER_WINDOW_MS = 24 * 60 * 60 * 1000;
 const MAX_PUSH_TOKENS_PER_USER = 5;
+const MAX_PROFILE_ELO_HISTORY_PER_GAME = 1000;
 
 const SESSION_TTL_MS = 90 * 24 * 60 * 60 * 1000; // 90 days
 const SESSION_TOUCH_INTERVAL_MS = 60 * 60 * 1000; // Refresh last_used_at at most hourly
@@ -970,9 +971,9 @@ export async function getPlayerProfile(
                FROM user_elo_history
                WHERE user_id = ? AND game_type = ?
                ORDER BY recorded_at DESC, id DESC
-               LIMIT 30`
+               LIMIT ?`
             )
-            .bind(targetUserId, gt)
+            .bind(targetUserId, gt, MAX_PROFILE_ELO_HISTORY_PER_GAME)
             .all<{ game_type: string; elo: number; delta: number; recorded_at: number }>();
           return res.results ?? [];
         } catch {
@@ -985,7 +986,7 @@ export async function getPlayerProfile(
   const eloHistoryByGame = new Map<string, EloHistoryPoint[]>();
   for (const row of eloHistoryRows) {
     const arr = eloHistoryByGame.get(row.game_type) ?? [];
-    if (arr.length < 30) {
+    if (arr.length < MAX_PROFILE_ELO_HISTORY_PER_GAME) {
       arr.push({
         elo: Math.round(Number(row.elo) || INITIAL_ELO),
         delta: Math.round(Number(row.delta) || 0),

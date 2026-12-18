@@ -53,8 +53,11 @@ import {
 } from '../services/accountService';
 import {
   buildEloChartModel,
+  ELO_CHART_RANGES,
   findNearestEloChartNodeIndex,
+  formatEloChartReadoutDate,
   getEloChartNodeTag,
+  type EloChartRange,
 } from '../utils/eloChart';
 import {
   PirateTitleTag,
@@ -144,6 +147,7 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
 
   // Collapsible ELO trend chart state (hidden by default to keep profile uncluttered)
   const [eloChartOpen, setEloChartOpen] = useState(false);
+  const [eloChartRange, setEloChartRange] = useState<EloChartRange>('all');
   const [selectedChartIdx, setSelectedChartIdx] = useState<number | null>(null);
 
   // Compact header friend action state
@@ -252,6 +256,7 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
       setLedgerData(null);
       setLedgerDecrementingKey(null);
       setEloChartOpen(false);
+      setEloChartRange('all');
       setSelectedChartIdx(null);
       setFriendBusy(false);
       setFriendStatusOverride(null);
@@ -275,6 +280,7 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
     setLedgerData(null);
     setLedgerDecrementingKey(null);
     setEloChartOpen(false);
+    setEloChartRange('all');
     setSelectedChartIdx(null);
     setFriendBusy(false);
     setFriendStatusOverride(null);
@@ -289,7 +295,7 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
 
   useEffect(() => {
     setSelectedChartIdx(null);
-  }, [selectedGame, eloChartOpen]);
+  }, [selectedGame, eloChartOpen, eloChartRange]);
 
   // Automatically trigger beer popup + push notification whenever someone other than the Creator opens the Creator's profile
   // (skipped for anonymous visitors who have not entered a username)
@@ -365,10 +371,13 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
       peakElo: gameSection.online.peakElo,
       gamesPlayed: gameSection.online.gamesPlayed,
       wins: gameSection.online.wins,
+      range: eloChartRange,
+      nowMs: Date.now(),
+      allowEstimatedHistory: selectedGame === 'bisca',
       width: 320,
-      height: 112,
+      height: 128,
     });
-  }, [eloChartOpen, profile, selectedGame, gameSection]);
+  }, [eloChartOpen, profile, selectedGame, gameSection, eloChartRange]);
 
   if (!userId) return null;
 
@@ -722,6 +731,7 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
                         setSelectedGame(gid);
                         setBadgeScope('online');
                         setEloChartOpen(false);
+                        setEloChartRange('all');
                         setSelectedChartIdx(null);
                       }}
                       className={`min-w-0 py-2 px-1 sm:px-2 rounded-lg text-[11px] sm:text-xs font-semibold transition-colors cursor-pointer flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1 ${
@@ -841,16 +851,11 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
                           </div>
                         );
                       }
-                      const activeIdx =
-                        selectedChartIdx !== null && selectedChartIdx < chartModel.nodes.length
-                          ? selectedChartIdx
-                          : chartModel.nodes.length - 1;
-                      const activeNode = chartModel.nodes[activeIdx];
-                      const activeNodeTag = getEloChartNodeTag(activeNode);
                       const scrubChartFromClientX = (
                         clientX: number,
                         svgEl: SVGSVGElement
                       ) => {
+                        if (chartModel.nodes.length === 0) return;
                         let svgX: number;
                         const ctm =
                           typeof svgEl.getScreenCTM === 'function' ? svgEl.getScreenCTM() : null;
@@ -867,201 +872,305 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
                         const nearest = findNearestEloChartNodeIndex(chartModel.nodes, svgX);
                         setSelectedChartIdx(nearest);
                       };
+                      const periodDeltaText =
+                        chartModel.periodDelta > 0
+                          ? `+${chartModel.periodDelta}`
+                          : String(chartModel.periodDelta);
+                      const periodDeltaColor =
+                        chartModel.periodDelta > 0
+                          ? 'text-[#6ee7b7]'
+                          : chartModel.periodDelta < 0
+                            ? 'text-[#fca5a5]'
+                            : 'text-[#cbbba0]';
+                      const activeIdx =
+                        selectedChartIdx !== null && selectedChartIdx < chartModel.nodes.length
+                          ? selectedChartIdx
+                          : Math.max(0, chartModel.nodes.length - 1);
+                      const activeNode =
+                        chartModel.nodes.length > 0 ? chartModel.nodes[activeIdx] : null;
+                      const activeNodeTag = activeNode ? getEloChartNodeTag(activeNode) : null;
+
                       return (
                         <div
                           data-testid="elo-chart-panel"
                           className="pt-3 border-t border-[#d4a74a]/20 space-y-2"
                         >
                           <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
-                            <span className="text-[#a6957a]">
-                              <strong className="font-mono-num text-[#e6dac3]">
-                                {chartModel.matchCount}
-                              </strong>{' '}
-                              {chartModel.matchCount === 1 ? 'partita' : 'partite'}
-                            </span>
-                            <span
-                              data-testid="elo-chart-readout"
-                              className="font-mono-num text-[#e6dac3] flex items-center gap-1.5"
+                            <div
+                              role="group"
+                              aria-label="Periodo grafico ELO"
+                              className="inline-flex items-center gap-1 rounded-lg bg-[#110c09] border border-white/10 p-0.5"
                             >
-                              <strong className="text-[#f5d078]">{activeNode.elo} ELO</strong>
-                              {!activeNode.isBaseline && !activeNode.isEstimated && (
-                                <span
-                                  className={
-                                    activeNode.delta > 0
-                                      ? 'text-[#6ee7b7]'
-                                      : activeNode.delta < 0
-                                        ? 'text-[#fca5a5]'
-                                        : 'text-[#cbbba0]'
-                                  }
-                                >
-                                  {activeNode.delta > 0
-                                    ? `+${activeNode.delta}`
-                                    : String(activeNode.delta)}
+                              {ELO_CHART_RANGES.map((opt) => {
+                                const isActiveRange = eloChartRange === opt.value;
+                                return (
+                                  <button
+                                    key={opt.value}
+                                    type="button"
+                                    data-testid={`elo-chart-range-${opt.value}`}
+                                    aria-pressed={isActiveRange}
+                                    onClick={() => setEloChartRange(opt.value)}
+                                    className={`px-2 py-0.5 rounded-md text-[10.5px] font-semibold transition-colors cursor-pointer ${
+                                      isActiveRange
+                                        ? 'bg-[#d4a74a] text-[#140e09]'
+                                        : 'text-[#a6957a] hover:text-[#fdf8ec]'
+                                    }`}
+                                  >
+                                    {opt.label}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                            {!chartModel.isEmptyForRange && (
+                              <span
+                                data-testid="elo-chart-period-summary"
+                                className="font-mono-num text-[#a6957a] flex items-center gap-1.5"
+                              >
+                                <strong className={periodDeltaColor}>{periodDeltaText}</strong>
+                                <span>
+                                  · <strong className="text-[#e6dac3]">{chartModel.matchCount}</strong>{' '}
+                                  {chartModel.matchCount === 1 ? 'partita' : 'partite'}
                                 </span>
-                              )}
-                              {!activeNode.isBaseline && !activeNode.isEstimated && activeNode.recordedAt > 0 && (
-                                <span className="text-[#9e8d73]">
-                                  · {formatItalianDate(activeNode.recordedAt)}
-                                </span>
-                              )}
-                              {activeNodeTag && (
-                                <span className="text-[#9e8d73]">· {activeNodeTag}</span>
-                              )}
-                            </span>
+                              </span>
+                            )}
                           </div>
-                          <svg
-                            data-testid="elo-chart-svg"
-                            viewBox="0 0 320 112"
-                            className="w-full h-28 select-none overflow-visible cursor-crosshair touch-none"
-                            role="img"
-                            aria-label="Grafico andamento ELO"
-                            onPointerDown={(e) => {
-                              if (e.pointerType !== 'mouse') {
-                                try {
-                                  e.currentTarget.setPointerCapture(e.pointerId);
-                                } catch {
-                                  // Ignore capture failures on synthetic events
-                                }
-                              }
-                              scrubChartFromClientX(e.clientX, e.currentTarget);
-                            }}
-                            onPointerMove={(e) => {
-                              if (e.pointerType === 'mouse' || e.buttons > 0) {
-                                scrubChartFromClientX(e.clientX, e.currentTarget);
-                              }
-                            }}
-                          >
-                            <defs>
-                              <linearGradient id={eloChartFillId} x1="0" y1="0" x2="0" y2="1">
-                                <stop offset="0%" stopColor="#f5d078" stopOpacity="0.28" />
-                                <stop offset="100%" stopColor="#f5d078" stopOpacity="0.01" />
-                              </linearGradient>
-                            </defs>
-                            {/* Subtle top/bottom reference gridlines */}
-                            <line
-                              x1="34"
-                              y1="12"
-                              x2="310"
-                              y2="12"
-                              stroke="rgba(255,255,255,0.08)"
-                              strokeWidth="1"
-                            />
-                            <line
-                              x1="34"
-                              y1="100"
-                              x2="310"
-                              y2="100"
-                              stroke="rgba(255,255,255,0.08)"
-                              strokeWidth="1"
-                            />
-                            <text
-                              x="29"
-                              y="15"
-                              textAnchor="end"
-                              fill="#9e8d73"
-                              fontSize="9"
-                              className="font-mono-num"
+
+                          {chartModel.isEmptyForRange || !activeNode ? (
+                            <div
+                              data-testid="elo-chart-range-empty"
+                              className="text-[11px] text-[#a6957a] text-center py-5"
                             >
-                              {chartModel.maxY}
-                            </text>
-                            <text
-                              x="29"
-                              y="103"
-                              textAnchor="end"
-                              fill="#9e8d73"
-                              fontSize="9"
-                              className="font-mono-num"
-                            >
-                              {chartModel.minY}
-                            </text>
-                            {chartModel.peakLineY !== null && (
-                              <>
+                              Nessuna partita classificata in questo periodo.
+                            </div>
+                          ) : (
+                            <>
+                              <div className="flex items-center justify-end text-[11px]">
+                                <span
+                                  data-testid="elo-chart-readout"
+                                  className="font-mono-num text-[#e6dac3] flex flex-wrap items-center justify-end gap-1.5"
+                                >
+                                  <strong className="text-[#f5d078]">{activeNode.elo} ELO</strong>
+                                  {!activeNode.isBaseline && !activeNode.isEstimated && (
+                                    <span
+                                      className={
+                                        activeNode.delta > 0
+                                          ? 'text-[#6ee7b7]'
+                                          : activeNode.delta < 0
+                                            ? 'text-[#fca5a5]'
+                                            : 'text-[#cbbba0]'
+                                      }
+                                    >
+                                      {activeNode.delta > 0
+                                        ? `+${activeNode.delta}`
+                                        : String(activeNode.delta)}
+                                    </span>
+                                  )}
+                                  {!activeNode.isBaseline &&
+                                    !activeNode.isEstimated &&
+                                    activeNode.recordedAt > 0 && (
+                                      <span className="text-[#9e8d73]">
+                                        ·{' '}
+                                        {formatEloChartReadoutDate(
+                                          activeNode.recordedAt,
+                                          chartModel.isSubDaySpan
+                                        )}
+                                      </span>
+                                    )}
+                                  {activeNodeTag && (
+                                    <span className="text-[#9e8d73]">· {activeNodeTag}</span>
+                                  )}
+                                </span>
+                              </div>
+                              <svg
+                                data-testid="elo-chart-svg"
+                                viewBox="0 0 320 128"
+                                className="w-full h-32 select-none overflow-visible cursor-crosshair touch-none"
+                                role="img"
+                                aria-label="Grafico andamento ELO"
+                                onPointerDown={(e) => {
+                                  if (e.pointerType !== 'mouse') {
+                                    try {
+                                      e.currentTarget.setPointerCapture(e.pointerId);
+                                    } catch {
+                                      // Ignore capture failures on synthetic events
+                                    }
+                                  }
+                                  scrubChartFromClientX(e.clientX, e.currentTarget);
+                                }}
+                                onPointerMove={(e) => {
+                                  if (e.pointerType === 'mouse' || e.buttons > 0) {
+                                    scrubChartFromClientX(e.clientX, e.currentTarget);
+                                  }
+                                }}
+                              >
+                                <defs>
+                                  <linearGradient id={eloChartFillId} x1="0" y1="0" x2="0" y2="1">
+                                    <stop offset="0%" stopColor="#f5d078" stopOpacity="0.28" />
+                                    <stop offset="100%" stopColor="#f5d078" stopOpacity="0.01" />
+                                  </linearGradient>
+                                </defs>
+                                {/* 3-level horizontal reference gridlines (max, mid, min) */}
                                 <line
-                                  x1="34"
-                                  y1={chartModel.peakLineY}
-                                  x2="310"
-                                  y2={chartModel.peakLineY}
-                                  stroke="rgba(245,208,120,0.35)"
+                                  x1={chartModel.plotLeft}
+                                  y1={chartModel.plotTop}
+                                  x2={chartModel.plotRight}
+                                  y2={chartModel.plotTop}
+                                  stroke="rgba(255,255,255,0.08)"
                                   strokeWidth="1"
-                                  strokeDasharray="3 3"
+                                />
+                                <line
+                                  x1={chartModel.plotLeft}
+                                  y1={chartModel.midLineY}
+                                  x2={chartModel.plotRight}
+                                  y2={chartModel.midLineY}
+                                  stroke="rgba(255,255,255,0.06)"
+                                  strokeWidth="1"
+                                  strokeDasharray="2 3"
+                                />
+                                <line
+                                  x1={chartModel.plotLeft}
+                                  y1={chartModel.plotBottom}
+                                  x2={chartModel.plotRight}
+                                  y2={chartModel.plotBottom}
+                                  stroke="rgba(255,255,255,0.08)"
+                                  strokeWidth="1"
                                 />
                                 <text
-                                  x="308"
-                                  y={Math.max(9, chartModel.peakLineY - 3)}
+                                  x={chartModel.plotLeft - 5}
+                                  y={chartModel.plotTop + 3}
                                   textAnchor="end"
-                                  fill="#d4a74a"
+                                  fill="#9e8d73"
                                   fontSize="8.5"
                                   className="font-mono-num"
                                 >
-                                  Peak {chartModel.peakElo}
+                                  {chartModel.maxY}
                                 </text>
-                              </>
-                            )}
-                            {chartModel.areaPath && (
-                              <path d={chartModel.areaPath} fill={`url(#${eloChartFillId})`} />
-                            )}
-                            {chartModel.hasEstimatedHistory ? (
-                              <>
-                                {chartModel.estimatedLinePath && (
-                                  <path
-                                    d={chartModel.estimatedLinePath}
-                                    fill="none"
-                                    stroke="#cbbba0"
-                                    strokeWidth="1.75"
-                                    strokeDasharray="3 3"
-                                    strokeOpacity="0.7"
-                                    strokeLinecap="round"
-                                    strokeLinejoin="round"
-                                  />
+                                {chartModel.maxY - chartModel.minY >= 20 && (
+                                  <text
+                                    x={chartModel.plotLeft - 5}
+                                    y={chartModel.midLineY + 3}
+                                    textAnchor="end"
+                                    fill="#85755d"
+                                    fontSize="8"
+                                    className="font-mono-num"
+                                  >
+                                    {chartModel.midY}
+                                  </text>
                                 )}
-                                {chartModel.realLinePath && (
-                                  <path
-                                    d={chartModel.realLinePath}
-                                    fill="none"
-                                    stroke="#f5d078"
-                                    strokeWidth="2.1"
-                                    strokeLinecap="round"
-                                    strokeLinejoin="round"
-                                  />
+                                <text
+                                  x={chartModel.plotLeft - 5}
+                                  y={chartModel.plotBottom + 3}
+                                  textAnchor="end"
+                                  fill="#9e8d73"
+                                  fontSize="8.5"
+                                  className="font-mono-num"
+                                >
+                                  {chartModel.minY}
+                                </text>
+                                {chartModel.peakLineY !== null && (
+                                  <>
+                                    <line
+                                      x1={chartModel.plotLeft}
+                                      y1={chartModel.peakLineY}
+                                      x2={chartModel.plotRight}
+                                      y2={chartModel.peakLineY}
+                                      stroke="rgba(245,208,120,0.35)"
+                                      strokeWidth="1"
+                                      strokeDasharray="3 3"
+                                    />
+                                    <text
+                                      x={chartModel.plotRight - 2}
+                                      y={Math.max(9, chartModel.peakLineY - 3)}
+                                      textAnchor="end"
+                                      fill="#d4a74a"
+                                      fontSize="8.5"
+                                      className="font-mono-num"
+                                    >
+                                      Peak {chartModel.peakElo}
+                                    </text>
+                                  </>
                                 )}
-                              </>
-                            ) : (
-                              chartModel.linePath && (
-                                <path
-                                  d={chartModel.linePath}
-                                  fill="none"
-                                  stroke="#f5d078"
-                                  strokeWidth="2.1"
-                                  strokeLinecap="round"
-                                  strokeLinejoin="round"
+                                {chartModel.areaPath && (
+                                  <path d={chartModel.areaPath} fill={`url(#${eloChartFillId})`} />
+                                )}
+                                {chartModel.hasEstimatedHistory ? (
+                                  <>
+                                    {chartModel.estimatedLinePath && (
+                                      <path
+                                        d={chartModel.estimatedLinePath}
+                                        fill="none"
+                                        stroke="#cbbba0"
+                                        strokeWidth="1.75"
+                                        strokeDasharray="3 3"
+                                        strokeOpacity="0.7"
+                                        strokeLinecap="round"
+                                        strokeLinejoin="round"
+                                      />
+                                    )}
+                                    {chartModel.realLinePath && (
+                                      <path
+                                        d={chartModel.realLinePath}
+                                        fill="none"
+                                        stroke="#f5d078"
+                                        strokeWidth="2.1"
+                                        strokeLinecap="round"
+                                        strokeLinejoin="round"
+                                      />
+                                    )}
+                                  </>
+                                ) : (
+                                  chartModel.linePath && (
+                                    <path
+                                      d={chartModel.linePath}
+                                      fill="none"
+                                      stroke="#f5d078"
+                                      strokeWidth="2.1"
+                                      strokeLinecap="round"
+                                      strokeLinejoin="round"
+                                    />
+                                  )
+                                )}
+                                {/* Chess.com-style vertical guide + single active marker on the continuous curve */}
+                                <line
+                                  x1={activeNode.x}
+                                  y1={chartModel.plotTop}
+                                  x2={activeNode.x}
+                                  y2={chartModel.plotBottom}
+                                  stroke="rgba(245,208,120,0.34)"
+                                  strokeWidth="1"
+                                  strokeDasharray="2 2"
                                 />
-                              )
-                            )}
-                            {/* Chess.com-style vertical guide + single active marker on the continuous curve */}
-                            <line
-                              x1={activeNode.x}
-                              y1="12"
-                              x2={activeNode.x}
-                              y2="100"
-                              stroke="rgba(245,208,120,0.34)"
-                              strokeWidth="1"
-                              strokeDasharray="2 2"
-                            />
-                            <circle
-                              cx={activeNode.x}
-                              cy={activeNode.y}
-                              r="7"
-                              fill="rgba(245,208,120,0.18)"
-                            />
-                            <circle
-                              cx={activeNode.x}
-                              cy={activeNode.y}
-                              r="3.6"
-                              fill="#fef08a"
-                              stroke="#19120d"
-                              strokeWidth="1.4"
-                            />
-                          </svg>
+                                <circle
+                                  cx={activeNode.x}
+                                  cy={activeNode.y}
+                                  r="7"
+                                  fill="rgba(245,208,120,0.18)"
+                                />
+                                <circle
+                                  cx={activeNode.x}
+                                  cy={activeNode.y}
+                                  r="3.6"
+                                  fill="#fef08a"
+                                  stroke="#19120d"
+                                  strokeWidth="1.4"
+                                />
+                                {/* X-axis time / date ticks */}
+                                {chartModel.xTicks.map((tick, tickIdx) => (
+                                  <text
+                                    key={`${tick.label}-${tickIdx}`}
+                                    x={tick.x}
+                                    y="122"
+                                    textAnchor={tick.anchor}
+                                    fill="#9e8d73"
+                                    fontSize="8.5"
+                                    className="font-mono-num"
+                                  >
+                                    {tick.label}
+                                  </text>
+                                ))}
+                              </svg>
+                            </>
+                          )}
                         </div>
                       );
                     })()}

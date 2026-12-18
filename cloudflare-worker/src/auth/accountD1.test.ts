@@ -390,10 +390,16 @@ function createMockD1() {
     if (q.startsWith('SELECT game_type, elo, delta, recorded_at FROM user_elo_history WHERE user_id = ? AND game_type = ?')) {
       const uid = String(args[0]);
       const gameType = String(args[1]);
+      const limitMatch = /LIMIT\s+(\d+)/i.exec(q);
+      const limit = limitMatch
+        ? Number(limitMatch[1])
+        : args.length >= 3 && Number.isFinite(Number(args[2]))
+          ? Math.max(0, Math.floor(Number(args[2])))
+          : 1000;
       const matched = Array.from(eloHistory.values())
         .filter((r) => r.user_id === uid && r.game_type === gameType)
         .sort((a, b) => (b.recorded_at !== a.recorded_at ? b.recorded_at - a.recorded_at : b.id.localeCompare(a.id)))
-        .slice(0, 30);
+        .slice(0, limit);
       return { results: matched };
     }
     if (q.startsWith('SELECT game_type, elo, delta, recorded_at FROM user_elo_history WHERE user_id = ?')) {
@@ -1719,7 +1725,7 @@ describe('D1 account, stats, ranking parity, and HTTP rate-limit regressions', (
       });
     }
     const multiProfile = await getPlayerProfile(db, creator.id, creator.id);
-    assert.equal(multiProfile?.games.bisca.online.eloHistory.length, 30);
+    assert.equal(multiProfile?.games.bisca.online.eloHistory.length, 40);
     assert.equal(multiProfile?.games.tressette_perdere.online.eloHistory.length, 1);
 
     // 2. Onboarding user with nickname === null hitting /creator-beer returns 200 ignored (no HTTP 500)
