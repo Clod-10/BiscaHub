@@ -2654,13 +2654,18 @@ describe('Server game adapter & registry', () => {
         processServerAlarmTick(state, connected, tickAt);
         simNow = tickAt;
       } else {
-        applyClientAction({
+        const remainingBidders = state.match.players.filter((p) => !p.eliminated && p.declaration === null).length;
+        const sumSoFar = state.match.players.reduce((s, p) => s + (p.eliminated ? 0 : (p.declaration ?? 0)), 0);
+        const forbidden = remainingBidders === 1 ? state.match.cardsThisRound - sumSoFar : -1;
+        const bidVal = forbidden === 0 ? 1 : 0;
+        const bidRes = applyClientAction({
           state,
           uid: bidder.id,
-          msg: { type: 'bid', value: 0, roundIndex: state.match.roundIndex, turnIndex: state.match.turnIndex },
+          msg: { type: 'bid', value: bidVal, roundIndex: state.match.roundIndex, turnIndex: state.match.turnIndex },
           connectedUids: connected,
           nowMs: simNow + 20,
         });
+        assert.equal(bidRes.ok, true);
         simNow += 20;
       }
     }
