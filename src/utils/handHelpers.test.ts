@@ -548,7 +548,7 @@ test('shouldAceDenariShowParrotFled keeps parrot perched while PLAYING and trigg
   );
 });
 
-test('evaluateLeggeIvanPeekFrame slides smoothly from left edge, holds 2s visibly, and exits back left', async () => {
+test('evaluateLeggeIvanPeekFrame slides smoothly from left to center, animates lively during 2s hold, and exits back left', async () => {
   const {
     evaluateLeggeIvanPeekFrame,
     LEGGE_IVAN_ENTER_MS,
@@ -563,38 +563,64 @@ test('evaluateLeggeIvanPeekFrame slides smoothly from left edge, holds 2s visibl
     LEGGE_IVAN_ENTER_MS + LEGGE_IVAN_HOLD_MS + LEGGE_IVAN_EXIT_MS
   );
 
-  const start = evaluateLeggeIvanPeekFrame(0);
+  const opts = { viewportWidth: 1280 };
+  const start = evaluateLeggeIvanPeekFrame(0, opts);
   assert.equal(start.phase, 'enter');
-  assert.equal(start.translateXPercent, -105);
+  assert.ok(start.x < -300);
   assert.equal(start.opacity, 0);
 
-  const entered = evaluateLeggeIvanPeekFrame(LEGGE_IVAN_ENTER_MS);
+  const entered = evaluateLeggeIvanPeekFrame(LEGGE_IVAN_ENTER_MS, opts);
   assert.equal(entered.phase, 'hold');
+  assert.equal(entered.x, 0);
+  assert.equal(entered.y, 0);
+  assert.equal(entered.scale, 1);
   assert.equal(entered.opacity, 1);
-  assert.ok(entered.translateXPercent > -10 && entered.translateXPercent <= 0);
 
-  const midHold = evaluateLeggeIvanPeekFrame(LEGGE_IVAN_ENTER_MS + LEGGE_IVAN_HOLD_MS / 2);
-  assert.equal(midHold.phase, 'hold');
-  assert.equal(midHold.opacity, 1);
-  assert.ok(midHold.translateXPercent > -10 && midHold.translateXPercent <= 0);
+  let maxAbsTilt = 0;
+  let minOffsetY = 0;
+  let maxScaleX = 1;
+  let minScaleY = 1;
+  for (let ms = LEGGE_IVAN_ENTER_MS; ms <= LEGGE_IVAN_ENTER_MS + LEGGE_IVAN_HOLD_MS; ms += 16) {
+    const f = evaluateLeggeIvanPeekFrame(ms, opts);
+    assert.equal(f.x, 0);
+    assert.equal(f.y, 0);
+    assert.equal(f.scale, 1);
+    assert.equal(f.opacity, 1);
+    maxAbsTilt = Math.max(maxAbsTilt, Math.abs(f.animTiltDeg));
+    minOffsetY = Math.min(minOffsetY, f.animOffsetY);
+    maxScaleX = Math.max(maxScaleX, f.animScaleX);
+    minScaleY = Math.min(minScaleY, f.animScaleY);
+  }
+  assert.ok(maxAbsTilt > 3, `expected lively pirate tilt during hold (got ${maxAbsTilt})`);
+  assert.ok(minOffsetY < -5, `expected lively vertical bounce during hold (got ${minOffsetY})`);
+  assert.ok(maxScaleX > 1.02 && minScaleY < 0.985, 'expected subtle squash-and-stretch breathing');
 
-  const startExit = evaluateLeggeIvanPeekFrame(LEGGE_IVAN_ENTER_MS + LEGGE_IVAN_HOLD_MS + 10);
+  const startExit = evaluateLeggeIvanPeekFrame(LEGGE_IVAN_ENTER_MS + LEGGE_IVAN_HOLD_MS + 10, opts);
   assert.equal(startExit.phase, 'exit');
+  assert.ok(startExit.x < 0);
 
   let prev = start;
   for (let ms = 16; ms <= LEGGE_IVAN_OVERLAY_DURATION_MS; ms += 16) {
-    const cur = evaluateLeggeIvanPeekFrame(ms);
+    const cur = evaluateLeggeIvanPeekFrame(ms, opts);
     assert.ok(
-      Math.abs(cur.translateXPercent - prev.translateXPercent) < 12,
-      `translateX step too large at ${ms}ms (${prev.translateXPercent} -> ${cur.translateXPercent})`
+      Math.abs(cur.animTiltDeg - prev.animTiltDeg) < 1.5,
+      `tilt step too large at ${ms}ms (${prev.animTiltDeg} -> ${cur.animTiltDeg})`
+    );
+    assert.ok(
+      Math.abs(cur.animOffsetY - prev.animOffsetY) < 2.5,
+      `bounce step too large at ${ms}ms (${prev.animOffsetY} -> ${cur.animOffsetY})`
+    );
+    assert.ok(
+      Math.abs(cur.rotateDeg - prev.rotateDeg) < 2.5,
+      `stage rotation jump at ${ms}ms (${prev.rotateDeg} -> ${cur.rotateDeg})`
     );
     prev = cur;
   }
 
-  const done = evaluateLeggeIvanPeekFrame(LEGGE_IVAN_OVERLAY_DURATION_MS);
+  const done = evaluateLeggeIvanPeekFrame(LEGGE_IVAN_OVERLAY_DURATION_MS, opts);
   assert.equal(done.phase, 'done');
   assert.equal(done.progress, 1);
-  assert.equal(done.translateXPercent, -105);
+  assert.ok(done.x < -300);
   assert.equal(done.opacity, 0);
 });
 

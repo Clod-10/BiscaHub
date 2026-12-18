@@ -12,18 +12,29 @@ interface LeggeIvanPeekOverlayProps {
 }
 
 /**
- * Full-screen non-interactive overlay that peeks Pirate Ivan smoothly from the left edge
- * for 2 seconds whenever Legge Ivan triggers, then slides smoothly back out.
+ * Full-screen non-interactive overlay that brings Pirate Ivan smoothly from off-screen left
+ * to the center of the viewport for 2 seconds with lively pirate motion, then exits back left.
  */
 export const LeggeIvanPeekOverlay: React.FC<LeggeIvanPeekOverlayProps> = ({
   overlayKey,
   onComplete,
 }) => {
-  const peekRef = useRef<HTMLDivElement | null>(null);
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  const motionRef = useRef<HTMLDivElement | null>(null);
   const onCompleteRef = useRef(onComplete);
   onCompleteRef.current = onComplete;
 
-  const initialFrame = useMemo(() => evaluateLeggeIvanPeekFrame(0), []);
+  const viewportWidth = useMemo(
+    () => (typeof window !== 'undefined' ? window.innerWidth : 1280),
+    // Capture viewport width per trigger instance
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [overlayKey]
+  );
+
+  const initialFrame = useMemo(
+    () => evaluateLeggeIvanPeekFrame(0, { viewportWidth }),
+    [viewportWidth]
+  );
 
   useEffect(() => {
     const prefersReducedMotion =
@@ -39,10 +50,14 @@ export const LeggeIvanPeekOverlay: React.FC<LeggeIvanPeekOverlayProps> = ({
     };
 
     if (prefersReducedMotion) {
-      const el = peekRef.current;
-      if (el) {
-        el.style.transform = 'translate3d(-4%, 0%, 0) rotate(3.5deg)';
-        el.style.opacity = '1';
+      const stageEl = stageRef.current;
+      if (stageEl) {
+        stageEl.style.transform = 'translate3d(0px, 0px, 0) scale(1) rotate(0deg)';
+        stageEl.style.opacity = '1';
+      }
+      const motionEl = motionRef.current;
+      if (motionEl) {
+        motionEl.style.transform = 'translate3d(0px, 0px, 0) scale(1, 1) rotate(0deg)';
       }
       const timer = window.setTimeout(finish, LEGGE_IVAN_HOLD_MS);
       return () => window.clearTimeout(timer);
@@ -52,11 +67,15 @@ export const LeggeIvanPeekOverlay: React.FC<LeggeIvanPeekOverlayProps> = ({
     let startTime: number | null = null;
 
     const applyFrame = (elapsedMs: number) => {
-      const frame = evaluateLeggeIvanPeekFrame(elapsedMs);
-      const el = peekRef.current;
-      if (el) {
-        el.style.transform = `translate3d(${frame.translateXPercent}%, ${frame.translateYPercent}%, 0) rotate(${frame.rotateDeg}deg)`;
-        el.style.opacity = String(frame.opacity);
+      const frame = evaluateLeggeIvanPeekFrame(elapsedMs, { viewportWidth });
+      const stageEl = stageRef.current;
+      if (stageEl) {
+        stageEl.style.transform = `translate3d(${frame.x}px, ${frame.y}px, 0) scale(${frame.scale}) rotate(${frame.rotateDeg}deg)`;
+        stageEl.style.opacity = String(frame.opacity);
+      }
+      const motionEl = motionRef.current;
+      if (motionEl) {
+        motionEl.style.transform = `translate3d(${frame.animOffsetX}px, ${frame.animOffsetY}px, 0) scale(${frame.animScaleX}, ${frame.animScaleY}) rotate(${frame.animTiltDeg}deg)`;
       }
       return frame;
     };
@@ -85,30 +104,39 @@ export const LeggeIvanPeekOverlay: React.FC<LeggeIvanPeekOverlayProps> = ({
       }
       window.clearTimeout(safetyTimer);
     };
-  }, [overlayKey]);
+  }, [overlayKey, viewportWidth]);
 
   return (
     <div
       data-testid="legge-ivan-peek-overlay"
       aria-hidden="true"
-      className="fixed left-0 bottom-0 z-[75] pointer-events-none select-none overflow-visible"
+      className="fixed inset-0 z-[75] pointer-events-none select-none flex items-center justify-center overflow-hidden"
     >
       <div
-        ref={peekRef}
+        ref={stageRef}
         style={{
           willChange: 'transform, opacity',
-          transformOrigin: '0% 100%',
-          transform: `translate3d(${initialFrame.translateXPercent}%, ${initialFrame.translateYPercent}%, 0) rotate(${initialFrame.rotateDeg}deg)`,
+          transformOrigin: '50% 60%',
+          transform: `translate3d(${initialFrame.x}px, ${initialFrame.y}px, 0) scale(${initialFrame.scale}) rotate(${initialFrame.rotateDeg}deg)`,
           opacity: initialFrame.opacity,
         }}
       >
-        <img
-          src={LEGGE_IVAN_PIRATE_SPRITE}
-          alt=""
-          referrerPolicy="no-referrer"
-          draggable={false}
-          className="w-44 sm:w-60 md:w-72 max-h-[60dvh] h-auto object-contain object-left-bottom drop-shadow-[0_14px_28px_rgba(0,0,0,0.78)]"
-        />
+        <div
+          ref={motionRef}
+          style={{
+            willChange: 'transform',
+            transformOrigin: '50% 85%',
+            transform: `translate3d(${initialFrame.animOffsetX}px, ${initialFrame.animOffsetY}px, 0) scale(${initialFrame.animScaleX}, ${initialFrame.animScaleY}) rotate(${initialFrame.animTiltDeg}deg)`,
+          }}
+        >
+          <img
+            src={LEGGE_IVAN_PIRATE_SPRITE}
+            alt=""
+            referrerPolicy="no-referrer"
+            draggable={false}
+            className="w-52 sm:w-64 md:w-72 max-h-[64dvh] h-auto object-contain drop-shadow-[0_0_24px_rgba(245,208,120,0.3)] drop-shadow-[0_18px_32px_rgba(0,0,0,0.78)] [mask-image:linear-gradient(to_bottom,black_84%,transparent_100%)] [-webkit-mask-image:linear-gradient(to_bottom,black_84%,transparent_100%)]"
+          />
+        </div>
       </div>
     </div>
   );

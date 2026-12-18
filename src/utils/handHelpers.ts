@@ -351,21 +351,35 @@ export const LEGGE_IVAN_OVERLAY_DURATION_MS =
 export interface LeggeIvanPeekFrame {
   progress: number;
   phase: 'enter' | 'hold' | 'exit' | 'done';
-  translateXPercent: number;
-  translateYPercent: number;
+  x: number;
+  y: number;
+  scale: number;
   rotateDeg: number;
   opacity: number;
+  animOffsetX: number;
+  animOffsetY: number;
+  animScaleX: number;
+  animScaleY: number;
+  animTiltDeg: number;
 }
 
 /**
- * Evaluates a smooth left-edge peek animation for the Legge Ivan pirate overlay:
- * slides in from the left (`enterMs`), holds visibly for `holdMs` (2s) with a subtle
- * idle sway, and slides cleanly back out (`exitMs`).
+ * Evaluates a smooth center-screen Legge Ivan animation:
+ * slides in from off-screen left (`enterMs`) to center viewport (`x = 0`),
+ * holds for `holdMs` (2s) with lively pirate sway, bounce, and subtle breathing squash-stretch,
+ * and slides cleanly back out left (`exitMs`).
  */
 export function evaluateLeggeIvanPeekFrame(
   elapsedMs: number,
-  options?: { enterMs?: number; holdMs?: number; exitMs?: number }
+  options?: {
+    viewportWidth?: number;
+    enterMs?: number;
+    holdMs?: number;
+    exitMs?: number;
+  }
 ): LeggeIvanPeekFrame {
+  const viewportWidth = Math.max(320, options?.viewportWidth ?? 1280);
+  const offscreenX = -Math.round(viewportWidth * 0.5 + 200);
   const enterMs = Math.max(1, options?.enterMs ?? LEGGE_IVAN_ENTER_MS);
   const holdMs = Math.max(0, options?.holdMs ?? LEGGE_IVAN_HOLD_MS);
   const exitMs = Math.max(1, options?.exitMs ?? LEGGE_IVAN_EXIT_MS);
@@ -377,12 +391,40 @@ export function evaluateLeggeIvanPeekFrame(
     return {
       progress: 1,
       phase: 'done',
-      translateXPercent: -105,
-      translateYPercent: 5,
-      rotateDeg: -7,
+      x: offscreenX,
+      y: 18,
+      scale: 0.86,
+      rotateDeg: -10,
       opacity: 0,
+      animOffsetX: 0,
+      animOffsetY: 0,
+      animScaleX: 1,
+      animScaleY: 1,
+      animTiltDeg: 0,
     };
   }
+
+  // Smooth lively pirate motion blended seamlessly across phase boundaries
+  const rawBlend =
+    clampedElapsed < enterMs
+      ? clampedElapsed / enterMs
+      : clampedElapsed > enterMs + holdMs
+        ? (totalMs - clampedElapsed) / exitMs
+        : 1;
+  const clampedBlend = Math.max(0, Math.min(1, rawBlend));
+  const activeBlend = clampedBlend * clampedBlend * (3 - 2 * clampedBlend);
+
+  const elapsedSec = clampedElapsed / 1000;
+  const bouncePhase = 2 * Math.PI * 1.45 * elapsedSec;
+  const swayPhase = 2 * Math.PI * 0.85 * elapsedSec;
+  const bounce = 0.5 * (1 - Math.cos(bouncePhase));
+  const sway = Math.sin(swayPhase);
+
+  const animOffsetX = Number((4.5 * sway * activeBlend).toFixed(2));
+  const animOffsetY = Number((-7.5 * bounce * activeBlend).toFixed(2));
+  const animScaleX = Number((1 + 0.03 * Math.sin(bouncePhase) * activeBlend).toFixed(4));
+  const animScaleY = Number((1 - 0.026 * Math.sin(bouncePhase) * activeBlend).toFixed(4));
+  const animTiltDeg = Number((4.2 * sway * activeBlend).toFixed(2));
 
   if (clampedElapsed < enterMs) {
     const t = clampedElapsed / enterMs;
@@ -390,36 +432,52 @@ export function evaluateLeggeIvanPeekFrame(
     return {
       progress,
       phase: 'enter',
-      translateXPercent: Number((-105 + (-4 - -105) * eased).toFixed(2)),
-      translateYPercent: Number((5 * (1 - eased)).toFixed(2)),
-      rotateDeg: Number((-7 + (3.5 - -7) * eased).toFixed(2)),
-      opacity: Number(Math.min(1, t / 0.25).toFixed(4)),
+      x: Number((offscreenX * (1 - eased)).toFixed(2)),
+      y: Number((18 * (1 - eased)).toFixed(2)),
+      scale: Number((0.86 + 0.14 * eased).toFixed(4)),
+      rotateDeg: Number((-10 * (1 - eased)).toFixed(2)),
+      opacity: Number(Math.min(1, t / 0.2).toFixed(4)),
+      animOffsetX,
+      animOffsetY,
+      animScaleX,
+      animScaleY,
+      animTiltDeg,
     };
   }
 
   if (clampedElapsed < enterMs + holdMs) {
-    const holdT = holdMs > 0 ? (clampedElapsed - enterMs) / holdMs : 0;
-    const wave = Math.sin(holdT * Math.PI * 2);
     return {
       progress,
       phase: 'hold',
-      translateXPercent: Number((-4 + wave * 0.6).toFixed(2)),
-      translateYPercent: Number((wave * 0.8).toFixed(2)),
-      rotateDeg: Number((3.5 + wave * 0.6).toFixed(2)),
+      x: 0,
+      y: 0,
+      scale: 1,
+      rotateDeg: 0,
       opacity: 1,
+      animOffsetX,
+      animOffsetY,
+      animScaleX,
+      animScaleY,
+      animTiltDeg,
     };
   }
 
   const t = (clampedElapsed - enterMs - holdMs) / exitMs;
   const eased = Math.pow(t, 3);
-  const opacity = t > 0.75 ? Math.max(0, 1 - (t - 0.75) / 0.25) : 1;
+  const opacity = t > 0.78 ? Math.max(0, 1 - (t - 0.78) / 0.22) : 1;
   return {
     progress,
     phase: 'exit',
-    translateXPercent: Number((-4 + (-105 - -4) * eased).toFixed(2)),
-    translateYPercent: Number((5 * eased).toFixed(2)),
-    rotateDeg: Number((3.5 + (-7 - 3.5) * eased).toFixed(2)),
+    x: Number((offscreenX * eased).toFixed(2)),
+    y: Number((18 * eased).toFixed(2)),
+    scale: Number((1 - 0.14 * eased).toFixed(4)),
+    rotateDeg: Number((-10 * eased).toFixed(2)),
     opacity: Number(opacity.toFixed(4)),
+    animOffsetX,
+    animOffsetY,
+    animScaleX,
+    animScaleY,
+    animTiltDeg,
   };
 }
 
