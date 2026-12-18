@@ -364,9 +364,10 @@ export interface LeggeIvanPeekFrame {
 }
 
 /**
- * Evaluates a smooth center-screen Legge Ivan animation:
+ * Evaluates a smooth center-screen Legge Ivan slide animation:
  * slides in from off-screen left (`enterMs`) to center viewport (`x = 0`),
- * holds for `holdMs` (2s) with lively pirate sway, bounce, and subtle breathing squash-stretch,
+ * holds steady for `holdMs` (2s) while the animated WebP sprite drives real body/arm/cutlass/wink motion
+ * without whole-image cardboard swaying or squash-stretch,
  * and slides cleanly back out left (`exitMs`).
  */
 export function evaluateLeggeIvanPeekFrame(
@@ -404,28 +405,6 @@ export function evaluateLeggeIvanPeekFrame(
     };
   }
 
-  // Smooth lively pirate motion blended seamlessly across phase boundaries
-  const rawBlend =
-    clampedElapsed < enterMs
-      ? clampedElapsed / enterMs
-      : clampedElapsed > enterMs + holdMs
-        ? (totalMs - clampedElapsed) / exitMs
-        : 1;
-  const clampedBlend = Math.max(0, Math.min(1, rawBlend));
-  const activeBlend = clampedBlend * clampedBlend * (3 - 2 * clampedBlend);
-
-  const elapsedSec = clampedElapsed / 1000;
-  const bouncePhase = 2 * Math.PI * 1.45 * elapsedSec;
-  const swayPhase = 2 * Math.PI * 0.85 * elapsedSec;
-  const bounce = 0.5 * (1 - Math.cos(bouncePhase));
-  const sway = Math.sin(swayPhase);
-
-  const animOffsetX = Number((4.5 * sway * activeBlend).toFixed(2));
-  const animOffsetY = Number((-7.5 * bounce * activeBlend).toFixed(2));
-  const animScaleX = Number((1 + 0.03 * Math.sin(bouncePhase) * activeBlend).toFixed(4));
-  const animScaleY = Number((1 - 0.026 * Math.sin(bouncePhase) * activeBlend).toFixed(4));
-  const animTiltDeg = Number((4.2 * sway * activeBlend).toFixed(2));
-
   if (clampedElapsed < enterMs) {
     const t = clampedElapsed / enterMs;
     const eased = 1 - Math.pow(1 - t, 3);
@@ -437,11 +416,11 @@ export function evaluateLeggeIvanPeekFrame(
       scale: Number((0.86 + 0.14 * eased).toFixed(4)),
       rotateDeg: Number((-10 * (1 - eased)).toFixed(2)),
       opacity: Number(Math.min(1, t / 0.2).toFixed(4)),
-      animOffsetX,
-      animOffsetY,
-      animScaleX,
-      animScaleY,
-      animTiltDeg,
+      animOffsetX: 0,
+      animOffsetY: 0,
+      animScaleX: 1,
+      animScaleY: 1,
+      animTiltDeg: 0,
     };
   }
 
@@ -454,11 +433,11 @@ export function evaluateLeggeIvanPeekFrame(
       scale: 1,
       rotateDeg: 0,
       opacity: 1,
-      animOffsetX,
-      animOffsetY,
-      animScaleX,
-      animScaleY,
-      animTiltDeg,
+      animOffsetX: 0,
+      animOffsetY: 0,
+      animScaleX: 1,
+      animScaleY: 1,
+      animTiltDeg: 0,
     };
   }
 
@@ -473,11 +452,11 @@ export function evaluateLeggeIvanPeekFrame(
     scale: Number((1 - 0.14 * eased).toFixed(4)),
     rotateDeg: Number((-10 * eased).toFixed(2)),
     opacity: Number(opacity.toFixed(4)),
-    animOffsetX,
-    animOffsetY,
-    animScaleX,
-    animScaleY,
-    animTiltDeg,
+    animOffsetX: 0,
+    animOffsetY: 0,
+    animScaleX: 1,
+    animScaleY: 1,
+    animTiltDeg: 0,
   };
 }
 

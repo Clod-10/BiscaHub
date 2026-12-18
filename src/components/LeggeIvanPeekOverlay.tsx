@@ -12,8 +12,9 @@ interface LeggeIvanPeekOverlayProps {
 }
 
 /**
- * Full-screen non-interactive overlay that brings Pirate Ivan smoothly from off-screen left
- * to the center of the viewport for 2 seconds with lively pirate motion, then exits back left.
+ * Full-screen non-interactive overlay that brings animated Pirate Ivan smoothly from off-screen left
+ * to the center of the viewport for 2 seconds (driven by the animated WebP sprite with real body/cutlass/wink motion),
+ * then exits back left.
  */
 export const LeggeIvanPeekOverlay: React.FC<LeggeIvanPeekOverlayProps> = ({
   overlayKey,
@@ -130,11 +131,12 @@ export const LeggeIvanPeekOverlay: React.FC<LeggeIvanPeekOverlayProps> = ({
           }}
         >
           <img
+            key={overlayKey}
             src={LEGGE_IVAN_PIRATE_SPRITE}
             alt=""
             referrerPolicy="no-referrer"
             draggable={false}
-            className="w-52 sm:w-64 md:w-72 max-h-[64dvh] h-auto object-contain drop-shadow-[0_0_24px_rgba(245,208,120,0.3)] drop-shadow-[0_18px_32px_rgba(0,0,0,0.78)] [mask-image:linear-gradient(to_bottom,black_84%,transparent_100%)] [-webkit-mask-image:linear-gradient(to_bottom,black_84%,transparent_100%)]"
+            className="w-56 sm:w-72 md:w-80 max-w-[88vw] max-h-[64dvh] h-auto object-contain drop-shadow-[0_0_24px_rgba(245,208,120,0.3)] drop-shadow-[0_18px_32px_rgba(0,0,0,0.78)] [mask-image:linear-gradient(to_bottom,black_84%,transparent_100%)] [-webkit-mask-image:linear-gradient(to_bottom,black_84%,transparent_100%)]"
           />
         </div>
       </div>
