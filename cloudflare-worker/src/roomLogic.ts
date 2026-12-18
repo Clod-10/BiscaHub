@@ -163,6 +163,7 @@ export interface ServerRoomState {
   turnStartedAt?: number | null;
   turnDeadlineAt: number | null;
   trickAdvanceAt: number | null;
+  roundSummaryLockedUntil?: number | null;
   nextBotActionAt: number | null;
   hostFailoverAt: number | null;
   impatientReactionAt: number | null;
@@ -425,6 +426,7 @@ export function createInitialRoomState(params: {
     turnStartedAt: null,
     turnDeadlineAt: null,
     trickAdvanceAt: null,
+    roundSummaryLockedUntil: null,
     nextBotActionAt: null,
     hostFailoverAt: null,
     impatientReactionAt: null,
@@ -1212,6 +1214,7 @@ export function applyClientAction(params: {
       state.lastManualRoundByBot = {};
       state.lastTrickAwardCount = 0;
       state.lastTrickReactionKey = null;
+      state.roundSummaryLockedUntil = null;
       state.impatientTurnKey = null;
       state.activeTurnKey = null;
       state.turnStartedAt = null;
@@ -1245,6 +1248,7 @@ export function applyClientAction(params: {
       state.rematchReadyUids = [];
       state.reactionUsageKey = '';
       state.reactionCountsByUid = {};
+      state.roundSummaryLockedUntil = null;
       state.activeTurnKey = null;
       state.turnStartedAt = null;
       state.lastNudgeAt = null;

@@ -44,9 +44,11 @@ import {
   ACE_DENARI_NO_PARROT_ARTWORK,
   buildCardDef,
   COTTON_PARROT_FLYING_SPRITE,
+  LEGGE_IVAN_PIRATE_SPRITE,
 } from '../../data/deck';
 import { PirateCard } from '../../components/PirateCard';
 import { ParrotFlightOverlay } from './ParrotFlightOverlay';
+import { LeggeIvanPeekOverlay } from '../../components/LeggeIvanPeekOverlay';
 import { HistoryDrawer } from './HistoryDrawer';
 import { InfinityPlusMark } from '../../components/InfinityPlusMark';
 import { TableFeltBackground } from '../../components/TableFeltBackground';
@@ -94,6 +96,7 @@ import {
   getCounterClockwiseOpponentLayout,
   getDesktopFanMetrics,
   getDesktopHandContainerClass,
+  getLeggeIvanOverlayKey,
   getOpponentVisibleHand,
   getTrickCompleteTimings,
   PARROT_FLIGHT_DURATION_MS,
@@ -345,6 +348,7 @@ export const GameTable: React.FC<GameTableProps> = ({
   } | null>(null);
   const piccionatoAceCardRef = useRef<HTMLDivElement | null>(null);
   const piccionatoFlightSigRef = useRef<string | null>(null);
+  const [completedIvanOverlayKey, setCompletedIvanOverlayKey] = useState<string | null>(null);
   const [bidBalanceBanner, setBidBalanceBanner] = useState<
     (BidBalanceInfo & { roundIndex: number; expiresAt: number }) | null
   >(null);
@@ -1121,8 +1125,17 @@ export const GameTable: React.FC<GameTableProps> = ({
     const parrotImg = new Image();
     parrotImg.src = COTTON_PARROT_FLYING_SPRITE;
     void parrotImg.decode?.().catch(() => {});
-    preloadedParrotAssetsRef.current = [withParrotImg, baseImg, parrotImg];
+    const ivanImg = new Image();
+    ivanImg.src = LEGGE_IVAN_PIRATE_SPRITE;
+    void ivanImg.decode?.().catch(() => {});
+    preloadedParrotAssetsRef.current = [withParrotImg, baseImg, parrotImg, ivanImg];
   }, []);
+
+  useEffect(() => {
+    if (match.history.length === 0) {
+      setCompletedIvanOverlayKey(null);
+    }
+  }, [match.history.length]);
 
   useEffect(() => {
     if (!isPiccionatoTrickActive) return;
@@ -2167,6 +2180,14 @@ export const GameTable: React.FC<GameTableProps> = ({
   const latestSummaryEntry =
     match.phase === 'ROUND_SUMMARY' ? match.history[match.history.length - 1] : undefined;
   const isRoundSummaryIvan = Boolean(latestSummaryEntry?.leggeIvanTriggered);
+  const ivanOverlayKey = getLeggeIvanOverlayKey({
+    phase: match.phase,
+    roundIndex: match.roundIndex,
+    latestEntry: latestSummaryEntry,
+  });
+  const isIvanOverlayBlocking = Boolean(
+    ivanOverlayKey && completedIvanOverlayKey !== ivanOverlayKey
+  );
   const isRoundSummaryBlindBonus = Boolean(latestSummaryEntry?.blindBonusTriggered);
   const canSimulateBotsOnlyToEnd = canSimulateBiscaBotsToEnd(match);
 
@@ -2187,7 +2208,7 @@ export const GameTable: React.FC<GameTableProps> = ({
   }, [isSimulatingToEnd, isOnline]);
 
   const handleSimulateBotsToEnd = () => {
-    if (isSimulatingToEnd || !canSimulateBotsOnlyToEnd) return;
+    if (isSimulatingToEnd || isIvanOverlayBlocking || !canSimulateBotsOnlyToEnd) return;
     const expectedRound = match.roundIndex;
     soundFx.playCardSelect();
     setIsSimulatingToEnd(true);
@@ -3901,8 +3922,9 @@ export const GameTable: React.FC<GameTableProps> = ({
                 >
                   <button
                     type="button"
-                    disabled={isSimulatingToEnd}
+                    disabled={isSimulatingToEnd || isIvanOverlayBlocking}
                     onClick={() => {
+                      if (isIvanOverlayBlocking) return;
                       const expectedRound = match.roundIndex;
                       if (isOnline && onlineActions) {
                         onlineActions.nextRound(expectedRound);
@@ -3918,7 +3940,7 @@ export const GameTable: React.FC<GameTableProps> = ({
                         return startNextRound(current);
                       });
                     }}
-                    className="w-full py-3 px-3 rounded-lg bg-[#d4a74a] text-[#140e09] font-semibold text-sm hover:bg-[#e5b95f] disabled:opacity-60 cursor-pointer touch-manipulation"
+                    className="w-full py-3 px-3 rounded-lg bg-[#d4a74a] text-[#140e09] font-semibold text-sm hover:bg-[#e5b95f] disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer touch-manipulation"
                   >
                     Prossimo Round
                   </button>
@@ -3926,9 +3948,9 @@ export const GameTable: React.FC<GameTableProps> = ({
                     <button
                       type="button"
                       data-testid="simulate-to-end-btn"
-                      disabled={isSimulatingToEnd}
+                      disabled={isSimulatingToEnd || isIvanOverlayBlocking}
                       onClick={handleSimulateBotsToEnd}
-                      className="w-full py-3 px-3 rounded-lg border border-[#d4a74a]/60 bg-[#251a10] text-[#f5d078] font-semibold text-sm hover:bg-[#332315] hover:border-[#f5d078] disabled:opacity-60 cursor-pointer touch-manipulation inline-flex items-center justify-center gap-1.5 min-w-0"
+                      className="w-full py-3 px-3 rounded-lg border border-[#d4a74a]/60 bg-[#251a10] text-[#f5d078] font-semibold text-sm hover:bg-[#332315] hover:border-[#f5d078] disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer touch-manipulation inline-flex items-center justify-center gap-1.5 min-w-0"
                     >
                       <FastForward className="w-4 h-4 shrink-0" />
                       <span className="truncate">
@@ -4203,6 +4225,14 @@ export const GameTable: React.FC<GameTableProps> = ({
           onComplete={(completedKey) =>
             setPiccionatoParrotFlight((prev) => (prev?.key === completedKey ? null : prev))
           }
+        />
+      )}
+
+      {isIvanOverlayBlocking && ivanOverlayKey && (
+        <LeggeIvanPeekOverlay
+          key={ivanOverlayKey}
+          overlayKey={ivanOverlayKey}
+          onComplete={(completedKey) => setCompletedIvanOverlayKey(completedKey)}
         />
       )}
 

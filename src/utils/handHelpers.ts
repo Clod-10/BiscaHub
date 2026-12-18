@@ -342,6 +342,103 @@ export function evaluateParrotFlightFrame(
   };
 }
 
+export const LEGGE_IVAN_ENTER_MS = 550;
+export const LEGGE_IVAN_HOLD_MS = 2000;
+export const LEGGE_IVAN_EXIT_MS = 550;
+export const LEGGE_IVAN_OVERLAY_DURATION_MS =
+  LEGGE_IVAN_ENTER_MS + LEGGE_IVAN_HOLD_MS + LEGGE_IVAN_EXIT_MS;
+
+export interface LeggeIvanPeekFrame {
+  progress: number;
+  phase: 'enter' | 'hold' | 'exit' | 'done';
+  translateXPercent: number;
+  translateYPercent: number;
+  rotateDeg: number;
+  opacity: number;
+}
+
+/**
+ * Evaluates a smooth left-edge peek animation for the Legge Ivan pirate overlay:
+ * slides in from the left (`enterMs`), holds visibly for `holdMs` (2s) with a subtle
+ * idle sway, and slides cleanly back out (`exitMs`).
+ */
+export function evaluateLeggeIvanPeekFrame(
+  elapsedMs: number,
+  options?: { enterMs?: number; holdMs?: number; exitMs?: number }
+): LeggeIvanPeekFrame {
+  const enterMs = Math.max(1, options?.enterMs ?? LEGGE_IVAN_ENTER_MS);
+  const holdMs = Math.max(0, options?.holdMs ?? LEGGE_IVAN_HOLD_MS);
+  const exitMs = Math.max(1, options?.exitMs ?? LEGGE_IVAN_EXIT_MS);
+  const totalMs = enterMs + holdMs + exitMs;
+  const clampedElapsed = Math.max(0, Math.min(totalMs, elapsedMs));
+  const progress = Number((clampedElapsed / totalMs).toFixed(4));
+
+  if (clampedElapsed >= totalMs) {
+    return {
+      progress: 1,
+      phase: 'done',
+      translateXPercent: -105,
+      translateYPercent: 5,
+      rotateDeg: -7,
+      opacity: 0,
+    };
+  }
+
+  if (clampedElapsed < enterMs) {
+    const t = clampedElapsed / enterMs;
+    const eased = 1 - Math.pow(1 - t, 3);
+    return {
+      progress,
+      phase: 'enter',
+      translateXPercent: Number((-105 + (-4 - -105) * eased).toFixed(2)),
+      translateYPercent: Number((5 * (1 - eased)).toFixed(2)),
+      rotateDeg: Number((-7 + (3.5 - -7) * eased).toFixed(2)),
+      opacity: Number(Math.min(1, t / 0.25).toFixed(4)),
+    };
+  }
+
+  if (clampedElapsed < enterMs + holdMs) {
+    const holdT = holdMs > 0 ? (clampedElapsed - enterMs) / holdMs : 0;
+    const wave = Math.sin(holdT * Math.PI * 2);
+    return {
+      progress,
+      phase: 'hold',
+      translateXPercent: Number((-4 + wave * 0.6).toFixed(2)),
+      translateYPercent: Number((wave * 0.8).toFixed(2)),
+      rotateDeg: Number((3.5 + wave * 0.6).toFixed(2)),
+      opacity: 1,
+    };
+  }
+
+  const t = (clampedElapsed - enterMs - holdMs) / exitMs;
+  const eased = Math.pow(t, 3);
+  const opacity = t > 0.75 ? Math.max(0, 1 - (t - 0.75) / 0.25) : 1;
+  return {
+    progress,
+    phase: 'exit',
+    translateXPercent: Number((-4 + (-105 - -4) * eased).toFixed(2)),
+    translateYPercent: Number((5 * eased).toFixed(2)),
+    rotateDeg: Number((3.5 + (-7 - 3.5) * eased).toFixed(2)),
+    opacity: Number(opacity.toFixed(4)),
+  };
+}
+
+/**
+ * Returns the round/hand overlay key when a Legge Ivan revival just triggered on
+ * ROUND_SUMMARY in any supported game, or null otherwise.
+ */
+export function getLeggeIvanOverlayKey(params: {
+  phase: string;
+  roundIndex: number;
+  latestEntry?: { leggeIvanTriggered?: boolean; roundNumber?: number; handNumber?: number } | null;
+}): string | null {
+  if (params.phase !== 'ROUND_SUMMARY' || !params.latestEntry?.leggeIvanTriggered) {
+    return null;
+  }
+  const num = params.latestEntry.roundNumber ?? params.latestEntry.handNumber ?? params.roundIndex + 1;
+  return `${params.roundIndex}:${num}`;
+}
+
 const VIBRATION_STORAGE_KEY = 'biscahub_vibrate_v1';
 
 export function getSavedVibrationEnabled(): boolean {

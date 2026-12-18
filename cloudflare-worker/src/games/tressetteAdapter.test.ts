@@ -11,6 +11,7 @@ import {
   isTressetteMatchState,
   isTressetteRules,
 } from '../../../src/services/realtimeProtocol';
+import { LEGGE_IVAN_OVERLAY_DURATION_MS } from '../../../src/utils/handHelpers';
 import {
   applyClientAction,
   BOT_ACTION_DELAY_MS,
@@ -964,6 +965,28 @@ describe('Tressette server adapter & multi-game room lifecycle', () => {
     assert.equal(afterRevive.players[hostIdx].score, 45);
     assert.equal(afterRevive.history[0].leggeIvanTriggered, true);
     assert.equal(afterRevive.history[0].leggeIvanReviveScore, 45);
+
+    // Server blocks next_round while Legge Ivan peek overlay is active, then unlocks seamlessly
+    const blockedNext = applyClientAction({
+      state,
+      uid: 'pirate_p1_0001',
+      msg: { type: 'next_round', roundIndex: afterRevive.roundIndex },
+      connectedUids: connected,
+      nowMs: advanceAt + LEGGE_IVAN_OVERLAY_DURATION_MS - 100,
+    });
+    assert.equal(blockedNext.ok, true);
+    assert.equal(asTressetteMatch(state).phase, 'ROUND_SUMMARY');
+
+    const unlockedNext = applyClientAction({
+      state,
+      uid: 'pirate_p1_0001',
+      msg: { type: 'next_round', roundIndex: afterRevive.roundIndex },
+      connectedUids: connected,
+      nowMs: advanceAt + LEGGE_IVAN_OVERLAY_DURATION_MS + 10,
+    });
+    assert.equal(unlockedNext.ok, true);
+    assert.equal(asTressetteMatch(state).phase, 'PLAYING');
+    assert.equal(asTressetteMatch(state).roundIndex, afterRevive.roundIndex + 1);
   });
 
   it('hides secret armadio deal events before GAME_OVER and includes earned badges in scoring summary', () => {

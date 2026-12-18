@@ -1,5 +1,6 @@
 import type { CardInstance } from '../../../src/games/bisca/biscaEngine';
 import type { MatchLuckContext } from '../../../src/games/elo';
+import { LEGGE_IVAN_OVERLAY_DURATION_MS } from '../../../src/utils/handHelpers';
 import {
   advanceAfterTressetteTrick,
   buildTressetteMatchPlayerStats,
@@ -199,6 +200,13 @@ function refreshTressetteMatchSchedules(
     if (prevPhase === 'TRICK_COMPLETE') {
       const summaryKey = `summary-${match.roundIndex}`;
       const latestHand = match.history[match.history.length - 1];
+      if (match.phase === 'ROUND_SUMMARY') {
+        schedule.roundSummaryLockedUntil = latestHand?.leggeIvanTriggered
+          ? nowMs + LEGGE_IVAN_OVERLAY_DURATION_MS
+          : null;
+      } else {
+        schedule.roundSummaryLockedUntil = null;
+      }
       if (latestHand && schedule.lastTrickReactionKey !== summaryKey) {
         schedule.lastTrickReactionKey = summaryKey;
         const decision = evaluateTressetteBotHandSummaryReaction({
@@ -216,9 +224,13 @@ function refreshTressetteMatchSchedules(
           };
         }
       }
+    } else if (match.phase !== 'ROUND_SUMMARY') {
+      schedule.roundSummaryLockedUntil = null;
     }
     return;
   }
+
+  schedule.roundSummaryLockedUntil = null;
 
   const activePlayer = match.players[match.turnIndex];
   if (!activePlayer) {
@@ -566,6 +578,9 @@ export const tressetteServerAdapter: ServerGameAdapter<TressetteRules, Tressette
 
       case 'next_round': {
         if (match.phase !== 'ROUND_SUMMARY' || match.roundIndex !== msg.roundIndex) {
+          return { handled: true, ok: true, match, broadcastState: false };
+        }
+        if (schedule.roundSummaryLockedUntil && nowMs < schedule.roundSummaryLockedUntil) {
           return { handled: true, ok: true, match, broadcastState: false };
         }
         if (hostUid !== uid) {

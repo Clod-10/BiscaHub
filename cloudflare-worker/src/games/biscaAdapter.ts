@@ -30,6 +30,7 @@ import {
   evaluateBotTrickReaction,
 } from '../../../src/games/bisca/botReactions';
 import { buildBiscaMatchPlayerStats, type MatchLuckContext } from '../../../src/games/elo';
+import { LEGGE_IVAN_OVERLAY_DURATION_MS } from '../../../src/utils/handHelpers';
 import type { ClientWsMessage, LobbyPlayer } from '../../../src/services/realtimeProtocol';
 import type {
   CreateServerMatchOptions,
@@ -286,8 +287,19 @@ function refreshBiscaMatchSchedules(
     schedule.impatientReactionAt = null;
     schedule.activeTurnKey = null;
     schedule.nextBeersAt = null;
+    if (match.phase === 'ROUND_SUMMARY') {
+      if (prevPhase === 'TRICK_COMPLETE') {
+        schedule.roundSummaryLockedUntil = match.history[match.history.length - 1]?.leggeIvanTriggered
+          ? nowMs + LEGGE_IVAN_OVERLAY_DURATION_MS
+          : null;
+      }
+    } else {
+      schedule.roundSummaryLockedUntil = null;
+    }
     return;
   }
+
+  schedule.roundSummaryLockedUntil = null;
 
   const activePlayer = match.players[match.turnIndex];
   if (!activePlayer) {
@@ -708,6 +720,9 @@ export const biscaServerAdapter: ServerGameAdapter<BiscaRules, BiscaMatchState> 
         if (match.phase !== 'ROUND_SUMMARY' || match.roundIndex !== msg.roundIndex) {
           return { handled: true, ok: true, match, broadcastState: false };
         }
+        if (schedule.roundSummaryLockedUntil && nowMs < schedule.roundSummaryLockedUntil) {
+          return { handled: true, ok: true, match, broadcastState: false };
+        }
         if (hostUid !== uid) {
           return {
             handled: true,
@@ -730,6 +745,9 @@ export const biscaServerAdapter: ServerGameAdapter<BiscaRules, BiscaMatchState> 
 
       case 'simulate_to_end': {
         if (match.phase !== 'ROUND_SUMMARY' || match.roundIndex !== msg.roundIndex) {
+          return { handled: true, ok: true, match, broadcastState: false };
+        }
+        if (schedule.roundSummaryLockedUntil && nowMs < schedule.roundSummaryLockedUntil) {
           return { handled: true, ok: true, match, broadcastState: false };
         }
         if (hostUid !== uid) {

@@ -548,6 +548,93 @@ test('shouldAceDenariShowParrotFled keeps parrot perched while PLAYING and trigg
   );
 });
 
+test('evaluateLeggeIvanPeekFrame slides smoothly from left edge, holds 2s visibly, and exits back left', async () => {
+  const {
+    evaluateLeggeIvanPeekFrame,
+    LEGGE_IVAN_ENTER_MS,
+    LEGGE_IVAN_HOLD_MS,
+    LEGGE_IVAN_EXIT_MS,
+    LEGGE_IVAN_OVERLAY_DURATION_MS,
+  } = await import('./handHelpers');
+
+  assert.equal(LEGGE_IVAN_HOLD_MS, 2000);
+  assert.equal(
+    LEGGE_IVAN_OVERLAY_DURATION_MS,
+    LEGGE_IVAN_ENTER_MS + LEGGE_IVAN_HOLD_MS + LEGGE_IVAN_EXIT_MS
+  );
+
+  const start = evaluateLeggeIvanPeekFrame(0);
+  assert.equal(start.phase, 'enter');
+  assert.equal(start.translateXPercent, -105);
+  assert.equal(start.opacity, 0);
+
+  const entered = evaluateLeggeIvanPeekFrame(LEGGE_IVAN_ENTER_MS);
+  assert.equal(entered.phase, 'hold');
+  assert.equal(entered.opacity, 1);
+  assert.ok(entered.translateXPercent > -10 && entered.translateXPercent <= 0);
+
+  const midHold = evaluateLeggeIvanPeekFrame(LEGGE_IVAN_ENTER_MS + LEGGE_IVAN_HOLD_MS / 2);
+  assert.equal(midHold.phase, 'hold');
+  assert.equal(midHold.opacity, 1);
+  assert.ok(midHold.translateXPercent > -10 && midHold.translateXPercent <= 0);
+
+  const startExit = evaluateLeggeIvanPeekFrame(LEGGE_IVAN_ENTER_MS + LEGGE_IVAN_HOLD_MS + 10);
+  assert.equal(startExit.phase, 'exit');
+
+  let prev = start;
+  for (let ms = 16; ms <= LEGGE_IVAN_OVERLAY_DURATION_MS; ms += 16) {
+    const cur = evaluateLeggeIvanPeekFrame(ms);
+    assert.ok(
+      Math.abs(cur.translateXPercent - prev.translateXPercent) < 12,
+      `translateX step too large at ${ms}ms (${prev.translateXPercent} -> ${cur.translateXPercent})`
+    );
+    prev = cur;
+  }
+
+  const done = evaluateLeggeIvanPeekFrame(LEGGE_IVAN_OVERLAY_DURATION_MS);
+  assert.equal(done.phase, 'done');
+  assert.equal(done.progress, 1);
+  assert.equal(done.translateXPercent, -105);
+  assert.equal(done.opacity, 0);
+});
+
+test('getLeggeIvanOverlayKey activates only on ROUND_SUMMARY when Legge Ivan triggered for any game', async () => {
+  const { getLeggeIvanOverlayKey } = await import('./handHelpers');
+
+  assert.equal(
+    getLeggeIvanOverlayKey({
+      phase: 'PLAYING',
+      roundIndex: 0,
+      latestEntry: { leggeIvanTriggered: true, roundNumber: 1 },
+    }),
+    null
+  );
+  assert.equal(
+    getLeggeIvanOverlayKey({
+      phase: 'ROUND_SUMMARY',
+      roundIndex: 2,
+      latestEntry: { leggeIvanTriggered: false, roundNumber: 3 },
+    }),
+    null
+  );
+  assert.equal(
+    getLeggeIvanOverlayKey({
+      phase: 'ROUND_SUMMARY',
+      roundIndex: 2,
+      latestEntry: { leggeIvanTriggered: true, roundNumber: 3 },
+    }),
+    '2:3'
+  );
+  assert.equal(
+    getLeggeIvanOverlayKey({
+      phase: 'ROUND_SUMMARY',
+      roundIndex: 4,
+      latestEntry: { leggeIvanTriggered: true, handNumber: 5 },
+    }),
+    '4:5'
+  );
+});
+
 test('resolvePremoveConfirmationTransition handles concurrent turn arrival, TRICK_COMPLETE premoves, Asso di Denari choice, and stale/canceled guards', async () => {
   const { resolvePremoveConfirmationTransition } = await import('./handHelpers');
   const { createMatch, DEFAULT_BISCA_RULES } = await import('../games/bisca/biscaEngine');

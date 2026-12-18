@@ -65,6 +65,7 @@ export interface MatchScheduleState {
   turnStartedAt?: number | null;
   turnDeadlineAt: number | null;
   trickAdvanceAt: number | null;
+  roundSummaryLockedUntil?: number | null;
   nextBotActionAt: number | null;
   impatientReactionAt: number | null;
   impatientTurnKey: string | null;

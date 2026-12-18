@@ -10,8 +10,9 @@ import {
   TrendingDown,
   TrendingUp,
 } from 'lucide-react';
-import { buildCardDef, SUIT_LABELS } from '../../data/deck';
+import { buildCardDef, LEGGE_IVAN_PIRATE_SPRITE, SUIT_LABELS } from '../../data/deck';
 import { PirateCard } from '../../components/PirateCard';
+import { LeggeIvanPeekOverlay } from '../../components/LeggeIvanPeekOverlay';
 import { SuitEmblem } from '../../components/SuitArtwork';
 import { TableFeltBackground } from '../../components/TableFeltBackground';
 import { RoomLiveChat } from '../../components/RoomLiveChat';
@@ -51,6 +52,7 @@ import {
   getCardFlightOrigin,
   getCenterTrickDragUiState,
   getCounterClockwiseOpponentLayout,
+  getLeggeIvanOverlayKey,
   TRESSETTE_QUICK_REACTIONS,
   triggerMobileVibration,
   type BoxRectLike,
@@ -233,6 +235,20 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
   } = useTablePreferences({ isMatchActive: match.phase !== 'GAME_OVER' });
 
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [completedIvanOverlayKey, setCompletedIvanOverlayKey] = useState<string | null>(null);
+  const preloadedIvanSpriteRef = useRef<HTMLImageElement | null>(null);
+  useEffect(() => {
+    if (typeof Image === 'undefined') return;
+    const ivanImg = new Image();
+    ivanImg.src = LEGGE_IVAN_PIRATE_SPRITE;
+    void ivanImg.decode?.().catch(() => {});
+    preloadedIvanSpriteRef.current = ivanImg;
+  }, []);
+  useEffect(() => {
+    if (match.history.length === 0) {
+      setCompletedIvanOverlayKey(null);
+    }
+  }, [match.history.length]);
   const [activeMilestone, setActiveMilestone] = useState<{
     newElo: number;
     reachedMilestoneElo: number | null;
@@ -1660,6 +1676,14 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
     match.phase === 'ROUND_SUMMARY' ? match.history[match.history.length - 1] : undefined;
   const isRoundSummaryCappotto = Boolean(latestSummaryEntry?.cappottoPlayerId);
   const isRoundSummaryIvan = Boolean(latestSummaryEntry?.leggeIvanTriggered);
+  const ivanOverlayKey = getLeggeIvanOverlayKey({
+    phase: match.phase,
+    roundIndex: match.roundIndex,
+    latestEntry: latestSummaryEntry,
+  });
+  const isIvanOverlayBlocking = Boolean(
+    ivanOverlayKey && completedIvanOverlayKey !== ivanOverlayKey
+  );
   const leadSuit = match.tableTrick.length > 0 ? match.tableTrick[0].card.suit : null;
   const humanScoreTone = getTressetteScoreTone(humanPlayer.score, match.rules.targetScore);
   const humanHandPoints = getTressetteIntegerPoints(humanPlayer.handThirds);
@@ -3014,7 +3038,9 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
                 <button
                   type="button"
                   data-testid="tressette-next-hand-btn"
+                  disabled={isIvanOverlayBlocking}
                   onClick={() => {
+                    if (isIvanOverlayBlocking) return;
                     const expectedRound = match.roundIndex;
                     if (isOnline && onlineActions) {
                       onlineActions.nextRound(expectedRound);
@@ -3030,7 +3056,7 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
                       return startNextTressetteHand(current);
                     });
                   }}
-                  className="w-full py-3 rounded-lg bg-[#d4a74a] text-[#140e09] font-semibold text-sm hover:bg-[#e5b95f] cursor-pointer"
+                  className="w-full py-3 rounded-lg bg-[#d4a74a] text-[#140e09] font-semibold text-sm hover:bg-[#e5b95f] disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer touch-manipulation"
                 >
                   Prossima Mano
                 </button>
@@ -3316,6 +3342,14 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
         history={match.history}
         targetScore={match.rules.targetScore}
       />
+
+      {isIvanOverlayBlocking && ivanOverlayKey && (
+        <LeggeIvanPeekOverlay
+          key={ivanOverlayKey}
+          overlayKey={ivanOverlayKey}
+          onComplete={(completedKey) => setCompletedIvanOverlayKey(completedKey)}
+        />
+      )}
 
       <EloMilestoneModal
         isOpen={Boolean(activeMilestone)}

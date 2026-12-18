@@ -71,6 +71,7 @@ export const ACE_ARTWORKS: Record<Suit, string> = {
 
 export const ACE_DENARI_NO_PARROT_ARTWORK = '/src/assets/images/ace_denari_no_parrot_1796478095202.webp';
 export const COTTON_PARROT_FLYING_SPRITE = '/src/assets/images/cotton_parrot_flying.webp';
+export const LEGGE_IVAN_PIRATE_SPRITE = '/src/assets/images/legge_ivan_pirate_peek.webp';
 
 export const FIGURE_CHARACTERS: Record<string, CardCharacter> = {
   'denari-8': {
