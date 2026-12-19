@@ -2188,8 +2188,8 @@ export default function App() {
                     </div>
                   )}
                   <p className="text-sm sm:text-base text-[#cbbba0] max-w-md leading-relaxed">
-                    Raduna la ciurma, versa il rum e sfida altri corsari tra stecchi e piccioni.
-                    Segui sempre il codice dei pirati: attonnare il serpiente, ad ogni costo.
+                    Raduna la ciurma, versa il rum e segui sempre il Codice dei Pirati: attonnare il serpiente, ad ogni costo.
+                    Leggenda narra che bussare tre volte sulle carte del porto risvegli la ciurma originale…
                   </p>
                 </div>
 

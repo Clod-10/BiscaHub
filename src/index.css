@@ -909,18 +909,21 @@
   }
 }
 
-@keyframes crew-sparkle-float {
+@keyframes crew-ember-drift {
   0% {
     opacity: 0;
-    transform: translate3d(0, 10px, 0) scale(0.4);
+    transform: translate3d(0, 14px, 0) scale(0.35);
   }
-  35% {
-    opacity: 0.95;
-    transform: translate3d(0, -14px, 0) scale(1.1);
+  20% {
+    opacity: var(--ember-op, 0.85);
+  }
+  58% {
+    opacity: calc(var(--ember-op, 0.85) * 0.9);
+    transform: translate3d(calc(var(--ember-dx, 8px) * 0.55), -18px, 0) scale(1);
   }
   100% {
     opacity: 0;
-    transform: translate3d(0, -34px, 0) scale(0.3);
+    transform: translate3d(var(--ember-dx, 8px), -54px, 0) scale(0.2);
   }
 }
 
@@ -945,8 +948,8 @@
   will-change: transform;
 }
 
-.animate-crew-sparkle {
-  animation: crew-sparkle-float 2.2s ease-in-out infinite;
+.animate-crew-ember {
+  animation: crew-ember-drift var(--ember-dur, 2.9s) ease-out infinite;
   will-change: transform, opacity;
 }
 
@@ -998,7 +1001,7 @@
   .animate-card-3d-flip,
   .animate-card-flight,
   .animate-crew-sunburst,
-  .animate-crew-sparkle,
+  .animate-crew-ember,
   .animate-crew-aura-burst,
   .animate-crew-spotlight-pop,
   .table-event-flash-overlay,

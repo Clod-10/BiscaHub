@@ -286,21 +286,23 @@ export function pickNextHomepageShowcaseCard(
 export interface HomepageCrewCard {
   id: string;
   name: string;
+  roleTitle: string;
   imagePath: string;
   isCreator?: boolean;
 }
 
 export const HOMEPAGE_CREW_FRIENDS: readonly HomepageCrewCard[] = [
-  { id: 'maurisio', name: 'Maurisio', imagePath: '/src/assets/images/crew_maurisio.webp' },
-  { id: 'balu', name: 'Balù', imagePath: '/src/assets/images/crew_balu.webp' },
-  { id: 'tortyuga', name: 'Tortyuga', imagePath: '/src/assets/images/crew_tortyuga_v2.webp' },
-  { id: 'serpippiente', name: 'El Serpippiente', imagePath: '/src/assets/images/crew_serpippiente_v2.webp' },
+  { id: 'maurisio', name: 'Maurisio', roleTitle: 'PT', imagePath: '/src/assets/images/crew_maurisio_v3.webp' },
+  { id: 'balu', name: 'Balù', roleTitle: 'Capopagliaccio', imagePath: '/src/assets/images/crew_balu_v3.webp' },
+  { id: 'tortyuga', name: 'Tortyuga', roleTitle: 'Commercialista', imagePath: '/src/assets/images/crew_tortyuga_v3.webp' },
+  { id: 'serpippiente', name: 'El Serpippiente', roleTitle: 'Direttore', imagePath: '/src/assets/images/crew_serpippiente_v3.webp' },
 ];
 
 export const HOMEPAGE_CREW_CREATOR: HomepageCrewCard = {
   id: 'clod',
   name: 'Clod.ai',
-  imagePath: '/src/assets/images/crew_clod_v2.webp',
+  roleTitle: 'CEO',
+  imagePath: '/src/assets/images/crew_clod_v3.webp',
   isCreator: true,
 };
 

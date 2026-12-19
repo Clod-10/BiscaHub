@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { ChevronLeft, ChevronRight, Crown, X } from 'lucide-react';
 import {
   buildCardDef,
@@ -87,17 +88,23 @@ const CREW_CARD_SIZE_CLASSES = {
   spotlight: 'w-[min(78vw,320px)] aspect-[2/3] shrink-0',
 } as const;
 
-const CREW_SPARKLES = [
-  { left: '8%', top: '26%', delay: '0s', size: 'text-sm' },
-  { left: '20%', top: '12%', delay: '0.35s', size: 'text-xs' },
-  { left: '34%', top: '4%', delay: '0.7s', size: 'text-base' },
-  { left: '46%', top: '0%', delay: '0.2s', size: 'text-sm' },
-  { left: '54%', top: '2%', delay: '0.9s', size: 'text-base' },
-  { left: '66%', top: '8%', delay: '0.5s', size: 'text-xs' },
-  { left: '81%', top: '16%', delay: '1.15s', size: 'text-sm' },
-  { left: '92%', top: '30%', delay: '0.6s', size: 'text-xs' },
-  { left: '16%', top: '76%', delay: '1.35s', size: 'text-xs' },
-  { left: '84%', top: '74%', delay: '0.8s', size: 'text-sm' },
+const CREW_EMBERS = [
+  { left: '6%', top: '72%', size: 3.5, delay: '0s', dur: '3.1s', dx: '-10px', op: 0.78, blur: 0.4 },
+  { left: '12%', top: '44%', size: 2.5, delay: '0.7s', dur: '2.7s', dx: '12px', op: 0.65, blur: 0.8 },
+  { left: '18%', top: '82%', size: 4, delay: '1.2s', dur: '3.5s', dx: '-6px', op: 0.82, blur: 0.2 },
+  { left: '24%', top: '28%', size: 2.5, delay: '0.3s', dur: '2.6s', dx: '14px', op: 0.7, blur: 0.6 },
+  { left: '31%', top: '76%', size: 3, delay: '1.6s', dur: '3.0s', dx: '-12px', op: 0.75, blur: 0.3 },
+  { left: '37%', top: '22%', size: 4.5, delay: '0.9s', dur: '3.7s', dx: '8px', op: 0.88, blur: 0.2 },
+  { left: '43%', top: '84%', size: 2.5, delay: '0.2s', dur: '2.5s', dx: '-8px', op: 0.72, blur: 0.5 },
+  { left: '48%', top: '16%', size: 3.5, delay: '1.4s', dur: '3.2s', dx: '10px', op: 0.9, blur: 0 },
+  { left: '53%', top: '80%', size: 4, delay: '0.5s', dur: '3.6s', dx: '-14px', op: 0.84, blur: 0.3 },
+  { left: '58%', top: '20%', size: 2.5, delay: '1.8s', dur: '2.8s', dx: '12px', op: 0.74, blur: 0.7 },
+  { left: '64%', top: '74%', size: 3.5, delay: '0.4s', dur: '3.1s', dx: '-6px', op: 0.8, blur: 0.2 },
+  { left: '70%', top: '26%', size: 4.5, delay: '1.1s', dur: '3.8s', dx: '10px', op: 0.85, blur: 0.3 },
+  { left: '76%', top: '82%', size: 2.5, delay: '0.8s', dur: '2.6s', dx: '-12px', op: 0.68, blur: 0.8 },
+  { left: '82%', top: '38%', size: 3.5, delay: '1.5s', dur: '3.3s', dx: '14px', op: 0.76, blur: 0.2 },
+  { left: '88%', top: '70%', size: 3, delay: '0.6s', dur: '2.9s', dx: '-8px', op: 0.72, blur: 0.5 },
+  { left: '94%', top: '48%', size: 2.5, delay: '1.3s', dur: '3.4s', dx: '8px', op: 0.62, blur: 0.9 },
 ] as const;
 
 const TRIPLE_TAP_WINDOW_MS = 420;
@@ -261,21 +268,29 @@ const CrewLightsBackdrop: React.FC<CrewLightsBackdropProps> = ({ visible }) => {
     <>
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute inset-0 -m-6 rounded-full bg-[radial-gradient(circle,rgba(245,208,120,0.34)_0%,rgba(212,167,74,0.14)_42%,transparent_72%)] animate-crew-aura-burst z-0"
+        className="pointer-events-none absolute inset-0 -m-6 rounded-full bg-[radial-gradient(circle,rgba(218,160,64,0.28)_0%,rgba(140,86,20,0.12)_42%,transparent_72%)] animate-crew-aura-burst z-0"
       />
-      <div aria-hidden="true" className="pointer-events-none absolute inset-0 -inset-x-3 -inset-y-4 z-[32]">
-        {CREW_SPARKLES.map((s, idx) => (
+      <div aria-hidden="true" className="pointer-events-none absolute inset-0 -inset-x-4 -inset-y-5 z-[32] overflow-visible">
+        {CREW_EMBERS.map((e, idx) => (
           <span
             key={idx}
-            className={`absolute font-bold text-[#f7dc92] drop-shadow-[0_0_8px_rgba(245,208,120,0.9)] animate-crew-sparkle ${s.size}`}
-            style={{
-              left: s.left,
-              top: s.top,
-              animationDelay: s.delay,
-            }}
-          >
-            ✦
-          </span>
+            className="absolute rounded-full animate-crew-ember"
+            style={
+              {
+                left: e.left,
+                top: e.top,
+                width: `${e.size}px`,
+                height: `${e.size}px`,
+                background: 'radial-gradient(circle, #fff6d6 0%, #f5b841 55%, rgba(212,135,40,0) 100%)',
+                boxShadow: '0 0 8px rgba(245,190,82,0.85), 0 0 16px rgba(212,135,40,0.45)',
+                filter: e.blur > 0 ? `blur(${e.blur}px)` : undefined,
+                animationDelay: e.delay,
+                '--ember-dur': e.dur,
+                '--ember-dx': e.dx,
+                '--ember-op': e.op,
+              } as React.CSSProperties
+            }
+          />
         ))}
       </div>
     </>
@@ -498,7 +513,7 @@ const CenterCreatorOverlay: React.FC<CenterCreatorOverlayProps> = ({
         {isVisible && (
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute -inset-10 sm:-inset-14 rounded-full opacity-55 -z-10 animate-crew-sunburst"
+            className="pointer-events-none absolute -inset-10 sm:-inset-14 rounded-full opacity-[0.38] -z-10 animate-crew-sunburst"
             style={{
               background:
                 'conic-gradient(from 0deg, rgba(245,208,120,0.34) 0deg 16deg, transparent 16deg 36deg, rgba(245,208,120,0.22) 36deg 50deg, transparent 50deg 72deg, rgba(245,208,120,0.34) 72deg 88deg, transparent 88deg 108deg, rgba(245,208,120,0.22) 108deg 122deg, transparent 122deg 144deg, rgba(245,208,120,0.34) 144deg 160deg, transparent 160deg 180deg, rgba(245,208,120,0.22) 180deg 194deg, transparent 194deg 216deg, rgba(245,208,120,0.34) 216deg 232deg, transparent 232deg 252deg, rgba(245,208,120,0.22) 252deg 266deg, transparent 266deg 288deg, rgba(245,208,120,0.34) 288deg 304deg, transparent 304deg 324deg, rgba(245,208,120,0.22) 324deg 338deg, transparent 338deg 360deg)',
@@ -613,14 +628,14 @@ const CrewSpotlightModal: React.FC<CrewSpotlightModalProps> = ({
     onChangeIndex((activeIndex + 1) % cards.length);
   };
 
-  return (
+  const modalContent = (
     <div
       data-testid="homepage-crew-spotlight"
       role="dialog"
       aria-modal="true"
       aria-label={card.name}
       onClick={onClose}
-      className="fixed inset-0 z-[85] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4"
+      className="fixed inset-0 z-[95] bg-black/82 backdrop-blur-md flex items-center justify-center p-4"
     >
       <button
         type="button"
@@ -706,12 +721,12 @@ const CrewSpotlightModal: React.FC<CrewSpotlightModalProps> = ({
             <ChevronLeft className="w-4 h-4" />
           </button>
 
-          <div className="text-center px-3 py-1.5 rounded-full bg-[#140e09]/85 border border-[#d4a74a]/35">
-            <div className="font-display text-xs sm:text-sm font-bold text-[#f5d078] tracking-wide">
-              {card.isCreator ? 'Creatore di BiscaHub' : 'Ciurma di BiscaHub'}
+          <div className="text-center px-5 py-2 rounded-2xl bg-[#140e09]/92 border border-[#d4a74a]/40 shadow-[0_8px_24px_rgba(0,0,0,0.6)]">
+            <div className="font-display text-sm sm:text-base font-bold text-[#f5d078] tracking-wide leading-tight">
+              {card.roleTitle}
             </div>
-            <div className="text-[10px] text-[#e7c97f]/75 font-mono">
-              {activeIndex + 1} / {cards.length}
+            <div className="font-display text-[11px] sm:text-xs font-medium text-[#e7c97f]/85 tracking-wide leading-tight mt-0.5">
+              di BiscaHub
             </div>
           </div>
 
@@ -727,6 +742,8 @@ const CrewSpotlightModal: React.FC<CrewSpotlightModalProps> = ({
       </div>
     </div>
   );
+
+  return typeof document !== 'undefined' ? createPortal(modalContent, document.body) : modalContent;
 };
 
 export const HomepageCardFan: React.FC<HomepageCardFanProps> = ({ cards, onReplaceCard }) => {
@@ -737,6 +754,7 @@ export const HomepageCardFan: React.FC<HomepageCardFanProps> = ({ cards, onRepla
   const [creatorPhase, setCreatorPhase] = useState<CreatorPhase>('hidden');
   const [creatorFlashSeq, setCreatorFlashSeq] = useState(0);
   const [spotlightIndex, setSpotlightIndex] = useState<number | null>(null);
+  const [showTapWhisper, setShowTapWhisper] = useState(false);
 
   const cardsRef = useRef(cards);
   cardsRef.current = cards;
@@ -746,6 +764,9 @@ export const HomepageCardFan: React.FC<HomepageCardFanProps> = ({ cards, onRepla
   crewModeRef.current = crewMode;
 
   const timersRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
+  const whisperTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const exploreTapCountRef = useRef(0);
+  const whisperShownRef = useRef(false);
 
   const lastTapAtRef = useRef<number[]>([0, 0, 0, 0]);
   const pendingMidpointTargetRef = useRef<Array<HomepageShowcaseItem | null>>([
@@ -787,6 +808,10 @@ export const HomepageCardFan: React.FC<HomepageCardFanProps> = ({ cards, onRepla
     timersRef.current.forEach((id) => clearTimeout(id));
     timersRef.current.clear();
     clearCrewTapTimers();
+    if (whisperTimerRef.current) {
+      clearTimeout(whisperTimerRef.current);
+      whisperTimerRef.current = null;
+    }
   }, [clearCrewTapTimers]);
 
   useEffect(() => {
@@ -884,6 +909,8 @@ export const HomepageCardFan: React.FC<HomepageCardFanProps> = ({ cards, onRepla
   const revealCrewCards = useCallback(() => {
     clearAllScheduledTimers();
     setSpotlightIndex(null);
+    setShowTapWhisper(false);
+    whisperShownRef.current = true;
     pendingMidpointTargetRef.current = [null, null, null, null];
     queuedAceAfterFlipRef.current = [false, false, false, false];
     normalTapStreakRef.current = { count: 0, lastAt: 0 };
@@ -1086,6 +1113,19 @@ export const HomepageCardFan: React.FC<HomepageCardFanProps> = ({ cards, onRepla
         return;
       }
 
+      exploreTapCountRef.current += 1;
+      if (!whisperShownRef.current && exploreTapCountRef.current >= 2) {
+        whisperShownRef.current = true;
+        setShowTapWhisper(true);
+        if (whisperTimerRef.current) {
+          clearTimeout(whisperTimerRef.current);
+        }
+        whisperTimerRef.current = setTimeout(() => {
+          whisperTimerRef.current = null;
+          setShowTapWhisper(false);
+        }, 3800);
+      }
+
       const currentVisual = visualsRef.current[slotIndex];
       const currentCards = cardsRef.current;
       const currentItem = currentCards[slotIndex];
@@ -1127,7 +1167,7 @@ export const HomepageCardFan: React.FC<HomepageCardFanProps> = ({ cards, onRepla
 
   return (
     <div
-      className="lg:col-span-6 flex flex-col items-center justify-center"
+      className="relative lg:col-span-6 flex flex-col items-center justify-center"
       data-crew-mode={crewMode}
     >
       {/* Mobile compact symmetric fan (splits at center for 5-card crew layout) */}
@@ -1191,6 +1231,16 @@ export const HomepageCardFan: React.FC<HomepageCardFanProps> = ({ cards, onRepla
           />
         ))}
       </div>
+
+      {/* Subtle one-time whisper after exploratory taps (zero layout shift) */}
+      <p
+        aria-hidden={!showTapWhisper}
+        className={`pointer-events-none select-none absolute left-1/2 -bottom-4 sm:-bottom-1 -translate-x-1/2 whitespace-nowrap text-[10.5px] sm:text-xs italic text-[#d4a74a]/80 tracking-wide transition-opacity duration-500 ${
+          showTapWhisper ? 'opacity-100' : 'opacity-0'
+        }`}
+      >
+        Doppio tap per l’Asso · triplo tap per la Ciurma
+      </p>
 
       {/* Single-tap spotlight preview modal */}
       {spotlightIndex !== null && (
