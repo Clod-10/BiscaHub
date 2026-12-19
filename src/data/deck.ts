@@ -293,14 +293,14 @@ export interface HomepageCrewCard {
 export const HOMEPAGE_CREW_FRIENDS: readonly HomepageCrewCard[] = [
   { id: 'maurisio', name: 'Maurisio', imagePath: '/src/assets/images/crew_maurisio.webp' },
   { id: 'balu', name: 'Balù', imagePath: '/src/assets/images/crew_balu.webp' },
-  { id: 'tortyuga', name: 'Tortyuga', imagePath: '/src/assets/images/crew_tortyuga.webp' },
-  { id: 'serpippiente', name: 'El Serpippiente', imagePath: '/src/assets/images/crew_serpippiente.webp' },
+  { id: 'tortyuga', name: 'Tortyuga', imagePath: '/src/assets/images/crew_tortyuga_v2.webp' },
+  { id: 'serpippiente', name: 'El Serpippiente', imagePath: '/src/assets/images/crew_serpippiente_v2.webp' },
 ];
 
 export const HOMEPAGE_CREW_CREATOR: HomepageCrewCard = {
   id: 'clod',
   name: 'Clod.ai',
-  imagePath: '/src/assets/images/crew_clod.webp',
+  imagePath: '/src/assets/images/crew_clod_v2.webp',
   isCreator: true,
 };
 

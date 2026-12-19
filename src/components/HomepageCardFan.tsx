@@ -367,21 +367,21 @@ const CenterCreatorOverlay: React.FC<CenterCreatorOverlayProps> = ({
   const transformClass =
     phase === 'shown'
       ? size === 'xl'
-        ? '-translate-y-9 scale-[1.06] opacity-100'
-        : '-translate-y-4 scale-[1.06] opacity-100'
-      : phase === 'hiding'
-        ? 'translate-y-7 scale-[0.84] opacity-0'
-        : 'translate-y-8 scale-[0.82] opacity-0';
+        ? 'translate-y-[10px] scale-[1.04] opacity-100'
+        : 'translate-y-[6px] scale-[1.03] opacity-100'
+      : size === 'xl'
+        ? 'translate-y-[244px] scale-[0.82] opacity-0'
+        : 'translate-y-[142px] scale-[0.82] opacity-0';
 
   return (
     <div
       data-testid={`homepage-crew-creator-${size}`}
       data-phase={phase}
-      className={`absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 transition-all ease-[cubic-bezier(0.22,1,0.36,1)] ${
+      className={`absolute left-1/2 top-0 -translate-x-1/2 transition-all ease-[cubic-bezier(0.22,1,0.36,1)] ${
         isBehind ? 'z-[5] pointer-events-none' : 'z-[35]'
-      } ${phase === 'hiding' ? 'duration-300' : 'duration-500'}`}
+      } ${phase === 'hiding' ? 'duration-300' : 'duration-550'}`}
     >
-      <div className={`transition-all ease-[cubic-bezier(0.22,1,0.36,1)] ${phase === 'hiding' ? 'duration-300' : 'duration-500'} ${transformClass}`}>
+      <div className={`transition-all ease-[cubic-bezier(0.22,1,0.36,1)] ${phase === 'hiding' ? 'duration-300' : 'duration-550'} ${transformClass}`}>
         <button
           type="button"
           tabIndex={interactive ? 0 : -1}
@@ -615,7 +615,7 @@ export const HomepageCardFan: React.FC<HomepageCardFanProps> = ({ cards, onRepla
       }, delay);
     });
 
-    // Rise creator card from behind center right after friends start revealing
+    // Rise creator card from behind center into the top crown only after all 4 friends finish revealing
     scheduleTimer(() => {
       setCreatorPhase('rising');
       scheduleTimer(() => {
@@ -623,12 +623,12 @@ export const HomepageCardFan: React.FC<HomepageCardFanProps> = ({ cards, onRepla
         setCreatorPhase('shown');
         setCreatorFlashSeq((n) => n + 1);
       }, 30);
-    }, 410);
+    }, 1050);
 
     scheduleTimer(() => {
       crewModeRef.current = 'shown';
       setCrewMode('shown');
-    }, 960);
+    }, 1600);
   }, [clearAllScheduledTimers, scheduleTimer]);
 
   const exitCrewCards = useCallback(
@@ -786,6 +786,8 @@ export const HomepageCardFan: React.FC<HomepageCardFanProps> = ({ cards, onRepla
     [handleCrewModeTap, launchFaceFlip, onReplaceCard, revealCrewCards]
   );
 
+  const isCrewExpanded = crewMode === 'revealing' || crewMode === 'shown';
+
   return (
     <div
       className="lg:col-span-6 flex flex-col items-center justify-center"
@@ -794,7 +796,9 @@ export const HomepageCardFan: React.FC<HomepageCardFanProps> = ({ cards, onRepla
       {/* Mobile compact symmetric fan with optically level top line */}
       <div
         data-testid="homepage-showcase-mobile"
-        className="relative flex sm:hidden items-center justify-center py-2"
+        className={`relative flex sm:hidden items-center justify-center transition-[padding] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+          isCrewExpanded ? 'pt-[134px] pb-2' : 'py-2'
+        }`}
       >
         <CenterCreatorOverlay
           size="md"
@@ -819,7 +823,9 @@ export const HomepageCardFan: React.FC<HomepageCardFanProps> = ({ cards, onRepla
       {/* Desktop / Tablet XL symmetric fan with optically level top line */}
       <div
         data-testid="homepage-showcase-desktop"
-        className="relative hidden sm:flex items-center justify-center py-8"
+        className={`relative hidden sm:flex items-center justify-center transition-[padding] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+          isCrewExpanded ? 'pt-[236px] pb-6' : 'py-8'
+        }`}
       >
         <CenterCreatorOverlay
           size="xl"

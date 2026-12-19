@@ -143,6 +143,10 @@ jobs:
                 pipeline = sharp(file)
                   .resize(960, 960, { fit: 'inside', withoutEnlargement: true, kernel: sharp.kernel.lanczos3 })
                   .webp({ quality: 82, effort: 5 });
+              } else if (base.startsWith('legge_ivan_pirate_sheet') && ext === '.webp') {
+                // Keep full 4x1 sprite-sheet resolution (2168x576 = 542x576/frame);
+                // resizing to 640x640 would crush each frame down to 160x170px in the APK.
+                pipeline = null;
               } else if (
                 (normalized.startsWith('dist/assets/') || normalized.startsWith('dist/src/assets/')) &&
                 ext === '.webp'
