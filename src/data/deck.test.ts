@@ -88,7 +88,7 @@ test('HOMEPAGE_CREW_FRIENDS, HOMEPAGE_CREW_CREATOR, and crew helpers stay consis
   );
   assert.deepEqual(
     HOMEPAGE_CREW_FRIENDS.map((c) => c.roleTitle),
-    ['PT', 'Capopagliaccio', 'Commercialista', 'Direttore']
+    ['Personal Trainer', 'Capopagliaccio', 'Commercialista', 'Direttore']
   );
   assert.equal(HOMEPAGE_CREW_CREATOR.name, 'Clod.ai');
   assert.equal(HOMEPAGE_CREW_CREATOR.roleTitle, 'CEO');
