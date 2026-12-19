@@ -923,6 +923,122 @@ class SoundEngine {
       osc.stop(now + idx * 0.065 + 0.36);
     });
   }
+
+  playCrewFlipStep(stepIndex: number) {
+    const ctx = this.ensureCtx();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const notes = [523.25, 587.33, 659.25, 783.99];
+    const freq = notes[((stepIndex % notes.length) + notes.length) % notes.length];
+
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(freq * 0.92, now);
+    osc.frequency.exponentialRampToValueAtTime(freq, now + 0.05);
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.055, now + 0.012);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.13);
+    osc.connect(gain).connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.14);
+  }
+
+  playCrewRevealFanfare() {
+    const ctx = this.ensureCtx();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const notes = [293.66, 369.99, 440, 587.33, 739.99, 880];
+    notes.forEach((freq, idx) => {
+      const t0 = now + idx * 0.045;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = idx < 3 ? 'triangle' : 'sine';
+      osc.frequency.setValueAtTime(freq, t0);
+      gain.gain.setValueAtTime(0.001, t0);
+      gain.gain.linearRampToValueAtTime(idx < 3 ? 0.062 : 0.048, t0 + 0.016);
+      gain.gain.exponentialRampToValueAtTime(0.001, t0 + 0.42);
+      osc.connect(gain).connect(ctx.destination);
+      osc.start(t0);
+      osc.stop(t0 + 0.44);
+    });
+  }
+
+  playCrewCreatorRise() {
+    const ctx = this.ensureCtx();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    // 1. Soft rising air whoosh
+    const dur = 0.28;
+    const sampleCount = Math.floor(ctx.sampleRate * dur);
+    const buffer = ctx.createBuffer(1, sampleCount, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < sampleCount; i++) {
+      data[i] = Math.random() * 2 - 1;
+    }
+    const noise = ctx.createBufferSource();
+    noise.buffer = buffer;
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.Q.setValueAtTime(1.6, now);
+    filter.frequency.setValueAtTime(320, now);
+    filter.frequency.exponentialRampToValueAtTime(1800, now + dur);
+    const noiseGain = ctx.createGain();
+    noiseGain.gain.setValueAtTime(0.001, now);
+    noiseGain.gain.linearRampToValueAtTime(0.07, now + 0.08);
+    noiseGain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+    noise.connect(filter).connect(noiseGain).connect(ctx.destination);
+    noise.start(now);
+    noise.stop(now + dur + 0.02);
+
+    // 2. Warm low impact hit
+    const bass = ctx.createOscillator();
+    const bassGain = ctx.createGain();
+    bass.type = 'sine';
+    bass.frequency.setValueAtTime(146.83, now);
+    bass.frequency.exponentialRampToValueAtTime(73.42, now + 0.18);
+    bassGain.gain.setValueAtTime(0.001, now);
+    bassGain.gain.linearRampToValueAtTime(0.11, now + 0.015);
+    bassGain.gain.exponentialRampToValueAtTime(0.001, now + 0.2);
+    bass.connect(bassGain).connect(ctx.destination);
+    bass.start(now);
+    bass.stop(now + 0.22);
+
+    // 3. Golden sparkle chime cascade
+    [880, 1108.73, 1318.51, 1760].forEach((freq, idx) => {
+      const t0 = now + 0.04 + idx * 0.035;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, t0);
+      gain.gain.setValueAtTime(0.001, t0);
+      gain.gain.linearRampToValueAtTime(0.048, t0 + 0.01);
+      gain.gain.exponentialRampToValueAtTime(0.001, t0 + 0.36);
+      osc.connect(gain).connect(ctx.destination);
+      osc.start(t0);
+      osc.stop(t0 + 0.38);
+    });
+  }
+
+  playCrewExitCascade() {
+    const ctx = this.ensureCtx();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    [783.99, 659.25, 523.25, 392].forEach((freq, idx) => {
+      const t0 = now + idx * 0.045;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, t0);
+      gain.gain.setValueAtTime(0.001, t0);
+      gain.gain.linearRampToValueAtTime(0.05, t0 + 0.01);
+      gain.gain.exponentialRampToValueAtTime(0.001, t0 + 0.18);
+      osc.connect(gain).connect(ctx.destination);
+      osc.start(t0);
+      osc.stop(t0 + 0.2);
+    });
+  }
 }
 
 export const soundFx = new SoundEngine();
