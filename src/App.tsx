@@ -311,10 +311,11 @@ export default function App() {
   const [splashDone, setSplashDone] = useState(false);
   const handleSplashDone = useCallback(() => setSplashDone(true), []);
   const [homepageCrewActive, setHomepageCrewActive] = useState(false);
-  const [legendShimmerSeq, setLegendShimmerSeq] = useState(0);
-  const [cometLaunchSeq, setCometLaunchSeq] = useState(0);
+  const [cometCycleSeq, setCometCycleSeq] = useState(0);
   const [cardGlintTriggerSeq, setCardGlintTriggerSeq] = useState(0);
-  const legendEndRef = useRef<HTMLSpanElement | null>(null);
+  const legendStartStarRef = useRef<HTMLSpanElement | null>(null);
+  const legendTextRef = useRef<HTMLSpanElement | null>(null);
+  const legendEndStarRef = useRef<HTMLSpanElement | null>(null);
   const homepageCardsContainerRef = useRef<HTMLDivElement | null>(null);
   const handleCometArrive = useCallback(() => setCardGlintTriggerSeq((n) => n + 1), []);
   const accountAuth = useAccountAuth();
@@ -762,25 +763,14 @@ export default function App() {
 
   useEffect(() => {
     if (!canRunHomepageComet) return;
-    let cometTimer: number | null = null;
     const runCycle = () => {
-      setLegendShimmerSeq((n) => n + 1);
-      if (cometTimer !== null) {
-        window.clearTimeout(cometTimer);
-      }
-      cometTimer = window.setTimeout(() => {
-        cometTimer = null;
-        setCometLaunchSeq((n) => n + 1);
-      }, 1280);
+      setCometCycleSeq((n) => n + 1);
     };
     const startTimer = window.setTimeout(runCycle, 900);
-    const intervalId = window.setInterval(runCycle, 8500);
+    const intervalId = window.setInterval(runCycle, 8200);
     return () => {
       window.clearTimeout(startTimer);
       window.clearInterval(intervalId);
-      if (cometTimer !== null) {
-        window.clearTimeout(cometTimer);
-      }
     };
   }, [canRunHomepageComet]);
 
@@ -2285,23 +2275,28 @@ export default function App() {
                   </p>
                   <p
                     data-testid="homepage-crew-legend"
-                    className="mt-2 max-w-md flex items-start gap-1.5 text-[13px] sm:text-sm italic leading-relaxed text-[#e5c476]/95"
+                    className="mt-2 max-w-md flex items-center gap-2 text-[13px] sm:text-sm italic leading-relaxed text-[#e5c476]/95"
                   >
                     <span
+                      ref={legendStartStarRef}
                       aria-hidden="true"
-                      className="not-italic text-[#f5d078] shrink-0 mt-[1px] drop-shadow-[0_0_6px_rgba(245,208,120,0.55)]"
+                      className="homepage-legend-star not-italic text-[#f5d078] shrink-0 drop-shadow-[0_0_6px_rgba(245,208,120,0.55)]"
                     >
                       ✦
                     </span>
-                    <span
-                      key={legendShimmerSeq > 0 ? `legend-sweep-${legendShimmerSeq}` : 'legend-idle'}
-                      className={legendShimmerSeq > 0 ? 'homepage-legend-shimmer-once' : ''}
-                    >
+                    <span ref={legendTextRef} className="flex-1 min-w-0">
                       Leggenda narra che{' '}
                       <span className="font-semibold">
                         bussare tre volte sulle carte del porto
                       </span>{' '}
-                      risvegli la ciurma originale<span ref={legendEndRef}>…</span>
+                      risvegli la ciurma originale…
+                    </span>
+                    <span
+                      ref={legendEndStarRef}
+                      aria-hidden="true"
+                      className="homepage-legend-star not-italic text-[#f5d078] shrink-0 drop-shadow-[0_0_6px_rgba(245,208,120,0.55)]"
+                    >
+                      ✦
                     </span>
                   </p>
                 </div>
@@ -2582,8 +2577,10 @@ export default function App() {
                 onCrewModeActiveChange={setHomepageCrewActive}
               />
               <HomepageLegendComet
-                launchSeq={cometLaunchSeq}
-                startAnchorRef={legendEndRef}
+                cycleSeq={cometCycleSeq}
+                legendStartStarRef={legendStartStarRef}
+                legendTextRef={legendTextRef}
+                legendEndStarRef={legendEndStarRef}
                 targetContainerRef={homepageCardsContainerRef}
                 active={canRunHomepageComet}
                 onArrive={handleCometArrive}

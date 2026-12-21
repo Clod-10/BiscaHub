@@ -1,43 +1,98 @@
-import React, { useEffect, useId, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
 export interface HomepageLegendCometProps {
-  launchSeq: number;
-  startAnchorRef: React.RefObject<HTMLElement | null>;
+  cycleSeq: number;
+  legendStartStarRef: React.RefObject<HTMLElement | null>;
+  legendTextRef: React.RefObject<HTMLElement | null>;
+  legendEndStarRef: React.RefObject<HTMLElement | null>;
   targetContainerRef: React.RefObject<HTMLElement | null>;
   onArrive?: () => void;
   active: boolean;
 }
 
+interface CurveSample {
+  x: number;
+  y: number;
+  tx: number;
+  ty: number;
+  arc: number;
+}
+
 interface CometGeometry {
   vw: number;
   vh: number;
-  sx: number;
-  sy: number;
   ex: number;
   ey: number;
-  pathD: string;
+  samples: CurveSample[];
 }
 
-const FLIGHT_MS = 860;
-const ABSORB_MS = 820;
-const TOTAL_MS = FLIGHT_MS + ABSORB_MS;
-const FLASH_MS = 380;
-const SPARK_OFFSETS = [0.032, 0.068, 0.11, 0.155, 0.2] as const;
-const SPARK_RADII = [2.3, 1.9, 1.5, 1.2, 0.9] as const;
-
-function easeInOutQuad(t: number): number {
-  return t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+interface StardustParticle {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  radius: number;
+  bornAt: number;
+  lifeMs: number;
+  isBright: boolean;
+  isImpact: boolean;
 }
 
-function measureCometGeometry(
-  startEl: HTMLElement | null,
+const LEFT_STAR_MS = 280;
+const TEXT_START_MS = 60;
+const TEXT_DUR_MS = 960;
+const RIGHT_STAR_START_MS = 880;
+const RIGHT_STAR_DUR_MS = 340;
+const COMET_START_MS = 980;
+const FLIGHT_MS = 880;
+const ABSORB_MS = 800;
+const TOTAL_MS = COMET_START_MS + FLIGHT_MS + ABSORB_MS + 140;
+const BLOOM_MS = 420;
+const BEZIER_SAMPLES = 120;
+const TRAIL_SEGMENTS = 42;
+const ARRIVAL_TAIL_S = 0.18;
+const FLIGHT_SPARK_COUNT = 18;
+const IMPACT_SPARK_COUNT = 8;
+
+function easeInOutCubic(t: number): number {
+  return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+}
+
+function easeOutCubic(t: number): number {
+  return 1 - Math.pow(1 - t, 3);
+}
+
+function cubicBezierPoint(
+  p0x: number,
+  p0y: number,
+  p1x: number,
+  p1y: number,
+  p2x: number,
+  p2y: number,
+  p3x: number,
+  p3y: number,
+  t: number
+): { x: number; y: number } {
+  const u = 1 - t;
+  const tt = t * t;
+  const uu = u * u;
+  const uuu = uu * u;
+  const ttt = tt * t;
+  return {
+    x: uuu * p0x + 3 * uu * t * p1x + 3 * u * tt * p2x + ttt * p3x,
+    y: uuu * p0y + 3 * uu * t * p1y + 3 * u * tt * p2y + ttt * p3y,
+  };
+}
+
+function buildCometGeometry(
+  endStarEl: HTMLElement | null,
   targetRoot: HTMLElement | null
 ): CometGeometry | null {
-  if (!startEl || !targetRoot || typeof window === 'undefined') return null;
+  if (!endStarEl || !targetRoot || typeof window === 'undefined') return null;
 
-  const startRect = startEl.getBoundingClientRect();
-  if (startRect.width === 0 && startRect.height === 0) return null;
+  const endStarRect = endStarEl.getBoundingClientRect();
+  if (endStarRect.width === 0 && endStarRect.height === 0) return null;
 
   const mobileFan = targetRoot.querySelector<HTMLElement>('[data-testid="homepage-showcase-mobile"]');
   const desktopFan = targetRoot.querySelector<HTMLElement>('[data-testid="homepage-showcase-desktop"]');
@@ -55,185 +110,474 @@ function measureCometGeometry(
 
   const vw = window.innerWidth;
   const vh = window.innerHeight;
-  const sx = startRect.right - 2;
-  const sy = startRect.top + startRect.height * 0.55;
+  const sx = endStarRect.left + endStarRect.width * 0.5;
+  const sy = endStarRect.top + endStarRect.height * 0.5;
   const ex = targetRect.left + targetRect.width * 0.5;
   const ey = targetRect.top + targetRect.height * 0.48;
 
   if (Math.hypot(ex - sx, ey - sy) < 30) return null;
 
-  const isStacked = ey - sy > Math.abs(ex - sx) * 0.65;
+  const isStacked = ey - sy > Math.abs(ex - sx) * 0.55;
   let c1x: number;
   let c1y: number;
   let c2x: number;
   let c2y: number;
 
   if (isStacked) {
-    c1x = Math.min(vw - 18, sx + Math.max(46, vw * 0.16));
-    c1y = sy + (ey - sy) * 0.16;
-    c2x = Math.max(18, ex - Math.max(36, vw * 0.14));
-    c2y = sy + (ey - sy) * 0.72;
+    const rightRoom = Math.max(0, vw - 12 - sx);
+    c1x = sx + Math.min(rightRoom, Math.max(10, vw * 0.06));
+    c1y = sy + (ey - sy) * 0.24;
+    c2x = Math.max(22, ex - Math.max(44, vw * 0.16));
+    c2y = sy + (ey - sy) * 0.68;
   } else {
     c1x = sx + (ex - sx) * 0.34;
-    c1y = Math.min(sy, ey) - Math.max(48, Math.abs(ex - sx) * 0.16);
-    c2x = sx + (ex - sx) * 0.74;
-    c2y = ey - 18;
+    c1y = sy - Math.max(36, Math.abs(ex - sx) * 0.12);
+    c2x = sx + (ex - sx) * 0.72;
+    c2y = ey - 16;
   }
 
+  const rawPoints: Array<{ x: number; y: number; rawArc: number }> = [];
+  let accum = 0;
+  for (let i = 0; i <= BEZIER_SAMPLES; i++) {
+    const t = i / BEZIER_SAMPLES;
+    const pt = cubicBezierPoint(sx, sy, c1x, c1y, c2x, c2y, ex, ey, t);
+    if (i > 0) {
+      const prev = rawPoints[i - 1];
+      accum += Math.hypot(pt.x - prev.x, pt.y - prev.y);
+    }
+    rawPoints.push({ x: pt.x, y: pt.y, rawArc: accum });
+  }
+
+  const totalArc = Math.max(1, accum);
+  const samples: CurveSample[] = rawPoints.map((pt, idx) => {
+    const prev = rawPoints[Math.max(0, idx - 1)];
+    const next = rawPoints[Math.min(rawPoints.length - 1, idx + 1)];
+    const dx = next.x - prev.x;
+    const dy = next.y - prev.y;
+    const len = Math.hypot(dx, dy) || 1;
+    return {
+      x: pt.x,
+      y: pt.y,
+      tx: dx / len,
+      ty: dy / len,
+      arc: pt.rawArc / totalArc,
+    };
+  });
+
+  return { vw, vh, ex, ey, samples };
+}
+
+function sampleAtArc(samples: CurveSample[], sRaw: number): CurveSample {
+  const s = Math.max(0, Math.min(1, sRaw));
+  if (s <= 0) return samples[0];
+  if (s >= 1) return samples[samples.length - 1];
+
+  let lo = 0;
+  let hi = samples.length - 1;
+  while (lo + 1 < hi) {
+    const mid = (lo + hi) >> 1;
+    if (samples[mid].arc < s) {
+      lo = mid;
+    } else {
+      hi = mid;
+    }
+  }
+
+  const a = samples[lo];
+  const b = samples[hi];
+  const span = Math.max(1e-6, b.arc - a.arc);
+  const f = (s - a.arc) / span;
+  const tx = a.tx + (b.tx - a.tx) * f;
+  const ty = a.ty + (b.ty - a.ty) * f;
+  const len = Math.hypot(tx, ty) || 1;
+
   return {
-    vw,
-    vh,
-    sx,
-    sy,
-    ex,
-    ey,
-    pathD: `M ${sx.toFixed(1)} ${sy.toFixed(1)} C ${c1x.toFixed(1)} ${c1y.toFixed(1)}, ${c2x.toFixed(1)} ${c2y.toFixed(1)}, ${ex.toFixed(1)} ${ey.toFixed(1)}`,
+    x: a.x + (b.x - a.x) * f,
+    y: a.y + (b.y - a.y) * f,
+    tx: tx / len,
+    ty: ty / len,
+    arc: s,
   };
 }
 
+function resetLegendStyles(
+  startEl: HTMLElement | null,
+  textEl: HTMLElement | null,
+  endEl: HTMLElement | null
+) {
+  if (startEl) {
+    startEl.style.transform = '';
+    startEl.style.filter = '';
+  }
+  if (endEl) {
+    endEl.style.transform = '';
+    endEl.style.filter = '';
+  }
+  if (textEl) {
+    textEl.classList.remove('homepage-legend-sweeping');
+    textEl.style.removeProperty('--legend-sweep-pos');
+    textEl.style.filter = '';
+  }
+}
+
 export const HomepageLegendComet: React.FC<HomepageLegendCometProps> = ({
-  launchSeq,
-  startAnchorRef,
+  cycleSeq,
+  legendStartStarRef,
+  legendTextRef,
+  legendEndStarRef,
   targetContainerRef,
   onArrive,
   active,
 }) => {
-  const uid = useId().replace(/:/g, '');
-  const gradTrailId = `comet-trail-${uid}`;
-  const gradHeadId = `comet-head-${uid}`;
-  const gradFlashId = `comet-flash-${uid}`;
-  const filterGlowId = `comet-glow-${uid}`;
-
   const [geometry, setGeometry] = useState<CometGeometry | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const onArriveRef = useRef(onArrive);
   onArriveRef.current = onArrive;
-  const lastSeqRef = useRef(0);
-
-  const glowPathRef = useRef<SVGPathElement | null>(null);
-  const corePathRef = useRef<SVGPathElement | null>(null);
-  const headGroupRef = useRef<SVGGElement | null>(null);
-  const flashCircleRef = useRef<SVGCircleElement | null>(null);
-  const sparkRefs = useRef<Array<SVGCircleElement | null>>([]);
+  const lastCycleRef = useRef(0);
 
   useEffect(() => {
     if (!active) {
+      resetLegendStyles(
+        legendStartStarRef.current,
+        legendTextRef.current,
+        legendEndStarRef.current
+      );
       setGeometry(null);
       return;
     }
-    if (launchSeq <= 0 || launchSeq === lastSeqRef.current) return;
-    lastSeqRef.current = launchSeq;
+    if (cycleSeq <= 0 || cycleSeq === lastCycleRef.current) return;
+    lastCycleRef.current = cycleSeq;
 
     if (typeof window === 'undefined' || typeof document === 'undefined') return;
     if (document.hidden) return;
     if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
 
-    const measured = measureCometGeometry(startAnchorRef.current, targetContainerRef.current);
-    if (!measured) return;
-    setGeometry(measured);
-  }, [launchSeq, active, startAnchorRef, targetContainerRef]);
+    const built = buildCometGeometry(legendEndStarRef.current, targetContainerRef.current);
+    if (!built) return;
+    setGeometry(built);
+  }, [
+    cycleSeq,
+    active,
+    legendStartStarRef,
+    legendTextRef,
+    legendEndStarRef,
+    targetContainerRef,
+  ]);
 
   useEffect(() => {
     if (!geometry || !active) return;
-    const corePath = corePathRef.current;
-    const glowPath = glowPathRef.current;
-    if (!corePath || !glowPath) return;
-
-    const totalLen = corePath.getTotalLength();
-    if (!Number.isFinite(totalLen) || totalLen < 1) {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
       setGeometry(null);
       return;
     }
 
-    const arrivalTail = totalLen * 0.22;
-    const startTs = performance.now();
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    canvas.width = Math.max(1, Math.round(geometry.vw * dpr));
+    canvas.height = Math.max(1, Math.round(geometry.vh * dpr));
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    const startStarEl = legendStartStarRef.current;
+    const textEl = legendTextRef.current;
+    const endStarEl = legendEndStarRef.current;
+
+    const particles: StardustParticle[] = [];
+    let spawnedFlightSparks = 0;
     let arrived = false;
     let rafId = 0;
+    const startTs = performance.now();
 
-    const cancelOnScroll = () => {
-      if (rafId) cancelAnimationFrame(rafId);
+    const finish = () => {
+      if (rafId) {
+        cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+      resetLegendStyles(startStarEl, textEl, endStarEl);
       setGeometry(null);
     };
-    window.addEventListener('scroll', cancelOnScroll, { passive: true, once: true });
+
+    window.addEventListener('scroll', finish, { passive: true, once: true });
+
+    const drawStar4 = (
+      x: number,
+      y: number,
+      outerR: number,
+      innerR: number,
+      rotRad: number,
+      fillStyle: string
+    ) => {
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate(rotRad);
+      ctx.beginPath();
+      for (let i = 0; i < 8; i++) {
+        const r = i % 2 === 0 ? outerR : innerR;
+        const a = (i * Math.PI) / 4;
+        if (i === 0) ctx.moveTo(Math.cos(a) * r, Math.sin(a) * r);
+        else ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r);
+      }
+      ctx.closePath();
+      ctx.fillStyle = fillStyle;
+      ctx.fill();
+      ctx.restore();
+    };
 
     const step = (now: number) => {
       const elapsed = now - startTs;
       if (elapsed >= TOTAL_MS) {
-        setGeometry(null);
+        finish();
         return;
       }
 
-      let headLen: number;
-      let tailLen: number;
-      let trailOpacity: number;
-      let headOpacity: number;
-      let flashRadius = 0;
-      let flashOpacity = 0;
-
-      if (elapsed < FLIGHT_MS) {
-        const t = Math.max(0, Math.min(1, elapsed / FLIGHT_MS));
-        const headT = easeInOutQuad(t);
-        headLen = headT * totalLen;
-        tailLen = Math.pow(headT, 2.4) * arrivalTail;
-        trailOpacity = t < 0.08 ? t / 0.08 : 1;
-        headOpacity = t < 0.06 ? t / 0.06 : 1;
-      } else {
-        if (!arrived) {
-          arrived = true;
-          onArriveRef.current?.();
-        }
-        const absorbElapsed = elapsed - FLIGHT_MS;
-        const v = Math.max(0, Math.min(1, absorbElapsed / ABSORB_MS));
-        const vEase = 1 - Math.pow(1 - v, 2.2);
-        headLen = totalLen;
-        tailLen = arrivalTail + (totalLen - arrivalTail) * vEase;
-        trailOpacity = Math.max(0, 1 - v * 0.88);
-        headOpacity = Math.max(0, 1 - Math.min(1, absorbElapsed / 220));
-
-        if (absorbElapsed < FLASH_MS) {
-          const ft = absorbElapsed / FLASH_MS;
-          flashRadius = 8 + ft * 44;
-          flashOpacity = (1 - ft) * 0.78;
+      // 1. Left star warm pulse (0..280ms)
+      if (startStarEl) {
+        if (elapsed <= LEFT_STAR_MS) {
+          const p = Math.sin((elapsed / LEFT_STAR_MS) * Math.PI);
+          startStarEl.style.transform = `scale(${(1 + p * 0.42).toFixed(3)}) rotate(${(p * 18).toFixed(1)}deg)`;
+          startStarEl.style.filter = `drop-shadow(0 0 ${(6 + p * 12).toFixed(1)}px rgba(255, 240, 178, ${(0.55 + p * 0.45).toFixed(2)})) brightness(${(1 + p * 0.65).toFixed(2)})`;
+        } else if (startStarEl.style.transform !== '') {
+          startStarEl.style.transform = '';
+          startStarEl.style.filter = '';
         }
       }
 
-      const segLen = Math.max(0, headLen - tailLen);
-      const dashArray = `${segLen.toFixed(1)} ${(totalLen + 24).toFixed(1)}`;
-      const dashOffset = `${(-tailLen).toFixed(1)}`;
-
-      glowPath.setAttribute('stroke-dasharray', dashArray);
-      glowPath.setAttribute('stroke-dashoffset', dashOffset);
-      glowPath.setAttribute('opacity', (trailOpacity * 0.78).toFixed(3));
-
-      corePath.setAttribute('stroke-dasharray', dashArray);
-      corePath.setAttribute('stroke-dashoffset', dashOffset);
-      corePath.setAttribute('opacity', trailOpacity.toFixed(3));
-
-      const headGroup = headGroupRef.current;
-      if (headGroup) {
-        const pt = corePath.getPointAtLength(Math.min(totalLen, Math.max(0, headLen)));
-        headGroup.setAttribute('transform', `translate(${pt.x.toFixed(1)}, ${pt.y.toFixed(1)})`);
-        headGroup.setAttribute('opacity', headOpacity.toFixed(3));
-      }
-
-      for (let i = 0; i < SPARK_OFFSETS.length; i++) {
-        const sparkEl = sparkRefs.current[i];
-        if (!sparkEl) continue;
-        const sparkLen = headLen - SPARK_OFFSETS[i] * totalLen;
-        if (sparkLen <= tailLen || sparkLen <= 0 || trailOpacity <= 0.04) {
-          sparkEl.setAttribute('opacity', '0');
-          continue;
+      // 2. Continuous golden wave sweeping across the text (60..1020ms)
+      if (textEl) {
+        if (elapsed >= TEXT_START_MS && elapsed <= TEXT_START_MS + TEXT_DUR_MS) {
+          const t = (elapsed - TEXT_START_MS) / TEXT_DUR_MS;
+          const posPct = 118 - 136 * t;
+          if (!textEl.classList.contains('homepage-legend-sweeping')) {
+            textEl.classList.add('homepage-legend-sweeping');
+          }
+          textEl.style.setProperty('--legend-sweep-pos', `${posPct.toFixed(2)}%`);
+          const glowStrength = Math.sin(t * Math.PI);
+          textEl.style.filter = `drop-shadow(0 0 ${(glowStrength * 10).toFixed(1)}px rgba(255, 232, 150, ${(glowStrength * 0.48).toFixed(2)}))`;
+        } else if (elapsed > TEXT_START_MS + TEXT_DUR_MS) {
+          if (textEl.classList.contains('homepage-legend-sweeping')) {
+            textEl.classList.remove('homepage-legend-sweeping');
+            textEl.style.removeProperty('--legend-sweep-pos');
+            textEl.style.filter = '';
+          }
         }
-        const sp = corePath.getPointAtLength(Math.min(totalLen, sparkLen));
-        const wobble = Math.sin(elapsed * 0.018 + i * 2.1) * 2.4;
-        sparkEl.setAttribute('cx', sp.x.toFixed(1));
-        sparkEl.setAttribute('cy', (sp.y + wobble).toFixed(1));
-        sparkEl.setAttribute('opacity', (trailOpacity * (0.85 - i * 0.12)).toFixed(3));
       }
 
-      const flashCircle = flashCircleRef.current;
-      if (flashCircle) {
-        flashCircle.setAttribute('r', flashRadius.toFixed(1));
-        flashCircle.setAttribute('opacity', flashOpacity.toFixed(3));
+      // 3. Right star ignites as the wave reaches the end of the phrase (880..1220ms)
+      if (endStarEl) {
+        if (elapsed >= RIGHT_STAR_START_MS && elapsed <= RIGHT_STAR_START_MS + RIGHT_STAR_DUR_MS) {
+          const p = Math.sin(((elapsed - RIGHT_STAR_START_MS) / RIGHT_STAR_DUR_MS) * Math.PI);
+          endStarEl.style.transform = `scale(${(1 + p * 0.62).toFixed(3)}) rotate(${(p * 28).toFixed(1)}deg)`;
+          endStarEl.style.filter = `drop-shadow(0 0 ${(6 + p * 16).toFixed(1)}px rgba(255, 248, 210, ${(0.55 + p * 0.45).toFixed(2)})) brightness(${(1 + p * 0.95).toFixed(2)})`;
+        } else if (endStarEl.style.transform !== '') {
+          endStarEl.style.transform = '';
+          endStarEl.style.filter = '';
+        }
+      }
+
+      // 4. Canvas 2D tapered comet flight, impact, stardust & gradual tail fade
+      ctx.clearRect(0, 0, geometry.vw, geometry.vh);
+
+      if (elapsed >= COMET_START_MS) {
+        const cometElapsed = elapsed - COMET_START_MS;
+        let headS = 0;
+        let tailS = 0;
+        let trailFade = 1;
+        let headOpacity = 1;
+        let bloomProgress = -1;
+
+        if (cometElapsed < FLIGHT_MS) {
+          const t = Math.max(0, Math.min(1, cometElapsed / FLIGHT_MS));
+          // Non-zero initial exit velocity for seamless launch out of the right star
+          headS = 0.28 * t + 0.72 * easeInOutCubic(t);
+          tailS = Math.pow(headS, 2.2) * ARRIVAL_TAIL_S;
+          trailFade = t < 0.06 ? t / 0.06 : 1;
+          headOpacity = t < 0.05 ? t / 0.05 : 1;
+
+          // Spawn stardust gently along the flight path
+          const targetSparks = Math.min(
+            FLIGHT_SPARK_COUNT,
+            Math.floor(t * (FLIGHT_SPARK_COUNT + 1))
+          );
+          while (spawnedFlightSparks < targetSparks) {
+            const pt = sampleAtArc(geometry.samples, Math.max(0, headS - 0.015));
+            const perpX = -pt.ty;
+            const perpY = pt.tx;
+            const side = spawnedFlightSparks % 2 === 0 ? 1 : -1;
+            const spread = (Math.random() * 0.8 + 0.25) * side;
+            particles.push({
+              x: pt.x + perpX * spread * 2.5,
+              y: pt.y + perpY * spread * 2.5,
+              vx: perpX * spread * 0.018 - pt.tx * (0.008 + Math.random() * 0.012),
+              vy: perpY * spread * 0.018 - pt.ty * (0.008 + Math.random() * 0.012),
+              radius: 0.9 + Math.random() * 1.2,
+              bornAt: elapsed,
+              lifeMs: 450 + Math.random() * 270,
+              isBright: spawnedFlightSparks % 3 === 0,
+              isImpact: false,
+            });
+            spawnedFlightSparks += 1;
+          }
+        } else {
+          if (!arrived) {
+            arrived = true;
+            onArriveRef.current?.();
+            // Spawn 8 subtle radial impact micro-sparks on the cards
+            for (let i = 0; i < IMPACT_SPARK_COUNT; i++) {
+              const angle = (i / IMPACT_SPARK_COUNT) * Math.PI * 2 + Math.random() * 0.35;
+              const speed = 0.032 + Math.random() * 0.036;
+              particles.push({
+                x: geometry.ex,
+                y: geometry.ey,
+                vx: Math.cos(angle) * speed,
+                vy: Math.sin(angle) * speed,
+                radius: 1.1 + Math.random() * 1.2,
+                bornAt: elapsed,
+                lifeMs: 380 + Math.random() * 260,
+                isBright: i % 2 === 0,
+                isImpact: true,
+              });
+            }
+          }
+
+          const absorbElapsed = cometElapsed - FLIGHT_MS;
+          const v = Math.max(0, Math.min(1, absorbElapsed / ABSORB_MS));
+          headS = 1;
+          tailS = ARRIVAL_TAIL_S + (1 - ARRIVAL_TAIL_S) * easeOutCubic(v);
+          trailFade = Math.max(0, 1 - v * 0.92);
+          headOpacity = Math.max(0, 1 - absorbElapsed / 240);
+
+          if (absorbElapsed < BLOOM_MS) {
+            bloomProgress = absorbElapsed / BLOOM_MS;
+          }
+        }
+
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+
+        // Tapered 3-pass glowing comet trail
+        if (headS > tailS + 0.002 && trailFade > 0.01) {
+          for (let i = 0; i < TRAIL_SEGMENTS; i++) {
+            const p0 = i / TRAIL_SEGMENTS;
+            const p1 = (i + 1) / TRAIL_SEGMENTS;
+            const s0 = tailS + (headS - tailS) * p0;
+            const s1 = tailS + (headS - tailS) * p1;
+            const a = sampleAtArc(geometry.samples, s0);
+            const b = sampleAtArc(geometry.samples, s1);
+            const pMid = (p0 + p1) * 0.5;
+            const taper = Math.pow(pMid, 1.55);
+
+            // Pass 1: Soft outer warm aura
+            ctx.beginPath();
+            ctx.moveTo(a.x, a.y);
+            ctx.lineTo(b.x, b.y);
+            ctx.strokeStyle = `rgba(212, 167, 74, ${(trailFade * taper * 0.22).toFixed(3)})`;
+            ctx.lineWidth = 1.2 + taper * 10.5;
+            ctx.stroke();
+
+            // Pass 2: Warm gold body
+            ctx.beginPath();
+            ctx.moveTo(a.x, a.y);
+            ctx.lineTo(b.x, b.y);
+            ctx.strokeStyle = `rgba(248, 214, 128, ${(trailFade * taper * 0.68).toFixed(3)})`;
+            ctx.lineWidth = 0.6 + taper * 4.4;
+            ctx.stroke();
+
+            // Pass 3: Incandescent white-gold core
+            ctx.beginPath();
+            ctx.moveTo(a.x, a.y);
+            ctx.lineTo(b.x, b.y);
+            ctx.strokeStyle = `rgba(255, 252, 234, ${(trailFade * Math.pow(pMid, 2.1) * 0.96).toFixed(3)})`;
+            ctx.lineWidth = 0.35 + taper * 1.9;
+            ctx.stroke();
+          }
+        }
+
+        // Stardust & impact micro-sparks
+        for (let i = 0; i < particles.length; i++) {
+          const sp = particles[i];
+          const age = elapsed - sp.bornAt;
+          if (age < 0 || age >= sp.lifeMs) continue;
+          const lifeFrac = age / sp.lifeMs;
+          const alpha = (1 - lifeFrac) * (1 - lifeFrac) * (sp.isImpact ? 0.9 : 0.78);
+          const drag = sp.isImpact ? 1 - lifeFrac * 0.35 : 1;
+          const px = sp.x + sp.vx * age * drag;
+          const py = sp.y + sp.vy * age * drag + (sp.isImpact ? 0 : 0.000018 * age * age);
+          const r = sp.radius * (1 - lifeFrac * 0.45);
+          ctx.beginPath();
+          ctx.arc(px, py, Math.max(0.3, r), 0, Math.PI * 2);
+          ctx.fillStyle = sp.isBright
+            ? `rgba(255, 252, 232, ${alpha.toFixed(3)})`
+            : `rgba(245, 208, 120, ${alpha.toFixed(3)})`;
+          ctx.fill();
+        }
+
+        // Comet head (radial halo + gently rotating 4-point star + incandescent core)
+        if (headOpacity > 0.02) {
+          const headPt = sampleAtArc(geometry.samples, headS);
+          const haloGrad = ctx.createRadialGradient(
+            headPt.x,
+            headPt.y,
+            0,
+            headPt.x,
+            headPt.y,
+            16
+          );
+          haloGrad.addColorStop(0, `rgba(255, 253, 244, ${headOpacity.toFixed(3)})`);
+          haloGrad.addColorStop(0.35, `rgba(255, 232, 160, ${(headOpacity * 0.76).toFixed(3)})`);
+          haloGrad.addColorStop(0.7, `rgba(212, 167, 74, ${(headOpacity * 0.28).toFixed(3)})`);
+          haloGrad.addColorStop(1, 'rgba(212, 167, 74, 0)');
+          ctx.fillStyle = haloGrad;
+          ctx.beginPath();
+          ctx.arc(headPt.x, headPt.y, 16, 0, Math.PI * 2);
+          ctx.fill();
+
+          drawStar4(
+            headPt.x,
+            headPt.y,
+            9.5,
+            1.8,
+            cometElapsed * 0.0042,
+            `rgba(255, 249, 222, ${(headOpacity * 0.96).toFixed(3)})`
+          );
+
+          ctx.beginPath();
+          ctx.arc(headPt.x, headPt.y, 2.5, 0, Math.PI * 2);
+          ctx.fillStyle = `rgba(255, 253, 246, ${headOpacity.toFixed(3)})`;
+          ctx.fill();
+        }
+
+        // Soft golden arrival bloom centered on the 4 cards
+        if (bloomProgress >= 0 && bloomProgress < 1) {
+          const easedBloom = easeOutCubic(bloomProgress);
+          const bloomR = 14 + easedBloom * 52;
+          const bloomAlpha = (1 - bloomProgress) * 0.78;
+          const bloomGrad = ctx.createRadialGradient(
+            geometry.ex,
+            geometry.ey,
+            0,
+            geometry.ex,
+            geometry.ey,
+            bloomR
+          );
+          bloomGrad.addColorStop(0, `rgba(255, 251, 232, ${bloomAlpha.toFixed(3)})`);
+          bloomGrad.addColorStop(0.42, `rgba(245, 208, 120, ${(bloomAlpha * 0.5).toFixed(3)})`);
+          bloomGrad.addColorStop(1, 'rgba(212, 167, 74, 0)');
+          ctx.fillStyle = bloomGrad;
+          ctx.beginPath();
+          ctx.arc(geometry.ex, geometry.ey, bloomR, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.beginPath();
+          ctx.arc(geometry.ex, geometry.ey, 10 + easedBloom * 46, 0, Math.PI * 2);
+          ctx.strokeStyle = `rgba(255, 236, 170, ${((1 - bloomProgress) * 0.42).toFixed(3)})`;
+          ctx.lineWidth = 1.6 * (1 - bloomProgress * 0.65);
+          ctx.stroke();
+        }
+
+        ctx.restore();
       }
 
       rafId = requestAnimationFrame(step);
@@ -242,112 +586,23 @@ export const HomepageLegendComet: React.FC<HomepageLegendCometProps> = ({
     rafId = requestAnimationFrame(step);
     return () => {
       if (rafId) cancelAnimationFrame(rafId);
-      window.removeEventListener('scroll', cancelOnScroll);
+      window.removeEventListener('scroll', finish);
+      resetLegendStyles(startStarEl, textEl, endStarEl);
     };
-  }, [geometry, active]);
+  }, [geometry, active, legendStartStarRef, legendTextRef, legendEndStarRef]);
 
   if (!geometry || !active || typeof document === 'undefined') {
     return null;
   }
 
   return createPortal(
-    <svg
+    <canvas
+      ref={canvasRef}
       aria-hidden="true"
       data-testid="homepage-legend-comet"
       className="fixed inset-0 z-[70] pointer-events-none"
-      width={geometry.vw}
-      height={geometry.vh}
-      viewBox={`0 0 ${geometry.vw} ${geometry.vh}`}
-    >
-      <defs>
-        <linearGradient
-          id={gradTrailId}
-          gradientUnits="userSpaceOnUse"
-          x1={geometry.sx}
-          y1={geometry.sy}
-          x2={geometry.ex}
-          y2={geometry.ey}
-        >
-          <stop offset="0%" stopColor="#d4a74a" stopOpacity="0.18" />
-          <stop offset="45%" stopColor="#f5d078" stopOpacity="0.72" />
-          <stop offset="85%" stopColor="#ffe8a3" stopOpacity="0.95" />
-          <stop offset="100%" stopColor="#fffbe8" stopOpacity="1" />
-        </linearGradient>
-        <radialGradient id={gradHeadId} cx="50%" cy="50%" r="50%">
-          <stop offset="0%" stopColor="#fffdf4" stopOpacity="1" />
-          <stop offset="35%" stopColor="#ffe79e" stopOpacity="0.88" />
-          <stop offset="70%" stopColor="#d4a74a" stopOpacity="0.34" />
-          <stop offset="100%" stopColor="#d4a74a" stopOpacity="0" />
-        </radialGradient>
-        <radialGradient id={gradFlashId} cx="50%" cy="50%" r="50%">
-          <stop offset="0%" stopColor="#fffbe8" stopOpacity="0.92" />
-          <stop offset="45%" stopColor="#f5d078" stopOpacity="0.45" />
-          <stop offset="100%" stopColor="#d4a74a" stopOpacity="0" />
-        </radialGradient>
-        <filter id={filterGlowId} x="-25%" y="-25%" width="150%" height="150%">
-          <feGaussianBlur stdDeviation="3.2" result="blur" />
-          <feMerge>
-            <feMergeNode in="blur" />
-            <feMergeNode in="SourceGraphic" />
-          </feMerge>
-        </filter>
-      </defs>
-
-      {/* Soft outer glowing comet trail */}
-      <path
-        ref={glowPathRef}
-        d={geometry.pathD}
-        fill="none"
-        stroke={`url(#${gradTrailId})`}
-        strokeWidth="4.5"
-        strokeLinecap="round"
-        filter={`url(#${filterGlowId})`}
-        opacity="0"
-      />
-      {/* Crisp bright core trail */}
-      <path
-        ref={corePathRef}
-        d={geometry.pathD}
-        fill="none"
-        stroke={`url(#${gradTrailId})`}
-        strokeWidth="2"
-        strokeLinecap="round"
-        opacity="0"
-      />
-
-      {/* Micro-sparkles trailing behind head */}
-      {SPARK_RADII.map((radius, idx) => (
-        <circle
-          key={idx}
-          ref={(el) => {
-            sparkRefs.current[idx] = el;
-          }}
-          r={radius}
-          fill={idx < 2 ? '#fffbe8' : '#f5d078'}
-          opacity="0"
-        />
-      ))}
-
-      {/* Comet head (halo + 4-point star + incandescent core) */}
-      <g ref={headGroupRef} opacity="0">
-        <circle r="13" fill={`url(#${gradHeadId})`} />
-        <path
-          d="M 0 -7.5 L 1.6 -1.6 L 7.5 0 L 1.6 1.6 L 0 7.5 L -1.6 1.6 L -7.5 0 L -1.6 -1.6 Z"
-          fill="#fff9dd"
-        />
-        <circle r="2.2" fill="#fffdf4" />
-      </g>
-
-      {/* Soft golden arrival flash centered on the 4 cards */}
-      <circle
-        ref={flashCircleRef}
-        cx={geometry.ex}
-        cy={geometry.ey}
-        r="0"
-        fill={`url(#${gradFlashId})`}
-        opacity="0"
-      />
-    </svg>,
+      style={{ width: `${geometry.vw}px`, height: `${geometry.vh}px` }}
+    />,
     document.body
   );
 };
