@@ -307,7 +307,6 @@ export default function App() {
   const [lobbyInviteCloseSignal, setLobbyInviteCloseSignal] = useState(0);
   const [downloadModalOpen, setDownloadModalOpen] = useState(false);
   const [downloadModalCloseSignal, setDownloadModalCloseSignal] = useState(0);
-  const [appUpdateBannerVisible, setAppUpdateBannerVisible] = useState(false);
   const [crewSpotlightOpen, setCrewSpotlightOpen] = useState(false);
   const [crewSpotlightCloseSignal, setCrewSpotlightCloseSignal] = useState(0);
   const [splashDone, setSplashDone] = useState(false);
@@ -797,7 +796,6 @@ export default function App() {
     !profileModalUserId &&
     !friendsOpen &&
     !downloadModalOpen &&
-    !appUpdateBannerVisible &&
     !accountAuth.webSignInModalOpen &&
     !accountAuth.user?.needsNickname &&
     !crewSpotlightOpen;
@@ -3002,7 +3000,7 @@ export default function App() {
         </Suspense>
       )}
 
-      <AppUpdateBanner onVisibilityChange={setAppUpdateBannerVisible} />
+      <AppUpdateBanner />
       <OfflineIndicator />
     </>
   );

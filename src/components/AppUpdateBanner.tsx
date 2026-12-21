@@ -70,11 +70,7 @@ function readDismissedUpdateVersion(): string | null {
   }
 }
 
-export interface AppUpdateBannerProps {
-  onVisibilityChange?: (visible: boolean) => void;
-}
-
-export const AppUpdateBanner: React.FC<AppUpdateBannerProps> = ({ onVisibilityChange }) => {
+export const AppUpdateBanner: React.FC = () => {
   const [updateInfo, setUpdateInfo] = useState<{
     currentVersion: string;
     remote: LatestApkReleaseInfo;
@@ -336,20 +332,8 @@ export const AppUpdateBanner: React.FC<AppUpdateBannerProps> = ({ onVisibilityCh
     void updaterPlugin?.cleanupCachedApks?.().catch(() => {});
   };
 
-  const isVisible =
-    isNativeCapacitor && Boolean(updateInfo) && dismissedVersion !== updateInfo?.remote.version;
-
-  useEffect(() => {
-    onVisibilityChange?.(isVisible);
-  }, [isVisible, onVisibilityChange]);
-
-  useEffect(() => {
-    return () => {
-      onVisibilityChange?.(false);
-    };
-  }, [onVisibilityChange]);
-
-  if (!isVisible || !updateInfo) return null;
+  if (!isNativeCapacitor || !updateInfo) return null;
+  if (dismissedVersion === updateInfo.remote.version) return null;
 
   const downloadHref = `${updateInfo.remote.downloadUrl}${
     updateInfo.remote.downloadUrl.includes('?') ? '&' : '?'
