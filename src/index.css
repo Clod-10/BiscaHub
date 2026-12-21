@@ -49,6 +49,22 @@
   font-size: clamp(6px, 6.2cqi, 15px);
 }
 
+.homepage-title-brand {
+  background-image: linear-gradient(
+    180deg,
+    #fffaf0 0%,
+    #fde7a8 38%,
+    #e5b34f 74%,
+    #b97f24 100%
+  );
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  filter:
+    drop-shadow(0 2px 0 rgba(22, 12, 5, 0.92))
+    drop-shadow(0 0 18px rgba(245, 208, 120, 0.28));
+}
+
 .homepage-games-container {
   container-type: inline-size;
 }

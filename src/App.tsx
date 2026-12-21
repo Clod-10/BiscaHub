@@ -2273,8 +2273,13 @@ export default function App() {
               {/* Left column: Title lockup + Entry Controls */}
               <div className="lg:col-span-6 lg:pr-6 space-y-4 sm:space-y-6 flex flex-col items-center lg:items-start">
                 <div className="space-y-2 sm:space-y-3 text-center lg:text-left flex flex-col items-center lg:items-start w-full">
-                  <h1 className="font-display text-[2rem] sm:text-5xl font-bold tracking-tight text-[#fdf8ec] leading-[1.08] sm:leading-[1.1] [text-wrap:balance]">
-                    BiscaHub: la maledizione del piccione fantasma
+                  <h1 className="font-display font-bold w-full">
+                    <span className="block homepage-title-brand text-[2.5rem] sm:text-[3.75rem] leading-[1.02] tracking-[0.03em]">
+                      BiscaHub
+                    </span>
+                    <span className="block mt-1 sm:mt-1.5 text-[1.22rem] sm:text-[1.9rem] font-semibold tracking-tight text-[#fdf8ec]/95 leading-[1.18] [text-wrap:balance]">
+                      La maledizione del piccione fantasma
+                    </span>
                   </h1>
                   {shouldShowGameSelector() && (
                     <div
