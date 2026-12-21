@@ -49,20 +49,97 @@
   font-size: clamp(6px, 6.2cqi, 15px);
 }
 
+.homepage-title-lockup {
+  position: relative;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.homepage-title-aura {
+  position: absolute;
+  inset: -18% -14%;
+  pointer-events: none;
+  background: radial-gradient(
+    ellipse at 50% 52%,
+    rgba(245, 200, 96, 0.22) 0%,
+    rgba(196, 134, 34, 0.08) 44%,
+    transparent 74%
+  );
+  filter: blur(10px);
+}
+
+.homepage-title-extrude {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  user-select: none;
+  color: #3a1f07;
+  text-shadow:
+    0 1px 0 #5a3510,
+    0 2px 0 #3f2208,
+    0 3px 0 #261204,
+    0 4px 0 #140902,
+    0 8px 18px rgba(0, 0, 0, 0.86),
+    0 0 26px rgba(245, 198, 92, 0.24);
+}
+
 .homepage-title-brand {
+  position: relative;
+  display: inline-block;
   background-image: linear-gradient(
     180deg,
-    #fffaf0 0%,
-    #fde7a8 38%,
-    #e5b34f 74%,
-    #b97f24 100%
+    #fffdf4 0%,
+    #fce6a2 24%,
+    #d49b35 47%,
+    #fff5cf 56%,
+    #df9f32 76%,
+    #8c5812 100%
   );
   -webkit-background-clip: text;
   background-clip: text;
   -webkit-text-fill-color: transparent;
-  filter:
-    drop-shadow(0 2px 0 rgba(22, 12, 5, 0.92))
-    drop-shadow(0 0 18px rgba(245, 208, 120, 0.28));
+  filter: drop-shadow(0 0 1px rgba(255, 245, 205, 0.35));
+}
+
+@keyframes homepage-title-sheen {
+  0%, 14% {
+    background-position: 135% 50%;
+    opacity: 0;
+  }
+  20% {
+    opacity: 0.92;
+  }
+  44% {
+    background-position: -35% 50%;
+    opacity: 0.92;
+  }
+  50%, 100% {
+    background-position: -35% 50%;
+    opacity: 0;
+  }
+}
+
+.homepage-title-sheen {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  user-select: none;
+  background-image: linear-gradient(
+    112deg,
+    transparent 32%,
+    rgba(255, 244, 200, 0.32) 44%,
+    rgba(255, 255, 248, 0.95) 50%,
+    rgba(255, 232, 152, 0.28) 56%,
+    transparent 68%
+  );
+  background-size: 260% 100%;
+  background-position: 135% 50%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  animation: homepage-title-sheen 6.4s cubic-bezier(0.32, 0.1, 0.25, 1) infinite;
+  will-change: background-position, opacity;
 }
 
 .homepage-games-container {
@@ -1275,7 +1352,8 @@
   .animate-sciacquone-wave,
   .animate-cappotto-flash,
   .showcase-legend-glint-sweep,
-  .showcase-legend-rim-glow {
+  .showcase-legend-rim-glow,
+  .homepage-title-sheen {
     display: none !important;
   }
   .animate-showcase-bob,
