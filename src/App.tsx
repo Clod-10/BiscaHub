@@ -1348,7 +1348,11 @@ export default function App() {
     if (accountAuth.authConfig?.perpetualIvan?.nickname) {
       return accountAuth.authConfig.perpetualIvan.nickname;
     }
-    if (activeMatch && isBiscaMatchState(activeMatch) && activeMatch.specialRulesByPlayer) {
+    if (
+      activeMatch &&
+      (isBiscaMatchState(activeMatch) || isTressetteMatchState(activeMatch)) &&
+      activeMatch.specialRulesByPlayer
+    ) {
       for (const [playerId, rulesList] of Object.entries(activeMatch.specialRulesByPlayer)) {
         if (rulesList.includes('legge_ivan_perpetua')) {
           const player = activeMatch.players.find((p) => p.id === playerId && !p.isBot);
@@ -1876,10 +1880,15 @@ export default function App() {
     }
     offlineMatchIdRef.current += 1;
     if (activeGameType === 'tressette_perdere') {
+      const localHumanId = lobbyPlayers[0]?.id ?? 'human-1';
+      const localSpecialRules = accountAuth.user?.specialRules;
       setMatch(
         createTressetteMatch(lobbyPlayers, tressetteRules, Math.random, {
           randomizeSeating: true,
           randomizeDealer: true,
+          ...(localSpecialRules && localSpecialRules.length > 0
+            ? { specialRulesByPlayer: { [localHumanId]: localSpecialRules } }
+            : {}),
         })
       );
       setScreen('PLAYING');
@@ -2002,10 +2011,15 @@ export default function App() {
     }
     offlineMatchIdRef.current += 1;
     if (activeGameType === 'tressette_perdere') {
+      const localHumanId = lobbyPlayers[0]?.id ?? 'human-1';
+      const localSpecialRules = accountAuth.user?.specialRules;
       setMatch(
         createTressetteMatch(lobbyPlayers, tressetteRules, Math.random, {
           randomizeSeating: true,
           randomizeDealer: true,
+          ...(localSpecialRules && localSpecialRules.length > 0
+            ? { specialRulesByPlayer: { [localHumanId]: localSpecialRules } }
+            : {}),
         })
       );
       return;

@@ -1271,6 +1271,63 @@ class SoundEngine {
       coin.stop(t0 + 0.3);
     });
   }
+
+  playCardShuffle(cardCount: number = 6) {
+    const ctx = this.ensureCtx();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const riffleBuf = this.createShortNoiseBuffer(ctx, 0.035);
+
+    // 1. Soft papery riffle shuffle (7 crisp fluttering snaps)
+    for (let i = 0; i < 7; i++) {
+      const t0 = now + i * 0.028;
+      const noise = ctx.createBufferSource();
+      noise.buffer = riffleBuf;
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.frequency.setValueAtTime(1100 + i * 115, t0);
+      filter.Q.setValueAtTime(1.8, t0);
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(0.001, t0);
+      gain.gain.linearRampToValueAtTime(0.048, t0 + 0.005);
+      gain.gain.exponentialRampToValueAtTime(0.001, t0 + 0.03);
+      noise.connect(filter).connect(gain).connect(ctx.destination);
+      noise.start(t0);
+      noise.stop(t0 + 0.034);
+    }
+
+    // 2. Subtle sequential card-deal slide ticks matching cards flying into hand
+    const ticks = Math.min(10, Math.max(1, Math.round(cardCount)));
+    const tickBuf = this.createShortNoiseBuffer(ctx, 0.04);
+    for (let i = 0; i < ticks; i++) {
+      const t0 = now + 0.17 + i * 0.06;
+      const noise = ctx.createBufferSource();
+      noise.buffer = tickBuf;
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.frequency.setValueAtTime(1320 + (i % 3) * 140, t0);
+      filter.Q.setValueAtTime(2.4, t0);
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(0.001, t0);
+      gain.gain.linearRampToValueAtTime(0.032, t0 + 0.004);
+      gain.gain.exponentialRampToValueAtTime(0.001, t0 + 0.034);
+      noise.connect(filter).connect(gain).connect(ctx.destination);
+      noise.start(t0);
+      noise.stop(t0 + 0.038);
+
+      const thump = ctx.createOscillator();
+      const thumpGain = ctx.createGain();
+      thump.type = 'triangle';
+      thump.frequency.setValueAtTime(220, t0);
+      thump.frequency.exponentialRampToValueAtTime(115, t0 + 0.028);
+      thumpGain.gain.setValueAtTime(0.001, t0);
+      thumpGain.gain.linearRampToValueAtTime(0.02, t0 + 0.004);
+      thumpGain.gain.exponentialRampToValueAtTime(0.001, t0 + 0.032);
+      thump.connect(thumpGain).connect(ctx.destination);
+      thump.start(t0);
+      thump.stop(t0 + 0.036);
+    }
+  }
 }
 
 export const soundFx = new SoundEngine();

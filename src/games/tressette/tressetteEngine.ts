@@ -4,6 +4,7 @@ import type {
   EngineRank,
   EngineSuit,
 } from '../bisca/biscaEngine';
+import type { SpecialRuleId } from '../../services/accountProtocol';
 
 export const TRESSETTE_MIN_PLAYERS = 4;
 export const TRESSETTE_MAX_PLAYERS = 8;
@@ -101,6 +102,7 @@ export interface TressetteHandHistoryEntry {
   tiebreakOvertimeTriggered: boolean;
   tiedWorstPlayerIds?: string[];
   leggeIvanTriggered?: boolean;
+  leggeIvanPerpetualTriggered?: boolean;
   leggeIvanReviveScore?: number;
   results: TressetteHandPlayerResult[];
 }
@@ -226,6 +228,11 @@ export interface TressetteMatchState {
   lastTrickWinnerId: string | null;
   lastTrickMessage: string | null;
   leggeIvanUsed?: boolean;
+  /**
+   * Verified per-profile special rules snapshotted at match start, keyed by player ID.
+   * Never contains Google sub or email.
+   */
+  specialRulesByPlayer?: Record<string, SpecialRuleId[]>;
   history: TressetteHandHistoryEntry[];
   /** Player(s) with the lowest final score on GAME_OVER (supports ex aequo winners). */
   winnerIds: string[];
@@ -240,6 +247,30 @@ export interface TressetteMatchState {
 export interface CreateTressetteMatchOptions {
   randomizeSeating?: boolean;
   randomizeDealer?: boolean;
+  specialRulesByPlayer?: Record<string, readonly SpecialRuleId[]>;
+}
+
+export function playerHasTressetteSpecialRule(
+  state: Pick<TressetteMatchState, 'specialRulesByPlayer'>,
+  playerId: string,
+  ruleId: SpecialRuleId
+): boolean {
+  const rules = state.specialRulesByPlayer?.[playerId];
+  return Boolean(rules && rules.includes(ruleId));
+}
+
+export function isPerpetualLeggeIvanActiveForTressettePlayer(
+  state: Pick<TressetteMatchState, 'rules' | 'leggeIvanUsed' | 'specialRulesByPlayer' | 'players'>,
+  playerId: string
+): boolean {
+  if (!state.rules.leggeIvanEnabled || state.leggeIvanUsed) {
+    return false;
+  }
+  const player = state.players.find((p) => p.id === playerId);
+  if (!player || player.isBot) {
+    return false;
+  }
+  return playerHasTressetteSpecialRule(state, playerId, 'legge_ivan_perpetua');
 }
 
 export interface TressetteDeckPlan {
@@ -779,6 +810,23 @@ export function createTressetteMatch(
     handThirds: 0,
   }));
 
+  let specialRulesByPlayer: Record<string, SpecialRuleId[]> | undefined;
+  if (options.specialRulesByPlayer) {
+    const cleaned: Record<string, SpecialRuleId[]> = {};
+    for (const p of players) {
+      if (p.isBot) continue;
+      const rawList = options.specialRulesByPlayer[p.id];
+      if (!rawList || rawList.length === 0) continue;
+      const deduped = Array.from(new Set(rawList));
+      if (deduped.length > 0) {
+        cleaned[p.id] = deduped;
+      }
+    }
+    if (Object.keys(cleaned).length > 0) {
+      specialRulesByPlayer = cleaned;
+    }
+  }
+
   const dealerIndex =
     options.randomizeDealer && players.length > 0
       ? Math.min(players.length - 1, Math.max(0, Math.floor(rng() * players.length)))
@@ -807,6 +855,7 @@ export function createTressetteMatch(
     lastTrickWinnerId: null,
     lastTrickMessage: null,
     leggeIvanUsed: false,
+    ...(specialRulesByPlayer ? { specialRulesByPlayer } : {}),
     history: [],
     winnerIds: [],
     loserId: null,
@@ -1008,17 +1057,23 @@ export function advanceAfterTressetteTrick(
     score: p.score + (deltaById.get(p.id) ?? 0),
   }));
 
-  const dyingPlayerIds = new Set(
-    provisionalPlayers
-      .filter((p) => p.score >= state.rules.targetScore)
-      .map((p) => p.id)
-  );
+  const dyingPlayers = provisionalPlayers.filter((p) => p.score >= state.rules.targetScore);
+  const dyingPlayerIds = new Set(dyingPlayers.map((p) => p.id));
   const leggeIvanTriggered =
     Boolean(state.rules.leggeIvanEnabled) &&
     !state.leggeIvanUsed &&
     dyingPlayerIds.size > 0;
+  // Legge Ivan ∞+: se raggiunge/supera la soglia SOLO il giocatore con la regola speciale
+  // (e nessun altro), rientra al punteggio di ripartenza e la Legge Ivan resta attiva.
+  // Se succede insieme ad altri o a un altro pirata per primo, si consuma normalmente per tutti.
+  const leggeIvanPerpetualTriggered =
+    leggeIvanTriggered &&
+    dyingPlayers.length === 1 &&
+    !dyingPlayers[0].isBot &&
+    playerHasTressetteSpecialRule(state, dyingPlayers[0].id, 'legge_ivan_perpetua');
   const reviveScore = getTressetteLeggeIvanReviveScore(state.rules.targetScore);
-  const nextLeggeIvanUsed = Boolean(state.leggeIvanUsed) || leggeIvanTriggered;
+  const nextLeggeIvanUsed =
+    Boolean(state.leggeIvanUsed) || (leggeIvanTriggered && !leggeIvanPerpetualTriggered);
 
   const scoredPlayers: TressettePlayerState[] = leggeIvanTriggered
     ? provisionalPlayers.map((p) =>
@@ -1053,7 +1108,11 @@ export function advanceAfterTressetteTrick(
       ? { tiedWorstPlayerIds: worstPlayers.map((p) => p.id) }
       : {}),
     ...(leggeIvanTriggered
-      ? { leggeIvanTriggered: true, leggeIvanReviveScore: reviveScore }
+      ? {
+          leggeIvanTriggered: true,
+          leggeIvanReviveScore: reviveScore,
+          ...(leggeIvanPerpetualTriggered ? { leggeIvanPerpetualTriggered: true } : {}),
+        }
       : {}),
     results: finalResults,
   };
@@ -1156,13 +1215,23 @@ export function convertTressettePlayerToBot(
 ): TressetteMatchState {
   const exists = state.players.some((p) => p.id === targetPlayerId && !p.isBot);
   if (!exists) return state;
-  return {
+  const nextState: TressetteMatchState = {
     ...state,
     players: state.players.map((p) =>
       p.id === targetPlayerId ? { ...p, isBot: true } : p
     ),
     premoves: (state.premoves ?? []).filter((pm) => pm.playerId !== targetPlayerId),
   };
+  if (state.specialRulesByPlayer && targetPlayerId in state.specialRulesByPlayer) {
+    const remaining = { ...state.specialRulesByPlayer };
+    delete remaining[targetPlayerId];
+    if (Object.keys(remaining).length > 0) {
+      nextState.specialRulesByPlayer = remaining;
+    } else {
+      delete nextState.specialRulesByPlayer;
+    }
+  }
+  return nextState;
 }
 
 export function getTressetteHandReactionKey(state: Pick<TressetteMatchState, 'roundIndex'>): string {

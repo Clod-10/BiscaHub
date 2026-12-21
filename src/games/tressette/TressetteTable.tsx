@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { buildCardDef, LEGGE_IVAN_PIRATE_SPRITE, SUIT_LABELS } from '../../data/deck';
 import { PirateCard } from '../../components/PirateCard';
+import { InfinityPlusMark } from '../../components/InfinityPlusMark';
 import { LeggeIvanPeekOverlay } from '../../components/LeggeIvanPeekOverlay';
 import { SuitEmblem } from '../../components/SuitArtwork';
 import { TableFeltBackground } from '../../components/TableFeltBackground';
@@ -36,6 +37,7 @@ import {
   OnlineStatusDot,
   OpponentReactionBubble,
   OpponentTurnBadge,
+  PerpetualIvanBadge,
   ReactionsDrawer,
   ReactionsToggleButton,
   SeatBotBadge,
@@ -79,6 +81,7 @@ import {
   getTressetteHandReactionKey,
   getTressetteIntegerPoints,
   isAssoDiBastoni,
+  isPerpetualLeggeIvanActiveForTressettePlayer,
   playTressetteCard,
   resolveTressetteTrickWinner,
   startNextTressetteHand,
@@ -320,6 +323,7 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
   const lastManualRoundByBotRef = useRef<Record<string, number>>({});
   const prevBussoRoundRef = useRef<number | null>(null);
   const spokenBussoKeysRef = useRef<Set<string>>(new Set());
+  const lastShuffledHandKeyRef = useRef<string>('');
   const pendingBotTimersRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
   const unmountedRef = useRef<boolean>(false);
   const latestPlayersRef = useRef(match.players);
@@ -603,6 +607,7 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
         lastManualRoundByBotRef.current = {};
         prevBussoRoundRef.current = null;
         spokenBussoKeysRef.current.clear();
+        lastShuffledHandKeyRef.current = '';
         playedSummarySoundHandRef.current = null;
         resetReactionsState();
         resetNudgeState();
@@ -904,6 +909,24 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
     },
     [scheduleReactionBubble]
   );
+
+  // Soft shuffle & sequential deal SFX once per freshly dealt hand (never replays on mid-hand rejoin)
+  useEffect(() => {
+    if (match.phase !== 'PLAYING' || match.trickIndex !== 0 || match.tableTrick.length > 0) return;
+    const dealKey = `${roomCode ?? 'offline'}-${match.roundIndex}-${match.history.length}`;
+    if (lastShuffledHandKeyRef.current === dealKey) return;
+    lastShuffledHandKeyRef.current = dealKey;
+    soundFx.playCardShuffle(humanPlayer.hand.length || match.cardsPerPlayer);
+  }, [
+    roomCode,
+    match.phase,
+    match.roundIndex,
+    match.trickIndex,
+    match.tableTrick.length,
+    match.history.length,
+    humanPlayer.hand.length,
+    match.cardsPerPlayer,
+  ]);
 
   // Universal automatic "Busso" phrases for BOTH bots and human players at hand start
   // (does NOT consume manual reaction quota or block ambient "Beers?").
@@ -2049,6 +2072,9 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
                                   size="xs"
                                 />
                               ))}
+                            {isPerpetualLeggeIvanActiveForTressettePlayer(match, opp.id) && (
+                              <PerpetualIvanBadge playerId={opp.id} compact />
+                            )}
                             {isTurn && <OpponentTurnBadge playerId={opp.id} />}
                           </div>
                           {isDealer && <DealerCompassBadge />}
@@ -2121,14 +2147,19 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
                             opp.hand.length
                           )}`}
                         >
-                          {opp.hand.map((card) => (
-                            <PirateCard
-                              key={card.id}
-                              suit={card.suit}
-                              rank={card.rank}
-                              size="xs"
-                              faceDown
-                            />
+                          {opp.hand.map((card, cIdx) => (
+                            <div
+                              key={`${match.roundIndex}-${card.id}`}
+                              className="animate-card-deal-opp"
+                              style={{ animationDelay: `${140 + cIdx * 48}ms` }}
+                            >
+                              <PirateCard
+                                suit={card.suit}
+                                rank={card.rank}
+                                size="xs"
+                                faceDown
+                              />
+                            </div>
                           ))}
                         </div>
                         <div
@@ -2139,14 +2170,19 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
                             oppLayout.compactDesktop
                           )}`}
                         >
-                          {opp.hand.map((card) => (
-                            <PirateCard
-                              key={card.id}
-                              suit={card.suit}
-                              rank={card.rank}
-                              size="sm"
-                              faceDown
-                            />
+                          {opp.hand.map((card, cIdx) => (
+                            <div
+                              key={`${match.roundIndex}-${card.id}`}
+                              className="animate-card-deal-opp"
+                              style={{ animationDelay: `${140 + cIdx * 48}ms` }}
+                            >
+                              <PirateCard
+                                suit={card.suit}
+                                rank={card.rank}
+                                size="sm"
+                                faceDown
+                              />
+                            </div>
                           ))}
                         </div>
                       </>
@@ -2541,6 +2577,9 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
                             size="xs"
                           />
                         ))}
+                      {isPerpetualLeggeIvanActiveForTressettePlayer(match, humanPlayer.id) && (
+                        <PerpetualIvanBadge playerId={humanPlayer.id} />
+                      )}
                       {match.players[match.dealerIndex]?.id === humanPlayer.id && (
                         <DealerCompassBadge showLabel />
                       )}
@@ -2718,7 +2757,14 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
                         >
                           <div
                             className="animate-card-deal"
-                            style={{ animationDelay: `${(rowIdx * 5 + idx) * 32}ms` }}
+                            style={
+                              {
+                                animationDelay: `${140 + (rowIdx * 5 + idx) * 58}ms`,
+                                '--deal-from-x': `${Math.round(((row.cards.length - 1) / 2 - idx) * 24)}px`,
+                                '--deal-from-y': '-115px',
+                                '--deal-from-rot': `${Math.round((idx - (row.cards.length - 1) / 2) * -3.5)}deg`,
+                              } as React.CSSProperties
+                            }
                           >
                             <PirateCard
                               suit={card.suit}
@@ -2784,7 +2830,14 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
                     >
                       <div
                         className="animate-card-deal"
-                        style={{ animationDelay: `${idx * 32}ms` }}
+                        style={
+                          {
+                            animationDelay: `${140 + idx * 58}ms`,
+                            '--deal-from-x': `${Math.round(((displayedHand.length - 1) / 2 - idx) * 40)}px`,
+                            '--deal-from-y': '-140px',
+                            '--deal-from-rot': `${Math.round((idx - (displayedHand.length - 1) / 2) * -3.5)}deg`,
+                          } as React.CSSProperties
+                        }
                       >
                         <PirateCard
                           suit={card.suit}
@@ -3068,6 +3121,30 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
                 (() => {
                   const revived = latestSummaryEntry.results.filter((r) => r.revivedByLeggeIvan);
                   const revivePts = latestSummaryEntry.leggeIvanReviveScore;
+                  if (latestSummaryEntry.leggeIvanPerpetualTriggered) {
+                    return (
+                      <div
+                        data-testid="legge-ivan-perpetual-banner"
+                        className="relative rounded-lg bg-[#0f2419] border border-[#34d399]/75 px-3.5 py-2.5 text-xs font-semibold text-[#6ee7b7]"
+                      >
+                        <TableEventFlashOverlay
+                          variant="ivan"
+                          roundedClass="rounded-lg"
+                          surface="banner"
+                        />
+                        <span className="relative z-20 inline-flex items-center gap-1 align-baseline">
+                          <span>Legge Ivan</span>
+                          <InfinityPlusMark className="h-[0.68em] w-auto" />
+                          <span>:</span>
+                        </span>{' '}
+                        <span className="relative z-20">
+                          {revived[0]?.name ?? 'Ivan'} rientra in partita
+                          {typeof revivePts === 'number' ? ` a ${revivePts} punti` : ''}, la Legge Ivan
+                          resta attiva!
+                        </span>
+                      </div>
+                    );
+                  }
                   return (
                     <div
                       data-testid="tressette-legge-ivan-banner"
@@ -3198,6 +3275,9 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
                                 />
                               </span>
                             )}
+                            {isPerpetualLeggeIvanActiveForTressettePlayer(match, r.playerId) && (
+                              <PerpetualIvanBadge playerId={r.playerId} compact />
+                            )}
                           </div>
 
                           {hasRowStatus && (
@@ -3208,9 +3288,16 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
                               {r.revivedByLeggeIvan && (
                                 <span
                                   data-testid={`legge-ivan-label-${r.playerId}`}
-                                  className="text-[11px] sm:text-xs font-medium text-[#34d399] whitespace-nowrap"
+                                  className="text-[11px] sm:text-xs font-medium text-[#34d399] whitespace-nowrap inline-flex items-center gap-1"
                                 >
-                                  Legge Ivan
+                                  {latestSummaryEntry.leggeIvanPerpetualTriggered ? (
+                                    <>
+                                      <span>Legge Ivan</span>
+                                      <InfinityPlusMark className="h-[0.66em] w-auto" />
+                                    </>
+                                  ) : (
+                                    'Legge Ivan'
+                                  )}
                                 </span>
                               )}
                               {r.isCappottoMaker && (
@@ -3372,7 +3459,7 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
               </div>
 
               <div className="space-y-1.5">
-                {standings.map((s) => {
+                {standings.map((s, sIdx) => {
                   const isStandingCreator = !s.isBot && creatorUidSet.has(s.playerId);
                   return (
                     <div
@@ -3494,14 +3581,15 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
 
                       {s.awards.length > 0 && (
                         <div className="flex flex-wrap gap-1.5 mt-1.5">
-                          {s.awards.map((award) => {
+                          {s.awards.map((award, aIdx) => {
                             const countSuffix = getTressetteFinalStandingsAwardSuffix(award);
                             return (
                               <span
                                 key={award.id}
                                 title={award.description}
                                 data-testid={`final-award-${s.playerId}-${award.id}`}
-                                className="inline-flex items-center rounded bg-[#261b12] border border-[#d4a74a]/35 px-2 py-0.5 text-[10px] font-medium text-[#f5d078]"
+                                style={{ animationDelay: `${140 + sIdx * 95 + aIdx * 75}ms` }}
+                                className="animate-badge-stamp inline-flex items-center rounded bg-[#261b12] border border-[#d4a74a]/35 px-2 py-0.5 text-[10px] font-medium text-[#f5d078]"
                               >
                                 {countSuffix ? `${award.label} ${countSuffix}` : award.label}
                               </span>

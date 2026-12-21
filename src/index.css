@@ -301,11 +301,40 @@
 @keyframes card-deal {
   0% {
     opacity: 0;
-    transform: translateY(-28px) scale(0.84);
+    transform: translate3d(var(--deal-from-x, 0px), var(--deal-from-y, -135px), 0) scale(0.56) rotate(var(--deal-from-rot, -12deg));
+  }
+  78% {
+    opacity: 1;
   }
   100% {
     opacity: 1;
-    transform: translateY(0) scale(1);
+    transform: translate3d(0, 0, 0) scale(1) rotate(0deg);
+  }
+}
+
+@keyframes card-deal-opp {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 26px, 0) scale(0.72);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes badge-stamp-in {
+  0% {
+    opacity: 0;
+    transform: scale(1.36) rotate(-5deg);
+  }
+  60% {
+    opacity: 1;
+    transform: scale(0.95) rotate(1deg);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) rotate(0deg);
   }
 }
 
@@ -474,7 +503,18 @@
 }
 
 .animate-card-deal {
-  animation: card-deal 300ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: card-deal 380ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity;
+}
+
+.animate-card-deal-opp {
+  animation: card-deal-opp 320ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity;
+}
+
+.animate-badge-stamp {
+  animation: badge-stamp-in 340ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity;
 }
 
 .animate-trick-collect-directional {
@@ -1164,6 +1204,8 @@
   .animate-showcase-deal,
   .animate-card-3d-flip,
   .animate-card-flight,
+  .animate-card-deal-opp,
+  .animate-badge-stamp,
   .animate-crew-sunburst,
   .animate-crew-ember,
   .animate-crew-aura-burst,
@@ -1173,6 +1215,10 @@
   .table-event-flash-overlay,
   .skeleton-bar {
     animation: none !important;
+  }
+  .animate-badge-stamp,
+  .animate-card-deal-opp {
+    opacity: 1 !important;
   }
 }
 

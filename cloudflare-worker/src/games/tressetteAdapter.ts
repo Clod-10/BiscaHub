@@ -359,12 +359,12 @@ export const tressetteServerAdapter: ServerGameAdapter<TressetteRules, Tressette
     lobbyPlayers: readonly LobbyPlayer[],
     rules: TressetteRules,
     rng: () => number,
-    _options?: CreateServerMatchOptions
+    options?: CreateServerMatchOptions
   ): TressetteMatchState {
-    // Per-profile Bisca special rules (e.g. Legge Ivan perpetua) do not apply to Tressette.
     return createTressetteMatch([...lobbyPlayers], rules, rng, {
       randomizeSeating: true,
       randomizeDealer: true,
+      specialRulesByPlayer: options?.specialRulesByPlayer,
     });
   },
 

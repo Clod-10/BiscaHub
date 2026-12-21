@@ -197,7 +197,7 @@ describe('Tressette server adapter & multi-game room lifecycle', () => {
       gameType: 'tressette_perdere',
       rules: DEFAULT_TRESSETTE_RULES,
       accountUserId: 'usr_p1',
-      specialRules: ['legge_ivan_perpetua'], // Bisca-only: must never affect Tressette
+      specialRules: ['legge_ivan_perpetua'], // inactive when leggeIvanEnabled is false (DEFAULT_TRESSETTE_RULES)
       nowMs: t0,
     });
     joinOrRejoinRoom({
@@ -1022,10 +1022,14 @@ describe('Tressette server adapter & multi-game room lifecycle', () => {
     });
 
     const m = asTressetteMatch(state);
+    const hostSeat = m.players.find((p) => p.id === 'pirate_p1_0001')!;
+    const botSeats = m.players.filter((p) => p.isBot);
+    assert.ok(hostSeat);
+    assert.ok(botSeats.length >= 2);
     m.awardEvents = [
-      { kind: 'armadio', playerId: m.players[1].id, roundNumber: 1 },
-      { kind: 'armadio_a_parete', playerId: m.players[2].id, roundNumber: 1 },
-      { kind: 'serpiente', playerId: m.players[0].id, roundNumber: 1, trickIndex: 2, targetPlayerId: m.players[1].id },
+      { kind: 'armadio', playerId: botSeats[0].id, roundNumber: 1 },
+      { kind: 'armadio_a_parete', playerId: botSeats[1].id, roundNumber: 1 },
+      { kind: 'serpiente', playerId: hostSeat.id, roundNumber: 1, trickIndex: 2, targetPlayerId: botSeats[0].id },
     ];
 
     // Hidden during PLAYING, TRICK_COMPLETE, ROUND_SUMMARY
@@ -1041,8 +1045,8 @@ describe('Tressette server adapter & multi-game room lifecycle', () => {
 
     // Revealed on GAME_OVER and carried into extractMatchScoreSummary
     m.phase = 'GAME_OVER';
-    m.winnerIds = [m.players[0].id];
-    m.loserId = m.players[1].id;
+    m.winnerIds = [hostSeat.id];
+    m.loserId = botSeats[0].id;
     const gameOverView = sanitizeTressetteMatchForViewer(m, 'pirate_p1_0001');
     assert.equal(
       gameOverView.awardEvents?.some((ev) => ev.kind === 'armadio'),
@@ -1050,10 +1054,10 @@ describe('Tressette server adapter & multi-game room lifecycle', () => {
     );
 
     const summary = tressetteServerAdapter.extractMatchScoreSummary(m);
-    const hostSummary = summary.find((s) => s.playerId === m.players[0].id)!;
+    const hostSummary = summary.find((s) => s.playerId === hostSeat.id)!;
     assert.equal(hostSummary.badges.re_dei_pirati, 1);
     assert.equal(hostSummary.badges.serpiente, 1);
-    const bot1Summary = summary.find((s) => s.playerId === m.players[1].id)!;
+    const bot1Summary = summary.find((s) => s.playerId === botSeats[0].id)!;
     assert.equal(bot1Summary.badges.armadio, 1);
   });
 
@@ -1085,13 +1089,15 @@ describe('Tressette server adapter & multi-game room lifecycle', () => {
     });
 
     const m = asTressetteMatch(state);
-    // Explicitly flag one bot seat as having a Busso hand and verify sanitize keeps bussoPlayerIds while masking hands
-    m.bussoPlayerIds = [m.players[1].id];
-    m.awardEvents = [{ kind: 'armadio', playerId: m.players[1].id, roundNumber: 1 }];
+    // Explicitly flag a bot seat (never assume players[1] due to randomizeSeating!)
+    const botSeat = m.players.find((p) => p.isBot)!;
+    m.bussoPlayerIds = [botSeat.id];
+    m.awardEvents = [{ kind: 'armadio', playerId: botSeat.id, roundNumber: 1 }];
     const view = sanitizeTressetteMatchForViewer(m, 'pirate_p1_0001');
-    assert.deepEqual(view.bussoPlayerIds, [m.players[1].id]);
+    assert.deepEqual(view.bussoPlayerIds, [botSeat.id]);
+    const botView = view.players.find((p) => p.id === botSeat.id)!;
     assert.equal(
-      view.players[1].hand.every((c) => c.id.startsWith('hidden-')),
+      botView.hand.every((c) => c.id.startsWith('hidden-')),
       true,
       'Opponent hands must remain masked even when player is flagged in bussoPlayerIds'
     );
@@ -1157,5 +1163,105 @@ describe('Tressette server adapter & multi-game room lifecycle', () => {
       `Unexpected online bot reaction text: ${state.botReaction!.text}`
     );
     assert.equal(eligibleTexts.has('Stecco!'), true);
+  });
+
+  it('activates server-authoritative Legge Ivan ∞+ on Tressette targetScore 31 when leggeIvanEnabled is true', () => {
+    const t0 = 1_700_000_000_000;
+    const { state } = createInitialRoomState({
+      roomCode: 'IVAN31',
+      hostUid: 'pirate_ivan_0001',
+      hostName: 'Ivan',
+      accountUserId: 'usr_ivan',
+      specialRules: ['legge_ivan_perpetua'],
+      gameType: 'tressette_perdere',
+      rules: {
+        targetScore: 31,
+        turnTimerSeconds: 0,
+        botDifficulty: 'intermedio',
+        botPersonalities: false,
+        leggeIvanEnabled: true,
+      },
+      nowMs: t0,
+    });
+    const connected = new Set(['pirate_ivan_0001']);
+    for (let i = 0; i < 3; i++) {
+      applyClientAction({
+        state,
+        uid: 'pirate_ivan_0001',
+        msg: { type: 'add_bot' },
+        connectedUids: connected,
+        nowMs: t0 + 10 + i,
+      });
+    }
+    const started = applyClientAction({
+      state,
+      uid: 'pirate_ivan_0001',
+      msg: { type: 'start_match' },
+      connectedUids: connected,
+      nowMs: t0 + 30,
+    });
+    assert.equal(started.ok, true);
+
+    const m = asTressetteMatch(state);
+    assert.deepEqual(m.specialRulesByPlayer?.pirate_ivan_0001, ['legge_ivan_perpetua']);
+
+    const ivanIdx = m.players.findIndex((p) => p.id === 'pirate_ivan_0001');
+    const idx1 = (ivanIdx + 1) % 4;
+    const idx2 = (ivanIdx + 2) % 4;
+    const idx3 = (ivanIdx + 3) % 4;
+    m.trickIndex = 9;
+    m.leadPlayerIndex = ivanIdx;
+    m.turnIndex = ivanIdx;
+    m.tableTrick = [];
+    m.players[ivanIdx].score = 26;
+    m.players[ivanIdx].handThirds = 0;
+    m.players[ivanIdx].hand = [{ id: 'bastoni-3', suit: 'bastoni', rank: 3 }];
+    m.players[idx1].score = 6;
+    m.players[idx1].handThirds = 6;
+    m.players[idx1].hand = [{ id: 'bastoni-1', suit: 'bastoni', rank: 1 }];
+    m.players[idx2].score = 8;
+    m.players[idx2].handThirds = 6;
+    m.players[idx2].hand = [{ id: 'denari-4', suit: 'denari', rank: 4 }];
+    m.players[idx3].score = 4;
+    m.players[idx3].handThirds = 12;
+    m.players[idx3].hand = [{ id: 'coppe-5', suit: 'coppe', rank: 5 }];
+
+    applyClientAction({
+      state,
+      uid: 'pirate_ivan_0001',
+      msg: { type: 'play_card', cardId: 'bastoni-3', roundIndex: 0, turnIndex: ivanIdx },
+      connectedUids: connected,
+      nowMs: t0 + 100,
+    });
+    let stepNow = t0 + 200;
+    for (let i = 0; i < 3; i++) {
+      stepNow = (state.nextBotActionAt ?? stepNow) + 5;
+      processServerAlarmTick(state, connected, stepNow);
+    }
+    const advanceAt = (state.trickAdvanceAt ?? stepNow) + 5;
+    processServerAlarmTick(state, connected, advanceAt);
+
+    const after = asTressetteMatch(state);
+    assert.equal(after.phase, 'ROUND_SUMMARY');
+    assert.equal(after.leggeIvanUsed, false, 'Legge Ivan ∞+ must stay unconsumed on solo Ivan revival');
+    assert.equal(after.players[ivanIdx].score, 25, 'Solo Ivan must revive to 25 on targetScore 31');
+    assert.equal(after.history[0].leggeIvanTriggered, true);
+    assert.equal(after.history[0].leggeIvanPerpetualTriggered, true);
+    assert.equal(after.history[0].leggeIvanReviveScore, 25);
+
+    // next_round is locked during Legge Ivan overlay
+    const blockedNext = applyClientAction({
+      state,
+      uid: 'pirate_ivan_0001',
+      msg: { type: 'next_round', roundIndex: after.roundIndex },
+      connectedUids: connected,
+      nowMs: advanceAt + LEGGE_IVAN_OVERLAY_DURATION_MS - 100,
+    });
+    assert.equal(blockedNext.ok, true);
+    assert.equal(asTressetteMatch(state).phase, 'ROUND_SUMMARY');
+
+    // Converting Ivan to bot via adapter clears his perpetual rule
+    const converted = tressetteServerAdapter.convertPlayerToBot(after, 'pirate_ivan_0001');
+    assert.equal(converted.specialRulesByPlayer, undefined);
   });
 });

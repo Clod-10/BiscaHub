@@ -896,9 +896,35 @@ export const RulesModal: React.FC<RulesModalProps> = ({
 
               <hr className="border-white/10" />
 
+              <section data-testid="tressette-rules-legge-ivan-perpetual-note">
+                <h3 className="font-display text-base font-semibold text-[#e7c97f] mb-1.5 inline-flex items-center gap-1.5">
+                  <span>2.2 Legge Ivan</span>
+                  <InfinityPlusMark className="h-[0.68em] w-auto" />
+                </h3>
+                <p className="text-[#cbbba0]">
+                  Quando l’opzione <span className="font-semibold text-[#f5d078]">Legge Ivan</span> è
+                  attiva nella stanza, questa variante vale{' '}
+                  <span className="font-semibold text-[#f5d078]">esclusivamente per Ivan</span>
+                  {perpetualIvanNickname ? ` (username: ${perpetualIvanNickname})` : ''},
+                  contraddistinto al tavolo dal simbolo{' '}
+                  <span className="inline-flex items-center align-middle">
+                    <InfinityPlusMark className="h-[0.68em] w-auto" />
+                  </span>{' '}
+                  accanto al nome: finché la Legge Ivan è ancora attiva, se Ivan raggiunge o supera la
+                  soglia di sconfitta da solo rientra in partita al relativo punteggio di ripartenza (
+                  <span className="font-semibold text-[#f5d078]">25 / 45 / 65 / 95</span>){' '}
+                  <span className="font-semibold text-[#f5d078]">senza consumarla</span>, potendo così
+                  risorgere più volte nello stesso match. Se invece supera la soglia nella stessa mano
+                  insieme ad almeno un altro giocatore, oppure se a superarla per primo è un altro
+                  pirata, la Legge Ivan si consuma normalmente per tutti.
+                </p>
+              </section>
+
+              <hr className="border-white/10" />
+
               <section>
                 <h3 className="font-display text-base font-semibold text-[#e7c97f] mb-1.5">
-                  2.2 Il Cappotto
+                  2.3 Il Cappotto
                 </h3>
                 <p className="text-[#cbbba0]">
                   Se un pirata chiude l’intera mano totalizzando tutti i{' '}
@@ -916,7 +942,7 @@ export const RulesModal: React.FC<RulesModalProps> = ({
 
               <section>
                 <h3 className="font-display text-base font-semibold text-[#e7c97f] mb-1.5">
-                  2.3 Personalità dei Bot
+                  2.4 Personalità dei Bot
                 </h3>
                 <p className="text-[#cbbba0] mb-2.5">
                   Quando attiva nelle opzioni della stanza, ogni pirata della ciurma AI gioca con

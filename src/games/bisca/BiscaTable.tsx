@@ -362,6 +362,7 @@ export const GameTable: React.FC<GameTableProps> = ({
   const lastBotImpatientTurnKeyRef = useRef<string>('');
   const lastBotTrickReactionKeyRef = useRef<string>('');
   const lastManualRoundByBotRef = useRef<Record<string, number>>({});
+  const lastShuffledRoundKeyRef = useRef<string>('');
   const pendingBotTimersRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
   const unmountedRef = useRef<boolean>(false);
   const latestPlayersRef = useRef(match.players);
@@ -680,6 +681,7 @@ export const GameTable: React.FC<GameTableProps> = ({
         lastBotImpatientTurnKeyRef.current = '';
         lastBotTrickReactionKeyRef.current = '';
         lastManualRoundByBotRef.current = {};
+        lastShuffledRoundKeyRef.current = '';
         prevBidDeclsRef.current = {};
         prevBidRoundRef.current = null;
         piccionatoFlightSigRef.current = null;
@@ -1203,6 +1205,25 @@ export const GameTable: React.FC<GameTableProps> = ({
   ) => {
     scheduleReactionBubble(playerId, emoji, text, 'bid', delayMs);
   };
+
+  // Soft shuffle & sequential deal SFX once per freshly dealt round
+  useEffect(() => {
+    if (match.phase !== 'BIDDING') return;
+    if (match.tableTrick.length > 0 || match.players.some((p) => p.tricksWon > 0)) return;
+    const dealKey = `${roomCode ?? 'offline'}-${match.roundIndex}-${match.history.length}`;
+    if (lastShuffledRoundKeyRef.current === dealKey) return;
+    lastShuffledRoundKeyRef.current = dealKey;
+    soundFx.playCardShuffle(humanPlayer.hand.length || cardsCount);
+  }, [
+    roomCode,
+    match.phase,
+    match.roundIndex,
+    match.history.length,
+    match.tableTrick.length,
+    match.players,
+    humanPlayer.hand.length,
+    cardsCount,
+  ]);
 
   // Universal automatic bid phrases for BOTH bots and human players (does NOT consume manual phrase cooldown):
   // 0 -> Tarallo, 1 -> Mezzo Soldato, 2 -> Soldato Desmond, 3 -> Famiglia Desmond
@@ -2593,19 +2614,24 @@ export const GameTable: React.FC<GameTableProps> = ({
                                   : '-space-x-8'
                           }`}
                         >
-                          {oppVisibleHand.map((card) => (
-                            <PirateCard
-                              key={card.id}
-                              suit={card.suit}
-                              rank={card.rank}
-                              size="xs"
-                              faceDown={!isBlindRound && !(canHumanGhostPeek && ghostViewEnabled)}
-                              className={
-                                isGhostPeekingOpp
-                                  ? 'opacity-90'
-                                  : ''
-                              }
-                            />
+                          {oppVisibleHand.map((card, cIdx) => (
+                            <div
+                              key={`${match.roundIndex}-${card.id}`}
+                              className="animate-card-deal-opp"
+                              style={{ animationDelay: `${140 + cIdx * 55}ms` }}
+                            >
+                              <PirateCard
+                                suit={card.suit}
+                                rank={card.rank}
+                                size="xs"
+                                faceDown={!isBlindRound && !(canHumanGhostPeek && ghostViewEnabled)}
+                                className={
+                                  isGhostPeekingOpp
+                                    ? 'opacity-90'
+                                    : ''
+                                }
+                              />
+                            </div>
                           ))}
                         </div>
                         <div
@@ -2632,19 +2658,24 @@ export const GameTable: React.FC<GameTableProps> = ({
                                       : '-space-x-4'
                           }`}
                         >
-                          {oppVisibleHand.map((card) => (
-                            <PirateCard
-                              key={card.id}
-                              suit={card.suit}
-                              rank={card.rank}
-                              size="sm"
-                              faceDown={!isBlindRound && !(canHumanGhostPeek && ghostViewEnabled)}
-                              className={
-                                isGhostPeekingOpp
-                                  ? 'opacity-90'
-                                  : ''
-                              }
-                            />
+                          {oppVisibleHand.map((card, cIdx) => (
+                            <div
+                              key={`${match.roundIndex}-${card.id}`}
+                              className="animate-card-deal-opp"
+                              style={{ animationDelay: `${140 + cIdx * 55}ms` }}
+                            >
+                              <PirateCard
+                                suit={card.suit}
+                                rank={card.rank}
+                                size="sm"
+                                faceDown={!isBlindRound && !(canHumanGhostPeek && ghostViewEnabled)}
+                                className={
+                                  isGhostPeekingOpp
+                                    ? 'opacity-90'
+                                    : ''
+                                }
+                              />
+                            </div>
                           ))}
                         </div>
                       </>
@@ -3336,7 +3367,14 @@ export const GameTable: React.FC<GameTableProps> = ({
                           >
                             <div
                               className="animate-card-deal"
-                              style={{ animationDelay: `${(rowIdx * 5 + idx) * 36}ms` }}
+                              style={
+                                {
+                                  animationDelay: `${140 + (rowIdx * 5 + idx) * 72}ms`,
+                                  '--deal-from-x': `${Math.round(((row.cards.length - 1) / 2 - idx) * 26)}px`,
+                                  '--deal-from-y': '-120px',
+                                  '--deal-from-rot': `${Math.round((idx - (row.cards.length - 1) / 2) * -4)}deg`,
+                                } as React.CSSProperties
+                              }
                             >
                               <PirateCard
                                 suit={card.suit}
@@ -3395,7 +3433,14 @@ export const GameTable: React.FC<GameTableProps> = ({
                     >
                       <div
                         className="animate-card-deal"
-                        style={{ animationDelay: `${idx * 40}ms` }}
+                        style={
+                          {
+                            animationDelay: `${140 + idx * 72}ms`,
+                            '--deal-from-x': `${Math.round(((displayedHand.length - 1) / 2 - idx) * 44)}px`,
+                            '--deal-from-y': '-145px',
+                            '--deal-from-rot': `${Math.round((idx - (displayedHand.length - 1) / 2) * -4)}deg`,
+                          } as React.CSSProperties
+                        }
                       >
                         <PirateCard
                           suit={card.suit}
@@ -4032,7 +4077,7 @@ export const GameTable: React.FC<GameTableProps> = ({
                 )}
               </div>
               <div className="space-y-1.5">
-                {standings.map((s) => {
+                {standings.map((s, sIdx) => {
                   const isStandingCreator = !s.isBot && creatorUidSet.has(s.playerId);
                   return (
                   <div
@@ -4139,14 +4184,15 @@ export const GameTable: React.FC<GameTableProps> = ({
                     </div>
                     {s.awards.length > 0 && (
                       <div className="flex flex-wrap gap-1.5 mt-1.5">
-                        {s.awards.map((award) => {
+                        {s.awards.map((award, aIdx) => {
                           const countSuffix = getFinalStandingsAwardSuffix(award);
                           return (
                             <span
                               key={award.id}
                               title={award.description}
                               data-testid={`final-award-${s.playerId}-${award.id}`}
-                              className="inline-flex items-center rounded bg-[#261b12] border border-[#d4a74a]/35 px-2 py-0.5 text-[10px] font-medium text-[#f5d078]"
+                              style={{ animationDelay: `${140 + sIdx * 95 + aIdx * 75}ms` }}
+                              className="animate-badge-stamp inline-flex items-center rounded bg-[#261b12] border border-[#d4a74a]/35 px-2 py-0.5 text-[10px] font-medium text-[#f5d078]"
                             >
                               {countSuffix ? `${award.label} ${countSuffix}` : award.label}
                             </span>

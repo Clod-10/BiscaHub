@@ -23,7 +23,9 @@ import {
   getTressetteRankPower,
   isAssoDiBastoni,
   isFirstTrickBastoniRestricted,
+  isPerpetualLeggeIvanActiveForTressettePlayer,
   normalizeTressetteRules,
+  playerHasTressetteSpecialRule,
   playTressetteCard,
   resolveTressetteTrickWinner,
   scoreTressetteHand,
@@ -1026,6 +1028,154 @@ test('TRESSETTE_AWARD_DEFINITIONS has updated Sarto, Intoccabile, and ARMADIO co
   const standings = computeTressetteStandings(match);
   const p4Awards = standings.find((r) => r.playerId === 'p4')?.awards ?? [];
   assert.ok(p4Awards.some((a) => a.id === 'sarto'));
+});
+
+test('Legge Ivan ∞+ on Tressette revives solo Ivan to 25 on target 31 repeatedly until another player triggers it', () => {
+  const players = [
+    { id: 'ivan', name: 'Ivan', isBot: false },
+    { id: 'mario', name: 'Mario', isBot: false },
+    { id: 'bot1', name: 'Barbossa', isBot: true },
+    { id: 'bot2', name: 'Jack', isBot: true },
+  ];
+
+  // Disabled when leggeIvanEnabled is false
+  const disabledMatch = createTressetteMatch(
+    players,
+    { targetScore: 31, leggeIvanEnabled: false },
+    () => 0.1,
+    { specialRulesByPlayer: { ivan: ['legge_ivan_perpetua'], bot1: ['legge_ivan_perpetua'] } }
+  );
+  assert.equal(playerHasTressetteSpecialRule(disabledMatch, 'bot1', 'legge_ivan_perpetua'), false);
+  assert.equal(isPerpetualLeggeIvanActiveForTressettePlayer(disabledMatch, 'ivan'), false);
+
+  // Enabled when leggeIvanEnabled is true
+  let state = createTressetteMatch(
+    players,
+    { targetScore: 31, leggeIvanEnabled: true },
+    () => 0.1,
+    { specialRulesByPlayer: { ivan: ['legge_ivan_perpetua'] } }
+  );
+  assert.equal(playerHasTressetteSpecialRule(state, 'ivan', 'legge_ivan_perpetua'), true);
+  assert.equal(isPerpetualLeggeIvanActiveForTressettePlayer(state, 'ivan'), true);
+  assert.equal(isPerpetualLeggeIvanActiveForTressettePlayer(state, 'mario'), false);
+
+  // 3 consecutive solo breaches by Ivan -> always returns to 25 without consuming Legge Ivan
+  for (let h = 0; h < 3; h++) {
+    const endOfHand: TressetteMatchState = {
+      ...state,
+      trickIndex: 9,
+      leadPlayerIndex: 0,
+      turnIndex: 0,
+      tableTrick: [],
+      players: [
+        { ...state.players[0], score: 25, tricksWon: 5, handThirds: 36, hand: [c('denari', 3)] },
+        { ...state.players[1], score: 10, tricksWon: 0, handThirds: 6, hand: [c('denari', 4)] },
+        { ...state.players[2], score: 8, tricksWon: 0, handThirds: 6, hand: [c('coppe', 4)] },
+        { ...state.players[3], score: 6, tricksWon: 0, handThirds: 14, hand: [c('spade', 4)] },
+      ],
+    };
+    let step = playTressetteCard(endOfHand, 'ivan', 'denari-3');
+    step = playTressetteCard(step, 'bot2', 'spade-4');
+    step = playTressetteCard(step, 'bot1', 'coppe-4');
+    step = playTressetteCard(step, 'mario', 'denari-4');
+    const afterHand = advanceAfterTressetteTrick(step);
+
+    assert.equal(afterHand.phase, 'ROUND_SUMMARY');
+    assert.equal(afterHand.leggeIvanUsed, false);
+    const latest = afterHand.history[afterHand.history.length - 1];
+    assert.equal(latest.leggeIvanTriggered, true);
+    assert.equal(latest.leggeIvanPerpetualTriggered, true);
+    assert.equal(latest.leggeIvanReviveScore, 25);
+    assert.equal(afterHand.players[0].score, 25);
+    assert.equal(isPerpetualLeggeIvanActiveForTressettePlayer(afterHand, 'ivan'), true);
+
+    state = startNextTressetteHand(afterHand, () => 0.1);
+  }
+
+  // Another player breaches 31 alone -> Legge Ivan is consumed for everyone!
+  const marioBreach: TressetteMatchState = {
+    ...state,
+    trickIndex: 9,
+    leadPlayerIndex: 1,
+    turnIndex: 1,
+    tableTrick: [],
+    players: [
+      { ...state.players[0], score: 25, tricksWon: 0, handThirds: 6, hand: [c('denari', 4)] },
+      { ...state.players[1], score: 28, tricksWon: 5, handThirds: 36, hand: [c('denari', 3)] },
+      { ...state.players[2], score: 8, tricksWon: 0, handThirds: 6, hand: [c('coppe', 4)] },
+      { ...state.players[3], score: 6, tricksWon: 0, handThirds: 14, hand: [c('spade', 4)] },
+    ],
+  };
+  let mp = playTressetteCard(marioBreach, 'mario', 'denari-3');
+  mp = playTressetteCard(mp, 'ivan', 'denari-4');
+  mp = playTressetteCard(mp, 'bot2', 'spade-4');
+  mp = playTressetteCard(mp, 'bot1', 'coppe-4');
+  const afterMario = advanceAfterTressetteTrick(mp);
+  assert.equal(afterMario.leggeIvanUsed, true);
+  assert.equal(afterMario.history[afterMario.history.length - 1].leggeIvanPerpetualTriggered, undefined);
+  assert.equal(afterMario.players[1].score, 25);
+  assert.equal(isPerpetualLeggeIvanActiveForTressettePlayer(afterMario, 'ivan'), false);
+
+  // Now Ivan breaches 31 alone -> match ends (GAME_OVER) and Ivan gets 'ivano' badge
+  const nextHand = startNextTressetteHand(afterMario, () => 0.1);
+  const ivanFinal: TressetteMatchState = {
+    ...nextHand,
+    trickIndex: 9,
+    leadPlayerIndex: 0,
+    turnIndex: 0,
+    tableTrick: [],
+    players: [
+      { ...nextHand.players[0], score: 25, tricksWon: 5, handThirds: 36, hand: [c('denari', 3)] },
+      { ...nextHand.players[1], score: 25, tricksWon: 0, handThirds: 6, hand: [c('denari', 4)] },
+      { ...nextHand.players[2], score: 8, tricksWon: 0, handThirds: 6, hand: [c('coppe', 4)] },
+      { ...nextHand.players[3], score: 6, tricksWon: 0, handThirds: 14, hand: [c('spade', 4)] },
+    ],
+  };
+  let fp = playTressetteCard(ivanFinal, 'ivan', 'denari-3');
+  fp = playTressetteCard(fp, 'bot2', 'spade-4');
+  fp = playTressetteCard(fp, 'bot1', 'coppe-4');
+  fp = playTressetteCard(fp, 'mario', 'denari-4');
+  const finished = advanceAfterTressetteTrick(fp);
+  assert.equal(finished.phase, 'GAME_OVER');
+  assert.equal(finished.loserId, 'ivan');
+  const ivanAwards = computeTressetteStandings(finished).find((r) => r.playerId === 'ivan')?.awards ?? [];
+  assert.ok(ivanAwards.some((a) => a.id === 'ivano'));
+
+  // Simultaneous breach consumes Legge Ivan ∞+ immediately
+  const simMatch = createTressetteMatch(
+    players,
+    { targetScore: 31, leggeIvanEnabled: true },
+    () => 0.2,
+    { specialRulesByPlayer: { ivan: ['legge_ivan_perpetua'] } }
+  );
+  const simEnd: TressetteMatchState = {
+    ...simMatch,
+    trickIndex: 9,
+    leadPlayerIndex: 0,
+    turnIndex: 0,
+    tableTrick: [],
+    players: [
+      { ...simMatch.players[0], score: 29, tricksWon: 3, handThirds: 30, hand: [c('denari', 3)] },
+      { ...simMatch.players[1], score: 29, tricksWon: 2, handThirds: 18, hand: [c('denari', 4)] },
+      { ...simMatch.players[2], score: 10, tricksWon: 0, handThirds: 6, hand: [c('coppe', 4)] },
+      { ...simMatch.players[3], score: 10, tricksWon: 0, handThirds: 8, hand: [c('spade', 4)] },
+    ],
+  };
+  let sp = playTressetteCard(simEnd, 'ivan', 'denari-3');
+  sp = playTressetteCard(sp, 'bot2', 'spade-4');
+  sp = playTressetteCard(sp, 'bot1', 'coppe-4');
+  sp = playTressetteCard(sp, 'mario', 'denari-4');
+  const afterSim = advanceAfterTressetteTrick(sp);
+  assert.equal(afterSim.leggeIvanUsed, true);
+  assert.equal(afterSim.history[0].leggeIvanTriggered, true);
+  assert.equal(afterSim.history[0].leggeIvanPerpetualTriggered, undefined);
+  assert.equal(afterSim.players[0].score, 25);
+  assert.equal(afterSim.players[1].score, 25);
+
+  // Bot takeover strips perpetual special rule
+  const converted = convertTressettePlayerToBot(simMatch, 'ivan');
+  assert.equal(converted.specialRulesByPlayer, undefined);
+  assert.equal(isPerpetualLeggeIvanActiveForTressettePlayer(converted, 'ivan'), false);
 });
 
 

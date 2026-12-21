@@ -4,7 +4,7 @@ import type { GameType } from '../games/gameTypes';
 
 /**
  * Generic per-profile special rules stored server-side by fixed Google `sub`.
- * Currently only `legge_ivan_perpetua` exists (Phase 2, Bisca only).
+ * Currently only `legge_ivan_perpetua` exists (Bisca & Tressette a perdere).
  */
 export type SpecialRuleId = 'legge_ivan_perpetua';
 

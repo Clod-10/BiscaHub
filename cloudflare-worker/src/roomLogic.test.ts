@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { DEFAULT_BISCA_RULES } from '../../src/games/bisca/biscaEngine';
+import { DEFAULT_BISCA_RULES, getForbiddenDeclaration } from '../../src/games/bisca/biscaEngine';
 import { getBotDifficultyElo } from '../../src/services/accountProtocol';
 import {
   applyClientAction,
@@ -2654,9 +2654,7 @@ describe('Server game adapter & registry', () => {
         processServerAlarmTick(state, connected, tickAt);
         simNow = tickAt;
       } else {
-        const remainingBidders = state.match.players.filter((p) => !p.eliminated && p.declaration === null).length;
-        const sumSoFar = state.match.players.reduce((s, p) => s + (p.eliminated ? 0 : (p.declaration ?? 0)), 0);
-        const forbidden = remainingBidders === 1 ? state.match.cardsThisRound - sumSoFar : -1;
+        const forbidden = getForbiddenDeclaration(state.match, state.match.turnIndex);
         const bidVal = forbidden === 0 ? 1 : 0;
         const bidRes = applyClientAction({
           state,
@@ -2665,7 +2663,7 @@ describe('Server game adapter & registry', () => {
           connectedUids: connected,
           nowMs: simNow + 20,
         });
-        assert.equal(bidRes.ok, true);
+        assert.equal(bidRes.ok, true, bidRes.ok ? undefined : `${bidRes.code}: ${bidRes.message}`);
         simNow += 20;
       }
     }
