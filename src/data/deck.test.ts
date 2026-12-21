@@ -94,7 +94,11 @@ test('HOMEPAGE_CREW_FRIENDS, HOMEPAGE_CREW_CREATOR, and crew helpers stay consis
   assert.equal(HOMEPAGE_CREW_CREATOR.roleTitle, 'CEO');
   assert.equal(HOMEPAGE_CREW_CREATOR.isCreator, true);
   for (const c of [...HOMEPAGE_CREW_FRIENDS, HOMEPAGE_CREW_CREATOR]) {
-    assert.ok(c.imagePath.endsWith('_v3.webp'), `expected v3 asset path for ${c.id}, got ${c.imagePath}`);
+    const expectedSuffix = c.id === 'serpippiente' ? '_v4.webp' : '_v3.webp';
+    assert.ok(
+      c.imagePath.endsWith(expectedSuffix),
+      `expected ${expectedSuffix} asset path for ${c.id}, got ${c.imagePath}`
+    );
   }
 
   const seenOrders = new Set<string>();

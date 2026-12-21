@@ -90,6 +90,7 @@ import { chooseTressetteBotPlay } from './tressetteAi';
 import {
   chooseTressetteAnytimeBeersBotReaction,
   chooseTressetteImpatientBotReaction,
+  collectTressetteAutoBussoReactions,
   evaluateTressetteBotHandSummaryReaction,
   evaluateTressetteBotTrickReaction,
 } from './tressetteBotReactions';
@@ -316,6 +317,8 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
   const lastBotTrickReactionKeyRef = useRef<string>('');
   const lastBotSummaryReactionHandRef = useRef<number | null>(null);
   const lastManualRoundByBotRef = useRef<Record<string, number>>({});
+  const prevBussoRoundRef = useRef<number | null>(null);
+  const spokenBussoKeysRef = useRef<Set<string>>(new Set());
   const pendingBotTimersRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
   const unmountedRef = useRef<boolean>(false);
   const latestPlayersRef = useRef(match.players);
@@ -591,6 +594,8 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
         lastBotTrickReactionKeyRef.current = '';
         lastBotSummaryReactionHandRef.current = null;
         lastManualRoundByBotRef.current = {};
+        prevBussoRoundRef.current = null;
+        spokenBussoKeysRef.current.clear();
         playedSummarySoundHandRef.current = null;
         resetReactionsState();
         resetNudgeState();
@@ -872,6 +877,62 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
     [scheduleReactionBubble]
   );
 
+  const scheduleLocalBussoReaction = useCallback(
+    (playerId: string, emoji: string, text: string, delayMs: number) => {
+      scheduleReactionBubble(playerId, emoji, text, 'busso', delayMs);
+    },
+    [scheduleReactionBubble]
+  );
+
+  // Universal automatic "Busso" phrases for BOTH bots and human players at hand start
+  // (does NOT consume manual reaction quota or block ambient "Beers?").
+  useEffect(() => {
+    const seedText = `${roomCode ?? 'offline'}|${match.roundIndex}|${(
+      match.bussoPlayerIds ?? []
+    ).join(',')}`;
+    let state = 2166136261;
+    for (let i = 0; i < seedText.length; i++) {
+      state ^= seedText.charCodeAt(i);
+      state = Math.imul(state, 16777619);
+    }
+    const seededRng = () => {
+      state = (state + 0x6d2b79f5) | 0;
+      let t = Math.imul(state ^ (state >>> 15), 1 | state);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+
+    const { events, nextRoundIndex } = collectTressetteAutoBussoReactions({
+      phase: match.phase,
+      roundIndex: match.roundIndex,
+      trickIndex: match.trickIndex,
+      tableTrickLength: match.tableTrick.length,
+      players: match.players,
+      bussoPlayerIds: match.bussoPlayerIds,
+      allowHandFallback: !isOnline,
+      prevRoundIndex: prevBussoRoundRef.current,
+      spokenBussoKeys: spokenBussoKeysRef.current,
+      botPersonalities: Boolean(match.rules.botPersonalities),
+      rng: seededRng,
+    });
+    prevBussoRoundRef.current = nextRoundIndex;
+
+    events.forEach((ev, idx) => {
+      scheduleLocalBussoReaction(ev.playerId, ev.reaction.emoji, ev.reaction.text, 280 + idx * 320);
+    });
+  }, [
+    isOnline,
+    roomCode,
+    match.phase,
+    match.roundIndex,
+    match.trickIndex,
+    match.tableTrick.length,
+    match.players,
+    match.bussoPlayerIds,
+    match.rules.botPersonalities,
+    scheduleLocalBussoReaction,
+  ]);
+
   // Offline bot impatient reaction when human stalls
   useEffect(() => {
     if (isOnline) return;
@@ -879,7 +940,8 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
     if (isAutoLastCardTurn) return;
 
     const timerSec = match.rules.turnTimerSeconds;
-    const delayMs = timerSec > 0 ? Math.max(4500, Math.round(timerSec * 0.55 * 1000)) : 9500;
+    const delayMs =
+      timerSec > 0 ? Math.min(11_000, Math.max(7_000, Math.round(timerSec * 550))) : 11_000;
     const expectedTurnKey = turnKey;
 
     const timer = setTimeout(() => {
@@ -892,6 +954,7 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
       });
       if (!picked) return;
       lastBotImpatientTurnKeyRef.current = expectedTurnKey;
+      lastManualRoundByBotRef.current[picked.botId] = match.roundIndex;
       scheduleBotReaction(picked.botId, picked.reaction.emoji, picked.reaction.text, 0);
     }, delayMs);
 
@@ -900,6 +963,7 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
     isOnline,
     turnKey,
     match.phase,
+    match.roundIndex,
     match.rules.turnTimerSeconds,
     match.rules.botPersonalities,
     activePlayerId,
@@ -913,7 +977,7 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
     if (isOnline) return;
     if (match.phase !== 'PLAYING') return;
 
-    const delayMs = 2800 + Math.round(Math.random() * 9200);
+    const delayMs = 2400 + Math.round(Math.random() * 9100);
     const expectedRound = match.roundIndex;
 
     const timer = setTimeout(() => {

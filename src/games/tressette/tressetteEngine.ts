@@ -232,6 +232,8 @@ export interface TressetteMatchState {
   /** The unique player with the highest final score >= targetScore on GAME_OVER (null before GAME_OVER). */
   loserId: string | null;
   awardEvents?: TressetteAwardEvent[];
+  /** Player IDs whose dealt hand in the current round qualifies for automatic "Busso" (3-2-A same suit, or >= 3 of rank 3/2/1). */
+  bussoPlayerIds?: string[];
   premoves: TressettePremove[];
 }
 
@@ -663,6 +665,40 @@ export function detectTressetteHandArmadioKinds(
   return kinds;
 }
 
+export function hasTressetteBussoHand(hand: readonly CardInstance[]): boolean {
+  if (hand.length < 3) return false;
+  let ones = 0;
+  let twos = 0;
+  let threes = 0;
+  const suitMasks: Record<EngineSuit, number> = {
+    denari: 0,
+    coppe: 0,
+    spade: 0,
+    bastoni: 0,
+  };
+  for (const card of hand) {
+    if (card.rank === 1) {
+      ones += 1;
+      suitMasks[card.suit] |= 1;
+    } else if (card.rank === 2) {
+      twos += 1;
+      suitMasks[card.suit] |= 2;
+    } else if (card.rank === 3) {
+      threes += 1;
+      suitMasks[card.suit] |= 4;
+    }
+  }
+  if (ones >= 3 || twos >= 3 || threes >= 3) {
+    return true;
+  }
+  return (
+    suitMasks.denari === 7 ||
+    suitMasks.coppe === 7 ||
+    suitMasks.spade === 7 ||
+    suitMasks.bastoni === 7
+  );
+}
+
 export function dealTressetteHand(
   state: TressetteMatchState,
   rng: () => number = Math.random
@@ -675,12 +711,16 @@ export function dealTressetteHand(
 
   const handNumber = state.roundIndex + 1;
   const dealAwards: TressetteAwardEvent[] = [];
+  const bussoPlayerIds: string[] = [];
   let cursor = 0;
   const players: TressettePlayerState[] = state.players.map((p) => {
     const dealt = deck.slice(cursor, cursor + cardsPerPlayer);
     cursor += cardsPerPlayer;
     for (const kind of detectTressetteHandArmadioKinds(dealt)) {
       dealAwards.push({ kind, playerId: p.id, roundNumber: handNumber });
+    }
+    if (hasTressetteBussoHand(dealt)) {
+      bussoPlayerIds.push(p.id);
     }
     return {
       ...p,
@@ -710,6 +750,7 @@ export function dealTressetteHand(
     lastTrickWinnerId: null,
     lastTrickMessage: null,
     awardEvents: [...(state.awardEvents ?? []), ...dealAwards],
+    bussoPlayerIds,
     premoves: [],
   };
 }
@@ -770,6 +811,7 @@ export function createTressetteMatch(
     winnerIds: [],
     loserId: null,
     awardEvents: [],
+    bussoPlayerIds: [],
     premoves: [],
   };
 

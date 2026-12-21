@@ -295,7 +295,7 @@ export const HOMEPAGE_CREW_FRIENDS: readonly HomepageCrewCard[] = [
   { id: 'maurisio', name: 'Maurisio', roleTitle: 'Personal Trainer', imagePath: '/src/assets/images/crew_maurisio_v3.webp' },
   { id: 'balu', name: 'Balù', roleTitle: 'Capopagliaccio', imagePath: '/src/assets/images/crew_balu_v3.webp' },
   { id: 'tortyuga', name: 'Tortyuga', roleTitle: 'Commercialista', imagePath: '/src/assets/images/crew_tortyuga_v3.webp' },
-  { id: 'serpippiente', name: 'El Serpippiente', roleTitle: 'Direttore', imagePath: '/src/assets/images/crew_serpippiente_v3.webp' },
+  { id: 'serpippiente', name: 'El Serpippiente', roleTitle: 'Direttore', imagePath: '/src/assets/images/crew_serpippiente_v4.webp' },
 ];
 
 export const HOMEPAGE_CREW_CREATOR: HomepageCrewCard = {

@@ -4,9 +4,12 @@ import type { TressetteHandHistoryEntry, TressettePlayerState } from './tressett
 import {
   chooseTressetteAnytimeBeersBotReaction,
   chooseTressetteImpatientBotReaction,
+  collectTressetteAutoBussoReactions,
   evaluateTressetteBotHandSummaryReaction,
   evaluateTressetteBotTrickReaction,
+  hasTressetteBussoHand,
   TRESSETTE_ASSO_ATTACKER_PHRASES,
+  TRESSETTE_ASSO_TABLE_MOCK_PHRASES,
   TRESSETTE_ASSO_VICTIM_PHRASES,
   TRESSETTE_CAPPOTTO_MAKER_PHRASES,
   TRESSETTE_CAPPOTTO_VICTIM_PHRASES,
@@ -44,7 +47,7 @@ test('evaluateTressetteBotTrickReaction reacts to Asso di Bastoni dumped, eaten,
     makePlayer('b3', 'Jack Sparrow', true),
   ];
 
-  // 1. Bot dumps Asso di Bastoni onto human -> dumper bot taunts!
+  // 1. Bot dumps Asso di Bastoni onto human -> dumper bot taunts (includes 'Stecco!')
   const dumpedOnHuman = evaluateTressetteBotTrickReaction({
     completedTrick: [
       { playerId: 'h1', card: { id: 'denari-3', suit: 'denari', rank: 3 } },
@@ -57,9 +60,10 @@ test('evaluateTressetteBotTrickReaction reacts to Asso di Bastoni dumped, eaten,
   assert.ok(dumpedOnHuman);
   assert.equal(dumpedOnHuman.botId, 'b1');
   assert.equal(dumpedOnHuman.reason, 'asso_bastoni_dumped');
+  assert.equal(dumpedOnHuman.reaction.text, 'Stecco!');
   assert.ok((TRESSETTE_ASSO_ATTACKER_PHRASES as readonly string[]).includes(dumpedOnHuman.reaction.text));
 
-  // 2. Human dumps Asso di Bastoni onto bot -> victim bot complains!
+  // 2. Human dumps Asso di Bastoni onto bot -> victim bot complains (includes 'Stecco!' & 'Lo zì...')
   const humanDumpsOnBot = evaluateTressetteBotTrickReaction({
     completedTrick: [
       { playerId: 'b2', card: { id: 'denari-3', suit: 'denari', rank: 3 } },
@@ -67,17 +71,44 @@ test('evaluateTressetteBotTrickReaction reacts to Asso di Bastoni dumped, eaten,
     ],
     trickWinnerId: 'b2',
     players,
-    rng: () => 0.2,
+    rng: () => 0.6,
   });
   assert.ok(humanDumpsOnBot);
   assert.equal(humanDumpsOnBot.botId, 'b2');
   assert.equal(humanDumpsOnBot.reason, 'asso_bastoni_eaten');
+  assert.equal(humanDumpsOnBot.reaction.text, 'Stecco!');
   assert.ok((TRESSETTE_ASSO_VICTIM_PHRASES as readonly string[]).includes(humanDumpsOnBot.reaction.text));
 
-  // No Tressette bot pool ever contains Attonnato! or Serpiente!
+  // Verify exact parity with Bisca phrase pools (and zero Bisca-only leaks)
+  assert.deepEqual(TRESSETTE_ASSO_ATTACKER_PHRASES, [
+    'Stecco!',
+    'Godo!',
+    'Stai a fa il bambino',
+    'Gni gni gni',
+  ]);
+  assert.deepEqual(TRESSETTE_ASSO_VICTIM_PHRASES, ['Lo zì...', 'Stecco!']);
+  assert.deepEqual(TRESSETTE_ASSO_TABLE_MOCK_PHRASES, [
+    'Stecco!',
+    'Godo!',
+    'Stai a fa il bambino',
+    'Gni gni gni',
+  ]);
+  assert.deepEqual(TRESSETTE_CAPPOTTO_MAKER_PHRASES, [
+    'Godo!',
+    'Stai a fa il bambino',
+    'Gni gni gni',
+  ]);
+  assert.deepEqual(TRESSETTE_CAPPOTTO_VICTIM_PHRASES, ['Lo zì...']);
+  assert.deepEqual(TRESSETTE_TABLE_MOCK_PHRASES, [
+    'Godo!',
+    'Stai a fa il bambino',
+    'Gni gni gni',
+  ]);
+
   const allTressettePools = [
     ...TRESSETTE_ASSO_ATTACKER_PHRASES,
     ...TRESSETTE_ASSO_VICTIM_PHRASES,
+    ...TRESSETTE_ASSO_TABLE_MOCK_PHRASES,
     ...TRESSETTE_CAPPOTTO_MAKER_PHRASES,
     ...TRESSETTE_CAPPOTTO_VICTIM_PHRASES,
     ...TRESSETTE_TABLE_MOCK_PHRASES,
@@ -86,7 +117,7 @@ test('evaluateTressetteBotTrickReaction reacts to Asso di Bastoni dumped, eaten,
   assert.ok(!allTressettePools.includes('Attonnato!' as never));
   assert.ok(!allTressettePools.includes('Serpiente!' as never));
 
-  // 3. Human self-inflicts Asso di Bastoni -> table bot laughs!
+  // 3. Human self-inflicts Asso di Bastoni -> table bot reacts (even when rng > 0.55)
   const humanSelf = evaluateTressetteBotTrickReaction({
     completedTrick: [
       { playerId: 'h1', card: { id: 'bastoni-1', suit: 'bastoni', rank: 1 } },
@@ -94,13 +125,48 @@ test('evaluateTressetteBotTrickReaction reacts to Asso di Bastoni dumped, eaten,
     ],
     trickWinnerId: 'h1',
     players,
-    rng: () => 0.3,
+    rng: () => 0.1,
   });
   assert.ok(humanSelf);
   assert.equal(humanSelf.reason, 'asso_bastoni_table');
-  assert.ok((TRESSETTE_TABLE_MOCK_PHRASES as readonly string[]).includes(humanSelf.reaction.text));
+  assert.equal(humanSelf.reaction.text, 'Stecco!');
+  assert.ok((TRESSETTE_ASSO_TABLE_MOCK_PHRASES as readonly string[]).includes(humanSelf.reaction.text));
 
-  // 4. Quiet trick with low rng -> ambient "Beers?"
+  // 3b. Bot self-inflicts Asso di Bastoni -> victim can say 'Stecco!' or 'Lo zì...'
+  const botSelf = evaluateTressetteBotTrickReaction({
+    completedTrick: [
+      { playerId: 'b1', card: { id: 'bastoni-1', suit: 'bastoni', rank: 1 } },
+      { playerId: 'h1', card: { id: 'bastoni-4', suit: 'bastoni', rank: 4 } },
+    ],
+    trickWinnerId: 'b1',
+    players: players.slice(0, 2),
+    rng: () => 0.75,
+  });
+  assert.ok(botSelf);
+  assert.equal(botSelf.botId, 'b1');
+  assert.equal(botSelf.reason, 'asso_bastoni_self');
+  assert.equal(botSelf.reaction.text, 'Stecco!');
+
+  // 3c. Human dumps Asso di Bastoni on another human -> bystander bot always reacts when willing
+  const humanOnHuman = evaluateTressetteBotTrickReaction({
+    completedTrick: [
+      { playerId: 'h1', card: { id: 'bastoni-1', suit: 'bastoni', rank: 1 } },
+      { playerId: 'h2', card: { id: 'bastoni-3', suit: 'bastoni', rank: 3 } },
+    ],
+    trickWinnerId: 'h2',
+    players: [
+      makePlayer('h1', 'Claudio', false),
+      makePlayer('h2', 'Marco', false),
+      makePlayer('b1', 'Barbossa', true),
+    ],
+    rng: () => 0.9,
+  });
+  assert.ok(humanOnHuman);
+  assert.equal(humanOnHuman.botId, 'b1');
+  assert.equal(humanOnHuman.reason, 'asso_bastoni_table');
+  assert.ok((TRESSETTE_ASSO_TABLE_MOCK_PHRASES as readonly string[]).includes(humanOnHuman.reaction.text));
+
+  // 4. Quiet trick with rng < 0.14 (aligned with Bisca) -> ambient "Beers?"
   const beers = evaluateTressetteBotTrickReaction({
     completedTrick: [
       { playerId: 'h1', card: { id: 'denari-4', suit: 'denari', rank: 4 } },
@@ -109,7 +175,7 @@ test('evaluateTressetteBotTrickReaction reacts to Asso di Bastoni dumped, eaten,
     trickWinnerId: 'b1',
     players,
     allowRandomBeers: true,
-    rng: () => 0.05,
+    rng: () => 0.13,
   });
   assert.ok(beers);
   assert.equal(beers.reason, 'random_beers');
@@ -178,11 +244,12 @@ test('evaluateTressetteBotHandSummaryReaction reacts to Cappotto and heavy Sciac
   const sciacReaction = evaluateTressetteBotHandSummaryReaction({
     handEntry: heavySciacquone,
     players,
-    rng: () => 0.1,
+    rng: () => 0.9,
   });
   assert.ok(sciacReaction);
   assert.equal(sciacReaction.botId, 'b2');
   assert.equal(sciacReaction.reason, 'heavy_sciacquone_victim');
+  assert.equal(sciacReaction.reaction.text, 'Lo zì...');
 
   // Light Sciacquone (+1 extra pt -> no reaction)
   const lightSciacquone: TressetteHandHistoryEntry = {
@@ -275,4 +342,220 @@ test('impatient prompts, alternating Beers quota, and Cotton quiet chatter rate 
   }
   assert.equal(spokeOff, 200);
   assert.ok(spokeOn >= 20 && spokeOn <= 65, `Cotton should speak ~20% of the time (got ${spokeOn}/200)`);
+});
+
+test('hasTressetteBussoHand detects 3-2-A same suit and >= 3 of rank 3, 2, or 1', () => {
+  // Napoli (3, 2, A of same suit)
+  assert.equal(
+    hasTressetteBussoHand([
+      { id: 'denari-3', suit: 'denari', rank: 3 },
+      { id: 'denari-2', suit: 'denari', rank: 2 },
+      { id: 'denari-1', suit: 'denari', rank: 1 },
+    ]),
+    true
+  );
+  assert.equal(
+    hasTressetteBussoHand([
+      { id: 'bastoni-1', suit: 'bastoni', rank: 1 },
+      { id: 'coppe-5', suit: 'coppe', rank: 5 },
+      { id: 'bastoni-3', suit: 'bastoni', rank: 3 },
+      { id: 'spade-7', suit: 'spade', rank: 7 },
+      { id: 'bastoni-2', suit: 'bastoni', rank: 2 },
+    ]),
+    true
+  );
+
+  // Bongiochi: three 3s, three 2s, three 1s, four 1s
+  assert.equal(
+    hasTressetteBussoHand([
+      { id: 'denari-3', suit: 'denari', rank: 3 },
+      { id: 'coppe-3', suit: 'coppe', rank: 3 },
+      { id: 'bastoni-3', suit: 'bastoni', rank: 3 },
+    ]),
+    true
+  );
+  assert.equal(
+    hasTressetteBussoHand([
+      { id: 'denari-2', suit: 'denari', rank: 2 },
+      { id: 'spade-2', suit: 'spade', rank: 2 },
+      { id: 'bastoni-2', suit: 'bastoni', rank: 2 },
+    ]),
+    true
+  );
+  assert.equal(
+    hasTressetteBussoHand([
+      { id: 'denari-1', suit: 'denari', rank: 1 },
+      { id: 'coppe-1', suit: 'coppe', rank: 1 },
+      { id: 'spade-1', suit: 'spade', rank: 1 },
+    ]),
+    true
+  );
+  assert.equal(
+    hasTressetteBussoHand([
+      { id: 'denari-1', suit: 'denari', rank: 1 },
+      { id: 'coppe-1', suit: 'coppe', rank: 1 },
+      { id: 'spade-1', suit: 'spade', rank: 1 },
+      { id: 'bastoni-1', suit: 'bastoni', rank: 1 },
+    ]),
+    true
+  );
+
+  // Negative cases
+  assert.equal(
+    hasTressetteBussoHand([
+      { id: 'denari-3', suit: 'denari', rank: 3 },
+      { id: 'denari-2', suit: 'denari', rank: 2 },
+      { id: 'coppe-1', suit: 'coppe', rank: 1 },
+    ]),
+    false
+  );
+  assert.equal(
+    hasTressetteBussoHand([
+      { id: 'spade-10', suit: 'spade', rank: 10 },
+      { id: 'spade-9', suit: 'spade', rank: 9 },
+      { id: 'spade-8', suit: 'spade', rank: 8 },
+    ]),
+    false
+  );
+  assert.equal(
+    hasTressetteBussoHand([
+      { id: 'denari-3', suit: 'denari', rank: 3 },
+      { id: 'denari-2', suit: 'denari', rank: 2 },
+    ]),
+    false
+  );
+});
+
+test('collectTressetteAutoBussoReactions fires once per hand, avoids masked online hands, and respects Cotton chatter rate', () => {
+  const players: TressettePlayerState[] = [
+    {
+      ...makePlayer('h1', 'Claudio', false),
+      hand: [
+        { id: 'denari-3', suit: 'denari', rank: 3 },
+        { id: 'denari-2', suit: 'denari', rank: 2 },
+        { id: 'denari-1', suit: 'denari', rank: 1 },
+      ],
+    },
+    {
+      ...makePlayer('b1', 'Barbossa', true),
+      hand: [
+        { id: 'bastoni-1', suit: 'bastoni', rank: 1 },
+        { id: 'bastoni-1-dup', suit: 'bastoni', rank: 1 },
+        { id: 'bastoni-1-dup2', suit: 'bastoni', rank: 1 },
+      ],
+    },
+    {
+      ...makePlayer('c1', 'Cotton', true),
+      hand: [
+        { id: 'coppe-3', suit: 'coppe', rank: 3 },
+        { id: 'spade-3', suit: 'spade', rank: 3 },
+        { id: 'bastoni-3', suit: 'bastoni', rank: 3 },
+      ],
+    },
+  ];
+
+  // Fresh Hand 0 mount with server bussoPlayerIds fires for h1 and b1 (once)
+  const spoken = new Set<string>();
+  const step0 = collectTressetteAutoBussoReactions({
+    phase: 'PLAYING',
+    roundIndex: 0,
+    trickIndex: 0,
+    tableTrickLength: 0,
+    players,
+    bussoPlayerIds: ['h1', 'b1'],
+    allowHandFallback: false,
+    prevRoundIndex: null,
+    spokenBussoKeys: spoken,
+  });
+  assert.deepEqual(
+    step0.events.map((e) => [e.playerId, e.reaction.emoji, e.reaction.text]),
+    [
+      ['h1', '🚪', 'Busso'],
+      ['b1', '🚪', 'Busso'],
+    ]
+  );
+
+  // Re-render on same hand does NOT re-emit
+  const repeat0 = collectTressetteAutoBussoReactions({
+    phase: 'PLAYING',
+    roundIndex: 0,
+    trickIndex: 0,
+    tableTrickLength: 0,
+    players,
+    bussoPlayerIds: ['h1', 'b1'],
+    allowHandFallback: false,
+    prevRoundIndex: step0.nextRoundIndex,
+    spokenBussoKeys: spoken,
+  });
+  assert.equal(repeat0.events.length, 0);
+
+  // Mid-hand rejoin suppresses stale replay
+  const midSpoken = new Set<string>();
+  const midMount = collectTressetteAutoBussoReactions({
+    phase: 'PLAYING',
+    roundIndex: 1,
+    trickIndex: 2,
+    tableTrickLength: 1,
+    players,
+    bussoPlayerIds: ['h1', 'b1'],
+    allowHandFallback: false,
+    prevRoundIndex: null,
+    spokenBussoKeys: midSpoken,
+  });
+  assert.equal(midMount.events.length, 0);
+
+  // Transition to Hand 1 fires again for server-flagged busso players
+  const nextHand = collectTressetteAutoBussoReactions({
+    phase: 'PLAYING',
+    roundIndex: 1,
+    trickIndex: 0,
+    tableTrickLength: 0,
+    players,
+    bussoPlayerIds: ['h1'],
+    allowHandFallback: false,
+    prevRoundIndex: step0.nextRoundIndex,
+    spokenBussoKeys: spoken,
+  });
+  assert.deepEqual(
+    nextHand.events.map((e) => [e.playerId, e.reaction.text]),
+    [['h1', 'Busso']]
+  );
+
+  // Online mode with allowHandFallback: false and bussoPlayerIds: [] never triggers on masked bastoni-1 cards
+  const onlineMasked = collectTressetteAutoBussoReactions({
+    phase: 'PLAYING',
+    roundIndex: 0,
+    trickIndex: 0,
+    tableTrickLength: 0,
+    players,
+    bussoPlayerIds: [],
+    allowHandFallback: false,
+    prevRoundIndex: null,
+    spokenBussoKeys: new Set<string>(),
+  });
+  assert.equal(onlineMasked.events.length, 0);
+
+  // Cotton chatter rate (~20%) applies when botPersonalities is ON, while human always speaks
+  const rng = makeSeededRng(77);
+  let humanSpoke = 0;
+  let cottonSpoke = 0;
+  for (let i = 0; i < 200; i++) {
+    const res = collectTressetteAutoBussoReactions({
+      phase: 'PLAYING',
+      roundIndex: i,
+      trickIndex: 0,
+      tableTrickLength: 0,
+      players,
+      bussoPlayerIds: ['h1', 'c1'],
+      allowHandFallback: false,
+      prevRoundIndex: null,
+      spokenBussoKeys: new Set<string>(),
+      botPersonalities: true,
+      rng,
+    });
+    if (res.events.some((e) => e.playerId === 'h1')) humanSpoke++;
+    if (res.events.some((e) => e.playerId === 'c1')) cottonSpoke++;
+  }
+  assert.equal(humanSpoke, 200);
+  assert.ok(cottonSpoke >= 20 && cottonSpoke <= 65, `Cotton Busso chatter rate ~20% (got ${cottonSpoke}/200)`);
 });

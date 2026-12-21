@@ -7,6 +7,11 @@ import {
   type TressetteMatchState,
 } from '../../../src/games/tressette/tressetteEngine';
 import {
+  TRESSETTE_ASSO_ATTACKER_PHRASES,
+  TRESSETTE_ASSO_TABLE_MOCK_PHRASES,
+  TRESSETTE_ASSO_VICTIM_PHRASES,
+} from '../../../src/games/tressette/tressetteBotReactions';
+import {
   isBiscaRules,
   isTressetteMatchState,
   isTressetteRules,
@@ -1050,5 +1055,107 @@ describe('Tressette server adapter & multi-game room lifecycle', () => {
     assert.equal(hostSummary.badges.serpiente, 1);
     const bot1Summary = summary.find((s) => s.playerId === m.players[1].id)!;
     assert.equal(bot1Summary.badges.armadio, 1);
+  });
+
+  it('preserves server-computed bussoPlayerIds while masking opponent hands and emits Stecco!-eligible reactions on Asso di Bastoni', () => {
+    const t0 = 1_700_000_000_000;
+    const { state } = createInitialRoomState({
+      roomCode: 'BUSSOS',
+      hostUid: 'pirate_p1_0001',
+      hostName: 'Claudio',
+      gameType: 'tressette_perdere',
+      nowMs: t0,
+    });
+    const connected = new Set(['pirate_p1_0001']);
+    for (let i = 0; i < 3; i++) {
+      applyClientAction({
+        state,
+        uid: 'pirate_p1_0001',
+        msg: { type: 'add_bot' },
+        connectedUids: connected,
+        nowMs: t0 + 10 + i,
+      });
+    }
+    applyClientAction({
+      state,
+      uid: 'pirate_p1_0001',
+      msg: { type: 'start_match' },
+      connectedUids: connected,
+      nowMs: t0 + 30,
+    });
+
+    const m = asTressetteMatch(state);
+    // Explicitly flag one bot seat as having a Busso hand and verify sanitize keeps bussoPlayerIds while masking hands
+    m.bussoPlayerIds = [m.players[1].id];
+    m.awardEvents = [{ kind: 'armadio', playerId: m.players[1].id, roundNumber: 1 }];
+    const view = sanitizeTressetteMatchForViewer(m, 'pirate_p1_0001');
+    assert.deepEqual(view.bussoPlayerIds, [m.players[1].id]);
+    assert.equal(
+      view.players[1].hand.every((c) => c.id.startsWith('hidden-')),
+      true,
+      'Opponent hands must remain masked even when player is flagged in bussoPlayerIds'
+    );
+    assert.equal(
+      view.awardEvents?.some((ev) => ev.kind === 'armadio'),
+      false,
+      'Secret armadio badge event must stay hidden before GAME_OVER'
+    );
+
+    // Trigger an online TRICK_COMPLETE with Asso di Bastoni and verify server botReaction comes from Stecco!-eligible pools
+    const hostIdx = m.players.findIndex((p) => p.id === 'pirate_p1_0001');
+    const bot1Idx = (hostIdx + 1) % 4;
+    const bot2Idx = (hostIdx + 2) % 4;
+    const bot3Idx = (hostIdx + 3) % 4;
+    m.phase = 'PLAYING';
+    m.trickIndex = 2;
+    m.leadPlayerIndex = hostIdx;
+    m.turnIndex = hostIdx;
+    m.tableTrick = [];
+    m.players[hostIdx].hand = [
+      { id: 'bastoni-3', suit: 'bastoni', rank: 3 },
+      { id: 'denari-4', suit: 'denari', rank: 4 },
+    ];
+    m.players[bot1Idx].hand = [
+      { id: 'bastoni-1', suit: 'bastoni', rank: 1 },
+      { id: 'coppe-5', suit: 'coppe', rank: 5 },
+    ];
+    m.players[bot2Idx].hand = [
+      { id: 'bastoni-4', suit: 'bastoni', rank: 4 },
+      { id: 'coppe-6', suit: 'coppe', rank: 6 },
+    ];
+    m.players[bot3Idx].hand = [
+      { id: 'bastoni-5', suit: 'bastoni', rank: 5 },
+      { id: 'coppe-7', suit: 'coppe', rank: 7 },
+    ];
+
+    state.botReaction = undefined;
+    state.lastTrickReactionKey = '';
+    const played = applyClientAction({
+      state,
+      uid: 'pirate_p1_0001',
+      msg: { type: 'play_card', cardId: 'bastoni-3', roundIndex: 0, turnIndex: hostIdx },
+      connectedUids: connected,
+      nowMs: t0 + 100,
+    });
+    assert.equal(played.ok, true);
+
+    let stepNow = t0 + 200;
+    for (let i = 0; i < 3; i++) {
+      stepNow = (state.nextBotActionAt ?? stepNow) + 5;
+      processServerAlarmTick(state, connected, stepNow);
+    }
+
+    assert.equal(asTressetteMatch(state).phase, 'TRICK_COMPLETE');
+    assert.ok(state.botReaction, 'Expected online botReaction on Asso di Bastoni trick');
+    const eligibleTexts = new Set<string>([
+      ...TRESSETTE_ASSO_ATTACKER_PHRASES,
+      ...TRESSETTE_ASSO_VICTIM_PHRASES,
+      ...TRESSETTE_ASSO_TABLE_MOCK_PHRASES,
+    ]);
+    assert.ok(
+      eligibleTexts.has(state.botReaction!.text),
+      `Unexpected online bot reaction text: ${state.botReaction!.text}`
+    );
+    assert.equal(eligibleTexts.has('Stecco!'), true);
   });
 });

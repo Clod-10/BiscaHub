@@ -4,11 +4,15 @@ import {
 } from '../../utils/handHelpers';
 import { getBotReactionChatterRate } from '../bisca/botPersonalities';
 import {
+  hasTressetteBussoHand,
   isAssoDiBastoni,
   type TressetteHandHistoryEntry,
+  type TressetteMatchState,
   type TressettePlayedCard,
   type TressettePlayerState,
 } from './tressetteEngine';
+
+export { hasTressetteBussoHand };
 
 export function getTressetteReactionByText(text: string): PirateQuickReaction {
   const found = TRESSETTE_QUICK_REACTIONS.find((r) => r.text === text);
@@ -58,6 +62,7 @@ export interface TressetteBotSummaryReactionDecision {
 }
 
 export const TRESSETTE_ASSO_ATTACKER_PHRASES = [
+  'Stecco!',
   'Godo!',
   'Stai a fa il bambino',
   'Gni gni gni',
@@ -65,23 +70,29 @@ export const TRESSETTE_ASSO_ATTACKER_PHRASES = [
 
 export const TRESSETTE_ASSO_VICTIM_PHRASES = [
   'Lo zì...',
+  'Stecco!',
+] as const;
+
+export const TRESSETTE_ASSO_TABLE_MOCK_PHRASES = [
+  'Stecco!',
+  'Godo!',
   'Stai a fa il bambino',
   'Gni gni gni',
 ] as const;
 
 export const TRESSETTE_CAPPOTTO_MAKER_PHRASES = [
   'Godo!',
+  'Stai a fa il bambino',
   'Gni gni gni',
 ] as const;
 
 export const TRESSETTE_CAPPOTTO_VICTIM_PHRASES = [
   'Lo zì...',
-  'Stai a fa il bambino',
-  'Gni gni gni',
 ] as const;
 
 export const TRESSETTE_TABLE_MOCK_PHRASES = [
   'Godo!',
+  'Stai a fa il bambino',
   'Gni gni gni',
 ] as const;
 
@@ -91,6 +102,91 @@ export const TRESSETTE_IMPATIENT_PHRASES = [
 ] as const;
 
 export const TRESSETTE_HEAVY_SCIACQUONE_EXTRA_THRESHOLD = 3;
+
+export interface TressetteAutoBussoReactionEvent {
+  playerId: string;
+  reaction: PirateQuickReaction;
+}
+
+/**
+ * Collects universal automatic "Busso" reactions at the start of a hand for both
+ * humans and bots. In online mode (`allowHandFallback: false`), relies strictly on
+ * server-computed `bussoPlayerIds` so masked opponent hands are never inspected.
+ */
+export function collectTressetteAutoBussoReactions(params: {
+  phase: TressetteMatchState['phase'];
+  roundIndex: number;
+  trickIndex: number;
+  tableTrickLength: number;
+  players: readonly TressettePlayerState[];
+  bussoPlayerIds?: readonly string[];
+  allowHandFallback?: boolean;
+  prevRoundIndex: number | null;
+  spokenBussoKeys: Set<string>;
+  botPersonalities?: boolean;
+  rng?: () => number;
+}): {
+  events: TressetteAutoBussoReactionEvent[];
+  nextRoundIndex: number;
+} {
+  const {
+    phase,
+    roundIndex,
+    trickIndex,
+    tableTrickLength,
+    players,
+    bussoPlayerIds,
+    allowHandFallback = false,
+    prevRoundIndex,
+    spokenBussoKeys,
+    botPersonalities = false,
+    rng = Math.random,
+  } = params;
+
+  const bussoIds =
+    bussoPlayerIds !== undefined
+      ? new Set(bussoPlayerIds)
+      : allowHandFallback
+        ? new Set(players.filter((p) => hasTressetteBussoHand(p.hand)).map((p) => p.id))
+        : new Set<string>();
+
+  if (phase !== 'PLAYING') {
+    return { events: [], nextRoundIndex: roundIndex };
+  }
+
+  const isNewRoundTransition = prevRoundIndex !== null && roundIndex !== prevRoundIndex;
+  const isFreshHandStart = trickIndex === 0 && tableTrickLength === 0;
+
+  if (prevRoundIndex === null && !isFreshHandStart) {
+    for (const id of bussoIds) {
+      spokenBussoKeys.add(`${roundIndex}-${id}`);
+    }
+    return { events: [], nextRoundIndex: roundIndex };
+  }
+
+  if (!isNewRoundTransition && !isFreshHandStart) {
+    return { events: [], nextRoundIndex: roundIndex };
+  }
+
+  const events: TressetteAutoBussoReactionEvent[] = [];
+  const bussoReaction = getTressetteReactionByText('Busso');
+
+  for (const p of players) {
+    if (!bussoIds.has(p.id)) continue;
+    const bussoKey = `${roundIndex}-${p.id}`;
+    if (spokenBussoKeys.has(bussoKey)) continue;
+    spokenBussoKeys.add(bussoKey);
+    if (p.isBot && !shouldTressetteBotSpeak(p, botPersonalities, rng)) {
+      continue;
+    }
+    events.push({
+      playerId: p.id,
+      reaction: bussoReaction,
+    });
+  }
+
+  return { events, nextRoundIndex: roundIndex };
+}
 
 /**
  * Evaluates a pirate quick reaction after a Tressette trick completes:
@@ -162,14 +258,14 @@ export function evaluateTressetteBotTrickReaction(params: {
         };
       }
 
-      // Neither dumper nor victim is a speaking bot: another bot at the table may laugh
+      // Neither dumper nor victim is a speaking bot: another bot at the table reacts
       const bystanderIds = Array.from(botById.keys()).filter(
         (id) => id !== dumperId && id !== victimId && isWillingBot(id)
       );
-      if (bystanderIds.length > 0 && rng() < 0.55) {
+      if (bystanderIds.length > 0) {
         return {
           botId: pickRandom(bystanderIds, rng),
-          reaction: getTressetteReactionByText(pickRandom(TRESSETTE_TABLE_MOCK_PHRASES, rng)),
+          reaction: getTressetteReactionByText(pickRandom(TRESSETTE_ASSO_TABLE_MOCK_PHRASES, rng)),
           reason: 'asso_bastoni_table',
         };
       }
@@ -184,21 +280,21 @@ export function evaluateTressetteBotTrickReaction(params: {
     if (victimCanSpeak && (bystanderIds.length === 0 || rng() < 0.5)) {
       return {
         botId: victimId,
-        reaction: getTressetteReactionByText('Lo zì...'),
+        reaction: getTressetteReactionByText(pickRandom(TRESSETTE_ASSO_VICTIM_PHRASES, rng)),
         reason: 'asso_bastoni_self',
       };
     }
     if (bystanderIds.length > 0) {
       return {
         botId: pickRandom(bystanderIds, rng),
-        reaction: getTressetteReactionByText(pickRandom(TRESSETTE_TABLE_MOCK_PHRASES, rng)),
+        reaction: getTressetteReactionByText(pickRandom(TRESSETTE_ASSO_TABLE_MOCK_PHRASES, rng)),
         reason: 'asso_bastoni_table',
       };
     }
     return null;
   }
 
-  if (allowRandomBeers && rng() < 0.12) {
+  if (allowRandomBeers && rng() < 0.14) {
     const willingIds = Array.from(botById.keys()).filter((id) => isWillingBot(id));
     if (willingIds.length === 0) return null;
     return {
@@ -289,7 +385,7 @@ export function evaluateTressetteBotHandSummaryReaction(params: {
   if (isWillingBot(victimId)) {
     return {
       botId: victimId,
-      reaction: getTressetteReactionByText(pickRandom(TRESSETTE_ASSO_VICTIM_PHRASES, rng)),
+      reaction: getTressetteReactionByText(pickRandom(TRESSETTE_CAPPOTTO_VICTIM_PHRASES, rng)),
       reason: 'heavy_sciacquone_victim',
     };
   }

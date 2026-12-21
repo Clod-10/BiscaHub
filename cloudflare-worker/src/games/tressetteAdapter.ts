@@ -92,7 +92,7 @@ function pruneIllegalActivePremove(match: TressetteMatchState): TressetteMatchSt
  *   so inspecting network payloads never leaks opponent hand composition.
  * - Public deck/round metadata (`exposedRemovedCard` in 7p, `removedCards`,
  *   `knownVoidSuitsByPlayer`, `tableTrick`, `lastTrick`, `playedInRound`, `history`,
- *   `leggeIvanUsed`) stays intact for every viewer.
+ *   `leggeIvanUsed`, `bussoPlayerIds`) stays intact for every viewer.
  */
 export function sanitizeTressetteMatchForViewer(
   match: TressetteMatchState,
