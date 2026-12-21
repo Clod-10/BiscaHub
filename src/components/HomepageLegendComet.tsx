@@ -24,6 +24,7 @@ interface CometGeometry {
   vh: number;
   ex: number;
   ey: number;
+  textRect: { left: number; top: number; width: number; height: number } | null;
   samples: CurveSample[];
 }
 
@@ -86,6 +87,7 @@ function cubicBezierPoint(
 }
 
 function buildCometGeometry(
+  textEl: HTMLElement | null,
   endStarEl: HTMLElement | null,
   targetRoot: HTMLElement | null
 ): CometGeometry | null {
@@ -93,6 +95,17 @@ function buildCometGeometry(
 
   const endStarRect = endStarEl.getBoundingClientRect();
   if (endStarRect.width === 0 && endStarRect.height === 0) return null;
+
+  const rawTextRect = textEl?.getBoundingClientRect();
+  const textRect =
+    rawTextRect && rawTextRect.width > 0 && rawTextRect.height > 0
+      ? {
+          left: rawTextRect.left,
+          top: rawTextRect.top,
+          width: rawTextRect.width,
+          height: rawTextRect.height,
+        }
+      : null;
 
   const mobileFan = targetRoot.querySelector<HTMLElement>('[data-testid="homepage-showcase-mobile"]');
   const desktopFan = targetRoot.querySelector<HTMLElement>('[data-testid="homepage-showcase-desktop"]');
@@ -164,7 +177,7 @@ function buildCometGeometry(
     };
   });
 
-  return { vw, vh, ex, ey, samples };
+  return { vw, vh, ex, ey, textRect, samples };
 }
 
 function sampleAtArc(samples: CurveSample[], sRaw: number): CurveSample {
@@ -252,7 +265,11 @@ export const HomepageLegendComet: React.FC<HomepageLegendCometProps> = ({
     if (document.hidden) return;
     if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
 
-    const built = buildCometGeometry(legendEndStarRef.current, targetContainerRef.current);
+    const built = buildCometGeometry(
+      legendTextRef.current,
+      legendEndStarRef.current,
+      targetContainerRef.current
+    );
     if (!built) return;
     setGeometry(built);
   }, [
@@ -353,7 +370,11 @@ export const HomepageLegendComet: React.FC<HomepageLegendCometProps> = ({
           }
           textEl.style.setProperty('--legend-sweep-pos', `${posPct.toFixed(2)}%`);
           const glowStrength = Math.sin(t * Math.PI);
-          textEl.style.filter = `drop-shadow(0 0 ${(glowStrength * 10).toFixed(1)}px rgba(255, 232, 150, ${(glowStrength * 0.48).toFixed(2)}))`;
+          const innerR = (4 + glowStrength * 10).toFixed(1);
+          const outerR = (10 + glowStrength * 22).toFixed(1);
+          const innerA = (0.38 + glowStrength * 0.54).toFixed(2);
+          const outerA = (0.2 + glowStrength * 0.44).toFixed(2);
+          textEl.style.filter = `drop-shadow(0 0 ${innerR}px rgba(255, 246, 204, ${innerA})) drop-shadow(0 0 ${outerR}px rgba(245, 196, 84, ${outerA})) brightness(${(1 + glowStrength * 0.24).toFixed(2)})`;
         } else if (elapsed > TEXT_START_MS + TEXT_DUR_MS) {
           if (textEl.classList.contains('homepage-legend-sweeping')) {
             textEl.classList.remove('homepage-legend-sweeping');
@@ -375,8 +396,35 @@ export const HomepageLegendComet: React.FC<HomepageLegendCometProps> = ({
         }
       }
 
-      // 4. Canvas 2D tapered comet flight, impact, stardust & gradual tail fade
+      // 4. Canvas 2D glow sweep over legend text + tapered comet flight, impact, stardust & gradual tail fade
       ctx.clearRect(0, 0, geometry.vw, geometry.vh);
+
+      if (
+        geometry.textRect &&
+        elapsed >= TEXT_START_MS &&
+        elapsed <= TEXT_START_MS + TEXT_DUR_MS
+      ) {
+        const t = (elapsed - TEXT_START_MS) / TEXT_DUR_MS;
+        const glowX = geometry.textRect.left + geometry.textRect.width * t;
+        const glowY = geometry.textRect.top + geometry.textRect.height * 0.5;
+        const rx = 52;
+        const ry = Math.max(16, geometry.textRect.height * 0.72);
+        const haloAlpha = 0.24 * Math.sin(t * Math.PI);
+
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.translate(glowX, glowY);
+        ctx.scale(rx, ry);
+        const textHaloGrad = ctx.createRadialGradient(0, 0, 0, 0, 0, 1);
+        textHaloGrad.addColorStop(0, `rgba(255, 250, 224, ${haloAlpha.toFixed(3)})`);
+        textHaloGrad.addColorStop(0.5, `rgba(245, 208, 120, ${(haloAlpha * 0.52).toFixed(3)})`);
+        textHaloGrad.addColorStop(1, 'rgba(212, 167, 74, 0)');
+        ctx.fillStyle = textHaloGrad;
+        ctx.beginPath();
+        ctx.arc(0, 0, 1, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
 
       if (elapsed >= COMET_START_MS) {
         const cometElapsed = elapsed - COMET_START_MS;
