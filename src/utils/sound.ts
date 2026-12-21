@@ -1236,43 +1236,7 @@ class SoundEngine {
     });
   }
 
-  playVictoryDoubloons() {
-    const ctx = this.ensureCtx();
-    if (!ctx) return;
-    const now = ctx.currentTime;
-
-    // Warm victory major chord
-    [523.25, 659.25, 783.99, 1046.5].forEach((freq, idx) => {
-      const t0 = now + idx * 0.055;
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = 'triangle';
-      osc.frequency.setValueAtTime(freq, t0);
-      gain.gain.setValueAtTime(0.001, t0);
-      gain.gain.linearRampToValueAtTime(0.055, t0 + 0.014);
-      gain.gain.exponentialRampToValueAtTime(0.001, t0 + 0.48);
-      osc.connect(gain).connect(ctx.destination);
-      osc.start(t0);
-      osc.stop(t0 + 0.5);
-    });
-
-    // Crisp metallic golden doubloon clinks
-    [1760, 2093, 2637, 3136].forEach((freq, idx) => {
-      const t0 = now + 0.04 + idx * 0.068;
-      const coin = ctx.createOscillator();
-      const coinGain = ctx.createGain();
-      coin.type = 'sine';
-      coin.frequency.setValueAtTime(freq, t0);
-      coinGain.gain.setValueAtTime(0.0001, t0);
-      coinGain.gain.linearRampToValueAtTime(0.038, t0 + 0.004);
-      coinGain.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.28);
-      coin.connect(coinGain).connect(ctx.destination);
-      coin.start(t0);
-      coin.stop(t0 + 0.3);
-    });
-  }
-
-  playCardShuffle(cardCount: number = 6) {
+  playCardShuffle(cardCount: number = 6, stepMs: number = 100) {
     const ctx = this.ensureCtx();
     if (!ctx) return;
     const now = ctx.currentTime;
@@ -1280,7 +1244,7 @@ class SoundEngine {
 
     // 1. Soft papery riffle shuffle (7 crisp fluttering snaps)
     for (let i = 0; i < 7; i++) {
-      const t0 = now + i * 0.028;
+      const t0 = now + i * 0.032;
       const noise = ctx.createBufferSource();
       noise.buffer = riffleBuf;
       const filter = ctx.createBiquadFilter();
@@ -1298,9 +1262,10 @@ class SoundEngine {
 
     // 2. Subtle sequential card-deal slide ticks matching cards flying into hand
     const ticks = Math.min(10, Math.max(1, Math.round(cardCount)));
+    const stepSec = Math.max(0.05, Math.min(0.18, stepMs / 1000));
     const tickBuf = this.createShortNoiseBuffer(ctx, 0.04);
     for (let i = 0; i < ticks; i++) {
-      const t0 = now + 0.17 + i * 0.06;
+      const t0 = now + 0.19 + i * stepSec;
       const noise = ctx.createBufferSource();
       noise.buffer = tickBuf;
       const filter = ctx.createBiquadFilter();

@@ -61,6 +61,15 @@ test('resolveAndroidBackAction handles overlays, chat, match, lobby confirm, and
     resolveAndroidBackAction({
       screen: 'TITLE',
       chatOpen: false,
+      crewSpotlightOpen: true,
+      isSoftKeyboardOpen: false,
+    }),
+    'close_crew_spotlight'
+  );
+  assert.equal(
+    resolveAndroidBackAction({
+      screen: 'TITLE',
+      chatOpen: false,
       downloadModalOpen: true,
       isSoftKeyboardOpen: false,
     }),
@@ -155,9 +164,19 @@ test('resolveAndroidBackAction handles overlays, chat, match, lobby confirm, and
 
 test('hasInAppBackTarget and willStillHaveBackTargetAfterAction track mobile web history guard accurately', () => {
   assert.equal(hasInAppBackTarget({ screen: 'TITLE', chatOpen: false }), false);
+  assert.equal(hasInAppBackTarget({ screen: 'TITLE', chatOpen: false, crewSpotlightOpen: true }), true);
   assert.equal(hasInAppBackTarget({ screen: 'TITLE', chatOpen: false, rulesOpen: true }), true);
   assert.equal(hasInAppBackTarget({ screen: 'LOBBY', chatOpen: false }), true);
   assert.equal(hasInAppBackTarget({ screen: 'PLAYING', chatOpen: false }), true);
+
+  // Closing Crew Spotlight on clean Homepage leaves no more in-app targets
+  assert.equal(
+    willStillHaveBackTargetAfterAction(
+      { screen: 'TITLE', chatOpen: false, crewSpotlightOpen: true },
+      'close_crew_spotlight'
+    ),
+    false
+  );
 
   // Closing Rules on clean Homepage leaves no more in-app targets
   assert.equal(
@@ -215,6 +234,7 @@ test('installMobileBackNavigationController wires native Capacitor Android backB
   let exitCalls = 0;
   let closeChatCalls = 0;
   let closeRulesCalls = 0;
+  let closeCrewSpotlightCalls = 0;
   let openLobbyConfirmCalls = 0;
   let closeLobbyConfirmCalls = 0;
   let tableBackCalls = 0;
@@ -222,6 +242,7 @@ test('installMobileBackNavigationController wires native Capacitor Android backB
   let currentScreen: AndroidBackScreen = 'TITLE';
   let currentChatOpen = false;
   let currentRulesOpen = false;
+  let currentCrewSpotlightOpen = false;
   let currentConfirmLeaveLobby = false;
 
   const mockWin: CapacitorBackCapableWindow = {
@@ -253,12 +274,17 @@ test('installMobileBackNavigationController wires native Capacitor Android backB
     getState: () => ({
       screen: currentScreen,
       chatOpen: currentChatOpen,
+      crewSpotlightOpen: currentCrewSpotlightOpen,
       rulesOpen: currentRulesOpen,
       confirmLeaveLobbyOpen: currentConfirmLeaveLobby,
     }),
     onCloseChat: () => {
       closeChatCalls += 1;
       currentChatOpen = false;
+    },
+    onCloseCrewSpotlight: () => {
+      closeCrewSpotlightCalls += 1;
+      currentCrewSpotlightOpen = false;
     },
     onCloseRules: () => {
       closeRulesCalls += 1;
@@ -283,7 +309,14 @@ test('installMobileBackNavigationController wires native Capacitor Android backB
     backCallback();
   };
 
-  // 1. Homepage with Rules modal -> closes Rules instead of exiting
+  // 1a. Homepage with Crew Spotlight open -> closes only the enlarged card instead of exiting
+  currentCrewSpotlightOpen = true;
+  triggerBack();
+  assert.equal(closeCrewSpotlightCalls, 1);
+  assert.equal(currentCrewSpotlightOpen, false);
+  assert.equal(exitCalls, 0);
+
+  // 1b. Homepage with Rules modal -> closes Rules instead of exiting
   currentRulesOpen = true;
   triggerBack();
   assert.equal(closeRulesCalls, 1);

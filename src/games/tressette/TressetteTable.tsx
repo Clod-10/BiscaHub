@@ -46,7 +46,6 @@ import {
   TableEventFlashOverlay,
   TurnNudgeBanner,
   TurnTimerDisplay,
-  VictoryDoubloonsOverlay,
 } from '../../components/table';
 import { shouldShowRoomLiveChat } from '../../utils/liveChat';
 import { soundFx } from '../../utils/sound';
@@ -916,7 +915,7 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
     const dealKey = `${roomCode ?? 'offline'}-${match.roundIndex}-${match.history.length}`;
     if (lastShuffledHandKeyRef.current === dealKey) return;
     lastShuffledHandKeyRef.current = dealKey;
-    soundFx.playCardShuffle(humanPlayer.hand.length || match.cardsPerPlayer);
+    soundFx.playCardShuffle(humanPlayer.hand.length || match.cardsPerPlayer, 95);
   }, [
     roomCode,
     match.phase,
@@ -2151,7 +2150,7 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
                             <div
                               key={`${match.roundIndex}-${card.id}`}
                               className="animate-card-deal-opp"
-                              style={{ animationDelay: `${140 + cIdx * 48}ms` }}
+                              style={{ animationDelay: `${180 + cIdx * 80}ms` }}
                             >
                               <PirateCard
                                 suit={card.suit}
@@ -2174,7 +2173,7 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
                             <div
                               key={`${match.roundIndex}-${card.id}`}
                               className="animate-card-deal-opp"
-                              style={{ animationDelay: `${140 + cIdx * 48}ms` }}
+                              style={{ animationDelay: `${180 + cIdx * 80}ms` }}
                             >
                               <PirateCard
                                 suit={card.suit}
@@ -2713,6 +2712,9 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
                 className="flex sm:hidden flex-col items-center justify-center w-full pt-2 pb-1"
               >
                 {mobileHandRows.map((row, rowIdx) => {
+                  const rowOffset = mobileHandRows
+                    .slice(0, rowIdx)
+                    .reduce((sum, r) => sum + r.cards.length, 0);
                   const rowHasSelected = row.cards.some(
                     (c) =>
                       (canHumanPlayNow
@@ -2759,7 +2761,7 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
                             className="animate-card-deal"
                             style={
                               {
-                                animationDelay: `${140 + (rowIdx * 5 + idx) * 58}ms`,
+                                animationDelay: `${180 + (rowOffset + idx) * 95}ms`,
                                 '--deal-from-x': `${Math.round(((row.cards.length - 1) / 2 - idx) * 24)}px`,
                                 '--deal-from-y': '-115px',
                                 '--deal-from-rot': `${Math.round((idx - (row.cards.length - 1) / 2) * -3.5)}deg`,
@@ -2832,7 +2834,7 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
                         className="animate-card-deal"
                         style={
                           {
-                            animationDelay: `${140 + idx * 58}ms`,
+                            animationDelay: `${180 + idx * 95}ms`,
                             '--deal-from-x': `${Math.round(((displayedHand.length - 1) / 2 - idx) * 40)}px`,
                             '--deal-from-y': '-140px',
                             '--deal-from-rot': `${Math.round((idx - (displayedHand.length - 1) / 2) * -3.5)}deg`,
@@ -3394,10 +3396,6 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
           aria-modal="true"
           data-testid="tressette-game-over-modal"
         >
-          <VictoryDoubloonsOverlay
-            active={match.winnerIds.includes(humanPlayer.id)}
-            matchKey={`${roomCode ?? 'offline'}-tressette-${match.history.length}-${match.winnerIds.join(',')}`}
-          />
           <div className="relative z-50 w-full max-w-xl max-h-[90dvh] overflow-y-auto rounded-xl bg-[#19120d] border border-[#d4a74a]/50 p-5 sm:p-6 text-center space-y-4 animate-modal-panel">
             <div>
               <div className="text-xs uppercase tracking-widest text-[#d4a74a] font-semibold">

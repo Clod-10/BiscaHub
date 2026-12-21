@@ -5,7 +5,11 @@ const SPLASH_SESSION_KEY = 'biscahub_launch_splash_seen';
 const SPLASH_HOLD_MS = 3050;
 const SPLASH_FADE_MS = 550;
 
-export const LaunchSplash: React.FC = () => {
+export interface LaunchSplashProps {
+  onDone?: () => void;
+}
+
+export const LaunchSplash: React.FC<LaunchSplashProps> = ({ onDone }) => {
   const [phase, setPhase] = useState<'enter' | 'exit' | 'done'>(() => {
     if (typeof window === 'undefined') return 'done';
     try {
@@ -50,6 +54,12 @@ export const LaunchSplash: React.FC = () => {
     // Run once on mount for the initial splash lifecycle
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  useEffect(() => {
+    if (phase === 'done') {
+      onDone?.();
+    }
+  }, [phase, onDone]);
 
   if (phase === 'done') {
     return null;

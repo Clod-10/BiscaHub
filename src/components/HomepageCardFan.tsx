@@ -21,6 +21,9 @@ interface HomepageCardFanProps {
   cards: readonly HomepageShowcaseItem[];
   onReplaceCard: (slotIndex: number, nextItem: HomepageShowcaseItem) => void;
   crewNamesById?: Partial<Record<HomepageCrewCardId, string>>;
+  readyForIntroGlint?: boolean;
+  onSpotlightOpenChange?: (open: boolean) => void;
+  spotlightCloseSignal?: number;
 }
 
 type CrewMode = 'idle' | 'revealing' | 'shown' | 'exiting';
@@ -34,6 +37,7 @@ interface CardSlotVisualState {
   easing: string;
   isFlipping: boolean;
   flashSeq: number;
+  legendGlintSeq: number;
 }
 
 interface TiltState {
@@ -128,6 +132,7 @@ function buildInitialSlotVisual(item: HomepageShowcaseItem): CardSlotVisualState
     easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
     isFlipping: false,
     flashSeq: 0,
+    legendGlintSeq: 0,
   };
 }
 
@@ -423,11 +428,23 @@ const InteractiveShowcaseCard: React.FC<InteractiveShowcaseCardProps> = ({
                             transform: `translate3d(${tilt.foilShiftPct}%, 0, 0)`,
                           }}
                         />
-                        {!visual.isFlipping && (
+                        {!visual.isFlipping && Boolean(visual.crewCard) && (
                           <div
                             className="showcase-foil-glint showcase-foil-glint-auto"
                             style={{ animationDelay: AUTO_SHEEN_DELAYS_S[slotIndex] }}
                           />
+                        )}
+                        {visual.legendGlintSeq > 0 && !visual.crewCard && (
+                          <>
+                            <div
+                              key={`legend-sweep-${visual.legendGlintSeq}`}
+                              className="showcase-legend-glint-sweep"
+                            />
+                            <div
+                              key={`legend-rim-${visual.legendGlintSeq}`}
+                              className="showcase-legend-rim-glow"
+                            />
+                          </>
                         )}
                         {visual.flashSeq > 0 && (
                           <div
@@ -754,6 +771,9 @@ export const HomepageCardFan: React.FC<HomepageCardFanProps> = ({
   cards,
   onReplaceCard,
   crewNamesById,
+  readyForIntroGlint = true,
+  onSpotlightOpenChange,
+  spotlightCloseSignal = 0,
 }) => {
   const [slotVisuals, setSlotVisuals] = useState<CardSlotVisualState[]>(() =>
     cards.map((item) => buildInitialSlotVisual(item))
@@ -842,9 +862,29 @@ export const HomepageCardFan: React.FC<HomepageCardFanProps> = ({
     return () => window.clearTimeout(timer);
   }, []);
 
-  // One-time golden glint sweep across the 4 idle cards ~2.5s after mount (Opzione C)
+  const prevSpotlightCloseSignalRef = useRef(spotlightCloseSignal);
+
   useEffect(() => {
-    const startId = scheduleTimer(() => {
+    onSpotlightOpenChange?.(spotlightIndex !== null);
+  }, [spotlightIndex, onSpotlightOpenChange]);
+
+  useEffect(() => {
+    return () => {
+      onSpotlightOpenChange?.(false);
+    };
+  }, [onSpotlightOpenChange]);
+
+  useEffect(() => {
+    if (spotlightCloseSignal !== prevSpotlightCloseSignalRef.current) {
+      prevSpotlightCloseSignalRef.current = spotlightCloseSignal;
+      setSpotlightIndex(null);
+    }
+  }, [spotlightCloseSignal]);
+
+  // Visible golden glint sweep across the 4 idle cards after splash closes, repeating calmly (Opzione C)
+  useEffect(() => {
+    if (!readyForIntroGlint) return;
+    const triggerSweep = () => {
       if (crewModeRef.current !== 'idle') return;
       [0, 1, 2, 3].forEach((idx) => {
         scheduleTimer(() => {
@@ -852,18 +892,21 @@ export const HomepageCardFan: React.FC<HomepageCardFanProps> = ({
           setSlotVisuals((prev) =>
             prev.map((slot, sIdx) =>
               sIdx === idx && !slot.isFlipping
-                ? { ...slot, flashSeq: slot.flashSeq + 1 }
+                ? { ...slot, legendGlintSeq: slot.legendGlintSeq + 1 }
                 : slot
             )
           );
-        }, idx * 130);
+        }, idx * 165);
       });
-    }, 2500);
+    };
+    const startId = scheduleTimer(triggerSweep, 1100);
+    const repeatId = window.setInterval(triggerSweep, 7200);
     return () => {
       clearTimeout(startId);
       timersRef.current.delete(startId);
+      window.clearInterval(repeatId);
     };
-  }, [scheduleTimer]);
+  }, [readyForIntroGlint, scheduleTimer]);
 
   const resolveCrewName = useCallback(
     (card: HomepageCrewCard): HomepageCrewCard => {

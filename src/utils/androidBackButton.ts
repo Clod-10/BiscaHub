@@ -3,6 +3,7 @@ export type AndroidBackScreen = 'TITLE' | 'LOBBY' | 'PLAYING';
 export type AndroidBackAction =
   | 'close_confirm_leave_lobby'
   | 'close_lobby_invite'
+  | 'close_crew_spotlight'
   | 'close_download_modal'
   | 'close_rules'
   | 'close_privacy'
@@ -28,6 +29,7 @@ export interface AndroidBackState {
   isSoftKeyboardOpen: boolean;
   confirmLeaveLobbyOpen?: boolean;
   lobbyInviteOpen?: boolean;
+  crewSpotlightOpen?: boolean;
   downloadModalOpen?: boolean;
   rulesOpen?: boolean;
   privacyOpen?: boolean;
@@ -127,6 +129,9 @@ export function resolveAndroidBackAction(state: AndroidBackState): AndroidBackAc
   if (state.lobbyInviteOpen) {
     return 'close_lobby_invite';
   }
+  if (state.crewSpotlightOpen) {
+    return 'close_crew_spotlight';
+  }
   if (state.downloadModalOpen) {
     return 'close_download_modal';
   }
@@ -175,6 +180,7 @@ export function hasInAppBackTarget(
   return Boolean(
     state.confirmLeaveLobbyOpen ||
       state.lobbyInviteOpen ||
+      state.crewSpotlightOpen ||
       state.downloadModalOpen ||
       state.rulesOpen ||
       state.privacyOpen ||
@@ -198,6 +204,8 @@ export function willStillHaveBackTargetAfterAction(
       return hasInAppBackTarget({ ...state, confirmLeaveLobbyOpen: false });
     case 'close_lobby_invite':
       return hasInAppBackTarget({ ...state, lobbyInviteOpen: false });
+    case 'close_crew_spotlight':
+      return hasInAppBackTarget({ ...state, crewSpotlightOpen: false });
     case 'close_download_modal':
       return hasInAppBackTarget({ ...state, downloadModalOpen: false });
     case 'close_rules':
@@ -290,6 +298,7 @@ export interface MobileBackNavigationOptions {
   onCloseChat: () => void;
   onCloseConfirmLeaveLobby?: () => void;
   onCloseLobbyInvite?: () => void;
+  onCloseCrewSpotlight?: () => void;
   onOpenConfirmLeaveLobby?: () => void;
   onCloseDownloadModal?: () => void;
   onCloseRules?: () => void;
@@ -449,6 +458,9 @@ export function installMobileBackNavigationController(
         break;
       case 'close_lobby_invite':
         options.onCloseLobbyInvite?.();
+        break;
+      case 'close_crew_spotlight':
+        options.onCloseCrewSpotlight?.();
         break;
       case 'close_download_modal':
         options.onCloseDownloadModal?.();

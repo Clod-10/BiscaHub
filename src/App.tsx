@@ -305,6 +305,10 @@ export default function App() {
   const [lobbyInviteCloseSignal, setLobbyInviteCloseSignal] = useState(0);
   const [downloadModalOpen, setDownloadModalOpen] = useState(false);
   const [downloadModalCloseSignal, setDownloadModalCloseSignal] = useState(0);
+  const [crewSpotlightOpen, setCrewSpotlightOpen] = useState(false);
+  const [crewSpotlightCloseSignal, setCrewSpotlightCloseSignal] = useState(0);
+  const [splashDone, setSplashDone] = useState(false);
+  const handleSplashDone = useCallback(() => setSplashDone(true), []);
   const accountAuth = useAccountAuth();
   const friendsRequestSeqRef = useRef(0);
   const lastFriendsFetchAtRef = useRef(0);
@@ -454,6 +458,8 @@ export default function App() {
   lobbyInviteOpenRef.current = lobbyInviteOpen;
   const downloadModalOpenRef = useRef(downloadModalOpen);
   downloadModalOpenRef.current = downloadModalOpen;
+  const crewSpotlightOpenRef = useRef(crewSpotlightOpen);
+  crewSpotlightOpenRef.current = crewSpotlightOpen;
   const tableBackHandlerRef = useRef<(() => TableBackResult) | null>(null);
   const mobileBackControllerRef = useRef<MobileBackNavigationController | null>(null);
   const onlineRoomCodeRef = useRef(onlineRoomCode);
@@ -657,7 +663,10 @@ export default function App() {
       if (confirmLeaveLobbyOpen) setConfirmLeaveLobbyOpen(false);
       if (lobbyInviteOpen) setLobbyInviteOpen(false);
     }
-  }, [screen, confirmLeaveLobbyOpen, lobbyInviteOpen]);
+    if (screen !== 'TITLE' && crewSpotlightOpen) {
+      setCrewSpotlightOpen(false);
+    }
+  }, [screen, confirmLeaveLobbyOpen, lobbyInviteOpen, crewSpotlightOpen]);
 
   const handleRegisterTableBackHandler = useCallback(
     (handler: (() => TableBackResult) | null) => {
@@ -675,6 +684,7 @@ export default function App() {
         confirmLeaveLobbyOpen:
           screenRef.current === 'LOBBY' && confirmLeaveLobbyOpenRef.current,
         lobbyInviteOpen: screenRef.current === 'LOBBY' && lobbyInviteOpenRef.current,
+        crewSpotlightOpen: screenRef.current === 'TITLE' && crewSpotlightOpenRef.current,
         downloadModalOpen: downloadModalOpenRef.current,
         rulesOpen: rulesOpenRef.current,
         privacyOpen: privacyOpenRef.current,
@@ -689,6 +699,7 @@ export default function App() {
       }),
       onCloseConfirmLeaveLobby: () => setConfirmLeaveLobbyOpen(false),
       onCloseLobbyInvite: () => setLobbyInviteCloseSignal((n) => n + 1),
+      onCloseCrewSpotlight: () => setCrewSpotlightCloseSignal((n) => n + 1),
       onOpenConfirmLeaveLobby: () => setConfirmLeaveLobbyOpen(true),
       onCloseDownloadModal: () => setDownloadModalCloseSignal((n) => n + 1),
       onCloseRules: () => setRulesOpen(false),
@@ -712,6 +723,7 @@ export default function App() {
     chatOpen: Boolean(onlineRoomCode) && chatOpen,
     confirmLeaveLobbyOpen: screen === 'LOBBY' && confirmLeaveLobbyOpen,
     lobbyInviteOpen: screen === 'LOBBY' && lobbyInviteOpen,
+    crewSpotlightOpen: screen === 'TITLE' && crewSpotlightOpen,
     downloadModalOpen,
     rulesOpen,
     privacyOpen,
@@ -2084,7 +2096,7 @@ export default function App() {
 
   return (
     <>
-      <LaunchSplash />
+      <LaunchSplash onDone={handleSplashDone} />
       {screen === 'TITLE' && (
         <div className="min-h-[100dvh] flex flex-col justify-between bg-[#0f0b08] text-[#f5ecd8] relative overflow-x-clip">
           {/* Subtle atmospheric mahogany & felt vignette anchored to viewport */}
@@ -2223,7 +2235,7 @@ export default function App() {
                     </div>
                   )}
                   <p className="text-sm sm:text-base text-[#cbbba0] max-w-md leading-relaxed">
-                    Raduna la ciurma, versa il rum e segui sempre il Codice dei Pirati: attonnare il serpiente, ad ogni costo.
+                    Raduna la ciurma, versa il rum e segui il Codice dei Pirati: attonnare il serpiente, ad ogni costo.
                   </p>
                   <p
                     data-testid="homepage-crew-legend"
@@ -2513,6 +2525,9 @@ export default function App() {
                 cards={showcaseCards}
                 onReplaceCard={handleReplaceShowcaseCard}
                 crewNamesById={homepageCrewNamesById}
+                readyForIntroGlint={splashDone}
+                onSpotlightOpenChange={setCrewSpotlightOpen}
+                spotlightCloseSignal={crewSpotlightCloseSignal}
               />
             </div>
           </main>

@@ -84,7 +84,6 @@ import {
   TableEventFlashOverlay,
   TurnNudgeBanner,
   TurnTimerDisplay,
-  VictoryDoubloonsOverlay,
 } from '../../components/table';
 import { shouldShowRoomLiveChat } from '../../utils/liveChat';
 import { soundFx } from '../../utils/sound';
@@ -1213,7 +1212,7 @@ export const GameTable: React.FC<GameTableProps> = ({
     const dealKey = `${roomCode ?? 'offline'}-${match.roundIndex}-${match.history.length}`;
     if (lastShuffledRoundKeyRef.current === dealKey) return;
     lastShuffledRoundKeyRef.current = dealKey;
-    soundFx.playCardShuffle(humanPlayer.hand.length || cardsCount);
+    soundFx.playCardShuffle(humanPlayer.hand.length || cardsCount, 115);
   }, [
     roomCode,
     match.phase,
@@ -2618,7 +2617,7 @@ export const GameTable: React.FC<GameTableProps> = ({
                             <div
                               key={`${match.roundIndex}-${card.id}`}
                               className="animate-card-deal-opp"
-                              style={{ animationDelay: `${140 + cIdx * 55}ms` }}
+                              style={{ animationDelay: `${180 + cIdx * 90}ms` }}
                             >
                               <PirateCard
                                 suit={card.suit}
@@ -2662,7 +2661,7 @@ export const GameTable: React.FC<GameTableProps> = ({
                             <div
                               key={`${match.roundIndex}-${card.id}`}
                               className="animate-card-deal-opp"
-                              style={{ animationDelay: `${140 + cIdx * 55}ms` }}
+                              style={{ animationDelay: `${180 + cIdx * 90}ms` }}
                             >
                               <PirateCard
                                 suit={card.suit}
@@ -3331,6 +3330,9 @@ export const GameTable: React.FC<GameTableProps> = ({
               {/* Mobile fan layout (1 row for <= 5 cards, 2 balanced overlapping curved rows for 6..8 cards) */}
               <div data-testid="mobile-hand" className="flex sm:hidden flex-col items-center justify-center w-full pt-2 pb-1">
                 {mobileHandRows.map((row, rowIdx) => {
+                  const rowOffset = mobileHandRows
+                    .slice(0, rowIdx)
+                    .reduce((sum, r) => sum + r.cards.length, 0);
                   const rowHasSelected = row.cards.some((c) => {
                     const interactive = canHumanPlayNow ? legalHumanCards.has(c.id) : canHumanPremoveNow;
                     return interactive && selectedCardId === c.id;
@@ -3369,7 +3371,7 @@ export const GameTable: React.FC<GameTableProps> = ({
                               className="animate-card-deal"
                               style={
                                 {
-                                  animationDelay: `${140 + (rowIdx * 5 + idx) * 72}ms`,
+                                  animationDelay: `${180 + (rowOffset + idx) * 115}ms`,
                                   '--deal-from-x': `${Math.round(((row.cards.length - 1) / 2 - idx) * 26)}px`,
                                   '--deal-from-y': '-120px',
                                   '--deal-from-rot': `${Math.round((idx - (row.cards.length - 1) / 2) * -4)}deg`,
@@ -3435,7 +3437,7 @@ export const GameTable: React.FC<GameTableProps> = ({
                         className="animate-card-deal"
                         style={
                           {
-                            animationDelay: `${140 + idx * 72}ms`,
+                            animationDelay: `${180 + idx * 115}ms`,
                             '--deal-from-x': `${Math.round(((displayedHand.length - 1) / 2 - idx) * 44)}px`,
                             '--deal-from-y': '-145px',
                             '--deal-from-rot': `${Math.round((idx - (displayedHand.length - 1) / 2) * -4)}deg`,
@@ -4025,10 +4027,6 @@ export const GameTable: React.FC<GameTableProps> = ({
           role="dialog"
           aria-modal="true"
         >
-          <VictoryDoubloonsOverlay
-            active={match.winnerIds.includes(humanPlayer.id)}
-            matchKey={`${roomCode ?? 'offline'}-bisca-${match.history.length}-${match.winnerIds.join(',')}`}
-          />
           <div className="relative z-50 w-full max-w-xl max-h-[90dvh] overflow-y-auto rounded-xl bg-[#19120d] border border-[#d4a74a]/50 p-5 sm:p-6 text-center space-y-4 animate-modal-panel">
             <div>
               <div className="text-xs uppercase tracking-widest text-[#d4a74a] font-semibold">
