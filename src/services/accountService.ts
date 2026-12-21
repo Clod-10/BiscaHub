@@ -562,3 +562,25 @@ export async function inviteFriendToRoom(
   });
 }
 
+export async function sendAccountPresence(
+  status: 'online' | 'offline',
+  opts?: { keepalive?: boolean }
+): Promise<void> {
+  if (!isRealtimeConfigured()) return;
+  const token = getStoredAccountToken();
+  if (!token) return;
+  try {
+    await fetch(`${getRealtimeBaseUrl()}/api/me/presence`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Account-Token': token,
+      },
+      body: JSON.stringify({ status }),
+      keepalive: Boolean(opts?.keepalive),
+    });
+  } catch {
+    // Presence heartbeat is strictly best-effort and must never interrupt gameplay
+  }
+}
+

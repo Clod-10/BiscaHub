@@ -15,6 +15,7 @@ import {
   respondFriendRequest,
 } from '../services/accountService';
 import { PlayerIdentityBadge } from './VerifiedAccountBadge';
+import { OnlineStatusDot } from './table/SeatStatusBadges';
 
 export interface FriendsModalProps {
   isOpen: boolean;
@@ -268,6 +269,7 @@ export const FriendsModal: React.FC<FriendsModalProps> = ({
                         onClick={() => onSelectPlayer(friend.userId)}
                         className="flex items-center gap-1.5 min-w-0 flex-1 text-left hover:text-[#f5d078] transition-colors cursor-pointer"
                       >
+                        <OnlineStatusDot isOnline={Boolean(friend.isOnline)} />
                         <span className="text-xs font-semibold text-[#fdf8ec] truncate">
                           {friend.nickname}
                         </span>

@@ -32,6 +32,7 @@ import type {
 import {
   fetchFriendsList,
   registerAccountPushToken,
+  sendAccountPresence,
   submitOfflineMatchStats,
   unregisterAccountPushToken,
 } from './services/accountService';
@@ -355,6 +356,43 @@ export default function App() {
     }
     refreshFriendsList();
   }, [accountAuth.isLoggedIn, accountAuth.user?.id, accountAuth.user?.needsNickname, refreshFriendsList]);
+
+  // Lightweight D1 presence heartbeat for friends online/offline dot (zero Durable Objects overhead)
+  useEffect(() => {
+    if (!accountAuth.isLoggedIn || !accountAuth.user?.id || accountAuth.user.needsNickname) return;
+    if (typeof document === 'undefined' || typeof window === 'undefined') return;
+
+    const PRESENCE_HEARTBEAT_MS = 105_000;
+    if (!document.hidden) {
+      void sendAccountPresence('online');
+    }
+
+    const intervalId = window.setInterval(() => {
+      if (!document.hidden) {
+        void sendAccountPresence('online');
+      }
+    }, PRESENCE_HEARTBEAT_MS);
+
+    const onVisibilityChange = () => {
+      if (document.hidden) {
+        void sendAccountPresence('offline', { keepalive: true });
+      } else {
+        void sendAccountPresence('online');
+      }
+    };
+
+    const onPageHide = () => {
+      void sendAccountPresence('offline', { keepalive: true });
+    };
+
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    window.addEventListener('pagehide', onPageHide);
+    return () => {
+      window.clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('pagehide', onPageHide);
+    };
+  }, [accountAuth.isLoggedIn, accountAuth.user?.id, accountAuth.user?.needsNickname]);
 
   // Keep the homepage friends notification badge fresh when returning to TITLE or resuming the app
   useEffect(() => {
@@ -2274,11 +2312,8 @@ export default function App() {
               <div className="lg:col-span-6 lg:pr-6 space-y-4 sm:space-y-6 flex flex-col items-center lg:items-start">
                 <div className="space-y-2 sm:space-y-3 text-center lg:text-left flex flex-col items-center lg:items-start w-full">
                   <h1 className="font-display font-bold w-full">
-                    <span className="block homepage-title-brand text-[2.5rem] sm:text-[3.75rem] leading-[1.02] tracking-[0.03em]">
+                    <span className="block homepage-title-brand text-[2.7rem] sm:text-[4rem] leading-[1.02] tracking-[0.03em]">
                       BiscaHub
-                    </span>
-                    <span className="block mt-1 sm:mt-1.5 text-[1.22rem] sm:text-[1.9rem] font-semibold tracking-tight text-[#fdf8ec]/95 leading-[1.18] [text-wrap:balance]">
-                      La maledizione del piccione fantasma
                     </span>
                   </h1>
                   {shouldShowGameSelector() && (

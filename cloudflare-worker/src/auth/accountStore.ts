@@ -1453,9 +1453,27 @@ export async function areUsersFriends(
   return (await getFriendshipStatus(db, userIdA, userIdB)) === 'accepted';
 }
 
+export const FRIEND_ONLINE_WINDOW_MS = 150_000;
+
+export async function updateUserPresence(
+  db: D1Database,
+  userId: string,
+  lastSeenAt: number
+): Promise<void> {
+  try {
+    await db
+      .prepare('UPDATE users SET last_seen_at = ? WHERE id = ?')
+      .bind(Math.max(0, Math.floor(lastSeenAt)), userId)
+      .run();
+  } catch {
+    // Graceful no-op if migration 0008 has not been applied yet
+  }
+}
+
 export async function getUserFriendsList(
   db: D1Database,
-  userId: string
+  userId: string,
+  nowMs: number = Date.now()
 ): Promise<FriendsListResponse> {
   let rows: FriendshipRow[] = [];
   try {
@@ -1492,13 +1510,23 @@ export async function getUserFriendsList(
     Promise.all(
       peerChunks.map(async (chunk) => {
         const placeholders = chunk.map(() => '?').join(', ');
-        const res = await db
-          .prepare(
-            `SELECT id, nickname FROM users WHERE id IN (${placeholders}) AND nickname IS NOT NULL`
-          )
-          .bind(...chunk)
-          .all<{ id: string; nickname: string }>();
-        return res.results ?? [];
+        try {
+          const res = await db
+            .prepare(
+              `SELECT id, nickname, last_seen_at FROM users WHERE id IN (${placeholders}) AND nickname IS NOT NULL`
+            )
+            .bind(...chunk)
+            .all<{ id: string; nickname: string; last_seen_at?: number | null }>();
+          return res.results ?? [];
+        } catch {
+          const res = await db
+            .prepare(
+              `SELECT id, nickname FROM users WHERE id IN (${placeholders}) AND nickname IS NOT NULL`
+            )
+            .bind(...chunk)
+            .all<{ id: string; nickname: string; last_seen_at?: number | null }>();
+          return res.results ?? [];
+        }
       })
     ),
     getCreatorUserIds(db, peerIds),
@@ -1517,8 +1545,10 @@ export async function getUserFriendsList(
   ]);
 
   const nicknameById = new Map<string, string>();
+  const lastSeenById = new Map<string, number>();
   for (const u of userRowsNested.flat()) {
     if (u.nickname) nicknameById.set(u.id, u.nickname);
+    lastSeenById.set(u.id, Number(u.last_seen_at) || 0);
   }
 
   const peaksByUser = new Map<string, number[]>();
@@ -1537,12 +1567,18 @@ export async function getUserFriendsList(
     const nickname = nicknameById.get(peerId);
     if (!nickname) continue;
     const titleCode = getHighestPirateTitleCode(peaksByUser.get(peerId) ?? []);
+    const lastSeenAt = lastSeenById.get(peerId) ?? 0;
+    const isOnline =
+      row.status === 'accepted' &&
+      lastSeenAt > 0 &&
+      nowMs - lastSeenAt <= FRIEND_ONLINE_WINDOW_MS;
     const entry: FriendEntry = {
       userId: peerId,
       nickname,
       ...(creatorIds.has(peerId) ? { isCreator: true } : {}),
       ...(titleCode ? { titleCode } : {}),
       sinceAt: Number(row.updated_at) || Number(row.created_at) || 0,
+      ...(row.status === 'accepted' ? { isOnline } : {}),
     };
     if (row.status === 'accepted') {
       friends.push(entry);

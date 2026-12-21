@@ -30,6 +30,7 @@ import {
 import { LobbyGameSelector } from './LobbyGameSelector';
 import { RoomLiveChat } from './RoomLiveChat';
 import { PlayerIdentityBadge } from './VerifiedAccountBadge';
+import { OnlineStatusDot } from './table/SeatStatusBadges';
 import type { PirateTitleCode } from '../games/elo';
 import { getBotDifficultyElo, type FriendEntry } from '../services/accountProtocol';
 import { AccountApiError, inviteFriendToRoom } from '../services/accountService';
@@ -1246,6 +1247,7 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
                         className="rounded-lg bg-[#110c09] border border-white/10 px-3 py-2 flex items-center justify-between gap-2"
                       >
                         <div className="flex items-center gap-1.5 min-w-0">
+                          <OnlineStatusDot isOnline={Boolean(friend.isOnline)} />
                           <span className="text-xs font-semibold text-[#fdf8ec] truncate">
                             {friend.nickname}
                           </span>

@@ -27,6 +27,7 @@ interface MockUserRow {
   nickname: string | null;
   nickname_key: string | null;
   nickname_changed_at: number | null;
+  last_seen_at?: number;
   created_at: number;
   updated_at: number;
 }
@@ -137,6 +138,13 @@ function createMockD1() {
       const u = users.get(String(args[0]));
       return { results: u ? [{ id: u.id, nickname: u.nickname }] : [] };
     }
+    if (q.startsWith('SELECT id, nickname, last_seen_at FROM users WHERE id IN (')) {
+      const wanted = new Set(args.map(String));
+      const matched = Array.from(users.values())
+        .filter((u) => wanted.has(u.id) && u.nickname !== null)
+        .map((u) => ({ id: u.id, nickname: u.nickname, last_seen_at: u.last_seen_at ?? 0 }));
+      return { results: matched };
+    }
     if (q.startsWith('SELECT id, nickname FROM users WHERE id IN (')) {
       const wanted = new Set(args.map(String));
       const matched = Array.from(users.values())
@@ -151,10 +159,19 @@ function createMockD1() {
         nickname: null,
         nickname_key: null,
         nickname_changed_at: null,
+        last_seen_at: 0,
         created_at: Number(args[2]),
         updated_at: Number(args[3]),
       };
       users.set(row.id, row);
+      return { results: [] };
+    }
+    if (q.startsWith('UPDATE users SET last_seen_at = ? WHERE id = ?')) {
+      const id = String(args[1]);
+      const existing = users.get(id);
+      if (existing) {
+        existing.last_seen_at = Number(args[0]);
+      }
       return { results: [] };
     }
     if (q.startsWith('UPDATE users SET nickname = ?, nickname_key = ?, nickname_changed_at = ?, updated_at = ? WHERE id = ?')) {
@@ -2135,5 +2152,137 @@ describe('D1 account, stats, ranking parity, and HTTP rate-limit regressions', (
     const tressetteTitles = await getLifetimeTitlesForUserIds(db, [admiral.id], 'tressette_perdere');
     assert.equal(biscaTitles[admiral.id], 'AMM');
     assert.equal(tressetteTitles[admiral.id], undefined);
+  });
+
+  it('tracks lightweight D1 online/offline presence for friends via /api/me/presence, 2.5m window, and logout', async () => {
+    resetAccountHttpRateLimitsForTest();
+    const { db } = createMockD1();
+    const env = { DB: db, GOOGLE_CLIENT_ID: '1234567890-test.apps.googleusercontent.com' } as WorkerEnv;
+    const base = 'https://worker.biscahub.test';
+
+    const t0 = 1_750_000_000_000;
+    const origNow = Date.now;
+    Date.now = () => t0;
+    try {
+      const alice = await upsertUserByGoogleSub(db, 'sub_pres_alice', t0);
+      const bob = await upsertUserByGoogleSub(db, 'sub_pres_bob', t0);
+      await setUserNickname(db, alice.id, 'AliceSea', t0);
+      await setUserNickname(db, bob.id, 'BobPort', t0);
+      const aliceSession = await createSession(db, alice.id, t0);
+      const bobSession = await createSession(db, bob.id, t0);
+
+      // Become friends
+      await handleAccountHttpRequest(
+        new Request(`${base}/api/friends/request`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${aliceSession}` },
+          body: JSON.stringify({ targetUserId: bob.id }),
+        }),
+        new URL(`${base}/api/friends/request`),
+        env,
+        {}
+      );
+      await handleAccountHttpRequest(
+        new Request(`${base}/api/friends/request`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${bobSession}` },
+          body: JSON.stringify({ targetUserId: alice.id }),
+        }),
+        new URL(`${base}/api/friends/request`),
+        env,
+        {}
+      );
+
+      // 1. Default offline
+      const checkFriends = async () => {
+        const res = await handleAccountHttpRequest(
+          new Request(`${base}/api/friends`, {
+            method: 'GET',
+            headers: { Authorization: `Bearer ${aliceSession}` },
+          }),
+          new URL(`${base}/api/friends`),
+          env,
+          {}
+        );
+        assert.equal(res?.status, 200);
+        return (await res!.json()) as { friends: Array<{ userId: string; isOnline?: boolean }> };
+      };
+      assert.equal((await checkFriends()).friends[0].isOnline, false);
+
+      // 2. Bob pings online
+      const pingOnline = await handleAccountHttpRequest(
+        new Request(`${base}/api/me/presence`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${bobSession}` },
+          body: JSON.stringify({ status: 'online' }),
+        }),
+        new URL(`${base}/api/me/presence`),
+        env,
+        {}
+      );
+      assert.equal(pingOnline?.status, 200);
+      assert.deepEqual(await pingOnline!.json(), { ok: true, isOnline: true });
+      assert.equal((await checkFriends()).friends[0].isOnline, true);
+
+      // 3. Within 150s window still online; past 150s expires to offline
+      Date.now = () => t0 + 149_000;
+      assert.equal((await checkFriends()).friends[0].isOnline, true);
+      Date.now = () => t0 + 151_000;
+      assert.equal((await checkFriends()).friends[0].isOnline, false);
+
+      // 4. Online again, then explicit offline turns it off immediately
+      Date.now = () => t0 + 160_000;
+      await handleAccountHttpRequest(
+        new Request(`${base}/api/me/presence`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${bobSession}` },
+          body: JSON.stringify({ status: 'online' }),
+        }),
+        new URL(`${base}/api/me/presence`),
+        env,
+        {}
+      );
+      assert.equal((await checkFriends()).friends[0].isOnline, true);
+
+      const pingOffline = await handleAccountHttpRequest(
+        new Request(`${base}/api/me/presence`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${bobSession}` },
+          body: JSON.stringify({ status: 'offline' }),
+        }),
+        new URL(`${base}/api/me/presence`),
+        env,
+        {}
+      );
+      assert.equal(pingOffline?.status, 200);
+      assert.deepEqual(await pingOffline!.json(), { ok: true, isOnline: false });
+      assert.equal((await checkFriends()).friends[0].isOnline, false);
+
+      // 5. Logout also clears online flag immediately
+      await handleAccountHttpRequest(
+        new Request(`${base}/api/me/presence`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${bobSession}` },
+          body: JSON.stringify({ status: 'online' }),
+        }),
+        new URL(`${base}/api/me/presence`),
+        env,
+        {}
+      );
+      assert.equal((await checkFriends()).friends[0].isOnline, true);
+
+      await handleAccountHttpRequest(
+        new Request(`${base}/api/auth/logout`, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${bobSession}` },
+        }),
+        new URL(`${base}/api/auth/logout`),
+        env,
+        {}
+      );
+      assert.equal((await checkFriends()).friends[0].isOnline, false);
+    } finally {
+      Date.now = origNow;
+    }
   });
 });

@@ -35,6 +35,7 @@ import {
   sendFriendRequest,
   setUserNickname,
   unregisterUserPushToken,
+  updateUserPresence,
   upsertUserByGoogleSub,
 } from './accountStore';
 import { recordOfflineMatchStats, validateOfflineStatsRequest } from './statsStore';
@@ -73,7 +74,7 @@ function getClientIp(request: Request): string {
 
 function checkAccountHttpRateLimit(
   request: Request,
-  bucket: 'auth_write' | 'profile_write' | 'public_read',
+  bucket: 'auth_write' | 'profile_write' | 'public_read' | 'presence',
   maxPerMinute: number,
   nowMs: number
 ): boolean {
@@ -329,6 +330,10 @@ export async function handleAccountHttpRequest(
   if (method === 'POST' && path === '/api/auth/logout') {
     const token = extractAccountBearerOrHeaderToken(request);
     if (env.DB && token) {
+      const user = await resolveSessionUser(env.DB, token, nowMs);
+      if (user) {
+        await updateUserPresence(env.DB, user.id, 0);
+      }
       await revokeSession(env.DB, token);
     }
     return jsonResponse({ ok: true }, 200, corsHeaders);
@@ -374,6 +379,28 @@ export async function handleAccountHttpRequest(
       );
     }
     return jsonResponse({ user: result.user }, 200, corsHeaders);
+  }
+
+  // 8b. Lightweight D1 presence heartbeat for friends online/offline dot
+  if (method === 'POST' && path === '/api/me/presence') {
+    if (!checkAccountHttpRateLimit(request, 'presence', 60, nowMs)) {
+      return jsonError('RATE_LIMITED', 'Troppe richieste ravvicinate.', 429, corsHeaders);
+    }
+    if (!env.DB) {
+      return jsonError('AUTH_DISABLED', 'Database account non disponibile.', 503, corsHeaders);
+    }
+    const token = extractAccountBearerOrHeaderToken(request);
+    const user = await resolveSessionUser(env.DB, token, nowMs);
+    if (!user) {
+      return jsonError('UNAUTHORIZED', 'Sessione non valida.', 401, corsHeaders);
+    }
+    const parsed = await readJsonObjectBody(request);
+    if (!parsed.ok) {
+      return jsonError(parsed.code, parsed.message, parsed.status, corsHeaders);
+    }
+    const status = parsed.body.status === 'offline' ? 'offline' : 'online';
+    await updateUserPresence(env.DB, user.id, status === 'online' ? nowMs : 0);
+    return jsonResponse({ ok: true, isOnline: status === 'online' }, 200, corsHeaders);
   }
 
   // 9. Delete account permanently (frees nickname & wipes all stats/sessions)
@@ -707,7 +734,7 @@ export async function handleAccountHttpRequest(
     if (!user) {
       return jsonError('UNAUTHORIZED', 'Sessione scaduta o non valida.', 401, corsHeaders);
     }
-    const list = await getUserFriendsList(env.DB, user.id);
+    const list = await getUserFriendsList(env.DB, user.id, nowMs);
     return jsonResponse(list, 200, corsHeaders);
   }
 

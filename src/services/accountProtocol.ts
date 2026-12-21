@@ -224,6 +224,7 @@ export interface FriendEntry {
   isCreator?: boolean;
   titleCode?: PirateTitleCode | null;
   sinceAt: number;
+  isOnline?: boolean;
 }
 
 export interface FriendsListResponse {
