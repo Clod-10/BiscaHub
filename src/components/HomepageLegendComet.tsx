@@ -22,8 +22,7 @@ interface CurveSample {
 interface CometGeometry {
   vw: number;
   vh: number;
-  ex: number;
-  ey: number;
+  orbitStartS: number;
   textRect: { left: number; top: number; width: number; height: number } | null;
   samples: CurveSample[];
 }
@@ -37,7 +36,6 @@ interface StardustParticle {
   bornAt: number;
   lifeMs: number;
   isBright: boolean;
-  isImpact: boolean;
 }
 
 const LEFT_STAR_MS = 280;
@@ -46,15 +44,15 @@ const TEXT_DUR_MS = 960;
 const RIGHT_STAR_START_MS = 880;
 const RIGHT_STAR_DUR_MS = 340;
 const COMET_START_MS = 980;
-const FLIGHT_MS = 880;
-const ABSORB_MS = 800;
+const FLIGHT_MS = 1480;
+const ABSORB_MS = 680;
 const TOTAL_MS = COMET_START_MS + FLIGHT_MS + ABSORB_MS + 140;
-const BLOOM_MS = 420;
-const BEZIER_SAMPLES = 120;
-const TRAIL_SEGMENTS = 42;
-const ARRIVAL_TAIL_S = 0.18;
-const FLIGHT_SPARK_COUNT = 18;
-const IMPACT_SPARK_COUNT = 8;
+const APPROACH_SAMPLES = 70;
+const ORBIT_SAMPLES = 140;
+const ORBIT_SWEEP_RAD = Math.PI * 2.1;
+const TRAIL_SEGMENTS = 56;
+const MAX_TAIL_SPAN = 0.36;
+const FLIGHT_SPARK_COUNT = 26;
 
 function easeInOutCubic(t: number): number {
   return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
@@ -125,43 +123,75 @@ function buildCometGeometry(
   const vh = window.innerHeight;
   const sx = endStarRect.left + endStarRect.width * 0.5;
   const sy = endStarRect.top + endStarRect.height * 0.5;
-  const ex = targetRect.left + targetRect.width * 0.5;
-  const ey = targetRect.top + targetRect.height * 0.48;
+  const cx = targetRect.left + targetRect.width * 0.5;
+  const cy = targetRect.top + targetRect.height * 0.5;
 
-  if (Math.hypot(ex - sx, ey - sy) < 30) return null;
+  if (Math.hypot(cx - sx, cy - sy) < 30) return null;
 
-  const isStacked = ey - sy > Math.abs(ex - sx) * 0.55;
+  // Elliptical orbit wrapping outside the 4 cards, clamped cleanly inside viewport bounds
+  const rx = Math.max(44, Math.min(targetRect.width * 0.53 + 10, cx - 10, vw - 10 - cx));
+  const ry = Math.max(40, Math.min(targetRect.height * 0.52 + 10, cy - 10, vh - 10 - cy));
+
+  const isStacked = cy - sy > Math.abs(cx - sx) * 0.5;
+  // Mobile enters at left side (9 o'clock) going counter-clockwise; desktop enters at top (12 o'clock) going clockwise
+  const theta0 = isStacked ? Math.PI : -Math.PI * 0.5;
+  const dir = isStacked ? -1 : 1;
+
+  const joinX = cx + rx * Math.cos(theta0);
+  const joinY = cy + ry * Math.sin(theta0);
+
+  // Orbit entry tangent for seamless C1 continuity from Bezier approach into ellipse
+  const ovx = dir * -Math.sin(theta0) * rx;
+  const ovy = dir * Math.cos(theta0) * ry;
+  const olen = Math.hypot(ovx, ovy) || 1;
+  const utx = ovx / olen;
+  const uty = ovy / olen;
+
+  const dist = Math.hypot(joinX - sx, joinY - sy);
+  const handle2 = Math.min(dist * 0.42, 120);
+  const c2x = joinX - utx * handle2;
+  const c2y = joinY - uty * handle2;
+
   let c1x: number;
   let c1y: number;
-  let c2x: number;
-  let c2y: number;
-
   if (isStacked) {
     const rightRoom = Math.max(0, vw - 12 - sx);
     c1x = sx + Math.min(rightRoom, Math.max(10, vw * 0.06));
-    c1y = sy + (ey - sy) * 0.24;
-    c2x = Math.max(22, ex - Math.max(44, vw * 0.16));
-    c2y = sy + (ey - sy) * 0.68;
+    c1y = sy + (joinY - sy) * 0.25;
   } else {
-    c1x = sx + (ex - sx) * 0.34;
-    c1y = sy - Math.max(36, Math.abs(ex - sx) * 0.12);
-    c2x = sx + (ex - sx) * 0.72;
-    c2y = ey - 16;
+    c1x = sx + (joinX - sx) * 0.4;
+    c1y = sy - Math.max(24, Math.abs(joinX - sx) * 0.1);
   }
 
   const rawPoints: Array<{ x: number; y: number; rawArc: number }> = [];
   let accum = 0;
-  for (let i = 0; i <= BEZIER_SAMPLES; i++) {
-    const t = i / BEZIER_SAMPLES;
-    const pt = cubicBezierPoint(sx, sy, c1x, c1y, c2x, c2y, ex, ey, t);
+
+  // Approach cubic Bezier (0..APPROACH_SAMPLES)
+  for (let i = 0; i <= APPROACH_SAMPLES; i++) {
+    const t = i / APPROACH_SAMPLES;
+    const pt = cubicBezierPoint(sx, sy, c1x, c1y, c2x, c2y, joinX, joinY, t);
     if (i > 0) {
-      const prev = rawPoints[i - 1];
+      const prev = rawPoints[rawPoints.length - 1];
       accum += Math.hypot(pt.x - prev.x, pt.y - prev.y);
     }
     rawPoints.push({ x: pt.x, y: pt.y, rawArc: accum });
   }
+  const approachArc = accum;
+
+  // Continuous elliptical orbit around the 4 cards (1..ORBIT_SAMPLES)
+  for (let i = 1; i <= ORBIT_SAMPLES; i++) {
+    const u = i / ORBIT_SAMPLES;
+    const theta = theta0 + dir * ORBIT_SWEEP_RAD * u;
+    const x = cx + rx * Math.cos(theta);
+    const y = cy + ry * Math.sin(theta);
+    const prev = rawPoints[rawPoints.length - 1];
+    accum += Math.hypot(x - prev.x, y - prev.y);
+    rawPoints.push({ x, y, rawArc: accum });
+  }
 
   const totalArc = Math.max(1, accum);
+  const orbitStartS = Math.max(0.05, Math.min(0.9, approachArc / totalArc));
+
   const samples: CurveSample[] = rawPoints.map((pt, idx) => {
     const prev = rawPoints[Math.max(0, idx - 1)];
     const next = rawPoints[Math.min(rawPoints.length - 1, idx + 1)];
@@ -177,7 +207,7 @@ function buildCometGeometry(
     };
   });
 
-  return { vw, vh, ex, ey, textRect, samples };
+  return { vw, vh, orbitStartS, textRect, samples };
 }
 
 function sampleAtArc(samples: CurveSample[], sRaw: number): CurveSample {
@@ -396,7 +426,7 @@ export const HomepageLegendComet: React.FC<HomepageLegendCometProps> = ({
         }
       }
 
-      // 4. Canvas 2D glow sweep over legend text + tapered comet flight, impact, stardust & gradual tail fade
+      // 4. Canvas 2D glow sweep over legend text + orbital tapered comet
       ctx.clearRect(0, 0, geometry.vw, geometry.vh);
 
       if (
@@ -432,23 +462,30 @@ export const HomepageLegendComet: React.FC<HomepageLegendCometProps> = ({
         let tailS = 0;
         let trailFade = 1;
         let headOpacity = 1;
-        let bloomProgress = -1;
 
         if (cometElapsed < FLIGHT_MS) {
           const t = Math.max(0, Math.min(1, cometElapsed / FLIGHT_MS));
-          // Non-zero initial exit velocity for seamless launch out of the right star
-          headS = 0.28 * t + 0.72 * easeInOutCubic(t);
-          tailS = Math.pow(headS, 2.2) * ARRIVAL_TAIL_S;
+          // Smooth non-zero exit velocity flowing seamlessly into the elliptical orbit
+          headS = 0.22 * t + 0.78 * easeInOutCubic(t);
+
+          // Trigger the 4-card golden sheen right as the comet starts orbiting them
+          if (!arrived && headS >= geometry.orbitStartS) {
+            arrived = true;
+            onArriveRef.current?.();
+          }
+
+          const spanFactor = 0.45 + 0.55 * Math.min(1, headS / Math.max(0.2, geometry.orbitStartS));
+          tailS = Math.max(0, headS - MAX_TAIL_SPAN * spanFactor);
           trailFade = t < 0.06 ? t / 0.06 : 1;
           headOpacity = t < 0.05 ? t / 0.05 : 1;
 
-          // Spawn stardust gently along the flight path
+          // Spawn stardust gently along approach & orbit
           const targetSparks = Math.min(
             FLIGHT_SPARK_COUNT,
             Math.floor(t * (FLIGHT_SPARK_COUNT + 1))
           );
           while (spawnedFlightSparks < targetSparks) {
-            const pt = sampleAtArc(geometry.samples, Math.max(0, headS - 0.015));
+            const pt = sampleAtArc(geometry.samples, Math.max(0, headS - 0.012));
             const perpX = -pt.ty;
             const perpY = pt.tx;
             const side = spawnedFlightSparks % 2 === 0 ? 1 : -1;
@@ -456,13 +493,12 @@ export const HomepageLegendComet: React.FC<HomepageLegendCometProps> = ({
             particles.push({
               x: pt.x + perpX * spread * 2.5,
               y: pt.y + perpY * spread * 2.5,
-              vx: perpX * spread * 0.018 - pt.tx * (0.008 + Math.random() * 0.012),
-              vy: perpY * spread * 0.018 - pt.ty * (0.008 + Math.random() * 0.012),
+              vx: perpX * spread * 0.016 - pt.tx * (0.008 + Math.random() * 0.012),
+              vy: perpY * spread * 0.016 - pt.ty * (0.008 + Math.random() * 0.012),
               radius: 0.9 + Math.random() * 1.2,
               bornAt: elapsed,
-              lifeMs: 450 + Math.random() * 270,
+              lifeMs: 420 + Math.random() * 260,
               isBright: spawnedFlightSparks % 3 === 0,
-              isImpact: false,
             });
             spawnedFlightSparks += 1;
           }
@@ -470,34 +506,14 @@ export const HomepageLegendComet: React.FC<HomepageLegendCometProps> = ({
           if (!arrived) {
             arrived = true;
             onArriveRef.current?.();
-            // Spawn 8 subtle radial impact micro-sparks on the cards
-            for (let i = 0; i < IMPACT_SPARK_COUNT; i++) {
-              const angle = (i / IMPACT_SPARK_COUNT) * Math.PI * 2 + Math.random() * 0.35;
-              const speed = 0.032 + Math.random() * 0.036;
-              particles.push({
-                x: geometry.ex,
-                y: geometry.ey,
-                vx: Math.cos(angle) * speed,
-                vy: Math.sin(angle) * speed,
-                radius: 1.1 + Math.random() * 1.2,
-                bornAt: elapsed,
-                lifeMs: 380 + Math.random() * 260,
-                isBright: i % 2 === 0,
-                isImpact: true,
-              });
-            }
           }
-
           const absorbElapsed = cometElapsed - FLIGHT_MS;
           const v = Math.max(0, Math.min(1, absorbElapsed / ABSORB_MS));
+          const tailStart = Math.max(0, 1 - MAX_TAIL_SPAN);
           headS = 1;
-          tailS = ARRIVAL_TAIL_S + (1 - ARRIVAL_TAIL_S) * easeOutCubic(v);
-          trailFade = Math.max(0, 1 - v * 0.92);
-          headOpacity = Math.max(0, 1 - absorbElapsed / 240);
-
-          if (absorbElapsed < BLOOM_MS) {
-            bloomProgress = absorbElapsed / BLOOM_MS;
-          }
+          tailS = tailStart + (1 - tailStart) * easeOutCubic(v);
+          trailFade = Math.max(0, 1 - v * 0.9);
+          headOpacity = Math.max(0, 1 - v * 1.45);
         }
 
         ctx.save();
@@ -505,7 +521,7 @@ export const HomepageLegendComet: React.FC<HomepageLegendCometProps> = ({
         ctx.lineCap = 'round';
         ctx.lineJoin = 'round';
 
-        // Tapered 3-pass glowing comet trail
+        // Tapered 3-pass glowing comet trail wrapping around the 4 cards
         if (headS > tailS + 0.002 && trailFade > 0.01) {
           for (let i = 0; i < TRAIL_SEGMENTS; i++) {
             const p0 = i / TRAIL_SEGMENTS;
@@ -543,16 +559,15 @@ export const HomepageLegendComet: React.FC<HomepageLegendCometProps> = ({
           }
         }
 
-        // Stardust & impact micro-sparks
+        // Stardust particles drifting along approach & orbit
         for (let i = 0; i < particles.length; i++) {
           const sp = particles[i];
           const age = elapsed - sp.bornAt;
           if (age < 0 || age >= sp.lifeMs) continue;
           const lifeFrac = age / sp.lifeMs;
-          const alpha = (1 - lifeFrac) * (1 - lifeFrac) * (sp.isImpact ? 0.9 : 0.78);
-          const drag = sp.isImpact ? 1 - lifeFrac * 0.35 : 1;
-          const px = sp.x + sp.vx * age * drag;
-          const py = sp.y + sp.vy * age * drag + (sp.isImpact ? 0 : 0.000018 * age * age);
+          const alpha = (1 - lifeFrac) * (1 - lifeFrac) * 0.78;
+          const px = sp.x + sp.vx * age;
+          const py = sp.y + sp.vy * age + 0.000016 * age * age;
           const r = sp.radius * (1 - lifeFrac * 0.45);
           ctx.beginPath();
           ctx.arc(px, py, Math.max(0.3, r), 0, Math.PI * 2);
@@ -587,7 +602,7 @@ export const HomepageLegendComet: React.FC<HomepageLegendCometProps> = ({
             headPt.y,
             9.5,
             1.8,
-            cometElapsed * 0.0042,
+            cometElapsed * 0.0044,
             `rgba(255, 249, 222, ${(headOpacity * 0.96).toFixed(3)})`
           );
 
@@ -595,34 +610,6 @@ export const HomepageLegendComet: React.FC<HomepageLegendCometProps> = ({
           ctx.arc(headPt.x, headPt.y, 2.5, 0, Math.PI * 2);
           ctx.fillStyle = `rgba(255, 253, 246, ${headOpacity.toFixed(3)})`;
           ctx.fill();
-        }
-
-        // Soft golden arrival bloom centered on the 4 cards
-        if (bloomProgress >= 0 && bloomProgress < 1) {
-          const easedBloom = easeOutCubic(bloomProgress);
-          const bloomR = 14 + easedBloom * 52;
-          const bloomAlpha = (1 - bloomProgress) * 0.78;
-          const bloomGrad = ctx.createRadialGradient(
-            geometry.ex,
-            geometry.ey,
-            0,
-            geometry.ex,
-            geometry.ey,
-            bloomR
-          );
-          bloomGrad.addColorStop(0, `rgba(255, 251, 232, ${bloomAlpha.toFixed(3)})`);
-          bloomGrad.addColorStop(0.42, `rgba(245, 208, 120, ${(bloomAlpha * 0.5).toFixed(3)})`);
-          bloomGrad.addColorStop(1, 'rgba(212, 167, 74, 0)');
-          ctx.fillStyle = bloomGrad;
-          ctx.beginPath();
-          ctx.arc(geometry.ex, geometry.ey, bloomR, 0, Math.PI * 2);
-          ctx.fill();
-
-          ctx.beginPath();
-          ctx.arc(geometry.ex, geometry.ey, 10 + easedBloom * 46, 0, Math.PI * 2);
-          ctx.strokeStyle = `rgba(255, 236, 170, ${((1 - bloomProgress) * 0.42).toFixed(3)})`;
-          ctx.lineWidth = 1.6 * (1 - bloomProgress * 0.65);
-          ctx.stroke();
         }
 
         ctx.restore();
@@ -648,7 +635,7 @@ export const HomepageLegendComet: React.FC<HomepageLegendCometProps> = ({
       ref={canvasRef}
       aria-hidden="true"
       data-testid="homepage-legend-comet"
-      className="fixed inset-0 z-[70] pointer-events-none"
+      className="fixed inset-0 z-[25] pointer-events-none"
       style={{ width: `${geometry.vw}px`, height: `${geometry.vh}px` }}
     />,
     document.body

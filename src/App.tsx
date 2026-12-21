@@ -307,6 +307,7 @@ export default function App() {
   const [lobbyInviteCloseSignal, setLobbyInviteCloseSignal] = useState(0);
   const [downloadModalOpen, setDownloadModalOpen] = useState(false);
   const [downloadModalCloseSignal, setDownloadModalCloseSignal] = useState(0);
+  const [appUpdateBannerVisible, setAppUpdateBannerVisible] = useState(false);
   const [crewSpotlightOpen, setCrewSpotlightOpen] = useState(false);
   const [crewSpotlightCloseSignal, setCrewSpotlightCloseSignal] = useState(0);
   const [splashDone, setSplashDone] = useState(false);
@@ -796,6 +797,7 @@ export default function App() {
     !profileModalUserId &&
     !friendsOpen &&
     !downloadModalOpen &&
+    !appUpdateBannerVisible &&
     !accountAuth.webSignInModalOpen &&
     !accountAuth.user?.needsNickname &&
     !crewSpotlightOpen;
@@ -806,7 +808,7 @@ export default function App() {
       setCometCycleSeq((n) => n + 1);
     };
     const startTimer = window.setTimeout(runCycle, 900);
-    const intervalId = window.setInterval(runCycle, 8200);
+    const intervalId = window.setInterval(runCycle, 9000);
     return () => {
       window.clearTimeout(startTimer);
       window.clearInterval(intervalId);
@@ -2311,10 +2313,10 @@ export default function App() {
               {/* Left column: Title lockup + Entry Controls */}
               <div className="lg:col-span-6 lg:pr-6 space-y-4 sm:space-y-6 flex flex-col items-center lg:items-start">
                 <div className="space-y-2 sm:space-y-3 text-center lg:text-left flex flex-col items-center lg:items-start w-full">
-                  <h1 className="font-display font-bold w-full">
-                    <span className="homepage-title-lockup">
+                  <div className="homepage-title-lockup">
+                    <h1 className="font-display font-bold">
                       <span aria-hidden="true" className="homepage-title-aura" />
-                      <span className="relative inline-block text-[2.65rem] min-[390px]:text-[2.95rem] sm:text-[4.25rem] leading-[1.02] tracking-[0.055em]">
+                      <span className="relative inline-block text-[2.65rem] min-[390px]:text-[2.95rem] sm:text-[4.25rem] leading-[1.02] tracking-[0.055em] mr-[-0.055em]">
                         <span aria-hidden="true" className="homepage-title-extrude">
                           BiscaHub
                         </span>
@@ -2325,60 +2327,60 @@ export default function App() {
                           BiscaHub
                         </span>
                       </span>
-                      <span
-                        aria-hidden="true"
-                        className="mt-1.5 sm:mt-2 w-[88%] flex items-center justify-center gap-2 opacity-90"
-                      >
-                        <span className="h-[1px] flex-1 bg-gradient-to-r from-transparent via-[#d4a74a]/80 to-[#f5d078]" />
-                        <span className="text-[9px] sm:text-[10px] leading-none text-[#f5d078] drop-shadow-[0_0_6px_rgba(245,208,120,0.65)]">
-                          ◆
-                        </span>
-                        <span className="h-[1px] flex-1 bg-gradient-to-l from-transparent via-[#d4a74a]/80 to-[#f5d078]" />
-                      </span>
-                    </span>
-                  </h1>
-                  {shouldShowGameSelector() && (
-                    <div
-                      data-testid="homepage-multigame-subtitle"
-                      className="homepage-games-container w-full max-w-md mx-auto lg:mx-0 text-[#d4a74a]"
+                    </h1>
+                    <span
+                      aria-hidden="true"
+                      className="mt-1.5 sm:mt-2 w-[92%] flex items-center justify-center gap-2 opacity-90"
                     >
-                      <div className="homepage-games-row">
-                        <div className="homepage-games-item">
-                          <span className="homepage-games-main font-mono-num uppercase whitespace-nowrap">
-                            Bisca
+                      <span className="h-[1px] flex-1 bg-gradient-to-r from-transparent via-[#d4a74a]/80 to-[#f5d078]" />
+                      <span className="text-[9px] sm:text-[10px] leading-none text-[#f5d078] drop-shadow-[0_0_6px_rgba(245,208,120,0.65)]">
+                        ◆
+                      </span>
+                      <span className="h-[1px] flex-1 bg-gradient-to-l from-transparent via-[#d4a74a]/80 to-[#f5d078]" />
+                    </span>
+                    {shouldShowGameSelector() && (
+                      <div
+                        data-testid="homepage-multigame-subtitle"
+                        className="homepage-games-container w-full mt-2 text-[#d4a74a]"
+                      >
+                        <div className="homepage-games-row">
+                          <div className="homepage-games-item">
+                            <span className="homepage-games-main font-mono-num uppercase whitespace-nowrap">
+                              Bisca
+                            </span>
+                          </div>
+                          <span
+                            aria-hidden="true"
+                            className="homepage-games-dot font-mono-num text-[#d4a74a]/75 select-none shrink-0"
+                          >
+                            ·
                           </span>
-                        </div>
-                        <span
-                          aria-hidden="true"
-                          className="homepage-games-dot font-mono-num text-[#d4a74a]/75 select-none shrink-0"
-                        >
-                          ·
-                        </span>
-                        <div className="homepage-games-item">
-                          <span className="homepage-games-main font-mono-num uppercase whitespace-nowrap">
-                            Tressette
+                          <div className="homepage-games-item">
+                            <span className="homepage-games-main font-mono-num uppercase whitespace-nowrap">
+                              Tressette
+                            </span>
+                            <span className="homepage-games-sub font-mono-num uppercase whitespace-nowrap">
+                              a perdere
+                            </span>
+                          </div>
+                          <span
+                            aria-hidden="true"
+                            className="homepage-games-dot font-mono-num text-[#d4a74a]/75 select-none shrink-0"
+                          >
+                            ·
                           </span>
-                          <span className="homepage-games-sub font-mono-num uppercase whitespace-nowrap">
-                            a perdere
-                          </span>
-                        </div>
-                        <span
-                          aria-hidden="true"
-                          className="homepage-games-dot font-mono-num text-[#d4a74a]/75 select-none shrink-0"
-                        >
-                          ·
-                        </span>
-                        <div className="homepage-games-item">
-                          <span className="homepage-games-main font-mono-num uppercase whitespace-nowrap">
-                            Briscola
-                          </span>
-                          <span className="homepage-games-sub font-mono-num uppercase whitespace-nowrap">
-                            a 5
-                          </span>
+                          <div className="homepage-games-item">
+                            <span className="homepage-games-main font-mono-num uppercase whitespace-nowrap">
+                              Briscola
+                            </span>
+                            <span className="homepage-games-sub font-mono-num uppercase whitespace-nowrap">
+                              a 5
+                            </span>
+                          </div>
                         </div>
                       </div>
-                    </div>
-                  )}
+                    )}
+                  </div>
                   <p className="text-sm sm:text-base text-[#cbbba0] max-w-md mx-auto lg:mx-0 leading-relaxed [text-wrap:balance]">
                     Raduna la ciurma, versa il rum e segui il Codice dei Pirati: attonnare il serpiente, ad ogni costo.
                   </p>
@@ -3000,7 +3002,7 @@ export default function App() {
         </Suspense>
       )}
 
-      <AppUpdateBanner />
+      <AppUpdateBanner onVisibilityChange={setAppUpdateBannerVisible} />
       <OfflineIndicator />
     </>
   );
