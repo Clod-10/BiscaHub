@@ -54,6 +54,7 @@ import {
   type GameType,
 } from './games/gameTypes';
 import { HomepageCardFan } from './components/HomepageCardFan';
+import { HomepageLegendComet } from './components/HomepageLegendComet';
 import { PirateCompassIcon } from './components/PirateCompassIcon';
 import { BiscaLobby, type LobbyPlayer } from './components/BiscaLobby';
 import { ConfirmLeaveModal } from './components/table/ConfirmLeaveModal';
@@ -309,6 +310,13 @@ export default function App() {
   const [crewSpotlightCloseSignal, setCrewSpotlightCloseSignal] = useState(0);
   const [splashDone, setSplashDone] = useState(false);
   const handleSplashDone = useCallback(() => setSplashDone(true), []);
+  const [homepageCrewActive, setHomepageCrewActive] = useState(false);
+  const [legendShimmerSeq, setLegendShimmerSeq] = useState(0);
+  const [cometLaunchSeq, setCometLaunchSeq] = useState(0);
+  const [cardGlintTriggerSeq, setCardGlintTriggerSeq] = useState(0);
+  const legendEndRef = useRef<HTMLSpanElement | null>(null);
+  const homepageCardsContainerRef = useRef<HTMLDivElement | null>(null);
+  const handleCometArrive = useCallback(() => setCardGlintTriggerSeq((n) => n + 1), []);
   const accountAuth = useAccountAuth();
   const friendsRequestSeqRef = useRef(0);
   const lastFriendsFetchAtRef = useRef(0);
@@ -737,6 +745,44 @@ export default function App() {
   useEffect(() => {
     mobileBackControllerRef.current?.syncHistoryGuard(hasActiveMobileBackTarget);
   }, [hasActiveMobileBackTarget]);
+
+  const canRunHomepageComet =
+    screen === 'TITLE' &&
+    splashDone &&
+    !homepageCrewActive &&
+    !rulesOpen &&
+    !privacyOpen &&
+    !leaderboardOpen &&
+    !profileModalUserId &&
+    !friendsOpen &&
+    !downloadModalOpen &&
+    !accountAuth.webSignInModalOpen &&
+    !accountAuth.user?.needsNickname &&
+    !crewSpotlightOpen;
+
+  useEffect(() => {
+    if (!canRunHomepageComet) return;
+    let cometTimer: number | null = null;
+    const runCycle = () => {
+      setLegendShimmerSeq((n) => n + 1);
+      if (cometTimer !== null) {
+        window.clearTimeout(cometTimer);
+      }
+      cometTimer = window.setTimeout(() => {
+        cometTimer = null;
+        setCometLaunchSeq((n) => n + 1);
+      }, 1280);
+    };
+    const startTimer = window.setTimeout(runCycle, 900);
+    const intervalId = window.setInterval(runCycle, 8500);
+    return () => {
+      window.clearTimeout(startTimer);
+      window.clearInterval(intervalId);
+      if (cometTimer !== null) {
+        window.clearTimeout(cometTimer);
+      }
+    };
+  }, [canRunHomepageComet]);
 
   // Silent PC keyboard shortcut: Spacebar toggles homepage/lobby/gameover music except while typing
   useEffect(() => {
@@ -2247,12 +2293,15 @@ export default function App() {
                     >
                       ✦
                     </span>
-                    <span>
+                    <span
+                      key={legendShimmerSeq > 0 ? `legend-sweep-${legendShimmerSeq}` : 'legend-idle'}
+                      className={legendShimmerSeq > 0 ? 'homepage-legend-shimmer-once' : ''}
+                    >
                       Leggenda narra che{' '}
-                      <span className="font-semibold text-[#fae09e] homepage-legend-shimmer">
+                      <span className="font-semibold">
                         bussare tre volte sulle carte del porto
                       </span>{' '}
-                      risvegli la ciurma originale…
+                      risvegli la ciurma originale<span ref={legendEndRef}>…</span>
                     </span>
                   </p>
                 </div>
@@ -2528,6 +2577,16 @@ export default function App() {
                 readyForIntroGlint={splashDone}
                 onSpotlightOpenChange={setCrewSpotlightOpen}
                 spotlightCloseSignal={crewSpotlightCloseSignal}
+                cardsContainerRef={homepageCardsContainerRef}
+                externalGlintSeq={cardGlintTriggerSeq}
+                onCrewModeActiveChange={setHomepageCrewActive}
+              />
+              <HomepageLegendComet
+                launchSeq={cometLaunchSeq}
+                startAnchorRef={legendEndRef}
+                targetContainerRef={homepageCardsContainerRef}
+                active={canRunHomepageComet}
+                onArrive={handleCometArrive}
               />
             </div>
           </main>

@@ -24,6 +24,9 @@ interface HomepageCardFanProps {
   readyForIntroGlint?: boolean;
   onSpotlightOpenChange?: (open: boolean) => void;
   spotlightCloseSignal?: number;
+  cardsContainerRef?: React.RefObject<HTMLDivElement | null>;
+  externalGlintSeq?: number;
+  onCrewModeActiveChange?: (active: boolean) => void;
 }
 
 type CrewMode = 'idle' | 'revealing' | 'shown' | 'exiting';
@@ -774,6 +777,9 @@ export const HomepageCardFan: React.FC<HomepageCardFanProps> = ({
   readyForIntroGlint = true,
   onSpotlightOpenChange,
   spotlightCloseSignal = 0,
+  cardsContainerRef,
+  externalGlintSeq,
+  onCrewModeActiveChange,
 }) => {
   const [slotVisuals, setSlotVisuals] = useState<CardSlotVisualState[]>(() =>
     cards.map((item) => buildInitialSlotVisual(item))
@@ -863,6 +869,17 @@ export const HomepageCardFan: React.FC<HomepageCardFanProps> = ({
   }, []);
 
   const prevSpotlightCloseSignalRef = useRef(spotlightCloseSignal);
+  const lastExternalGlintSeqRef = useRef(externalGlintSeq ?? 0);
+
+  useEffect(() => {
+    onCrewModeActiveChange?.(crewMode !== 'idle');
+  }, [crewMode, onCrewModeActiveChange]);
+
+  useEffect(() => {
+    return () => {
+      onCrewModeActiveChange?.(false);
+    };
+  }, [onCrewModeActiveChange]);
 
   useEffect(() => {
     onSpotlightOpenChange?.(spotlightIndex !== null);
@@ -881,32 +898,41 @@ export const HomepageCardFan: React.FC<HomepageCardFanProps> = ({
     }
   }, [spotlightCloseSignal]);
 
-  // Visible golden glint sweep across the 4 idle cards after splash closes, repeating calmly (Opzione C)
+  const triggerLegendGlintSweep = useCallback(() => {
+    if (crewModeRef.current !== 'idle') return;
+    [0, 1, 2, 3].forEach((idx) => {
+      scheduleTimer(() => {
+        if (crewModeRef.current !== 'idle') return;
+        setSlotVisuals((prev) =>
+          prev.map((slot, sIdx) =>
+            sIdx === idx && !slot.isFlipping
+              ? { ...slot, legendGlintSeq: slot.legendGlintSeq + 1 }
+              : slot
+          )
+        );
+      }, idx * 165);
+    });
+  }, [scheduleTimer]);
+
+  // External comet arrival trigger (disables standalone internal timer when provided)
   useEffect(() => {
-    if (!readyForIntroGlint) return;
-    const triggerSweep = () => {
-      if (crewModeRef.current !== 'idle') return;
-      [0, 1, 2, 3].forEach((idx) => {
-        scheduleTimer(() => {
-          if (crewModeRef.current !== 'idle') return;
-          setSlotVisuals((prev) =>
-            prev.map((slot, sIdx) =>
-              sIdx === idx && !slot.isFlipping
-                ? { ...slot, legendGlintSeq: slot.legendGlintSeq + 1 }
-                : slot
-            )
-          );
-        }, idx * 165);
-      });
-    };
-    const startId = scheduleTimer(triggerSweep, 1100);
-    const repeatId = window.setInterval(triggerSweep, 7200);
+    if (externalGlintSeq === undefined) return;
+    if (externalGlintSeq <= 0 || externalGlintSeq === lastExternalGlintSeqRef.current) return;
+    lastExternalGlintSeqRef.current = externalGlintSeq;
+    triggerLegendGlintSweep();
+  }, [externalGlintSeq, triggerLegendGlintSweep]);
+
+  // Standalone fallback golden glint sweep when external comet coordinator is not supplied
+  useEffect(() => {
+    if (externalGlintSeq !== undefined || !readyForIntroGlint) return;
+    const startId = scheduleTimer(triggerLegendGlintSweep, 1100);
+    const repeatId = window.setInterval(triggerLegendGlintSweep, 7200);
     return () => {
       clearTimeout(startId);
       timersRef.current.delete(startId);
       window.clearInterval(repeatId);
     };
-  }, [readyForIntroGlint, scheduleTimer]);
+  }, [externalGlintSeq, readyForIntroGlint, scheduleTimer, triggerLegendGlintSweep]);
 
   const resolveCrewName = useCallback(
     (card: HomepageCrewCard): HomepageCrewCard => {
@@ -1255,6 +1281,7 @@ export const HomepageCardFan: React.FC<HomepageCardFanProps> = ({
 
   return (
     <div
+      ref={cardsContainerRef}
       className="relative lg:col-span-6 flex flex-col items-center justify-center"
       data-crew-mode={crewMode}
     >

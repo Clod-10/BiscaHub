@@ -1,6 +1,10 @@
 import type { TableThemeId } from './tableThemes';
 
 const HOMEPAGE_THEME_URL = '/assets/audio/hes_a_pirate_instrumental.mp3';
+const SFX_BEER_CLINK_URL = '/assets/audio/beer_clink.mp3';
+const SFX_CARD_RIFFLE_URL = '/assets/audio/card_riffle_shuffle.mp3';
+const SFX_CARD_DEAL_URL = '/assets/audio/card_deal_slide.mp3';
+const FOLEY_SFX_URLS = [SFX_BEER_CLINK_URL, SFX_CARD_RIFFLE_URL, SFX_CARD_DEAL_URL] as const;
 
 const POKEMON_CRY_URLS: Partial<Record<TableThemeId, string>> = {
   emerald: '/assets/pokemon/cries/rayquaza.mp3',
@@ -93,6 +97,12 @@ class SoundEngine {
   private cryPreloadStarted = false;
   private cryRequestToken = 0;
 
+  // Real CC0 Foley SFX caches (beer clink, card riffle shuffle, card deal slide)
+  private sfxRawCache: Map<string, ArrayBuffer> = new Map();
+  private sfxBufferCache: Map<string, AudioBuffer> = new Map();
+  private sfxFetchPromises: Map<string, Promise<ArrayBuffer | null>> = new Map();
+  private sfxPreloadStarted = false;
+
   constructor() {
     if (typeof window !== 'undefined') {
       const unlock = (event?: Event) => {
@@ -105,6 +115,7 @@ class SoundEngine {
           if (!this.ctx && !this.muted) {
             this.ensureCtx();
           }
+          this.preloadFoleySamples();
           this.resumeContextIfNeeded();
           if (this.ambientEnabled && !this.muted) {
             this.startAmbient();
@@ -232,7 +243,93 @@ class SoundEngine {
       }
     }
     this.resumeContextIfNeeded();
+    this.preloadFoleySamples();
     return this.ctx;
+  }
+
+  private fetchSfxRaw(url: string): Promise<ArrayBuffer | null> {
+    const cached = this.sfxRawCache.get(url);
+    if (cached) return Promise.resolve(cached);
+    const inFlight = this.sfxFetchPromises.get(url);
+    if (inFlight) return inFlight;
+    if (typeof fetch === 'undefined') return Promise.resolve(null);
+
+    const promise = fetch(url)
+      .then((res) => (res.ok ? res.arrayBuffer() : null))
+      .then((buf) => {
+        if (!buf) {
+          this.sfxFetchPromises.delete(url);
+          return null;
+        }
+        this.sfxRawCache.set(url, buf);
+        if (this.ctx && !this.sfxBufferCache.has(url)) {
+          this.ctx
+            .decodeAudioData(buf.slice(0))
+            .then((decoded) => {
+              this.sfxBufferCache.set(url, decoded);
+            })
+            .catch(() => {});
+        }
+        return buf;
+      })
+      .catch(() => {
+        this.sfxFetchPromises.delete(url);
+        return null;
+      });
+    this.sfxFetchPromises.set(url, promise);
+    return promise;
+  }
+
+  private preloadFoleySamples() {
+    if (this.sfxPreloadStarted || typeof fetch === 'undefined') return;
+    this.sfxPreloadStarted = true;
+    for (const url of FOLEY_SFX_URLS) {
+      void this.fetchSfxRaw(url);
+    }
+  }
+
+  private async ensureSfxBuffer(ctx: AudioContext, url: string): Promise<AudioBuffer | null> {
+    const cached = this.sfxBufferCache.get(url);
+    if (cached) return cached;
+    const raw = await this.fetchSfxRaw(url);
+    if (!raw) return null;
+    try {
+      const decoded = await ctx.decodeAudioData(raw.slice(0));
+      this.sfxBufferCache.set(url, decoded);
+      return decoded;
+    } catch {
+      return null;
+    }
+  }
+
+  private playDecodedSfxBuffer(
+    ctx: AudioContext,
+    buffer: AudioBuffer,
+    opts: { offsetSec?: number; volume?: number; playbackRate?: number } = {}
+  ) {
+    const startAt = ctx.currentTime + Math.max(0, opts.offsetSec ?? 0);
+    const source = ctx.createBufferSource();
+    source.buffer = buffer;
+    source.playbackRate.value = opts.playbackRate ?? 1;
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(Math.max(0, Math.min(1, opts.volume ?? 0.6)), startAt);
+    source.connect(gain).connect(ctx.destination);
+    source.start(startAt);
+  }
+
+  private playHtmlAudioOneShot(url: string, volume: number, playbackRate: number = 1) {
+    if (typeof Audio === 'undefined' || this.muted || this.isAppHidden()) return;
+    try {
+      const audio = new Audio(url);
+      audio.volume = Math.max(0, Math.min(1, volume));
+      audio.playbackRate = playbackRate;
+      const playPromise = audio.play();
+      if (playPromise && typeof playPromise.catch === 'function') {
+        playPromise.catch(() => {});
+      }
+    } catch {
+      // Ignore Audio playback errors
+    }
   }
 
   setHomepageActive(active: boolean) {
@@ -1102,33 +1199,17 @@ class SoundEngine {
   }
 
   playBeerClink() {
+    if (this.muted || this.isAppHidden() || !this.hasGestureActivation()) return;
+    const rate = 0.97 + Math.random() * 0.06;
     const ctx = this.ensureCtx();
-    if (!ctx) return;
-    const now = ctx.currentTime;
-    const hits = [
-      { offset: 0, scale: 1.0 },
-      { offset: 0.055, scale: 0.42 },
-    ];
-    const partials = [
-      { freq: 1480, amp: 0.06, decay: 0.34 },
-      { freq: 2240, amp: 0.042, decay: 0.28 },
-      { freq: 3140, amp: 0.03, decay: 0.22 },
-      { freq: 4420, amp: 0.018, decay: 0.16 },
-    ];
-    for (const hit of hits) {
-      const t0 = now + hit.offset;
-      for (const p of partials) {
-        const osc = ctx.createOscillator();
-        const gain = ctx.createGain();
-        osc.type = 'sine';
-        osc.frequency.setValueAtTime(p.freq * (hit.offset === 0 ? 1 : 1.03), t0);
-        gain.gain.setValueAtTime(0.0001, t0);
-        gain.gain.linearRampToValueAtTime(p.amp * hit.scale, t0 + 0.003);
-        gain.gain.exponentialRampToValueAtTime(0.0001, t0 + p.decay);
-        osc.connect(gain).connect(ctx.destination);
-        osc.start(t0);
-        osc.stop(t0 + p.decay + 0.02);
-      }
+    const cached = this.sfxBufferCache.get(SFX_BEER_CLINK_URL);
+    if (ctx && cached) {
+      this.playDecodedSfxBuffer(ctx, cached, { volume: 0.62, playbackRate: rate });
+      return;
+    }
+    this.playHtmlAudioOneShot(SFX_BEER_CLINK_URL, 0.62, rate);
+    if (ctx) {
+      void this.ensureSfxBuffer(ctx, SFX_BEER_CLINK_URL);
     }
   }
 
@@ -1237,60 +1318,50 @@ class SoundEngine {
   }
 
   playCardShuffle(cardCount: number = 6, stepMs: number = 100) {
+    if (this.muted || this.isAppHidden() || !this.hasGestureActivation()) return;
     const ctx = this.ensureCtx();
-    if (!ctx) return;
-    const now = ctx.currentTime;
-    const riffleBuf = this.createShortNoiseBuffer(ctx, 0.035);
-
-    // 1. Soft papery riffle shuffle (7 crisp fluttering snaps)
-    for (let i = 0; i < 7; i++) {
-      const t0 = now + i * 0.032;
-      const noise = ctx.createBufferSource();
-      noise.buffer = riffleBuf;
-      const filter = ctx.createBiquadFilter();
-      filter.type = 'bandpass';
-      filter.frequency.setValueAtTime(1100 + i * 115, t0);
-      filter.Q.setValueAtTime(1.8, t0);
-      const gain = ctx.createGain();
-      gain.gain.setValueAtTime(0.001, t0);
-      gain.gain.linearRampToValueAtTime(0.048, t0 + 0.005);
-      gain.gain.exponentialRampToValueAtTime(0.001, t0 + 0.03);
-      noise.connect(filter).connect(gain).connect(ctx.destination);
-      noise.start(t0);
-      noise.stop(t0 + 0.034);
-    }
-
-    // 2. Subtle sequential card-deal slide ticks matching cards flying into hand
     const ticks = Math.min(10, Math.max(1, Math.round(cardCount)));
     const stepSec = Math.max(0.05, Math.min(0.18, stepMs / 1000));
-    const tickBuf = this.createShortNoiseBuffer(ctx, 0.04);
-    for (let i = 0; i < ticks; i++) {
-      const t0 = now + 0.19 + i * stepSec;
-      const noise = ctx.createBufferSource();
-      noise.buffer = tickBuf;
-      const filter = ctx.createBiquadFilter();
-      filter.type = 'bandpass';
-      filter.frequency.setValueAtTime(1320 + (i % 3) * 140, t0);
-      filter.Q.setValueAtTime(2.4, t0);
-      const gain = ctx.createGain();
-      gain.gain.setValueAtTime(0.001, t0);
-      gain.gain.linearRampToValueAtTime(0.032, t0 + 0.004);
-      gain.gain.exponentialRampToValueAtTime(0.001, t0 + 0.034);
-      noise.connect(filter).connect(gain).connect(ctx.destination);
-      noise.start(t0);
-      noise.stop(t0 + 0.038);
 
-      const thump = ctx.createOscillator();
-      const thumpGain = ctx.createGain();
-      thump.type = 'triangle';
-      thump.frequency.setValueAtTime(220, t0);
-      thump.frequency.exponentialRampToValueAtTime(115, t0 + 0.028);
-      thumpGain.gain.setValueAtTime(0.001, t0);
-      thumpGain.gain.linearRampToValueAtTime(0.02, t0 + 0.004);
-      thumpGain.gain.exponentialRampToValueAtTime(0.001, t0 + 0.032);
-      thump.connect(thumpGain).connect(ctx.destination);
-      thump.start(t0);
-      thump.stop(t0 + 0.036);
+    // 1. Real riffle shuffle + bridge cascade
+    const riffleBuf = this.sfxBufferCache.get(SFX_CARD_RIFFLE_URL);
+    if (ctx && riffleBuf) {
+      this.playDecodedSfxBuffer(ctx, riffleBuf, {
+        offsetSec: 0,
+        volume: 0.48,
+        playbackRate: 1.12,
+      });
+    } else {
+      this.playHtmlAudioOneShot(SFX_CARD_RIFFLE_URL, 0.48, 1.12);
+      if (ctx) {
+        void this.ensureSfxBuffer(ctx, SFX_CARD_RIFFLE_URL);
+      }
+    }
+
+    // 2. Real card-deal slide ticks synchronized with sequential dealing animation
+    if (!ctx) return;
+    const scheduleDealTicks = (dealBuf: AudioBuffer, elapsedSec: number) => {
+      for (let i = 0; i < ticks; i++) {
+        const remainingOffset = 0.2 + i * stepSec - elapsedSec;
+        if (remainingOffset < -0.02) continue;
+        this.playDecodedSfxBuffer(ctx, dealBuf, {
+          offsetSec: Math.max(0, remainingOffset),
+          volume: 0.34,
+          playbackRate: 0.94 + ((i * 7) % 5) * 0.028,
+        });
+      }
+    };
+
+    const cachedDealBuf = this.sfxBufferCache.get(SFX_CARD_DEAL_URL);
+    if (cachedDealBuf) {
+      scheduleDealTicks(cachedDealBuf, 0);
+    } else {
+      const requestedAt = performance.now();
+      void this.ensureSfxBuffer(ctx, SFX_CARD_DEAL_URL).then((decoded) => {
+        if (!decoded || this.muted || this.isAppHidden()) return;
+        const elapsedSec = (performance.now() - requestedAt) / 1000;
+        scheduleDealTicks(decoded, elapsedSec);
+      });
     }
   }
 }
