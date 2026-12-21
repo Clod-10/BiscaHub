@@ -110,12 +110,12 @@ function buildCometGeometry(
   const mobileRect = mobileFan?.getBoundingClientRect();
   const desktopRect = desktopFan?.getBoundingClientRect();
 
-  const targetRect =
-    desktopRect && desktopRect.width > 0 && desktopRect.height > 0
-      ? desktopRect
-      : mobileRect && mobileRect.width > 0 && mobileRect.height > 0
-        ? mobileRect
-        : targetRoot.getBoundingClientRect();
+  const usingDesktopFan = Boolean(desktopRect && desktopRect.width > 0 && desktopRect.height > 0);
+  const targetRect = usingDesktopFan
+    ? desktopRect!
+    : mobileRect && mobileRect.width > 0 && mobileRect.height > 0
+      ? mobileRect
+      : targetRoot.getBoundingClientRect();
 
   if (targetRect.width <= 0 || targetRect.height <= 0) return null;
 
@@ -128,9 +128,18 @@ function buildCometGeometry(
 
   if (Math.hypot(cx - sx, cy - sy) < 30) return null;
 
-  // Elliptical orbit wrapping outside the 4 cards, clamped cleanly inside viewport bounds
-  const rx = Math.max(44, Math.min(targetRect.width * 0.53 + 10, cx - 10, vw - 10 - cx));
-  const ry = Math.max(40, Math.min(targetRect.height * 0.52 + 10, cy - 10, vh - 10 - cy));
+  // Elliptical orbit wrapping outside the 4 cards:
+  // Desktop keeps its tuned py-8 geometry; mobile/app uses a wider, taller halo around the compact py-2 fan
+  // with a minimum vertical clearance so short viewports never collapse the orbit inside the cards.
+  const rx = usingDesktopFan
+    ? Math.max(44, Math.min(targetRect.width * 0.53 + 10, cx - 10, vw - 10 - cx))
+    : Math.max(44, Math.min(targetRect.width * 0.58 + 16, cx - 6, vw - 6 - cx));
+  const ry = usingDesktopFan
+    ? Math.max(40, Math.min(targetRect.height * 0.52 + 10, cy - 10, vh - 10 - cy))
+    : Math.max(
+        targetRect.height * 0.6 + 12,
+        Math.min(targetRect.height * 0.68 + 22, cy - 8, vh - 8 - cy)
+      );
 
   const isStacked = cy - sy > Math.abs(cx - sx) * 0.5;
   // Mobile enters at left side (9 o'clock) going counter-clockwise; desktop enters at top (12 o'clock) going clockwise
