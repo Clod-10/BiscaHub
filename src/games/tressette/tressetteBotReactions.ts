@@ -70,7 +70,6 @@ export const TRESSETTE_ASSO_ATTACKER_PHRASES = [
 
 export const TRESSETTE_ASSO_VICTIM_PHRASES = [
   'Lo zì...',
-  'Stecco!',
 ] as const;
 
 export const TRESSETTE_ASSO_TABLE_MOCK_PHRASES = [

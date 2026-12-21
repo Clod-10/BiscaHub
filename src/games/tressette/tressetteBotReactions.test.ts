@@ -63,7 +63,7 @@ test('evaluateTressetteBotTrickReaction reacts to Asso di Bastoni dumped, eaten,
   assert.equal(dumpedOnHuman.reaction.text, 'Stecco!');
   assert.ok((TRESSETTE_ASSO_ATTACKER_PHRASES as readonly string[]).includes(dumpedOnHuman.reaction.text));
 
-  // 2. Human dumps Asso di Bastoni onto bot -> victim bot complains (includes 'Stecco!' & 'Lo zì...')
+  // 2. Human dumps Asso di Bastoni onto bot -> victim bot complains (only 'Lo zì...', never 'Stecco!')
   const humanDumpsOnBot = evaluateTressetteBotTrickReaction({
     completedTrick: [
       { playerId: 'b2', card: { id: 'denari-3', suit: 'denari', rank: 3 } },
@@ -76,7 +76,7 @@ test('evaluateTressetteBotTrickReaction reacts to Asso di Bastoni dumped, eaten,
   assert.ok(humanDumpsOnBot);
   assert.equal(humanDumpsOnBot.botId, 'b2');
   assert.equal(humanDumpsOnBot.reason, 'asso_bastoni_eaten');
-  assert.equal(humanDumpsOnBot.reaction.text, 'Stecco!');
+  assert.equal(humanDumpsOnBot.reaction.text, 'Lo zì...');
   assert.ok((TRESSETTE_ASSO_VICTIM_PHRASES as readonly string[]).includes(humanDumpsOnBot.reaction.text));
 
   // Verify exact parity with Bisca phrase pools (and zero Bisca-only leaks)
@@ -86,7 +86,8 @@ test('evaluateTressetteBotTrickReaction reacts to Asso di Bastoni dumped, eaten,
     'Stai a fa il bambino',
     'Gni gni gni',
   ]);
-  assert.deepEqual(TRESSETTE_ASSO_VICTIM_PHRASES, ['Lo zì...', 'Stecco!']);
+  assert.deepEqual(TRESSETTE_ASSO_VICTIM_PHRASES, ['Lo zì...']);
+  assert.ok(!TRESSETTE_ASSO_VICTIM_PHRASES.includes('Stecco!' as never));
   assert.deepEqual(TRESSETTE_ASSO_TABLE_MOCK_PHRASES, [
     'Stecco!',
     'Godo!',
@@ -132,7 +133,7 @@ test('evaluateTressetteBotTrickReaction reacts to Asso di Bastoni dumped, eaten,
   assert.equal(humanSelf.reaction.text, 'Stecco!');
   assert.ok((TRESSETTE_ASSO_TABLE_MOCK_PHRASES as readonly string[]).includes(humanSelf.reaction.text));
 
-  // 3b. Bot self-inflicts Asso di Bastoni -> victim can say 'Stecco!' or 'Lo zì...'
+  // 3b. Bot self-inflicts Asso di Bastoni -> victim only says 'Lo zì...' (never 'Stecco!')
   const botSelf = evaluateTressetteBotTrickReaction({
     completedTrick: [
       { playerId: 'b1', card: { id: 'bastoni-1', suit: 'bastoni', rank: 1 } },
@@ -145,7 +146,7 @@ test('evaluateTressetteBotTrickReaction reacts to Asso di Bastoni dumped, eaten,
   assert.ok(botSelf);
   assert.equal(botSelf.botId, 'b1');
   assert.equal(botSelf.reason, 'asso_bastoni_self');
-  assert.equal(botSelf.reaction.text, 'Stecco!');
+  assert.equal(botSelf.reaction.text, 'Lo zì...');
 
   // 3c. Human dumps Asso di Bastoni on another human -> bystander bot always reacts when willing
   const humanOnHuman = evaluateTressetteBotTrickReaction({
