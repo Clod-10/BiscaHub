@@ -980,20 +980,184 @@
   will-change: transform, opacity;
 }
 
+@keyframes emote-busso-knock {
+  0% {
+    opacity: 0;
+    transform: translateY(4px) scale(0.9);
+  }
+  5% {
+    opacity: 1;
+    transform: translateY(-2px) scale(1.06) rotate(-2deg);
+  }
+  8% {
+    transform: translateY(1px) scale(0.98) rotate(2deg);
+  }
+  11% {
+    transform: translateY(-2px) scale(1.05) rotate(-1.5deg);
+  }
+  15% {
+    transform: translateY(0) scale(1) rotate(0deg);
+  }
+  88% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.96);
+  }
+}
+
+.animate-emote-busso {
+  animation: emote-busso-knock 4s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  will-change: transform, opacity;
+}
+
+@keyframes stecco-seat-shake {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) rotate(0deg);
+  }
+  15% {
+    transform: translate3d(-5px, 0, 0) rotate(-1.6deg);
+  }
+  32% {
+    transform: translate3d(5px, -1px, 0) rotate(1.6deg);
+  }
+  50% {
+    transform: translate3d(-4px, 0, 0) rotate(-1deg);
+  }
+  68% {
+    transform: translate3d(3px, 0, 0) rotate(0.8deg);
+  }
+  84% {
+    transform: translate3d(-1.5px, 0, 0) rotate(-0.3deg);
+  }
+}
+
+.animate-stecco-seat-shake {
+  animation: stecco-seat-shake 360ms cubic-bezier(0.36, 0.07, 0.19, 0.97) both;
+  will-change: transform;
+}
+
+@keyframes stecco-spark-burst {
+  0% {
+    opacity: 1;
+    transform: translate(-50%, -50%) translate3d(0, 0, 0) rotate(var(--spark-rot, 0deg)) scale(1.1);
+  }
+  68% {
+    opacity: 0.9;
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -50%) translate3d(var(--spark-x, 28px), var(--spark-y, -28px), 0) rotate(calc(var(--spark-rot, 0deg) + 38deg)) scale(0.35);
+  }
+}
+
+.animate-stecco-spark {
+  animation: stecco-spark-burst 620ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  will-change: transform, opacity;
+}
+
+@keyframes sciacquone-wave-sweep {
+  0% {
+    opacity: 0;
+    transform: translate3d(-28%, 100%, 0);
+  }
+  18% {
+    opacity: 0.92;
+    transform: translate3d(-10%, 10%, 0);
+  }
+  56% {
+    opacity: 0.84;
+    transform: translate3d(6%, 18%, 0);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(24%, 105%, 0);
+  }
+}
+
+.animate-sciacquone-wave {
+  animation: sciacquone-wave-sweep 1.65s cubic-bezier(0.22, 0.61, 0.36, 1) forwards;
+  will-change: transform, opacity;
+}
+
+@keyframes cappotto-gold-flash {
+  0% {
+    opacity: 0;
+    transform: scale(0.92);
+  }
+  20% {
+    opacity: 0.88;
+    transform: scale(1.03);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.12);
+  }
+}
+
+.animate-cappotto-flash {
+  animation: cappotto-gold-flash 1.1s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  will-change: transform, opacity;
+}
+
+@keyframes victory-doubloon-fall {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, -24px, 0) rotateY(0deg) rotate(0deg) scale(0.85);
+  }
+  10% {
+    opacity: 1;
+  }
+  82% {
+    opacity: 0.95;
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(var(--doubloon-drift, 16px), 106vh, 0) rotateY(var(--doubloon-rot, 540deg)) rotate(320deg) scale(0.95);
+  }
+}
+
+.animate-victory-doubloon {
+  animation: victory-doubloon-fall var(--doubloon-dur, 1.6s) cubic-bezier(0.22, 0.61, 0.36, 1) forwards;
+  will-change: transform, opacity;
+}
+
+@keyframes homepage-legend-shimmer {
+  0%, 100% {
+    text-shadow: 0 0 6px rgba(245, 208, 120, 0.16);
+    color: #f5d685;
+  }
+  50% {
+    text-shadow: 0 0 12px rgba(250, 224, 158, 0.52), 0 0 22px rgba(212, 167, 74, 0.25);
+    color: #fff0be;
+  }
+}
+
+.homepage-legend-shimmer {
+  animation: homepage-legend-shimmer 3.8s ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
   }
-  .animate-emote-pop {
+  .animate-emote-pop,
+  .animate-emote-busso {
     animation: none !important;
     opacity: 1 !important;
   }
   .animate-creator-entry-halo,
   .animate-creator-entry-sheen,
   .showcase-foil-overlay,
-  .animate-milestone-confetti {
+  .animate-milestone-confetti,
+  .animate-stecco-spark,
+  .animate-sciacquone-wave,
+  .animate-cappotto-flash,
+  .animate-victory-doubloon {
     display: none !important;
   }
   .animate-showcase-bob,
@@ -1004,6 +1168,8 @@
   .animate-crew-ember,
   .animate-crew-aura-burst,
   .animate-crew-spotlight-pop,
+  .animate-stecco-seat-shake,
+  .homepage-legend-shimmer,
   .table-event-flash-overlay,
   .skeleton-bar {
     animation: none !important;

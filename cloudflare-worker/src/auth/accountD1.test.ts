@@ -10,6 +10,7 @@ import {
   getPlayerProfile,
   getProfileFlagsForGoogleSub,
   getPublicCreatorIdentity,
+  getPublicHomepageCrewIdentities,
   getPublicPerpetualIvanIdentity,
   resolveSessionUser,
   setUserNickname,
@@ -543,6 +544,20 @@ function createMockD1() {
       }
       return { results: matched };
     }
+    if (q.startsWith('SELECT r.rule_id, u.id, u.nickname FROM users u JOIN profile_special_rules r')) {
+      const wantedRules = new Set(args.map(String));
+      const rows: Array<{ rule_id: string; id: string; nickname: string }> = [];
+      const sortedUsers = Array.from(users.values()).sort((a, b) => a.created_at - b.created_at);
+      for (const u of sortedUsers) {
+        if (!u.nickname) continue;
+        for (const r of profileRules) {
+          if (r.google_sub === u.google_sub && r.enabled === 1 && wantedRules.has(r.rule_id)) {
+            rows.push({ rule_id: r.rule_id, id: u.id, nickname: u.nickname });
+          }
+        }
+      }
+      return { results: rows };
+    }
     if (q.startsWith('SELECT u.id, u.nickname FROM users u JOIN profile_special_rules r')) {
       const ruleId = String(args[0]);
       const found = Array.from(users.values())
@@ -1061,6 +1076,61 @@ describe('D1 account, stats, ranking parity, and HTTP rate-limit regressions', (
       perpetualIvan?: { userId: string; nickname: string } | null;
     };
     assert.deepEqual(body.perpetualIvan, { userId: ivan.id, nickname: 'CapitanIvano' });
+  });
+
+  it('exposes live homepage crew card nicknames in /api/auth/config, tracks renames, falls back to creator, and never leaks into specialRules', async () => {
+    const { db, profileRules } = createMockD1();
+    const now = 1_750_000_000_000;
+    profileRules.push(
+      { google_sub: 'sub_clod', rule_id: CREATOR_RULE_ID, enabled: 1 },
+      { google_sub: 'sub_maurisio', rule_id: 'crew_maurisio', enabled: 1 },
+      { google_sub: 'sub_balu', rule_id: 'crew_balu', enabled: 1 },
+      { google_sub: 'sub_tortyuga', rule_id: 'crew_tortyuga', enabled: 1 },
+      { google_sub: 'sub_pippi', rule_id: 'crew_serpippiente', enabled: 1 }
+    );
+    const clod = await upsertUserByGoogleSub(db, 'sub_clod', now);
+    const maurisio = await upsertUserByGoogleSub(db, 'sub_maurisio', now + 1);
+    const balu = await upsertUserByGoogleSub(db, 'sub_balu', now + 2);
+    const tortyuga = await upsertUserByGoogleSub(db, 'sub_tortyuga', now + 3);
+    const pippi = await upsertUserByGoogleSub(db, 'sub_pippi', now + 4);
+
+    await setUserNickname(db, clod.id, 'Clod.ai', now);
+    await setUserNickname(db, maurisio.id, 'Maurisio', now);
+    await setUserNickname(db, balu.id, 'Balù', now);
+    await setUserNickname(db, tortyuga.id, 'Tortyuga', now);
+    await setUserNickname(db, pippi.id, 'El Serpippiente', now);
+
+    // crew_* cosmetic rules must never leak into gameplay specialRules
+    const pippiFlags = await getProfileFlagsForGoogleSub(db, 'sub_pippi');
+    assert.deepEqual(pippiFlags.specialRules, []);
+    assert.equal(pippiFlags.isCreator, false);
+
+    // Rename Balù and verify /api/auth/config immediately reflects the new username
+    const renamed = await setUserNickname(db, balu.id, 'CapoBalu', now + 10_000);
+    assert.equal(renamed.ok, true);
+
+    const direct = await getPublicHomepageCrewIdentities(db);
+    assert.deepEqual(direct.clod, { userId: clod.id, nickname: 'Clod.ai' });
+    assert.deepEqual(direct.balu, { userId: balu.id, nickname: 'CapoBalu' });
+
+    const env = {
+      DB: db,
+      GOOGLE_CLIENT_ID: 'test-client-id.apps.googleusercontent.com',
+    } as unknown as WorkerEnv;
+    const req = new Request('https://biscahub-realtime.claudiomuzi1999.workers.dev/api/auth/config');
+    const res = await handleAccountHttpRequest(req, new URL(req.url), env, {});
+    assert.ok(res);
+    assert.equal(res.status, 200);
+    const body = (await res.json()) as {
+      crewMembers?: Record<string, { userId: string; nickname: string }>;
+    };
+    assert.deepEqual(body.crewMembers, {
+      clod: { userId: clod.id, nickname: 'Clod.ai' },
+      maurisio: { userId: maurisio.id, nickname: 'Maurisio' },
+      balu: { userId: balu.id, nickname: 'CapoBalu' },
+      tortyuga: { userId: tortyuga.id, nickname: 'Tortyuga' },
+      serpippiente: { userId: pippi.id, nickname: 'El Serpippiente' },
+    });
   });
 
   it('tracks peak_elo permanently for One Piece lifetime titles and first-time milestone unlocks', async () => {

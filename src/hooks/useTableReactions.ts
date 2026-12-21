@@ -8,6 +8,23 @@ import { soundFx } from '../utils/sound';
 
 export const MAX_HUMAN_REACTIONS_PER_HAND = 2;
 
+export function resolveReactionSoundKind(text: string): 'busso' | 'beers' | 'default' {
+  if (text === 'Busso') return 'busso';
+  if (text === 'Beers?') return 'beers';
+  return 'default';
+}
+
+function playReactionSound(text: string): void {
+  const kind = resolveReactionSoundKind(text);
+  if (kind === 'busso') {
+    soundFx.playWoodKnock();
+  } else if (kind === 'beers') {
+    soundFx.playBeerClink();
+  } else {
+    soundFx.playEmote();
+  }
+}
+
 export interface VisibleReactionBubble {
   emoji: string;
   text: string;
@@ -108,7 +125,11 @@ export function useTableReactions({
         }
         return next;
       });
-      soundFx.playEmote();
+      const soundText =
+        incomingList.find((item) => resolveReactionSoundKind(item.text) === 'busso')?.text ??
+        incomingList.find((item) => resolveReactionSoundKind(item.text) === 'beers')?.text ??
+        incomingList[0].text;
+      playReactionSound(soundText);
     }
   }, [reactions, botReaction, humanId, serverClockOffsetMs]);
 
@@ -133,7 +154,7 @@ export function useTableReactions({
             expiresAt: now + 4000,
           },
         }));
-        soundFx.playEmote();
+        playReactionSound(text);
       }, delayMs);
       pendingTimersRef.current.add(timer);
     },
@@ -158,7 +179,7 @@ export function useTableReactions({
           expiresAt: now + 4000,
         },
       }));
-      soundFx.playEmote();
+      playReactionSound(text);
       if (isOnline && onSendReaction) {
         onSendReaction(emoji, text);
       }

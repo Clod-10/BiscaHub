@@ -21,6 +21,7 @@ import {
   getLeaderboard,
   getPlayerProfile,
   getPublicCreatorIdentity,
+  getPublicHomepageCrewIdentities,
   getPublicPerpetualIvanIdentity,
   getUserFriendsList,
   getUserPushTokens,
@@ -170,15 +171,23 @@ export async function handleAccountHttpRequest(
     const enabled = isAuthConfigured(env);
     let creator: AuthConfigResponse['creator'] = null;
     let perpetualIvan: AuthConfigResponse['perpetualIvan'] = null;
+    let crewMembers: AuthConfigResponse['crewMembers'] = undefined;
     if (env.DB) {
       try {
-        [creator, perpetualIvan] = await Promise.all([
+        const [creatorRes, ivanRes, crewRes] = await Promise.all([
           getPublicCreatorIdentity(env.DB),
           getPublicPerpetualIvanIdentity(env.DB),
+          getPublicHomepageCrewIdentities(env.DB),
         ]);
+        creator = creatorRes;
+        perpetualIvan = ivanRes;
+        if (Object.keys(crewRes).length > 0) {
+          crewMembers = crewRes;
+        }
       } catch {
         creator = null;
         perpetualIvan = null;
+        crewMembers = undefined;
       }
     }
     const payload: AuthConfigResponse = {
@@ -186,6 +195,7 @@ export async function handleAccountHttpRequest(
       googleClientId: enabled ? env.GOOGLE_CLIENT_ID!.trim() : null,
       creator,
       perpetualIvan,
+      ...(crewMembers ? { crewMembers } : {}),
     };
     return jsonResponse(payload, 200, corsHeaders);
   }

@@ -100,11 +100,22 @@ export interface CreatorPublicIdentity {
   nickname: string;
 }
 
+export type HomepageCrewCardId = 'clod' | 'maurisio' | 'balu' | 'tortyuga' | 'serpippiente';
+
+export const HOMEPAGE_CREW_CARD_IDS: readonly HomepageCrewCardId[] = [
+  'clod',
+  'maurisio',
+  'balu',
+  'tortyuga',
+  'serpippiente',
+];
+
 export interface AuthConfigResponse {
   enabled: boolean;
   googleClientId: string | null;
   creator?: CreatorPublicIdentity | null;
   perpetualIvan?: CreatorPublicIdentity | null;
+  crewMembers?: Partial<Record<HomepageCrewCardId, CreatorPublicIdentity>>;
 }
 
 export interface AuthUserSummary {

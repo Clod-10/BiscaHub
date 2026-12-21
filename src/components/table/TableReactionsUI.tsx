@@ -10,7 +10,9 @@ export const OpponentReactionBubble: React.FC<{
   <div
     key={bubble.key}
     data-testid={`opponent-bubble-${playerId}`}
-    className="animate-emote-pop absolute bottom-full mb-1 left-1/2 -translate-x-1/2 z-30 pointer-events-none w-max max-w-full rounded-xl bg-[#19120d]/95 border border-[#d4a74a] px-2 py-0.5 text-[10px] sm:text-[11px] font-semibold text-[#fdf8ec] shadow-xl text-center leading-tight break-words"
+    className={`${
+      bubble.text === 'Busso' ? 'animate-emote-busso' : 'animate-emote-pop'
+    } absolute bottom-full mb-1 left-1/2 -translate-x-1/2 z-30 pointer-events-none w-max max-w-full rounded-xl bg-[#19120d]/95 border border-[#d4a74a] px-2 py-0.5 text-[10px] sm:text-[11px] font-semibold text-[#fdf8ec] shadow-xl text-center leading-tight break-words`}
   >
     <span className="mr-1">{bubble.emoji}</span>
     {bubble.text}
@@ -20,7 +22,9 @@ export const OpponentReactionBubble: React.FC<{
 export const SelfReactionBubble: React.FC<{ bubble: ActiveReactionBubble }> = ({ bubble }) => (
   <div
     key={bubble.key}
-    className="animate-emote-pop absolute -top-3 left-1/2 -translate-x-1/2 z-30 pointer-events-none rounded-full bg-[#19120d]/95 border border-[#d4a74a] px-3 py-1 text-xs font-semibold text-[#fdf8ec] shadow-xl whitespace-nowrap"
+    className={`${
+      bubble.text === 'Busso' ? 'animate-emote-busso' : 'animate-emote-pop'
+    } absolute -top-3 left-1/2 -translate-x-1/2 z-30 pointer-events-none rounded-full bg-[#19120d]/95 border border-[#d4a74a] px-3 py-1 text-xs font-semibold text-[#fdf8ec] shadow-xl whitespace-nowrap`}
   >
     <span className="mr-1.5">{bubble.emoji}</span>
     {bubble.text}

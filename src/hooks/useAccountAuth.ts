@@ -235,6 +235,11 @@ export function useAccountAuth(): UseAccountAuthReturn {
         if (mountedRef.current) {
           saveCachedAccountUser(updated);
           setUser(updated);
+          void fetchAuthConfig()
+            .then((fresh) => {
+              if (mountedRef.current) setAuthConfig(fresh);
+            })
+            .catch(() => {});
         }
         return { ok: true, user: updated };
       } catch (err) {

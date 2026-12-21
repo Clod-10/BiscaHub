@@ -24,6 +24,7 @@ import {
 } from '../games/bisca/biscaEngine';
 import { TRESSETTE_AWARD_DEFINITIONS } from '../games/tressette/tressetteEngine';
 import { getEloTier } from '../games/elo';
+import { soundFx } from '../utils/sound';
 import {
   ALL_GAME_TYPES,
   GAME_CATALOG,
@@ -315,6 +316,9 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
       .then((res) => {
         if (!cancelled) {
           setBeerStatus(res.rateLimited ? 'rate_limited' : 'sent');
+          if (!res.rateLimited) {
+            soundFx.playBeerClink();
+          }
         }
       })
       .catch(() => {

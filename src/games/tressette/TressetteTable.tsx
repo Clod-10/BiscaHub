@@ -44,6 +44,7 @@ import {
   TableEventFlashOverlay,
   TurnNudgeBanner,
   TurnTimerDisplay,
+  VictoryDoubloonsOverlay,
 } from '../../components/table';
 import { shouldShowRoomLiveChat } from '../../utils/liveChat';
 import { soundFx } from '../../utils/sound';
@@ -556,6 +557,12 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
   const isFinalTrickOfHand =
     match.phase === 'TRICK_COMPLETE' && match.players.every((p) => p.hand.length === 0);
 
+  const assoTrickPlay =
+    match.phase === 'TRICK_COMPLETE'
+      ? match.tableTrick.find((t) => isAssoDiBastoni(t.card)) ?? null
+      : null;
+  const steccoVictimId = assoTrickPlay ? resolvedTrickWinnerId : null;
+
   const trickTimings = useMemo(
     () => getTressetteTrickTimings(match.tableTrick, isFinalTrickOfHand),
     [match.tableTrick, isFinalTrickOfHand]
@@ -617,17 +624,20 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
     ) {
       const latestEntry = match.history[match.history.length - 1];
       const humanEntry = latestEntry?.results.find((r) => r.playerId === humanPlayer.id);
-      if (latestEntry?.cappottoPlayerId === humanPlayer.id) {
-        soundFx.playLeggeIvan();
-      } else if (humanEntry && humanEntry.pointsDelta >= 11) {
+      if (match.phase === 'GAME_OVER' && latestEntry?.cappottoPlayerId) {
+        soundFx.playCappottoFanfare();
+      } else if (humanEntry && humanEntry.pointsDelta >= 11 && match.phase === 'GAME_OVER') {
         soundFx.playLifeLost();
-      } else {
+      } else if (match.phase !== 'ROUND_SUMMARY') {
         soundFx.playTrickWin();
       }
     } else if (prev.phase === 'PLAYING' && match.phase === 'TRICK_COMPLETE') {
       const hasAsso = match.tableTrick.some((t) => isAssoDiBastoni(t.card));
-      if (hasAsso && match.lastTrickWinnerId === humanPlayer.id) {
-        soundFx.playLifeLost();
+      if (hasAsso) {
+        soundFx.playSteccoImpact();
+        if (match.lastTrickWinnerId === humanPlayer.id && vibrationEnabled) {
+          triggerMobileVibration([45, 35, 65]);
+        }
       } else {
         soundFx.playTrickWin();
       }
@@ -658,21 +668,32 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
     return () => clearInterval(interval);
   }, [hasVisibleBubbles, isWaitingOtherHumanOnline, pruneExpiredBubbles]);
 
-  // Play celebration chime + haptic on Cappotto or Legge Ivan in ROUND_SUMMARY
+  // Play celebration chime + haptic on Cappotto, Legge Ivan, or heavy Sciacquone in ROUND_SUMMARY
   useEffect(() => {
     if (match.phase !== 'ROUND_SUMMARY') return;
     const latest = match.history[match.history.length - 1];
     if (!latest || playedSummarySoundHandRef.current === latest.handNumber) return;
-    if (latest.cappottoPlayerId || latest.leggeIvanTriggered) {
+    const lastWinnerRow = latest.results.find((r) => r.wonLastTrick);
+    const sciacquoneExtra = lastWinnerRow
+      ? Math.max(0, latest.sciacquonePoints - lastWinnerRow.rawCardPoints)
+      : 0;
+    const isHeavySciac = !latest.cappottoPlayerId && sciacquoneExtra >= 4;
+
+    if (latest.leggeIvanTriggered) {
       playedSummarySoundHandRef.current = latest.handNumber;
-      if (latest.leggeIvanTriggered || latest.cappottoPlayerId === humanPlayer.id) {
-        soundFx.playLeggeIvan();
-      } else {
-        soundFx.playLifeLost();
-      }
+      soundFx.playLeggeIvan();
       if (vibrationEnabled) {
         triggerMobileVibration([55, 45, 90]);
       }
+    } else if (latest.cappottoPlayerId) {
+      playedSummarySoundHandRef.current = latest.handNumber;
+      soundFx.playCappottoFanfare();
+      if (vibrationEnabled) {
+        triggerMobileVibration([55, 45, 90]);
+      }
+    } else if (isHeavySciac) {
+      playedSummarySoundHandRef.current = latest.handNumber;
+      soundFx.playSciacquoneWave();
     }
   }, [match.phase, match.history, humanPlayer.id, vibrationEnabled]);
 
@@ -1117,8 +1138,11 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
         const next = playTressetteCard(current, targetId, move.id);
         if (next.phase === 'TRICK_COMPLETE') {
           const hasAsso = next.tableTrick.some((t) => isAssoDiBastoni(t.card));
-          if (hasAsso && next.lastTrickWinnerId === humanPlayer.id) {
-            soundFx.playLifeLost();
+          if (hasAsso) {
+            soundFx.playSteccoImpact();
+            if (next.lastTrickWinnerId === humanPlayer.id && vibrationEnabled) {
+              triggerMobileVibration([45, 35, 65]);
+            }
           } else {
             soundFx.playTrickWin();
           }
@@ -1140,6 +1164,7 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
     onMatchTransition,
     driverRetryTick,
     scheduleDriverRetry,
+    vibrationEnabled,
   ]);
 
   // Offline Bot Turn Driver, 1-card auto-play driver & Trick Clear Driver
@@ -1165,11 +1190,11 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
             if (next.phase === 'ROUND_SUMMARY' || next.phase === 'GAME_OVER') {
               const latestEntry = next.history[next.history.length - 1];
               const humanEntry = latestEntry?.results.find((r) => r.playerId === humanPlayer.id);
-              if (latestEntry?.cappottoPlayerId === humanPlayer.id) {
-                soundFx.playLeggeIvan();
-              } else if (humanEntry && humanEntry.pointsDelta >= 11) {
+              if (next.phase === 'GAME_OVER' && latestEntry?.cappottoPlayerId) {
+                soundFx.playCappottoFanfare();
+              } else if (humanEntry && humanEntry.pointsDelta >= 11 && next.phase === 'GAME_OVER') {
                 soundFx.playLifeLost();
-              } else {
+              } else if (next.phase !== 'ROUND_SUMMARY') {
                 soundFx.playTrickWin();
               }
             }
@@ -1219,8 +1244,11 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
             const next = playTressetteCard(current, actorId, chosenCard.id);
             if (next.phase === 'TRICK_COMPLETE') {
               const hasAsso = next.tableTrick.some((t) => isAssoDiBastoni(t.card));
-              if (hasAsso && next.lastTrickWinnerId === humanPlayer.id) {
-                soundFx.playLifeLost();
+              if (hasAsso) {
+                soundFx.playSteccoImpact();
+                if (next.lastTrickWinnerId === humanPlayer.id && vibrationEnabled) {
+                  triggerMobileVibration([45, 35, 65]);
+                }
               } else {
                 soundFx.playTrickWin();
               }
@@ -1345,8 +1373,11 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
         const next = playTressetteCard(current, actorId, cardId);
         if (next.phase === 'TRICK_COMPLETE') {
           const hasAsso = next.tableTrick.some((t) => isAssoDiBastoni(t.card));
-          if (hasAsso && next.lastTrickWinnerId === actorId) {
-            soundFx.playLifeLost();
+          if (hasAsso) {
+            soundFx.playSteccoImpact();
+            if (next.lastTrickWinnerId === actorId && vibrationEnabled) {
+              triggerMobileVibration([45, 35, 65]);
+            }
           } else {
             soundFx.playTrickWin();
           }
@@ -1364,6 +1395,7 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
       isOnline,
       onlineActions,
       onMatchTransition,
+      vibrationEnabled,
     ]
   );
 
@@ -1959,13 +1991,17 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
                               : 'Giocatore offline · clicca per passare a Bot'
                             : undefined
                         }
-                        className={getOpponentSeatBoxClass({
+                        className={`${getOpponentSeatBoxClass({
                           isTurn,
                           isOfflineHuman: Boolean(isOnline && !opp.isBot && !isOppOnline),
                           compactDesktop: oppLayout.compactDesktop,
                           clickable: canManageOppBot,
                           isCreator: !opp.isBot && creatorUidSet.has(opp.id),
-                        })}
+                        })} ${
+                          steccoVictimId === opp.id
+                            ? 'animate-stecco-seat-shake ring-1 ring-[#f87171]/70'
+                            : ''
+                        }`}
                       >
                         <div className="flex items-center justify-between gap-1.5">
                           <div className="flex items-center gap-1.5 min-w-0">
@@ -2304,6 +2340,43 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
                         }`}
                       >
                         <div className="relative inline-block">
+                          {match.phase === 'TRICK_COMPLETE' && isAssoDiBastoni(play.card) && (
+                            <div
+                              aria-hidden="true"
+                              data-testid="stecco-spark-burst"
+                              className="pointer-events-none absolute inset-0 z-30 overflow-visible"
+                            >
+                              {[
+                                { x: '-36px', y: '-34px', rot: '-35deg', w: 9, h: 3 },
+                                { x: '34px', y: '-36px', rot: '42deg', w: 10, h: 3 },
+                                { x: '-44px', y: '-4px', rot: '-12deg', w: 8, h: 2.5 },
+                                { x: '44px', y: '-2px', rot: '18deg', w: 9, h: 2.5 },
+                                { x: '-34px', y: '34px', rot: '28deg', w: 8, h: 3 },
+                                { x: '36px', y: '32px', rot: '-40deg', w: 9, h: 3 },
+                                { x: '-4px', y: '-44px', rot: '88deg', w: 8, h: 2.5 },
+                                { x: '6px', y: '44px', rot: '82deg', w: 7, h: 2.5 },
+                              ].map((sp, sIdx) => (
+                                <span
+                                  key={sIdx}
+                                  className="absolute left-1/2 top-1/2 rounded-full animate-stecco-spark"
+                                  style={
+                                    {
+                                      width: `${sp.w}px`,
+                                      height: `${sp.h}px`,
+                                      background:
+                                        sIdx % 2 === 0
+                                          ? 'linear-gradient(90deg, #fff5cc 0%, #f5b841 100%)'
+                                          : 'linear-gradient(90deg, #f5d078 0%, #b4691e 100%)',
+                                      boxShadow: '0 0 8px rgba(245,190,82,0.85)',
+                                      '--spark-x': sp.x,
+                                      '--spark-y': sp.y,
+                                      '--spark-rot': sp.rot,
+                                    } as React.CSSProperties
+                                  }
+                                />
+                              ))}
+                            </div>
+                          )}
                           <div className="sm:hidden">
                             <PirateCard
                               suit={play.card.suit}
@@ -2417,11 +2490,15 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
                     }
                   }}
                   data-testid="human-player-info-box"
-                  className={getHumanInfoBoxClass({
+                  className={`${getHumanInfoBoxClass({
                     nudgeBellFlash,
                     isMyTurn: canHumanPlayNow,
                     isCreator: !humanPlayer.isBot && creatorUidSet.has(humanPlayer.id),
-                  })}
+                  })} ${
+                    steccoVictimId === humanPlayer.id
+                      ? 'animate-stecco-seat-shake ring-1 ring-[#f87171]/70'
+                      : ''
+                  }`}
                 >
                   <div className="min-w-0 flex-1 overflow-hidden">
                     <div className="font-semibold text-xs sm:text-sm text-[#fdf8ec] flex items-center gap-1 sm:gap-1.5 min-w-0">
@@ -2847,6 +2924,87 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
                 surface="modal"
               />
             )}
+            {/* Cappotto golden flash & embers (pinned to modal box, never scrolls off-screen) */}
+            {isRoundSummaryCappotto && (
+              <div
+                aria-hidden="true"
+                data-testid="tressette-cappotto-fx"
+                className="pointer-events-none absolute inset-0 overflow-hidden rounded-xl z-20"
+              >
+                <div className="absolute inset-0 animate-cappotto-flash bg-[radial-gradient(circle_at_50%_22%,rgba(245,208,120,0.34)_0%,rgba(52,211,153,0.16)_38%,transparent_72%)]" />
+                {[
+                  { left: '8%', top: '76%', size: 4, delay: '0s', dur: '2.3s', dx: '-10px' },
+                  { left: '16%', top: '64%', size: 3, delay: '0.35s', dur: '2.1s', dx: '12px' },
+                  { left: '25%', top: '80%', size: 4.5, delay: '0.15s', dur: '2.5s', dx: '-6px' },
+                  { left: '34%', top: '58%', size: 3, delay: '0.55s', dur: '2.2s', dx: '10px' },
+                  { left: '43%', top: '72%', size: 3.5, delay: '0.25s', dur: '2.4s', dx: '-12px' },
+                  { left: '52%', top: '68%', size: 4, delay: '0.45s', dur: '2.0s', dx: '8px' },
+                  { left: '61%', top: '78%', size: 3.5, delay: '0.1s', dur: '2.6s', dx: '-8px' },
+                  { left: '70%', top: '62%', size: 3, delay: '0.6s', dur: '2.1s', dx: '14px' },
+                  { left: '78%', top: '74%', size: 4.5, delay: '0.3s', dur: '2.3s', dx: '-10px' },
+                  { left: '86%', top: '66%', size: 3, delay: '0.5s', dur: '2.2s', dx: '8px' },
+                  { left: '92%', top: '82%', size: 3.5, delay: '0.2s', dur: '2.4s', dx: '-12px' },
+                  { left: '48%', top: '52%', size: 3, delay: '0.7s', dur: '2.0s', dx: '6px' },
+                ].map((em, idx) => (
+                  <span
+                    key={idx}
+                    className="absolute rounded-full animate-crew-ember"
+                    style={
+                      {
+                        left: em.left,
+                        top: em.top,
+                        width: `${em.size}px`,
+                        height: `${em.size}px`,
+                        background:
+                          'radial-gradient(circle, #fff6d6 0%, #f5b841 58%, rgba(212,135,40,0) 100%)',
+                        boxShadow: '0 0 8px rgba(245,190,82,0.8)',
+                        animationDelay: em.delay,
+                        '--ember-dur': em.dur,
+                        '--ember-dx': em.dx,
+                        '--ember-op': 0.85,
+                      } as React.CSSProperties
+                    }
+                  />
+                ))}
+              </div>
+            )}
+            {/* Heavy Sciacquone (>= 4 extra pts) sweeping sea-foam wave */}
+            {!isRoundSummaryCappotto &&
+              (() => {
+                const lastWinnerRow = latestSummaryEntry.results.find((r) => r.wonLastTrick);
+                const extraPts = lastWinnerRow
+                  ? Math.max(0, latestSummaryEntry.sciacquonePoints - lastWinnerRow.rawCardPoints)
+                  : 0;
+                if (extraPts < 4) return null;
+                return (
+                  <div
+                    aria-hidden="true"
+                    data-testid="tressette-sciacquone-wave-fx"
+                    className="pointer-events-none absolute inset-x-0 bottom-0 h-24 overflow-hidden rounded-b-xl z-20"
+                  >
+                    <svg
+                      viewBox="0 0 600 90"
+                      preserveAspectRatio="none"
+                      className="w-[140%] h-full animate-sciacquone-wave"
+                    >
+                      <path
+                        d="M0,46 C80,22 150,70 240,42 C320,16 400,66 490,38 C540,22 575,40 600,32 L600,90 L0,90 Z"
+                        fill="rgba(56, 189, 248, 0.24)"
+                      />
+                      <path
+                        d="M0,58 C95,36 175,78 270,50 C360,26 440,74 530,48 C565,38 585,46 600,44 L600,90 L0,90 Z"
+                        fill="rgba(186, 230, 253, 0.22)"
+                      />
+                      <path
+                        d="M0,46 C80,22 150,70 240,42 C320,16 400,66 490,38 C540,22 575,40 600,32"
+                        fill="none"
+                        stroke="rgba(224, 242, 254, 0.55)"
+                        strokeWidth="2.5"
+                      />
+                    </svg>
+                  </div>
+                );
+              })()}
             <div
               className={`relative z-10 max-h-[90dvh] overflow-y-auto rounded-xl bg-[#19120d] border p-4 sm:p-6 space-y-4 ${
                 isRoundSummaryCappotto || isRoundSummaryIvan
@@ -2940,12 +3098,19 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
                     latestSummaryEntry.sciacquonePoints - lastWinner.rawCardPoints
                   );
                   const ptsWord = lastWinner.rawCardPoints === 1 ? 'punto' : 'punti';
+                  const isHeavy = extraPts >= 4;
                   return (
                     <div
                       data-testid="tressette-sciacquone-banner"
-                      className="rounded-lg bg-[#22180e] border border-[#d4a74a]/45 px-3.5 py-2 text-xs text-[#e7dac2]"
+                      className={`rounded-lg border px-3.5 py-2 text-xs ${
+                        isHeavy
+                          ? 'bg-[#0e202c] border-[#38bdf8]/55 text-[#e0f2fe]'
+                          : 'bg-[#22180e] border-[#d4a74a]/45 text-[#e7dac2]'
+                      }`}
                     >
-                      <strong className="text-[#f5d078]">Sciacquone:</strong>{' '}
+                      <strong className={isHeavy ? 'text-[#7dd3fc]' : 'text-[#f5d078]'}>
+                        {isHeavy ? '🌊 Sciacquone:' : 'Sciacquone:'}
+                      </strong>{' '}
                       <strong className="text-[#fdf8ec]">{lastWinner.name}</strong> totalizza{' '}
                       <strong className="text-[#f5d078]">
                         <span className="font-mono-num">{lastWinner.rawCardPoints}</span> {ptsWord}
@@ -3142,6 +3307,10 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
           aria-modal="true"
           data-testid="tressette-game-over-modal"
         >
+          <VictoryDoubloonsOverlay
+            active={match.winnerIds.includes(humanPlayer.id)}
+            matchKey={`${roomCode ?? 'offline'}-tressette-${match.history.length}-${match.winnerIds.join(',')}`}
+          />
           <div className="relative z-50 w-full max-w-xl max-h-[90dvh] overflow-y-auto rounded-xl bg-[#19120d] border border-[#d4a74a]/50 p-5 sm:p-6 text-center space-y-4 animate-modal-panel">
             <div>
               <div className="text-xs uppercase tracking-widest text-[#d4a74a] font-semibold">

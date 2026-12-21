@@ -15,10 +15,12 @@ import {
 } from '../data/deck';
 import { PirateCard, PirateCardBack } from './PirateCard';
 import { soundFx } from '../utils/sound';
+import type { HomepageCrewCardId } from '../services/accountProtocol';
 
 interface HomepageCardFanProps {
   cards: readonly HomepageShowcaseItem[];
   onReplaceCard: (slotIndex: number, nextItem: HomepageShowcaseItem) => void;
+  crewNamesById?: Partial<Record<HomepageCrewCardId, string>>;
 }
 
 type CrewMode = 'idle' | 'revealing' | 'shown' | 'exiting';
@@ -474,6 +476,7 @@ const InteractiveShowcaseCard: React.FC<InteractiveShowcaseCardProps> = ({
 
 interface CenterCreatorOverlayProps {
   size: 'md' | 'xl';
+  card: HomepageCrewCard;
   phase: CreatorPhase;
   flashSeq: number;
   onClick: () => void;
@@ -481,6 +484,7 @@ interface CenterCreatorOverlayProps {
 
 const CenterCreatorOverlay: React.FC<CenterCreatorOverlayProps> = ({
   size,
+  card,
   phase,
   flashSeq,
   onClick,
@@ -528,7 +532,7 @@ const CenterCreatorOverlay: React.FC<CenterCreatorOverlayProps> = ({
           tabIndex={interactive ? 0 : -1}
           disabled={!interactive}
           aria-hidden={!isVisible && !interactive}
-          aria-label="Clod.ai: tocca per ingrandire, doppio tap per gli Assi, triplo tap per nuove carte"
+          aria-label={`${card.name}: tocca per ingrandire, doppio tap per gli Assi, triplo tap per nuove carte`}
           onClick={(e) => {
             if (e.detail > 0) {
               e.currentTarget.blur();
@@ -541,7 +545,7 @@ const CenterCreatorOverlay: React.FC<CenterCreatorOverlayProps> = ({
         >
           <div className={isVisible ? 'animate-showcase-bob' : ''}>
             <div className="relative rounded-xl">
-              <CrewCardFace card={HOMEPAGE_CREW_CREATOR} size={size} />
+              <CrewCardFace card={card} size={size} />
               <div className="showcase-foil-overlay" aria-hidden="true">
                 {isVisible && (
                   <div
@@ -746,7 +750,11 @@ const CrewSpotlightModal: React.FC<CrewSpotlightModalProps> = ({
   return typeof document !== 'undefined' ? createPortal(modalContent, document.body) : modalContent;
 };
 
-export const HomepageCardFan: React.FC<HomepageCardFanProps> = ({ cards, onReplaceCard }) => {
+export const HomepageCardFan: React.FC<HomepageCardFanProps> = ({
+  cards,
+  onReplaceCard,
+  crewNamesById,
+}) => {
   const [slotVisuals, setSlotVisuals] = useState<CardSlotVisualState[]>(() =>
     cards.map((item) => buildInitialSlotVisual(item))
   );
@@ -834,13 +842,50 @@ export const HomepageCardFan: React.FC<HomepageCardFanProps> = ({ cards, onRepla
     return () => window.clearTimeout(timer);
   }, []);
 
+  // One-time golden glint sweep across the 4 idle cards ~2.5s after mount (Opzione C)
+  useEffect(() => {
+    const startId = scheduleTimer(() => {
+      if (crewModeRef.current !== 'idle') return;
+      [0, 1, 2, 3].forEach((idx) => {
+        scheduleTimer(() => {
+          if (crewModeRef.current !== 'idle') return;
+          setSlotVisuals((prev) =>
+            prev.map((slot, sIdx) =>
+              sIdx === idx && !slot.isFlipping
+                ? { ...slot, flashSeq: slot.flashSeq + 1 }
+                : slot
+            )
+          );
+        }, idx * 130);
+      });
+    }, 2500);
+    return () => {
+      clearTimeout(startId);
+      timersRef.current.delete(startId);
+    };
+  }, [scheduleTimer]);
+
+  const resolveCrewName = useCallback(
+    (card: HomepageCrewCard): HomepageCrewCard => {
+      const liveName = crewNamesById?.[card.id as HomepageCrewCardId];
+      if (!liveName || liveName === card.name) return card;
+      return { ...card, name: liveName };
+    },
+    [crewNamesById]
+  );
+
+  const resolvedCreatorCard = useMemo(
+    () => resolveCrewName(HOMEPAGE_CREW_CREATOR),
+    [resolveCrewName]
+  );
+
   const crewSpotlightCards = useMemo<HomepageCrewCard[]>(() => {
-    const f0 = slotVisuals[0]?.crewCard ?? HOMEPAGE_CREW_FRIENDS[0];
-    const f1 = slotVisuals[1]?.crewCard ?? HOMEPAGE_CREW_FRIENDS[1];
-    const f2 = slotVisuals[2]?.crewCard ?? HOMEPAGE_CREW_FRIENDS[2];
-    const f3 = slotVisuals[3]?.crewCard ?? HOMEPAGE_CREW_FRIENDS[3];
-    return [f0, f1, HOMEPAGE_CREW_CREATOR, f2, f3];
-  }, [slotVisuals]);
+    const f0 = resolveCrewName(slotVisuals[0]?.crewCard ?? HOMEPAGE_CREW_FRIENDS[0]);
+    const f1 = resolveCrewName(slotVisuals[1]?.crewCard ?? HOMEPAGE_CREW_FRIENDS[1]);
+    const f2 = resolveCrewName(slotVisuals[2]?.crewCard ?? HOMEPAGE_CREW_FRIENDS[2]);
+    const f3 = resolveCrewName(slotVisuals[3]?.crewCard ?? HOMEPAGE_CREW_FRIENDS[3]);
+    return [f0, f1, resolvedCreatorCard, f2, f3];
+  }, [slotVisuals, resolveCrewName, resolvedCreatorCard]);
 
   const launchFaceFlip = useCallback(
     (slotIndex: number, initialTarget: HomepageShowcaseItem) => {
@@ -1180,25 +1225,32 @@ export const HomepageCardFan: React.FC<HomepageCardFanProps> = ({ cards, onRepla
         <CrewLightsBackdrop visible={showLights} />
         <CenterCreatorOverlay
           size="md"
+          card={resolvedCreatorCard}
           phase={creatorPhase}
           flashSeq={creatorFlashSeq}
           onClick={() => handleCrewCardTap(2)}
         />
-        {cards.map((item, idx) => (
-          <InteractiveShowcaseCard
-            key={`mobile-slot-${idx}`}
-            slotIndex={idx}
-            size="md"
-            item={item}
-            visual={slotVisuals[idx] ?? buildInitialSlotVisual(item)}
-            slotClassName={
-              isCrewSpread ? MOBILE_SLOT_CLASSES_CREW[idx] : MOBILE_SLOT_CLASSES_IDLE[idx]
-            }
-            tiltClassName={isCrewSpread ? TILT_CLASSES_CREW[idx] : TILT_CLASSES_IDLE[idx]}
-            testId="homepage-showcase-card-mobile"
-            onCardClick={handleCardClick}
-          />
-        ))}
+        {cards.map((item, idx) => {
+          const baseVisual = slotVisuals[idx] ?? buildInitialSlotVisual(item);
+          const resolvedVisual = baseVisual.crewCard
+            ? { ...baseVisual, crewCard: resolveCrewName(baseVisual.crewCard) }
+            : baseVisual;
+          return (
+            <InteractiveShowcaseCard
+              key={`mobile-slot-${idx}`}
+              slotIndex={idx}
+              size="md"
+              item={item}
+              visual={resolvedVisual}
+              slotClassName={
+                isCrewSpread ? MOBILE_SLOT_CLASSES_CREW[idx] : MOBILE_SLOT_CLASSES_IDLE[idx]
+              }
+              tiltClassName={isCrewSpread ? TILT_CLASSES_CREW[idx] : TILT_CLASSES_IDLE[idx]}
+              testId="homepage-showcase-card-mobile"
+              onCardClick={handleCardClick}
+            />
+          );
+        })}
       </div>
 
       {/* Desktop / Tablet XL symmetric fan (splits at center for 5-card crew layout) */}
@@ -1211,25 +1263,32 @@ export const HomepageCardFan: React.FC<HomepageCardFanProps> = ({ cards, onRepla
         <CrewLightsBackdrop visible={showLights} />
         <CenterCreatorOverlay
           size="xl"
+          card={resolvedCreatorCard}
           phase={creatorPhase}
           flashSeq={creatorFlashSeq}
           onClick={() => handleCrewCardTap(2)}
         />
-        {cards.map((item, idx) => (
-          <InteractiveShowcaseCard
-            key={`desktop-slot-${idx}`}
-            slotIndex={idx}
-            size="xl"
-            item={item}
-            visual={slotVisuals[idx] ?? buildInitialSlotVisual(item)}
-            slotClassName={
-              isCrewSpread ? DESKTOP_SLOT_CLASSES_CREW[idx] : DESKTOP_SLOT_CLASSES_IDLE[idx]
-            }
-            tiltClassName={isCrewSpread ? TILT_CLASSES_CREW[idx] : TILT_CLASSES_IDLE[idx]}
-            testId="homepage-showcase-card-desktop"
-            onCardClick={handleCardClick}
-          />
-        ))}
+        {cards.map((item, idx) => {
+          const baseVisual = slotVisuals[idx] ?? buildInitialSlotVisual(item);
+          const resolvedVisual = baseVisual.crewCard
+            ? { ...baseVisual, crewCard: resolveCrewName(baseVisual.crewCard) }
+            : baseVisual;
+          return (
+            <InteractiveShowcaseCard
+              key={`desktop-slot-${idx}`}
+              slotIndex={idx}
+              size="xl"
+              item={item}
+              visual={resolvedVisual}
+              slotClassName={
+                isCrewSpread ? DESKTOP_SLOT_CLASSES_CREW[idx] : DESKTOP_SLOT_CLASSES_IDLE[idx]
+              }
+              tiltClassName={isCrewSpread ? TILT_CLASSES_CREW[idx] : TILT_CLASSES_IDLE[idx]}
+              testId="homepage-showcase-card-desktop"
+              onCardClick={handleCardClick}
+            />
+          );
+        })}
       </div>
 
       {/* Subtle one-time whisper after exploratory taps (zero layout shift) */}

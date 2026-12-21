@@ -27,6 +27,7 @@ import type {
   AbandonVerdict,
   CreatorPublicIdentity,
   FriendsListResponse,
+  HomepageCrewCardId,
 } from './services/accountProtocol';
 import {
   fetchFriendsList,
@@ -1317,6 +1318,26 @@ export default function App() {
     return null;
   }, [accountAuth.authConfig?.creator, accountAuth.user]);
 
+  const homepageCrewNamesById = useMemo<Partial<Record<HomepageCrewCardId, string>>>(() => {
+    const out: Partial<Record<HomepageCrewCardId, string>> = {};
+    const members = accountAuth.authConfig?.crewMembers;
+    if (members) {
+      for (const [cardId, identity] of Object.entries(members) as Array<
+        [HomepageCrewCardId, CreatorPublicIdentity | undefined]
+      >) {
+        if (!identity?.nickname) continue;
+        out[cardId] =
+          accountAuth.user?.nickname && identity.userId === accountAuth.user.id
+            ? accountAuth.user.nickname
+            : identity.nickname;
+      }
+    }
+    if (!out.clod && creatorIdentity?.nickname) {
+      out.clod = creatorIdentity.nickname;
+    }
+    return out;
+  }, [accountAuth.authConfig?.crewMembers, accountAuth.user, creatorIdentity]);
+
   const perpetualIvanNickname = useMemo<string | null>(() => {
     if (
       accountAuth.user?.nickname &&
@@ -2189,7 +2210,24 @@ export default function App() {
                   )}
                   <p className="text-sm sm:text-base text-[#cbbba0] max-w-md leading-relaxed">
                     Raduna la ciurma, versa il rum e segui sempre il Codice dei Pirati: attonnare il serpiente, ad ogni costo.
-                    Leggenda narra che bussare tre volte sulle carte del porto risvegli la ciurma originale…
+                  </p>
+                  <p
+                    data-testid="homepage-crew-legend"
+                    className="mt-2 max-w-md flex items-start gap-1.5 text-[13px] sm:text-sm italic leading-relaxed text-[#e5c476]/95"
+                  >
+                    <span
+                      aria-hidden="true"
+                      className="not-italic text-[#f5d078] shrink-0 mt-[1px] drop-shadow-[0_0_6px_rgba(245,208,120,0.55)]"
+                    >
+                      ✦
+                    </span>
+                    <span>
+                      Leggenda narra che{' '}
+                      <span className="font-semibold text-[#fae09e] homepage-legend-shimmer">
+                        bussare tre volte sulle carte del porto
+                      </span>{' '}
+                      risvegli la ciurma originale…
+                    </span>
                   </p>
                 </div>
 
@@ -2460,6 +2498,7 @@ export default function App() {
               <HomepageCardFan
                 cards={showcaseCards}
                 onReplaceCard={handleReplaceShowcaseCard}
+                crewNamesById={homepageCrewNamesById}
               />
             </div>
           </main>

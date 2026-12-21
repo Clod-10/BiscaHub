@@ -1039,6 +1039,238 @@ class SoundEngine {
       osc.stop(t0 + 0.2);
     });
   }
+
+  private createShortNoiseBuffer(ctx: AudioContext, durationSec: number): AudioBuffer {
+    const length = Math.max(1, Math.floor(ctx.sampleRate * durationSec));
+    const buffer = ctx.createBuffer(1, length, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < length; i++) {
+      data[i] = Math.random() * 2 - 1;
+    }
+    return buffer;
+  }
+
+  playWoodKnock() {
+    const ctx = this.ensureCtx();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const noiseBuf = this.createShortNoiseBuffer(ctx, 0.055);
+    [0, 0.13].forEach((offset, idx) => {
+      const t0 = now + offset;
+      const volScale = idx === 0 ? 1.0 : 0.88;
+
+      // Hollow wooden body resonance
+      const body = ctx.createOscillator();
+      const bodyGain = ctx.createGain();
+      body.type = 'triangle';
+      body.frequency.setValueAtTime(idx === 0 ? 174 : 162, t0);
+      body.frequency.exponentialRampToValueAtTime(92, t0 + 0.065);
+      bodyGain.gain.setValueAtTime(0.001, t0);
+      bodyGain.gain.linearRampToValueAtTime(0.18 * volScale, t0 + 0.004);
+      bodyGain.gain.exponentialRampToValueAtTime(0.001, t0 + 0.072);
+      body.connect(bodyGain).connect(ctx.destination);
+      body.start(t0);
+      body.stop(t0 + 0.08);
+
+      // Filtered wood tap transient
+      const noise = ctx.createBufferSource();
+      noise.buffer = noiseBuf;
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.frequency.setValueAtTime(540, t0);
+      filter.Q.setValueAtTime(3.2, t0);
+      const nGain = ctx.createGain();
+      nGain.gain.setValueAtTime(0.001, t0);
+      nGain.gain.linearRampToValueAtTime(0.16 * volScale, t0 + 0.003);
+      nGain.gain.exponentialRampToValueAtTime(0.001, t0 + 0.048);
+      noise.connect(filter).connect(nGain).connect(ctx.destination);
+      noise.start(t0);
+      noise.stop(t0 + 0.052);
+
+      // High knuckle click
+      const click = ctx.createOscillator();
+      const clickGain = ctx.createGain();
+      click.type = 'sine';
+      click.frequency.setValueAtTime(1180, t0);
+      click.frequency.exponentialRampToValueAtTime(420, t0 + 0.018);
+      clickGain.gain.setValueAtTime(0.055 * volScale, t0);
+      clickGain.gain.exponentialRampToValueAtTime(0.001, t0 + 0.022);
+      click.connect(clickGain).connect(ctx.destination);
+      click.start(t0);
+      click.stop(t0 + 0.025);
+    });
+  }
+
+  playBeerClink() {
+    const ctx = this.ensureCtx();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const hits = [
+      { offset: 0, scale: 1.0 },
+      { offset: 0.055, scale: 0.42 },
+    ];
+    const partials = [
+      { freq: 1480, amp: 0.06, decay: 0.34 },
+      { freq: 2240, amp: 0.042, decay: 0.28 },
+      { freq: 3140, amp: 0.03, decay: 0.22 },
+      { freq: 4420, amp: 0.018, decay: 0.16 },
+    ];
+    for (const hit of hits) {
+      const t0 = now + hit.offset;
+      for (const p of partials) {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(p.freq * (hit.offset === 0 ? 1 : 1.03), t0);
+        gain.gain.setValueAtTime(0.0001, t0);
+        gain.gain.linearRampToValueAtTime(p.amp * hit.scale, t0 + 0.003);
+        gain.gain.exponentialRampToValueAtTime(0.0001, t0 + p.decay);
+        osc.connect(gain).connect(ctx.destination);
+        osc.start(t0);
+        osc.stop(t0 + p.decay + 0.02);
+      }
+    }
+  }
+
+  playSteccoImpact() {
+    const ctx = this.ensureCtx();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    // Heavy wooden club thud
+    const thud = ctx.createOscillator();
+    const thudGain = ctx.createGain();
+    thud.type = 'triangle';
+    thud.frequency.setValueAtTime(195, now);
+    thud.frequency.exponentialRampToValueAtTime(58, now + 0.15);
+    thudGain.gain.setValueAtTime(0.001, now);
+    thudGain.gain.linearRampToValueAtTime(0.22, now + 0.005);
+    thudGain.gain.exponentialRampToValueAtTime(0.001, now + 0.17);
+    thud.connect(thudGain).connect(ctx.destination);
+    thud.start(now);
+    thud.stop(now + 0.18);
+
+    // Dry woody crack noise
+    const noise = ctx.createBufferSource();
+    noise.buffer = this.createShortNoiseBuffer(ctx, 0.11);
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(700, now);
+    filter.Q.setValueAtTime(2.2, now);
+    const nGain = ctx.createGain();
+    nGain.gain.setValueAtTime(0.001, now);
+    nGain.gain.linearRampToValueAtTime(0.18, now + 0.004);
+    nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.095);
+    noise.connect(filter).connect(nGain).connect(ctx.destination);
+    noise.start(now);
+    noise.stop(now + 0.1);
+
+    // Crisp rim snap
+    const snap = ctx.createOscillator();
+    const snapGain = ctx.createGain();
+    snap.type = 'sine';
+    snap.frequency.setValueAtTime(1420, now);
+    snap.frequency.exponentialRampToValueAtTime(380, now + 0.025);
+    snapGain.gain.setValueAtTime(0.06, now);
+    snapGain.gain.exponentialRampToValueAtTime(0.001, now + 0.03);
+    snap.connect(snapGain).connect(ctx.destination);
+    snap.start(now);
+    snap.stop(now + 0.035);
+  }
+
+  playSciacquoneWave() {
+    const ctx = this.ensureCtx();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const dur = 0.85;
+    const noise = ctx.createBufferSource();
+    noise.buffer = this.createShortNoiseBuffer(ctx, dur);
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.Q.setValueAtTime(0.9, now);
+    filter.frequency.setValueAtTime(280, now);
+    filter.frequency.exponentialRampToValueAtTime(1080, now + 0.34);
+    filter.frequency.exponentialRampToValueAtTime(320, now + dur);
+
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.16, now + 0.28);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+
+    noise.connect(filter).connect(gain).connect(ctx.destination);
+    noise.start(now);
+    noise.stop(now + dur + 0.03);
+  }
+
+  playCappottoFanfare() {
+    const ctx = this.ensureCtx();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const notes = [392, 493.88, 587.33, 783.99, 987.77];
+    notes.forEach((freq, idx) => {
+      const t0 = now + idx * 0.075;
+      const main = ctx.createOscillator();
+      const mainGain = ctx.createGain();
+      main.type = 'triangle';
+      main.frequency.setValueAtTime(freq, t0);
+      mainGain.gain.setValueAtTime(0.001, t0);
+      mainGain.gain.linearRampToValueAtTime(0.078, t0 + 0.015);
+      mainGain.gain.exponentialRampToValueAtTime(0.001, t0 + 0.42);
+      main.connect(mainGain).connect(ctx.destination);
+      main.start(t0);
+      main.stop(t0 + 0.44);
+
+      if (idx === notes.length - 1 || idx === 2) {
+        const oct = ctx.createOscillator();
+        const octGain = ctx.createGain();
+        oct.type = 'sine';
+        oct.frequency.setValueAtTime(freq * 1.5, t0);
+        octGain.gain.setValueAtTime(0.001, t0);
+        octGain.gain.linearRampToValueAtTime(0.032, t0 + 0.02);
+        octGain.gain.exponentialRampToValueAtTime(0.001, t0 + 0.44);
+        oct.connect(octGain).connect(ctx.destination);
+        oct.start(t0);
+        oct.stop(t0 + 0.46);
+      }
+    });
+  }
+
+  playVictoryDoubloons() {
+    const ctx = this.ensureCtx();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    // Warm victory major chord
+    [523.25, 659.25, 783.99, 1046.5].forEach((freq, idx) => {
+      const t0 = now + idx * 0.055;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, t0);
+      gain.gain.setValueAtTime(0.001, t0);
+      gain.gain.linearRampToValueAtTime(0.055, t0 + 0.014);
+      gain.gain.exponentialRampToValueAtTime(0.001, t0 + 0.48);
+      osc.connect(gain).connect(ctx.destination);
+      osc.start(t0);
+      osc.stop(t0 + 0.5);
+    });
+
+    // Crisp metallic golden doubloon clinks
+    [1760, 2093, 2637, 3136].forEach((freq, idx) => {
+      const t0 = now + 0.04 + idx * 0.068;
+      const coin = ctx.createOscillator();
+      const coinGain = ctx.createGain();
+      coin.type = 'sine';
+      coin.frequency.setValueAtTime(freq, t0);
+      coinGain.gain.setValueAtTime(0.0001, t0);
+      coinGain.gain.linearRampToValueAtTime(0.038, t0 + 0.004);
+      coinGain.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.28);
+      coin.connect(coinGain).connect(ctx.destination);
+      coin.start(t0);
+      coin.stop(t0 + 0.3);
+    });
+  }
 }
 
 export const soundFx = new SoundEngine();

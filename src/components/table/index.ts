@@ -41,3 +41,7 @@ export {
   type AnimatedTricksDeclarationProps,
   type TableEventFlashOverlayProps,
 } from './SeatAnimatedStats';
+export {
+  VictoryDoubloonsOverlay,
+  type VictoryDoubloonsOverlayProps,
+} from './VictoryDoubloonsOverlay';

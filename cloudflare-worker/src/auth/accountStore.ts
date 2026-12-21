@@ -26,6 +26,7 @@ import {
   type FriendshipStatus,
   type GameOfflineDifficultyStats,
   type GameOnlineStatsSummary,
+  type HomepageCrewCardId,
   type LeaderboardEntry,
   type LeaderboardResponse,
   type PlayerGameProfileSection,
@@ -36,6 +37,13 @@ import {
 import { generateSecureAccountToken, sha256Hex } from './googleAuth';
 
 export const CREATOR_RULE_ID = 'creator';
+export const HOMEPAGE_CREW_RULE_IDS: Readonly<Record<HomepageCrewCardId, string>> = {
+  clod: 'crew_clod',
+  maurisio: 'crew_maurisio',
+  balu: 'crew_balu',
+  tortyuga: 'crew_tortyuga',
+  serpippiente: 'crew_serpippiente',
+};
 export const CREATOR_BEER_MAX_CLICKS_24H = 3;
 export const CREATOR_BEER_WINDOW_MS = 24 * 60 * 60 * 1000;
 const MAX_PUSH_TOKENS_PER_USER = 5;
@@ -270,6 +278,49 @@ export async function getPublicPerpetualIvanIdentity(
   db: D1Database
 ): Promise<CreatorPublicIdentity | null> {
   return getPublicIdentityByRuleId(db, 'legge_ivan_perpetua');
+}
+
+export async function getPublicHomepageCrewIdentities(
+  db: D1Database
+): Promise<Partial<Record<HomepageCrewCardId, CreatorPublicIdentity>>> {
+  const ruleEntries = Object.entries(HOMEPAGE_CREW_RULE_IDS) as Array<[HomepageCrewCardId, string]>;
+  const ruleIdToCardId = new Map<string, HomepageCrewCardId>(
+    ruleEntries.map(([cardId, ruleId]) => [ruleId, cardId])
+  );
+  const allRuleIds = [CREATOR_RULE_ID, ...ruleEntries.map(([, ruleId]) => ruleId)];
+  const placeholders = allRuleIds.map(() => '?').join(', ');
+  const res = await db
+    .prepare(
+      `SELECT r.rule_id, u.id, u.nickname
+       FROM users u
+       JOIN profile_special_rules r ON r.google_sub = u.google_sub
+       WHERE r.enabled = 1
+         AND r.rule_id IN (${placeholders})
+         AND u.nickname IS NOT NULL
+       ORDER BY u.created_at ASC`
+    )
+    .bind(...allRuleIds)
+    .all<{ rule_id: string; id: string; nickname: string }>();
+
+  const out: Partial<Record<HomepageCrewCardId, CreatorPublicIdentity>> = {};
+  let creatorFallback: CreatorPublicIdentity | null = null;
+  for (const row of res.results ?? []) {
+    if (!row.nickname) continue;
+    if (row.rule_id === CREATOR_RULE_ID) {
+      if (!creatorFallback) {
+        creatorFallback = { userId: row.id, nickname: row.nickname };
+      }
+      continue;
+    }
+    const cardId = ruleIdToCardId.get(row.rule_id);
+    if (cardId && !out[cardId]) {
+      out[cardId] = { userId: row.id, nickname: row.nickname };
+    }
+  }
+  if (!out.clod && creatorFallback) {
+    out.clod = creatorFallback;
+  }
+  return out;
 }
 
 export async function getSpecialRulesForUserIds(

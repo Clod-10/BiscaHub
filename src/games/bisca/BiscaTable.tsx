@@ -84,6 +84,7 @@ import {
   TableEventFlashOverlay,
   TurnNudgeBanner,
   TurnTimerDisplay,
+  VictoryDoubloonsOverlay,
 } from '../../components/table';
 import { shouldShowRoomLiveChat } from '../../utils/liveChat';
 import { soundFx } from '../../utils/sound';
@@ -3979,6 +3980,10 @@ export const GameTable: React.FC<GameTableProps> = ({
           role="dialog"
           aria-modal="true"
         >
+          <VictoryDoubloonsOverlay
+            active={match.winnerIds.includes(humanPlayer.id)}
+            matchKey={`${roomCode ?? 'offline'}-bisca-${match.history.length}-${match.winnerIds.join(',')}`}
+          />
           <div className="relative z-50 w-full max-w-xl max-h-[90dvh] overflow-y-auto rounded-xl bg-[#19120d] border border-[#d4a74a]/50 p-5 sm:p-6 text-center space-y-4 animate-modal-panel">
             <div>
               <div className="text-xs uppercase tracking-widest text-[#d4a74a] font-semibold">
