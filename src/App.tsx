@@ -313,6 +313,7 @@ export default function App() {
   const [homepageCrewActive, setHomepageCrewActive] = useState(false);
   const [cometCycleSeq, setCometCycleSeq] = useState(0);
   const [cardGlintTriggerSeq, setCardGlintTriggerSeq] = useState(0);
+  const legendRowRef = useRef<HTMLParagraphElement | null>(null);
   const legendStartStarRef = useRef<HTMLSpanElement | null>(null);
   const legendTextRef = useRef<HTMLSpanElement | null>(null);
   const legendEndStarRef = useRef<HTMLSpanElement | null>(null);
@@ -773,6 +774,53 @@ export default function App() {
       window.clearInterval(intervalId);
     };
   }, [canRunHomepageComet]);
+
+  useEffect(() => {
+    if (screen !== 'TITLE') return;
+    const textEl = legendTextRef.current;
+    const rowEl = legendRowRef.current;
+    if (!textEl || !rowEl || typeof document === 'undefined') return;
+
+    const fitTextWidth = () => {
+      textEl.style.width = '';
+      textEl.style.maxWidth = '';
+      const range = document.createRange();
+      range.selectNodeContents(textEl);
+      const rects = Array.from(range.getClientRects()).filter((r) => r.width > 0 && r.height > 0);
+      if (rects.length === 0) return;
+      let minLeft = Infinity;
+      let maxRight = -Infinity;
+      for (const r of rects) {
+        if (r.left < minLeft) minLeft = r.left;
+        if (r.right > maxRight) maxRight = r.right;
+      }
+      const tightWidth = Math.ceil(maxRight - minLeft) + 4; // +4px per inclinazione corsivo
+      const parentWidth = rowEl.parentElement?.clientWidth ?? 0;
+      const maxAllowed =
+        parentWidth > 0 ? Math.max(80, Math.min(parentWidth, 448) - 34) : tightWidth;
+      const finalWidth = Math.min(tightWidth, maxAllowed);
+      if (finalWidth > 0) {
+        textEl.style.width = `${finalWidth}px`;
+      }
+    };
+
+    fitTextWidth();
+    let cancelled = false;
+    document.fonts?.ready?.then(() => {
+      if (!cancelled) fitTextWidth();
+    });
+    const parentEl = rowEl.parentElement;
+    let ro: ResizeObserver | null = null;
+    if (parentEl && typeof ResizeObserver !== 'undefined') {
+      ro = new ResizeObserver(() => fitTextWidth());
+      ro.observe(parentEl);
+    }
+    return () => {
+      cancelled = true;
+      ro?.disconnect();
+      textEl.style.width = '';
+    };
+  }, [screen]);
 
   // Silent PC keyboard shortcut: Spacebar toggles homepage/lobby/gameover music except while typing
   useEffect(() => {
@@ -2223,15 +2271,15 @@ export default function App() {
           <main className="relative z-10 flex-1 max-w-6xl w-full mx-auto px-4 py-2 sm:px-6 sm:py-6 flex items-center justify-center">
             <div className="w-full grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-6 lg:gap-10 items-center">
               {/* Left column: Title lockup + Entry Controls */}
-              <div className="lg:col-span-6 lg:pr-6 space-y-4 sm:space-y-6">
-                <div className="space-y-2 sm:space-y-3">
+              <div className="lg:col-span-6 lg:pr-6 space-y-4 sm:space-y-6 flex flex-col items-center">
+                <div className="space-y-2 sm:space-y-3 text-center flex flex-col items-center w-full">
                   <h1 className="font-display text-[2rem] sm:text-5xl font-bold tracking-tight text-[#fdf8ec] leading-[1.08] sm:leading-[1.1] [text-wrap:balance]">
                     BiscaHub: la maledizione del piccione fantasma
                   </h1>
                   {shouldShowGameSelector() && (
                     <div
                       data-testid="homepage-multigame-subtitle"
-                      className="homepage-games-container w-full max-w-md text-[#d4a74a]"
+                      className="homepage-games-container w-full max-w-md mx-auto text-[#d4a74a]"
                     >
                       <div className="homepage-games-row">
                         <div className="homepage-games-item">
@@ -2270,12 +2318,13 @@ export default function App() {
                       </div>
                     </div>
                   )}
-                  <p className="text-sm sm:text-base text-[#cbbba0] max-w-md leading-relaxed">
+                  <p className="text-sm sm:text-base text-[#cbbba0] max-w-md mx-auto leading-relaxed [text-wrap:balance]">
                     Raduna la ciurma, versa il rum e segui il Codice dei Pirati: attonnare il serpiente, ad ogni costo.
                   </p>
                   <p
+                    ref={legendRowRef}
                     data-testid="homepage-crew-legend"
-                    className="mt-2 max-w-md flex items-center gap-2 text-[13px] sm:text-sm italic leading-relaxed text-[#e5c476]/95"
+                    className="mt-2 max-w-md mx-auto inline-flex items-center justify-center gap-1.5 text-[13px] sm:text-sm italic leading-relaxed text-[#e5c476]/95 text-center"
                   >
                     <span
                       ref={legendStartStarRef}
@@ -2284,7 +2333,7 @@ export default function App() {
                     >
                       ✦
                     </span>
-                    <span ref={legendTextRef} className="flex-1 min-w-0">
+                    <span ref={legendTextRef} className="min-w-0 [text-wrap:balance]">
                       Leggenda narra che{' '}
                       <span className="font-semibold">
                         bussare tre volte sulle carte del porto
@@ -2305,7 +2354,7 @@ export default function App() {
                 {savedSession && verifiedRejoin && (
                   <div
                     data-testid="quick-rejoin-banner"
-                    className="rounded-xl bg-[#152018] border border-[#34d399]/35 px-4 py-3 max-w-md flex items-center justify-between gap-3 shadow-lg"
+                    className="w-full max-w-md mx-auto rounded-xl bg-[#152018] border border-[#34d399]/35 px-4 py-3 flex items-center justify-between gap-3 shadow-lg"
                   >
                     <div className="min-w-0">
                       <div className="text-[11px] font-mono-num uppercase tracking-wider text-[#6ee7b7]">
@@ -2345,7 +2394,7 @@ export default function App() {
                 )}
 
                 {/* Entry Card */}
-                <div className="rounded-xl bg-[#18110c] border border-[#d4a74a]/30 p-5 space-y-4 max-w-md shadow-2xl">
+                <div className="w-full max-w-md mx-auto rounded-xl bg-[#18110c] border border-[#d4a74a]/30 p-5 space-y-4 shadow-2xl">
                   {accountAuth.error && !accountAuth.webSignInModalOpen && (
                     <div
                       role="alert"
