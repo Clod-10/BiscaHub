@@ -148,11 +148,16 @@
 
 .homepage-games-row {
   display: flex;
-  width: 100%;
   align-items: flex-start;
-  justify-content: space-between;
+  justify-content: center;
   flex-wrap: nowrap;
-  column-gap: 6px;
+  column-gap: clamp(8px, 3.8cqi, 20px);
+}
+
+@media (min-width: 1024px) {
+  .homepage-games-row {
+    justify-content: flex-start;
+  }
 }
 
 .homepage-games-item {
