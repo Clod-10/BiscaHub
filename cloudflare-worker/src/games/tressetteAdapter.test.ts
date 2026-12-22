@@ -554,7 +554,8 @@ describe('Tressette server adapter & multi-game room lifecycle', () => {
     });
     assert.equal(bellSpam.ok, false);
 
-    // Per-hand human quick reaction quota (max 2 per hand)
+    // Per-round human quick reaction quota (max 3 per round)
+    assert.equal(MAX_HUMAN_REACTIONS_PER_HAND, 3);
     for (let r = 0; r < MAX_HUMAN_REACTIONS_PER_HAND; r++) {
       const rx = applyClientAction({
         state,
@@ -1163,6 +1164,37 @@ describe('Tressette server adapter & multi-game room lifecycle', () => {
       `Unexpected online bot reaction text: ${state.botReaction!.text}`
     );
     assert.equal(eligibleTexts.has('Stecco!'), true);
+
+    // Verify online Tressette bots also enforce the 3-phrases-per-round cap per bot
+    const latestMatch = asTressetteMatch(state);
+    const botIds = [
+      latestMatch.players[bot1Idx].id,
+      latestMatch.players[bot2Idx].id,
+      latestMatch.players[bot3Idx].id,
+    ];
+    const spokenBotId = state.botReaction!.botId;
+    assert.equal(state.reactionCountsByUid?.[spokenBotId], 1);
+
+    // Cap all 3 bots at 3 phrases in round 0 -> impatient alarm must not emit a 4th phrase
+    latestMatch.phase = 'PLAYING';
+    latestMatch.turnIndex = hostIdx;
+    state.trickAdvanceAt = null;
+    state.nextBotActionAt = null;
+    state.turnDeadlineAt = null;
+    state.nextBeersAt = null;
+    state.reactionUsageKey = '0';
+    state.reactionCountsByUid = Object.fromEntries(botIds.map((id) => [id, MAX_HUMAN_REACTIONS_PER_HAND]));
+    state.botReaction = undefined;
+    state.impatientReactionAt = stepNow + 5_000;
+    processServerAlarmTick(state, connected, state.impatientReactionAt + 5);
+    assert.equal(state.botReaction, undefined);
+
+    // Advancing to round 1 resets bot quotas automatically
+    latestMatch.roundIndex = 1;
+    state.impatientReactionAt = stepNow + 10_000;
+    processServerAlarmTick(state, connected, state.impatientReactionAt + 5);
+    assert.ok(state.botReaction);
+    assert.equal(state.reactionCountsByUid?.[state.botReaction!.botId], 1);
   });
 
   it('activates server-authoritative Legge Ivan ∞+ on Tressette targetScore 31 when leggeIvanEnabled is true', () => {

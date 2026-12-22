@@ -49,7 +49,7 @@ export const ReactionsDrawer: React.FC<ReactionsDrawerProps> = ({
     className="rounded-xl bg-[#1d140e] border border-[#d4a74a]/40 p-2 space-y-1.5"
   >
     <div className="text-[10px] font-mono-num text-[#cbbba0] text-center">
-      Frasi rimaste questa mano:{' '}
+      Frasi rimaste questo round:{' '}
       <strong className="text-[#f5d078]">
         {remaining}/{maxPerHand}
       </strong>
@@ -90,11 +90,11 @@ export const ReactionsToggleButton: React.FC<ReactionsToggleButtonProps> = ({
     disabled={locked}
     onClick={onToggle}
     aria-expanded={open}
-    aria-label={`Invia frase pirata (${remaining} rimaste questa mano)`}
+    aria-label={`Invia frase pirata (${remaining} rimaste questo round)`}
     title={
       locked
-        ? `Hai usato tutte le ${maxPerHand} frasi di questa mano`
-        : `Invia una frase al tavolo (${remaining}/${maxPerHand} rimaste questa mano)`
+        ? `Hai usato tutte le ${maxPerHand} frasi di questo round`
+        : `Invia una frase al tavolo (${remaining}/${maxPerHand} rimaste questo round)`
     }
     className={`inline-flex items-center gap-1.5 px-2.5 py-2 sm:px-2.5 sm:py-2.5 rounded-xl border text-xs font-medium transition-colors shrink-0 ${
       locked

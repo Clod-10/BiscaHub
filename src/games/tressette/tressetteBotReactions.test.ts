@@ -560,3 +560,93 @@ test('collectTressetteAutoBussoReactions fires once per hand, avoids masked onli
   assert.equal(humanSpoke, 200);
   assert.ok(cottonSpoke >= 20 && cottonSpoke <= 65, `Cotton Busso chatter rate ~20% (got ${cottonSpoke}/200)`);
 });
+
+test('Tressette bots enforce the 3 non-automatic phrases per round cap per bot across trick, summary, impatient, and Beers', () => {
+  const players: TressettePlayerState[] = [
+    makePlayer('h1', 'Claudio', false),
+    makePlayer('b1', 'Barbossa', true),
+    makePlayer('b2', 'Davy Jones', true),
+  ];
+
+  // b1 is capped at 3 -> impatient skips b1 and picks b2
+  const imp = chooseTressetteImpatientBotReaction({
+    players,
+    activePlayerId: 'h1',
+    reactionCountsThisRound: { b1: 3 },
+    rng: () => 0.0,
+  });
+  assert.ok(imp);
+  assert.equal(imp.botId, 'b2');
+
+  // b1 dumped Asso di Bastoni onto h1, but b1 is at 3/3 -> bystander b2 reacts instead
+  const trickFallback = evaluateTressetteBotTrickReaction({
+    completedTrick: [
+      { playerId: 'h1', card: { id: 'denari-3', suit: 'denari', rank: 3 } },
+      { playerId: 'b1', card: { id: 'bastoni-1', suit: 'bastoni', rank: 1 } },
+    ],
+    trickWinnerId: 'h1',
+    players,
+    reactionCountsThisRound: { b1: 3 },
+    rng: () => 0.0,
+  });
+  assert.ok(trickFallback);
+  assert.equal(trickFallback.botId, 'b2');
+  assert.equal(trickFallback.reason, 'asso_bastoni_table');
+
+  // Both bots capped at 3 -> trick, summary, impatient, and anytime Beers all return null
+  const allCapped = { b1: 3, b2: 3 };
+  assert.equal(
+    evaluateTressetteBotTrickReaction({
+      completedTrick: [
+        { playerId: 'h1', card: { id: 'denari-3', suit: 'denari', rank: 3 } },
+        { playerId: 'b1', card: { id: 'bastoni-1', suit: 'bastoni', rank: 1 } },
+      ],
+      trickWinnerId: 'h1',
+      players,
+      reactionCountsThisRound: allCapped,
+      rng: () => 0.0,
+    }),
+    null
+  );
+  assert.equal(
+    evaluateTressetteBotHandSummaryReaction({
+      handEntry: {
+        handNumber: 1,
+        cardsPerPlayer: 10,
+        exposedRemovedCard: null,
+        lastTrickWinnerId: 'b1',
+        sciacquonePoints: 21,
+        cappottoPlayerId: 'b1',
+        tiebreakOvertimeTriggered: false,
+        results: [
+          { playerId: 'h1', name: 'Claudio', tricksWon: 0, cardThirds: 0, rawCardPoints: 0, wonLastTrick: false, pointsDelta: 21, totalScoreAfter: 21, isCappottoMaker: false, sufferedCappotto: true },
+          { playerId: 'b1', name: 'Barbossa', tricksWon: 10, cardThirds: 62, rawCardPoints: 20, wonLastTrick: true, pointsDelta: 0, totalScoreAfter: 0, isCappottoMaker: true, sufferedCappotto: false },
+          { playerId: 'b2', name: 'Davy Jones', tricksWon: 0, cardThirds: 0, rawCardPoints: 0, wonLastTrick: false, pointsDelta: 21, totalScoreAfter: 21, isCappottoMaker: false, sufferedCappotto: true },
+        ],
+      },
+      players,
+      reactionCountsThisRound: allCapped,
+      rng: () => 0.0,
+    }),
+    null
+  );
+  assert.equal(
+    chooseTressetteImpatientBotReaction({
+      players,
+      activePlayerId: 'h1',
+      reactionCountsThisRound: allCapped,
+      rng: () => 0.0,
+    }),
+    null
+  );
+  assert.equal(
+    chooseTressetteAnytimeBeersBotReaction({
+      players,
+      roundIndex: 0,
+      lastManualRoundByBot: {},
+      reactionCountsThisRound: allCapped,
+      rng: () => 0.0,
+    }),
+    null
+  );
+});

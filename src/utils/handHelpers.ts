@@ -678,6 +678,17 @@ export function shouldToggleMusicOnKeydown(params: {
   return true;
 }
 
+export const MAX_REACTIONS_PER_ROUND = 3;
+
+export function hasRemainingRoundReactionQuota(
+  countsByPlayer: Readonly<Record<string, number>> | undefined,
+  playerId: string,
+  maxPerRound: number = MAX_REACTIONS_PER_ROUND
+): boolean {
+  if (!countsByPlayer) return true;
+  return (countsByPlayer[playerId] ?? 0) < maxPerRound;
+}
+
 export interface PirateQuickReaction {
   emoji: string;
   text: string;

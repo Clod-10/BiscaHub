@@ -604,6 +604,8 @@ export const GameTable: React.FC<GameTableProps> = ({
     handlePickReaction,
     getActiveReaction,
     scheduleReactionBubble,
+    getBotReactionCountsForRound,
+    consumeBotReactionForRound,
     pruneExpiredBubbles,
     resetReactionsState,
   } = useTableReactions({
@@ -1279,6 +1281,8 @@ export const GameTable: React.FC<GameTableProps> = ({
         ? Math.min(11_000, Math.max(7_000, Math.round(match.rules.turnTimerSeconds * 550)))
         : 11_000;
     const expectedTurnKey = turnKey;
+    const expectedRound = match.roundIndex;
+    const expectedRoundKey = String(expectedRound);
     const targetPlayerId = activePlayerId;
 
     const timer = setTimeout(() => {
@@ -1287,10 +1291,12 @@ export const GameTable: React.FC<GameTableProps> = ({
         players: latestPlayersRef.current,
         activePlayerId: targetPlayerId,
         botPersonalities: Boolean(match.rules.botPersonalities),
+        reactionCountsThisRound: getBotReactionCountsForRound(expectedRoundKey),
       });
       if (!picked) return;
+      if (!consumeBotReactionForRound(expectedRoundKey, picked.botId)) return;
       lastBotImpatientTurnKeyRef.current = expectedTurnKey;
-      lastManualRoundByBotRef.current[picked.botId] = match.roundIndex;
+      lastManualRoundByBotRef.current[picked.botId] = expectedRound;
       scheduleBotReaction(picked.botId, picked.reaction.emoji, picked.reaction.text, 0);
     }, delayMs);
 
@@ -1306,6 +1312,8 @@ export const GameTable: React.FC<GameTableProps> = ({
     isBidPauseActive,
     activePlayerId,
     activePlayerIsBot,
+    getBotReactionCountsForRound,
+    consumeBotReactionForRound,
   ]);
 
   // Bot anytime casual "Beers?" reactions at random moments during BIDDING/PLAYING (offline only; server handles online)
@@ -1315,6 +1323,7 @@ export const GameTable: React.FC<GameTableProps> = ({
 
     const delayMs = 2400 + Math.round(Math.random() * 9100);
     const expectedRound = match.roundIndex;
+    const expectedRoundKey = String(expectedRound);
 
     const timer = setTimeout(() => {
       if (unmountedRef.current) return;
@@ -1323,15 +1332,26 @@ export const GameTable: React.FC<GameTableProps> = ({
         roundIndex: expectedRound,
         lastManualRoundByBot: lastManualRoundByBotRef.current,
         botPersonalities: Boolean(match.rules.botPersonalities),
+        reactionCountsThisRound: getBotReactionCountsForRound(expectedRoundKey),
       });
       if (!decision) return;
+      if (!consumeBotReactionForRound(expectedRoundKey, decision.botId)) return;
       lastManualRoundByBotRef.current[decision.botId] = expectedRound;
       scheduleBotReaction(decision.botId, decision.reaction.emoji, decision.reaction.text, 0);
       setBeersCycleTick((t) => t + 1);
     }, delayMs);
 
     return () => clearTimeout(timer);
-  }, [isOnline, isHost, match.phase, match.roundIndex, match.rules.botPersonalities, beersCycleTick]);
+  }, [
+    isOnline,
+    isHost,
+    match.phase,
+    match.roundIndex,
+    match.rules.botPersonalities,
+    beersCycleTick,
+    getBotReactionCountsForRound,
+    consumeBotReactionForRound,
+  ]);
 
   // Bot trick reactions: Attonnato/Piccionato/Serpiente context phrases (offline only; server handles online)
   useEffect(() => {
@@ -1340,13 +1360,16 @@ export const GameTable: React.FC<GameTableProps> = ({
     if (lastBotTrickReactionKeyRef.current === currentTrickKey) return;
     lastBotTrickReactionKeyRef.current = currentTrickKey;
 
+    const roundKey = String(match.roundIndex);
     const decision = evaluateBotTrickReaction({
       trickAwards: trickAddedAwards,
       players: match.players,
       allowRandomBeers: false,
       botPersonalities: Boolean(match.rules.botPersonalities),
+      reactionCountsThisRound: getBotReactionCountsForRound(roundKey),
     });
     if (!decision) return;
+    if (!consumeBotReactionForRound(roundKey, decision.botId)) return;
     lastManualRoundByBotRef.current[decision.botId] = match.roundIndex;
     scheduleBotReaction(decision.botId, decision.reaction.emoji, decision.reaction.text, 320);
   }, [
@@ -1358,6 +1381,8 @@ export const GameTable: React.FC<GameTableProps> = ({
     match.rules.botPersonalities,
     trickAddedAwards,
     currentTrickKey,
+    getBotReactionCountsForRound,
+    consumeBotReactionForRound,
   ]);
 
   const activePlayerHasPremove =
@@ -3492,8 +3517,8 @@ export const GameTable: React.FC<GameTableProps> = ({
                       }
                       title={
                         reactionLockedThisHand
-                          ? `Hai usato tutte le ${maxReactionsPerHand} frasi di questa mano`
-                          : `Fai il tifo per ${selectedCheerTarget.name} (${remainingReactionsThisHand}/${maxReactionsPerHand} rimaste questa mano)`
+                          ? `Hai usato tutte le ${maxReactionsPerHand} frasi di questo round`
+                          : `Fai il tifo per ${selectedCheerTarget.name} (${remainingReactionsThisHand}/${maxReactionsPerHand} rimaste questo round)`
                       }
                       className={`inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl border text-xs sm:text-sm font-semibold transition-colors max-w-full ${
                         reactionLockedThisHand

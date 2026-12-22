@@ -500,6 +500,8 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
     handlePickReaction,
     getActiveReaction,
     scheduleReactionBubble,
+    getBotReactionCountsForRound,
+    consumeBotReactionForRound,
     pruneExpiredBubbles,
     resetReactionsState,
   } = useTableReactions({
@@ -986,6 +988,8 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
     const delayMs =
       timerSec > 0 ? Math.min(11_000, Math.max(7_000, Math.round(timerSec * 550))) : 11_000;
     const expectedTurnKey = turnKey;
+    const expectedRound = match.roundIndex;
+    const expectedRoundKey = String(expectedRound);
 
     const timer = setTimeout(() => {
       if (unmountedRef.current || turnKeyRef.current !== expectedTurnKey) return;
@@ -994,10 +998,12 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
         players: latestPlayersRef.current,
         activePlayerId,
         botPersonalities: Boolean(match.rules.botPersonalities),
+        reactionCountsThisRound: getBotReactionCountsForRound(expectedRoundKey),
       });
       if (!picked) return;
+      if (!consumeBotReactionForRound(expectedRoundKey, picked.botId)) return;
       lastBotImpatientTurnKeyRef.current = expectedTurnKey;
-      lastManualRoundByBotRef.current[picked.botId] = match.roundIndex;
+      lastManualRoundByBotRef.current[picked.botId] = expectedRound;
       scheduleBotReaction(picked.botId, picked.reaction.emoji, picked.reaction.text, 0);
     }, delayMs);
 
@@ -1013,6 +1019,8 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
     activePlayerIsBot,
     isAutoLastCardTurn,
     scheduleBotReaction,
+    getBotReactionCountsForRound,
+    consumeBotReactionForRound,
   ]);
 
   // Offline ambient "Beers?" bot reactions
@@ -1022,6 +1030,7 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
 
     const delayMs = 2400 + Math.round(Math.random() * 9100);
     const expectedRound = match.roundIndex;
+    const expectedRoundKey = String(expectedRound);
 
     const timer = setTimeout(() => {
       if (unmountedRef.current) return;
@@ -1030,15 +1039,26 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
         roundIndex: expectedRound,
         lastManualRoundByBot: lastManualRoundByBotRef.current,
         botPersonalities: Boolean(match.rules.botPersonalities),
+        reactionCountsThisRound: getBotReactionCountsForRound(expectedRoundKey),
       });
       if (!decision) return;
+      if (!consumeBotReactionForRound(expectedRoundKey, decision.botId)) return;
       lastManualRoundByBotRef.current[decision.botId] = expectedRound;
       scheduleBotReaction(decision.botId, decision.reaction.emoji, decision.reaction.text, 0);
       setBeersCycleTick((t) => t + 1);
     }, delayMs);
 
     return () => clearTimeout(timer);
-  }, [isOnline, match.phase, match.roundIndex, match.rules.botPersonalities, beersCycleTick, scheduleBotReaction]);
+  }, [
+    isOnline,
+    match.phase,
+    match.roundIndex,
+    match.rules.botPersonalities,
+    beersCycleTick,
+    scheduleBotReaction,
+    getBotReactionCountsForRound,
+    consumeBotReactionForRound,
+  ]);
 
   // Offline bot trick reaction (Asso di Bastoni +11)
   useEffect(() => {
@@ -1047,14 +1067,17 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
     if (lastBotTrickReactionKeyRef.current === currentTrickKey) return;
     lastBotTrickReactionKeyRef.current = currentTrickKey;
 
+    const roundKey = String(match.roundIndex);
     const decision = evaluateTressetteBotTrickReaction({
       completedTrick: match.tableTrick,
       trickWinnerId: resolvedTrickWinnerId,
       players: match.players,
       allowRandomBeers: false,
       botPersonalities: Boolean(match.rules.botPersonalities),
+      reactionCountsThisRound: getBotReactionCountsForRound(roundKey),
     });
     if (!decision) return;
+    if (!consumeBotReactionForRound(roundKey, decision.botId)) return;
     lastManualRoundByBotRef.current[decision.botId] = match.roundIndex;
     scheduleBotReaction(decision.botId, decision.reaction.emoji, decision.reaction.text, 320);
   }, [
@@ -1067,6 +1090,8 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
     resolvedTrickWinnerId,
     currentTrickKey,
     scheduleBotReaction,
+    getBotReactionCountsForRound,
+    consumeBotReactionForRound,
   ]);
 
   // Offline bot hand summary reaction (Cappotto / Heavy Sciacquone)
@@ -1077,12 +1102,15 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
     if (!latest || lastBotSummaryReactionHandRef.current === latest.handNumber) return;
     lastBotSummaryReactionHandRef.current = latest.handNumber;
 
+    const roundKey = String(match.roundIndex);
     const decision = evaluateTressetteBotHandSummaryReaction({
       handEntry: latest,
       players: match.players,
       botPersonalities: Boolean(match.rules.botPersonalities),
+      reactionCountsThisRound: getBotReactionCountsForRound(roundKey),
     });
     if (!decision) return;
+    if (!consumeBotReactionForRound(roundKey, decision.botId)) return;
     lastManualRoundByBotRef.current[decision.botId] = match.roundIndex;
     scheduleBotReaction(decision.botId, decision.reaction.emoji, decision.reaction.text, 350);
   }, [
@@ -1093,6 +1121,8 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
     match.roundIndex,
     match.rules.botPersonalities,
     scheduleBotReaction,
+    getBotReactionCountsForRound,
+    consumeBotReactionForRound,
   ]);
 
   const activePlayerHasExecutablePremove =

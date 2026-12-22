@@ -32,16 +32,18 @@ import {
 import { buildBiscaMatchPlayerStats, type MatchLuckContext } from '../../../src/games/elo';
 import { LEGGE_IVAN_OVERLAY_DURATION_MS } from '../../../src/utils/handHelpers';
 import type { ClientWsMessage, LobbyPlayer } from '../../../src/services/realtimeProtocol';
-import type {
-  CreateServerMatchOptions,
-  GameActionResult,
-  GameNudgeTarget,
-  GameSeatSummary,
-  GameStartValidation,
-  GameTurnPushAlert,
-  MatchPlayerScoreSummary,
-  MatchScheduleState,
-  ServerGameAdapter,
+import {
+  consumeBotReactionQuota,
+  syncRoundReactionCounts,
+  type CreateServerMatchOptions,
+  type GameActionResult,
+  type GameNudgeTarget,
+  type GameSeatSummary,
+  type GameStartValidation,
+  type GameTurnPushAlert,
+  type MatchPlayerScoreSummary,
+  type MatchScheduleState,
+  type ServerGameAdapter,
 } from './gameAdapter';
 
 export const BID_PAUSE_DURATION_MS = 5_000;
@@ -257,13 +259,15 @@ function refreshBiscaMatchSchedules(
     const trickKey = `${match.roundIndex}-${completedTricks}`;
     if (schedule.lastTrickReactionKey !== trickKey) {
       schedule.lastTrickReactionKey = trickKey;
+      const scopeKey = getBiscaHandReactionKey(match);
       const decision = evaluateBotTrickReaction({
         trickAwards: newlyAdded,
         players: match.players,
         allowRandomBeers: false,
         botPersonalities: Boolean(match.rules.botPersonalities),
+        reactionCountsThisRound: syncRoundReactionCounts(schedule, scopeKey),
       });
-      if (decision) {
+      if (decision && consumeBotReactionQuota(schedule, scopeKey, decision.botId)) {
         schedule.lastManualRoundByBot[decision.botId] = match.roundIndex;
         schedule.botReaction = {
           botId: decision.botId,
@@ -917,12 +921,14 @@ export const biscaServerAdapter: ServerGameAdapter<BiscaRules, BiscaMatchState> 
       schedule.impatientReactionAt = null;
       const active = match.players[match.turnIndex];
       if (active && !active.isBot) {
+        const scopeKey = getBiscaHandReactionKey(match);
         const picked = chooseImpatientBotReaction({
           players: match.players,
           activePlayerId: active.id,
           botPersonalities: Boolean(match.rules.botPersonalities),
+          reactionCountsThisRound: syncRoundReactionCounts(schedule, scopeKey),
         });
-        if (picked) {
+        if (picked && consumeBotReactionQuota(schedule, scopeKey, picked.botId)) {
           schedule.lastManualRoundByBot[picked.botId] = match.roundIndex;
           schedule.botReaction = {
             botId: picked.botId,
@@ -943,13 +949,15 @@ export const biscaServerAdapter: ServerGameAdapter<BiscaRules, BiscaMatchState> 
       nowMs >= schedule.nextBeersAt
     ) {
       schedule.nextBeersAt = nowMs + 6_000 + Math.round(Math.random() * 8_000);
+      const scopeKey = getBiscaHandReactionKey(match);
       const decision = chooseAnytimeBeersBotReaction({
         players: match.players,
         roundIndex: match.roundIndex,
         lastManualRoundByBot: schedule.lastManualRoundByBot,
         botPersonalities: Boolean(match.rules.botPersonalities),
+        reactionCountsThisRound: syncRoundReactionCounts(schedule, scopeKey),
       });
-      if (decision) {
+      if (decision && consumeBotReactionQuota(schedule, scopeKey, decision.botId)) {
         schedule.lastManualRoundByBot[decision.botId] = match.roundIndex;
         schedule.botReaction = {
           botId: decision.botId,

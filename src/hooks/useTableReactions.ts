@@ -5,8 +5,10 @@ import {
   type RoomReaction,
 } from '../services/roomService';
 import { soundFx } from '../utils/sound';
+import { MAX_REACTIONS_PER_ROUND } from '../utils/handHelpers';
 
-export const MAX_HUMAN_REACTIONS_PER_HAND = 2;
+export { MAX_REACTIONS_PER_ROUND };
+export const MAX_HUMAN_REACTIONS_PER_HAND = MAX_REACTIONS_PER_ROUND;
 
 export function resolveReactionSoundKind(text: string): 'busso' | 'beers' | 'default' {
   if (text === 'Busso') return 'busso';
@@ -76,6 +78,10 @@ export function useTableReactions({
   });
   const seenReactionSigsRef = useRef<Set<string>>(new Set());
   const reactionsInitializedRef = useRef<boolean>(false);
+  const botRoundReactionsRef = useRef<{ roundKey: string; counts: Record<string, number> }>({
+    roundKey: '',
+    counts: {},
+  });
 
   const localHandReactionCount =
     humanHandReactions.handKey === handKey ? humanHandReactions.count : 0;
@@ -83,12 +89,12 @@ export function useTableReactions({
   const usedReactionsThisHand = Math.max(localHandReactionCount, serverHandReactionCount);
   const remainingReactionsThisHand = Math.max(
     0,
-    MAX_HUMAN_REACTIONS_PER_HAND - usedReactionsThisHand
+    MAX_REACTIONS_PER_ROUND - usedReactionsThisHand
   );
   const reactionLockedThisHand = remainingReactionsThisHand <= 0;
   const hasVisibleBubbles = Object.keys(visibleReactions).length > 0;
 
-  // Close reactions drawer automatically if all 2 hand reactions have been used
+  // Close reactions drawer automatically if all 3 round reactions have been used
   useEffect(() => {
     if (reactionLockedThisHand && reactionsOpen) {
       setReactionsOpen(false);
@@ -211,8 +217,30 @@ export function useTableReactions({
     [visibleReactions]
   );
 
+  const getBotReactionCountsForRound = useCallback(
+    (roundKey: string): Record<string, number> => {
+      if (botRoundReactionsRef.current.roundKey !== roundKey) {
+        botRoundReactionsRef.current = { roundKey, counts: {} };
+      }
+      return botRoundReactionsRef.current.counts;
+    },
+    []
+  );
+
+  const consumeBotReactionForRound = useCallback(
+    (roundKey: string, botId: string): boolean => {
+      const counts = getBotReactionCountsForRound(roundKey);
+      const used = counts[botId] ?? 0;
+      if (used >= MAX_REACTIONS_PER_ROUND) return false;
+      counts[botId] = used + 1;
+      return true;
+    },
+    [getBotReactionCountsForRound]
+  );
+
   const resetReactionsState = useCallback(() => {
     setHumanHandReactions({ handKey: '', count: 0 });
+    botRoundReactionsRef.current = { roundKey: '', counts: {} };
   }, []);
 
   return {
@@ -221,10 +249,12 @@ export function useTableReactions({
     hasVisibleBubbles,
     remainingReactionsThisHand,
     reactionLockedThisHand,
-    maxReactionsPerHand: MAX_HUMAN_REACTIONS_PER_HAND,
+    maxReactionsPerHand: MAX_REACTIONS_PER_ROUND,
     handlePickReaction,
     getActiveReaction,
     scheduleReactionBubble,
+    getBotReactionCountsForRound,
+    consumeBotReactionForRound,
     pruneExpiredBubbles,
     resetReactionsState,
   };

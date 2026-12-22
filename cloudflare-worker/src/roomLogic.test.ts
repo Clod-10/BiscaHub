@@ -1110,8 +1110,8 @@ describe('Anti-cheat projection & full server-authoritative match flow', () => {
     });
     assert.ok(state.match);
 
-    // 2 quick reactions allowed per player per mano, 3rd rejected
-    assert.equal(MAX_HUMAN_REACTIONS_PER_HAND, 2);
+    // 3 quick reactions allowed per player per round, 4th rejected
+    assert.equal(MAX_HUMAN_REACTIONS_PER_HAND, 3);
     for (let i = 0; i < MAX_HUMAN_REACTIONS_PER_HAND; i++) {
       const res = applyClientAction({
         state,
@@ -1123,23 +1123,23 @@ describe('Anti-cheat projection & full server-authoritative match flow', () => {
       assert.equal(res.ok, true);
     }
     const snap2 = buildClientRoomSnapshot(state, 'pirate_host_0001', connected, matchStartMs + 800);
-    assert.equal(snap2.reactionCountsThisHand?.['pirate_host_0001'], 2);
-    assert.equal(snap2.reactionCountsThisRound?.['pirate_host_0001'], 2);
+    assert.equal(snap2.reactionCountsThisHand?.['pirate_host_0001'], 3);
+    assert.equal(snap2.reactionCountsThisRound?.['pirate_host_0001'], 3);
 
-    const third = applyClientAction({
+    const fourth = applyClientAction({
       state,
       uid: 'pirate_host_0001',
       msg: { type: 'send_reaction', emoji: '🍺', text: 'Beers?' },
       connectedUids: connected,
       nowMs: matchStartMs + 900,
     });
-    assert.equal(third.ok, false);
-    if (!third.ok) {
-      assert.equal(third.code, 'COOLDOWN');
-      assert.match(third.message, /2 frasi di questa mano/);
+    assert.equal(fourth.ok, false);
+    if (!fourth.ok) {
+      assert.equal(fourth.code, 'COOLDOWN');
+      assert.match(fourth.message, /3 frasi di questo round/);
     }
 
-    // Other player still has their own independent 2-phrase quota in the same mano
+    // Other player still has their own independent 3-phrase quota in the same round
     const guestFirst = applyClientAction({
       state,
       uid: 'pirate_guest_0002',
@@ -1149,7 +1149,7 @@ describe('Anti-cheat projection & full server-authoritative match flow', () => {
     });
     assert.equal(guestFirst.ok, true);
 
-    // During TRICK_COMPLETE of mano 1 (tricksWon = 1), quota stays locked for mano 1
+    // During TRICK_COMPLETE and next trick of the SAME round, quota stays locked (per-round cap)
     state.match.phase = 'TRICK_COMPLETE';
     state.match.players[0].tricksWon = 1;
     const stillLockedTrickComplete = applyClientAction({
@@ -1161,29 +1161,28 @@ describe('Anti-cheat projection & full server-authoritative match flow', () => {
     });
     assert.equal(stillLockedTrickComplete.ok, false);
 
-    // Reset happens automatically when advancing to mano 2 (PLAYING) within the SAME round
     state.match.phase = 'PLAYING';
-    const nextHandSnap = buildClientRoomSnapshot(
-      state,
-      'pirate_host_0001',
-      connected,
-      matchStartMs + 1_050
-    );
-    assert.deepEqual(nextHandSnap.reactionCountsThisHand, {});
-    const nextHandReaction = applyClientAction({
+    const stillLockedSameRound = applyClientAction({
       state,
       uid: 'pirate_host_0001',
       msg: { type: 'send_reaction', emoji: '🍺', text: 'Beers?' },
       connectedUids: connected,
-      nowMs: matchStartMs + 1_075,
+      nowMs: matchStartMs + 1_050,
     });
-    assert.equal(nextHandReaction.ok, true);
+    assert.equal(stillLockedSameRound.ok, false);
 
-    // Reset also happens automatically when roundIndex changes
+    // Reset happens automatically when roundIndex advances
     state.match.roundIndex += 1;
     state.match.players.forEach((p) => {
       p.tricksWon = 0;
     });
+    const nextRoundSnap = buildClientRoomSnapshot(
+      state,
+      'pirate_host_0001',
+      connected,
+      matchStartMs + 1_080
+    );
+    assert.deepEqual(nextRoundSnap.reactionCountsThisHand, {});
     const nextRoundReaction = applyClientAction({
       state,
       uid: 'pirate_host_0001',
@@ -1192,6 +1191,60 @@ describe('Anti-cheat projection & full server-authoritative match flow', () => {
       nowMs: matchStartMs + 1_100,
     });
     assert.equal(nextRoundReaction.ok, true);
+
+    // Verify server-side bot reactions also obey the 3-phrases-per-round cap per bot
+    const botRoom = createInitialRoomState({
+      roomCode: 'BOTCAP',
+      hostUid: 'pirate_host_0001',
+      hostName: 'Host',
+      nowMs: matchStartMs,
+    }).state;
+    const botConnected = new Set(['pirate_host_0001']);
+    applyClientAction({
+      state: botRoom,
+      uid: 'pirate_host_0001',
+      msg: { type: 'add_bot', botName: 'Barbossa' },
+      connectedUids: botConnected,
+      nowMs: matchStartMs + 10,
+    });
+    applyClientAction({
+      state: botRoom,
+      uid: 'pirate_host_0001',
+      msg: { type: 'start_match' },
+      connectedUids: botConnected,
+      nowMs: matchStartMs + 20,
+    });
+    assert.ok(botRoom.match);
+    const botSeat = botRoom.match.players.find((p) => p.isBot)!;
+    const humanSeatIdx = botRoom.match.players.findIndex((p) => !p.isBot);
+    botRoom.match.phase = 'PLAYING';
+    botRoom.match.turnIndex = humanSeatIdx;
+    botRoom.bidPauseUntil = null;
+    botRoom.nextBotActionAt = null;
+    botRoom.turnDeadlineAt = null;
+    botRoom.nextBeersAt = null;
+
+    for (let k = 0; k < MAX_HUMAN_REACTIONS_PER_HAND; k++) {
+      botRoom.botReaction = undefined;
+      botRoom.impatientReactionAt = matchStartMs + 10_000 + k * 1_000;
+      const tick = processServerAlarmTick(botRoom, botConnected, botRoom.impatientReactionAt + 5);
+      assert.equal(tick.changed, true);
+      assert.equal(botRoom.botReaction?.botId, botSeat.id);
+    }
+    assert.equal(botRoom.reactionCountsByUid?.[botSeat.id], MAX_HUMAN_REACTIONS_PER_HAND);
+
+    // 4th attempt in the same round is blocked for this bot
+    botRoom.botReaction = undefined;
+    botRoom.impatientReactionAt = matchStartMs + 20_000;
+    processServerAlarmTick(botRoom, botConnected, botRoom.impatientReactionAt + 5);
+    assert.equal(botRoom.botReaction, undefined);
+
+    // Advancing to next round resets the bot's 3-phrase quota
+    botRoom.match.roundIndex += 1;
+    botRoom.impatientReactionAt = matchStartMs + 25_000;
+    processServerAlarmTick(botRoom, botConnected, botRoom.impatientReactionAt + 5);
+    assert.equal(botRoom.botReaction?.botId, botSeat.id);
+    assert.equal(botRoom.reactionCountsByUid?.[botSeat.id], 1);
 
     // Ship bell nudge: too early (< 10s) fails
     const activeUid = state.match.players[state.match.turnIndex].id;

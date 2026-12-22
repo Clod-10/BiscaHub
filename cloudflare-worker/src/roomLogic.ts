@@ -17,6 +17,7 @@ import {
   type AbandonVerdict,
   type SpecialRuleId,
 } from '../../src/services/accountProtocol';
+import { MAX_REACTIONS_PER_ROUND } from '../../src/utils/handHelpers';
 import {
   extractMentionedUids,
   getChatBurstCooldownRemainingMs,
@@ -83,7 +84,8 @@ export const HEARTBEAT_PROBE_MS = 12_000;
 export const HEARTBEAT_STALE_MS = 12_000;
 export const EMPTY_ROOM_CLEANUP_MS = 10 * 60_000;
 export const IDLE_ROOM_TTL_MS = 10 * 60_000;
-export const MAX_HUMAN_REACTIONS_PER_HAND = 2;
+export { MAX_REACTIONS_PER_ROUND };
+export const MAX_HUMAN_REACTIONS_PER_HAND = MAX_REACTIONS_PER_ROUND;
 export const NUDGE_ELIGIBLE_AFTER_MS = 10_000;
 export const NUDGE_COOLDOWN_MS = 10_000;
 const MAX_TRACKED_AUX_MAP_ENTRIES = 64;
@@ -1461,11 +1463,11 @@ export function applyClientAction(params: {
         }
         const counts = state.reactionCountsByUid ?? {};
         const used = counts[uid] ?? 0;
-        if (used >= MAX_HUMAN_REACTIONS_PER_HAND) {
+        if (used >= MAX_REACTIONS_PER_ROUND) {
           return {
             ok: false,
             code: 'COOLDOWN',
-            message: `Hai già usato tutte le ${MAX_HUMAN_REACTIONS_PER_HAND} frasi di questa mano.`,
+            message: `Hai già usato tutte le ${MAX_REACTIONS_PER_ROUND} frasi di questo round.`,
           };
         }
         state.reactionCountsByUid = {

@@ -129,16 +129,16 @@ function buildCometGeometry(
   if (Math.hypot(cx - sx, cy - sy) < 30) return null;
 
   // Elliptical orbit wrapping outside the 4 cards:
-  // Desktop keeps its tuned py-8 geometry; mobile/app uses a wider, taller halo around the compact py-2 fan
-  // with a minimum vertical clearance so short viewports never collapse the orbit inside the cards.
+  // Desktop keeps its tuned py-8 geometry; mobile/app mirrors the desktop elliptical aspect ratio
+  // around the compact py-2 fan without becoming overly tall or collapsing inside the cards.
   const rx = usingDesktopFan
     ? Math.max(44, Math.min(targetRect.width * 0.53 + 10, cx - 10, vw - 10 - cx))
     : Math.max(44, Math.min(targetRect.width * 0.58 + 16, cx - 6, vw - 6 - cx));
   const ry = usingDesktopFan
     ? Math.max(40, Math.min(targetRect.height * 0.52 + 10, cy - 10, vh - 10 - cy))
     : Math.max(
-        targetRect.height * 0.6 + 12,
-        Math.min(targetRect.height * 0.68 + 22, cy - 8, vh - 8 - cy)
+        targetRect.height * 0.54 + 8,
+        Math.min(targetRect.height * 0.57 + 12, rx * 0.57, cy - 8, vh - 8 - cy)
       );
 
   const isStacked = cy - sy > Math.abs(cx - sx) * 0.5;

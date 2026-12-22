@@ -200,21 +200,14 @@ export function isPerpetualLeggeIvanActiveForPlayer(
 }
 
 /**
- * Computes the scope key for per-hand (per-mano) quick-phrase limits.
- * - BIDDING and trick 1 PLAYING share `${roundIndex}-0`.
- * - During TRICK_COMPLETE, `tricksWon` was just incremented for the finished trick,
- *   so we subtract 1 to keep reactions to the completed trick in that same mano.
- * - Advancing to trick k+1 (`PLAYING`) or starting a new round immediately yields a new key.
+ * Computes the scope key for per-round quick-phrase limits (3 non-automatic phrases per round per player).
+ * - Stays constant across BIDDING, all tricks of the round (PLAYING / TRICK_COMPLETE), and ROUND_SUMMARY.
+ * - Resets automatically when advancing to the next round (`roundIndex` changes).
  */
 export function getBiscaHandReactionKey(
-  state: Pick<BiscaMatchState, 'roundIndex' | 'phase' | 'players'>
+  state: Pick<BiscaMatchState, 'roundIndex'>
 ): string {
-  const completedTricks = state.players.reduce((acc, p) => acc + p.tricksWon, 0);
-  const activeHandIndex =
-    state.phase === 'TRICK_COMPLETE'
-      ? Math.max(0, completedTricks - 1)
-      : completedTricks;
-  return `${state.roundIndex}-${activeHandIndex}`;
+  return String(state.roundIndex);
 }
 
 // Gerarchia fissa dei semi: Denari > Coppe > Spade > Bastoni

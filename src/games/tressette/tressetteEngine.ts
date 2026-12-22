@@ -1234,6 +1234,10 @@ export function convertTressettePlayerToBot(
   return nextState;
 }
 
+/**
+ * Computes the scope key for per-round quick-phrase limits (3 non-automatic phrases per round per player).
+ * Stays constant across every trick and ROUND_SUMMARY of the round and resets when `roundIndex` advances.
+ */
 export function getTressetteHandReactionKey(state: Pick<TressetteMatchState, 'roundIndex'>): string {
   return String(state.roundIndex);
 }

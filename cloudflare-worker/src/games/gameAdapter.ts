@@ -1,6 +1,7 @@
 import type { MatchLuckContext } from '../../../src/games/elo';
 import type { GameType } from '../../../src/games/gameTypes';
 import type { SpecialRuleId } from '../../../src/services/accountProtocol';
+import { MAX_REACTIONS_PER_ROUND } from '../../../src/utils/handHelpers';
 import type {
   ClientWsMessage,
   LobbyPlayer,
@@ -72,10 +73,36 @@ export interface MatchScheduleState {
   activeTurnKey?: string | null;
   nextBeersAt: number | null;
   botReaction?: RealtimeBotReaction;
+  reactionUsageKey?: string;
+  reactionCountsByUid?: Record<string, number>;
   lastManualRoundByBot: Record<string, number>;
   lastTrickAwardCount: number;
   lastTrickReactionKey: string | null;
   updatedAt: number;
+}
+
+export function syncRoundReactionCounts(
+  schedule: MatchScheduleState,
+  scopeKey: string
+): Record<string, number> {
+  if (schedule.reactionUsageKey !== scopeKey || !schedule.reactionCountsByUid) {
+    schedule.reactionUsageKey = scopeKey;
+    schedule.reactionCountsByUid = {};
+  }
+  return schedule.reactionCountsByUid;
+}
+
+export function consumeBotReactionQuota(
+  schedule: MatchScheduleState,
+  scopeKey: string,
+  botId: string,
+  maxPerRound: number = MAX_REACTIONS_PER_ROUND
+): boolean {
+  const counts = syncRoundReactionCounts(schedule, scopeKey);
+  const used = counts[botId] ?? 0;
+  if (used >= maxPerRound) return false;
+  counts[botId] = used + 1;
+  return true;
 }
 
 export interface MatchPlayerScoreSummary {
@@ -134,7 +161,7 @@ export interface ServerGameAdapter<TRules = RoomRules, TMatch = RoomMatchState> 
   extractMatchScoreSummary(match: TMatch): MatchPlayerScoreSummary[];
   getPhase(match: TMatch): string;
   getRoundIndex(match: TMatch): number;
-  /** Scope key for per-hand (per-mano) quick-phrase quotas. Changing key resets counts automatically. */
+  /** Scope key for per-round quick-phrase quotas (3 non-automatic phrases per round per player). Changing key resets counts automatically. */
   getReactionScopeKey(match: TMatch): string;
   getPlayers(match: TMatch): readonly GameSeatSummary[];
   convertPlayerToBot(match: TMatch, targetPlayerId: string): TMatch;

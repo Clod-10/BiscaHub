@@ -1,4 +1,6 @@
 import {
+  hasRemainingRoundReactionQuota,
+  MAX_REACTIONS_PER_ROUND,
   TRESSETTE_QUICK_REACTIONS,
   type PirateQuickReaction,
 } from '../../utils/handHelpers';
@@ -199,6 +201,8 @@ export function evaluateTressetteBotTrickReaction(params: {
   players: readonly TressettePlayerState[];
   allowRandomBeers?: boolean;
   botPersonalities?: boolean;
+  reactionCountsThisRound?: Readonly<Record<string, number>>;
+  maxReactionsPerRound?: number;
   rng?: () => number;
 }): TressetteBotTrickReactionDecision | null {
   const {
@@ -207,10 +211,20 @@ export function evaluateTressetteBotTrickReaction(params: {
     players,
     allowRandomBeers = true,
     botPersonalities = false,
+    reactionCountsThisRound,
+    maxReactionsPerRound = MAX_REACTIONS_PER_ROUND,
     rng = Math.random,
   } = params;
 
-  const botById = new Map(players.filter((p) => p.isBot).map((p) => [p.id, p]));
+  const botById = new Map(
+    players
+      .filter(
+        (p) =>
+          p.isBot &&
+          hasRemainingRoundReactionQuota(reactionCountsThisRound, p.id, maxReactionsPerRound)
+      )
+      .map((p) => [p.id, p])
+  );
   if (botById.size === 0) return null;
 
   const isWillingBot = (id: string): boolean => {
@@ -315,16 +329,28 @@ export function evaluateTressetteBotHandSummaryReaction(params: {
   handEntry: TressetteHandHistoryEntry;
   players: readonly TressettePlayerState[];
   botPersonalities?: boolean;
+  reactionCountsThisRound?: Readonly<Record<string, number>>;
+  maxReactionsPerRound?: number;
   rng?: () => number;
 }): TressetteBotSummaryReactionDecision | null {
   const {
     handEntry,
     players,
     botPersonalities = false,
+    reactionCountsThisRound,
+    maxReactionsPerRound = MAX_REACTIONS_PER_ROUND,
     rng = Math.random,
   } = params;
 
-  const botById = new Map(players.filter((p) => p.isBot).map((p) => [p.id, p]));
+  const botById = new Map(
+    players
+      .filter(
+        (p) =>
+          p.isBot &&
+          hasRemainingRoundReactionQuota(reactionCountsThisRound, p.id, maxReactionsPerRound)
+      )
+      .map((p) => [p.id, p])
+  );
   if (botById.size === 0) return null;
 
   const isWillingBot = (id: string): boolean => {
@@ -407,13 +433,23 @@ export function chooseTressetteImpatientBotReaction(params: {
   players: readonly TressettePlayerState[];
   activePlayerId: string;
   botPersonalities?: boolean;
+  reactionCountsThisRound?: Readonly<Record<string, number>>;
+  maxReactionsPerRound?: number;
   rng?: () => number;
 }): { botId: string; reaction: PirateQuickReaction } | null {
-  const { players, activePlayerId, botPersonalities = false, rng = Math.random } = params;
+  const {
+    players,
+    activePlayerId,
+    botPersonalities = false,
+    reactionCountsThisRound,
+    maxReactionsPerRound = MAX_REACTIONS_PER_ROUND,
+    rng = Math.random,
+  } = params;
   const eligibleBots = players.filter(
     (p) =>
       p.isBot &&
       p.id !== activePlayerId &&
+      hasRemainingRoundReactionQuota(reactionCountsThisRound, p.id, maxReactionsPerRound) &&
       shouldTressetteBotSpeak(p, botPersonalities, rng)
   );
   if (eligibleBots.length === 0) return null;
@@ -431,6 +467,8 @@ export function chooseTressetteAnytimeBeersBotReaction(params: {
   roundIndex: number;
   lastManualRoundByBot: Readonly<Record<string, number>>;
   botPersonalities?: boolean;
+  reactionCountsThisRound?: Readonly<Record<string, number>>;
+  maxReactionsPerRound?: number;
   rng?: () => number;
 }): { botId: string; reaction: PirateQuickReaction } | null {
   const {
@@ -438,6 +476,8 @@ export function chooseTressetteAnytimeBeersBotReaction(params: {
     roundIndex,
     lastManualRoundByBot,
     botPersonalities = false,
+    reactionCountsThisRound,
+    maxReactionsPerRound = MAX_REACTIONS_PER_ROUND,
     rng = Math.random,
   } = params;
   const bots = players.filter((p) => p.isBot);
@@ -455,7 +495,11 @@ export function chooseTressetteAnytimeBeersBotReaction(params: {
   const restedBots = bots.filter((b) => {
     const lastRound = lastManualRoundByBot[b.id];
     const rested = lastRound === undefined || lastRound < roundIndex - 1;
-    return rested && shouldTressetteBotSpeak(b, botPersonalities, rng);
+    return (
+      rested &&
+      hasRemainingRoundReactionQuota(reactionCountsThisRound, b.id, maxReactionsPerRound) &&
+      shouldTressetteBotSpeak(b, botPersonalities, rng)
+    );
   });
 
   if (restedBots.length === 0) {

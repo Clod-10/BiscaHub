@@ -325,3 +325,62 @@ test('chooseAnytimeBeersBotReaction alternates hands (~1 every 2 hands per bot) 
   assert.ok(round2);
   assert.equal(round2.botId, 'bot-1');
 });
+
+test('Bisca bots enforce the 3 non-automatic phrases per round cap per bot without counting auto-bid reactions', () => {
+  const players = makePlayers();
+  const counts: Record<string, number> = { 'bot-1': 3 };
+
+  // bot-1 already hit 3 phrases this round -> impatient skips bot-1 and selects bot-2
+  const impatientPick = chooseImpatientBotReaction({
+    players,
+    activePlayerId: 'human-1',
+    reactionCountsThisRound: counts,
+    rng: () => 0.0,
+  });
+  assert.ok(impatientPick);
+  assert.equal(impatientPick.botId, 'bot-2');
+
+  // bot-1 at cap is skipped for trick reaction; bot-2 at cap too -> null
+  const attackerAwards: MatchAwardEvent[] = [
+    { kind: 'serpente', playerId: 'bot-1', roundNumber: 1 },
+    { kind: 'attonnato', playerId: 'bot-2', roundNumber: 1 },
+  ];
+  const fallbackVictim = evaluateBotTrickReaction({
+    trickAwards: attackerAwards,
+    players,
+    reactionCountsThisRound: counts,
+    rng: () => 0.0,
+  });
+  assert.ok(fallbackVictim);
+  assert.equal(fallbackVictim.botId, 'bot-2');
+
+  const allCapped = { 'bot-1': 3, 'bot-2': 3 };
+  assert.equal(
+    evaluateBotTrickReaction({
+      trickAwards: attackerAwards,
+      players,
+      reactionCountsThisRound: allCapped,
+      rng: () => 0.0,
+    }),
+    null
+  );
+  assert.equal(
+    chooseImpatientBotReaction({
+      players,
+      activePlayerId: 'human-1',
+      reactionCountsThisRound: allCapped,
+      rng: () => 0.0,
+    }),
+    null
+  );
+  assert.equal(
+    chooseAnytimeBeersBotReaction({
+      players,
+      roundIndex: 0,
+      lastManualRoundByBot: {},
+      reactionCountsThisRound: allCapped,
+      rng: () => 0.0,
+    }),
+    null
+  );
+});

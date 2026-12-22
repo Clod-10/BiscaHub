@@ -29,16 +29,18 @@ import {
 } from '../../../src/games/tressette/tressetteBotReactions';
 import type { ClientWsMessage, LobbyPlayer } from '../../../src/services/realtimeProtocol';
 import { BOT_ACTION_DELAY_MS, PREMOVE_ACTION_DELAY_MS } from './biscaAdapter';
-import type {
-  CreateServerMatchOptions,
-  GameActionResult,
-  GameNudgeTarget,
-  GameSeatSummary,
-  GameStartValidation,
-  GameTurnPushAlert,
-  MatchPlayerScoreSummary,
-  MatchScheduleState,
-  ServerGameAdapter,
+import {
+  consumeBotReactionQuota,
+  syncRoundReactionCounts,
+  type CreateServerMatchOptions,
+  type GameActionResult,
+  type GameNudgeTarget,
+  type GameSeatSummary,
+  type GameStartValidation,
+  type GameTurnPushAlert,
+  type MatchPlayerScoreSummary,
+  type MatchScheduleState,
+  type ServerGameAdapter,
 } from './gameAdapter';
 
 const TRESSETTE_ACTION_TYPES = new Set<ClientWsMessage['type']>([
@@ -167,14 +169,16 @@ function refreshTressetteMatchSchedules(
     const trickKey = `${match.roundIndex}-${match.trickIndex}`;
     if (schedule.lastTrickReactionKey !== trickKey) {
       schedule.lastTrickReactionKey = trickKey;
+      const scopeKey = getTressetteHandReactionKey(match);
       const decision = evaluateTressetteBotTrickReaction({
         completedTrick: match.tableTrick,
         trickWinnerId: match.lastTrickWinnerId ?? '',
         players: match.players,
         allowRandomBeers: false,
         botPersonalities: Boolean(match.rules.botPersonalities),
+        reactionCountsThisRound: syncRoundReactionCounts(schedule, scopeKey),
       });
-      if (decision) {
+      if (decision && consumeBotReactionQuota(schedule, scopeKey, decision.botId)) {
         schedule.lastManualRoundByBot[decision.botId] = match.roundIndex;
         schedule.botReaction = {
           botId: decision.botId,
@@ -209,12 +213,14 @@ function refreshTressetteMatchSchedules(
       }
       if (latestHand && schedule.lastTrickReactionKey !== summaryKey) {
         schedule.lastTrickReactionKey = summaryKey;
+        const scopeKey = getTressetteHandReactionKey(match);
         const decision = evaluateTressetteBotHandSummaryReaction({
           handEntry: latestHand,
           players: match.players,
           botPersonalities: Boolean(match.rules.botPersonalities),
+          reactionCountsThisRound: syncRoundReactionCounts(schedule, scopeKey),
         });
-        if (decision) {
+        if (decision && consumeBotReactionQuota(schedule, scopeKey, decision.botId)) {
           schedule.lastManualRoundByBot[decision.botId] = match.roundIndex;
           schedule.botReaction = {
             botId: decision.botId,
@@ -716,12 +722,14 @@ export const tressetteServerAdapter: ServerGameAdapter<TressetteRules, Tressette
       schedule.impatientReactionAt = null;
       const active = match.players[match.turnIndex];
       if (active && !active.isBot) {
+        const scopeKey = getTressetteHandReactionKey(match);
         const picked = chooseTressetteImpatientBotReaction({
           players: match.players,
           activePlayerId: active.id,
           botPersonalities: Boolean(match.rules.botPersonalities),
+          reactionCountsThisRound: syncRoundReactionCounts(schedule, scopeKey),
         });
-        if (picked) {
+        if (picked && consumeBotReactionQuota(schedule, scopeKey, picked.botId)) {
           schedule.lastManualRoundByBot[picked.botId] = match.roundIndex;
           schedule.botReaction = {
             botId: picked.botId,
@@ -742,13 +750,15 @@ export const tressetteServerAdapter: ServerGameAdapter<TressetteRules, Tressette
       nowMs >= schedule.nextBeersAt
     ) {
       schedule.nextBeersAt = nowMs + 6_000 + Math.round(Math.random() * 8_000);
+      const scopeKey = getTressetteHandReactionKey(match);
       const decision = chooseTressetteAnytimeBeersBotReaction({
         players: match.players,
         roundIndex: match.roundIndex,
         lastManualRoundByBot: schedule.lastManualRoundByBot,
         botPersonalities: Boolean(match.rules.botPersonalities),
+        reactionCountsThisRound: syncRoundReactionCounts(schedule, scopeKey),
       });
-      if (decision) {
+      if (decision && consumeBotReactionQuota(schedule, scopeKey, decision.botId)) {
         schedule.lastManualRoundByBot[decision.botId] = match.roundIndex;
         schedule.botReaction = {
           botId: decision.botId,

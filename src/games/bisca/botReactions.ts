@@ -6,6 +6,8 @@ import type {
 } from './biscaEngine';
 import {
   AUTO_BID_REACTIONS,
+  hasRemainingRoundReactionQuota,
+  MAX_REACTIONS_PER_ROUND,
   PIRATE_QUICK_REACTIONS,
   type PirateQuickReaction,
 } from '../../utils/handHelpers';
@@ -162,6 +164,8 @@ export function evaluateBotTrickReaction(params: {
   players: readonly PlayerState[];
   allowRandomBeers?: boolean;
   botPersonalities?: boolean;
+  reactionCountsThisRound?: Readonly<Record<string, number>>;
+  maxReactionsPerRound?: number;
   rng?: () => number;
 }): BotReactionDecision | null {
   const {
@@ -169,10 +173,19 @@ export function evaluateBotTrickReaction(params: {
     players,
     allowRandomBeers = true,
     botPersonalities = false,
+    reactionCountsThisRound,
+    maxReactionsPerRound = MAX_REACTIONS_PER_ROUND,
     rng = Math.random,
   } = params;
   const botById = new Map(
-    players.filter((p) => p.isBot && !p.eliminated).map((p) => [p.id, p])
+    players
+      .filter(
+        (p) =>
+          p.isBot &&
+          !p.eliminated &&
+          hasRemainingRoundReactionQuota(reactionCountsThisRound, p.id, maxReactionsPerRound)
+      )
+      .map((p) => [p.id, p])
   );
   if (botById.size === 0) return null;
 
@@ -254,14 +267,24 @@ export function chooseImpatientBotReaction(params: {
   players: readonly PlayerState[];
   activePlayerId: string;
   botPersonalities?: boolean;
+  reactionCountsThisRound?: Readonly<Record<string, number>>;
+  maxReactionsPerRound?: number;
   rng?: () => number;
 }): { botId: string; reaction: PirateQuickReaction } | null {
-  const { players, activePlayerId, botPersonalities = false, rng = Math.random } = params;
+  const {
+    players,
+    activePlayerId,
+    botPersonalities = false,
+    reactionCountsThisRound,
+    maxReactionsPerRound = MAX_REACTIONS_PER_ROUND,
+    rng = Math.random,
+  } = params;
   const eligibleBots = players.filter(
     (p) =>
       p.isBot &&
       !p.eliminated &&
       p.id !== activePlayerId &&
+      hasRemainingRoundReactionQuota(reactionCountsThisRound, p.id, maxReactionsPerRound) &&
       shouldBotSpeakWithPersonality(p, botPersonalities, rng)
   );
   if (eligibleBots.length === 0) return null;
@@ -279,6 +302,8 @@ export function chooseAnytimeBeersBotReaction(params: {
   roundIndex: number;
   lastManualRoundByBot: Readonly<Record<string, number>>;
   botPersonalities?: boolean;
+  reactionCountsThisRound?: Readonly<Record<string, number>>;
+  maxReactionsPerRound?: number;
   rng?: () => number;
 }): { botId: string; reaction: PirateQuickReaction } | null {
   const {
@@ -286,6 +311,8 @@ export function chooseAnytimeBeersBotReaction(params: {
     roundIndex,
     lastManualRoundByBot,
     botPersonalities = false,
+    reactionCountsThisRound,
+    maxReactionsPerRound = MAX_REACTIONS_PER_ROUND,
     rng = Math.random,
   } = params;
   const aliveBots = players.filter((p) => p.isBot && !p.eliminated);
@@ -305,7 +332,11 @@ export function chooseAnytimeBeersBotReaction(params: {
   const restedBots = aliveBots.filter((b) => {
     const lastRound = lastManualRoundByBot[b.id];
     const rested = lastRound === undefined || lastRound < roundIndex - 1;
-    return rested && shouldBotSpeakWithPersonality(b, botPersonalities, rng);
+    return (
+      rested &&
+      hasRemainingRoundReactionQuota(reactionCountsThisRound, b.id, maxReactionsPerRound) &&
+      shouldBotSpeakWithPersonality(b, botPersonalities, rng)
+    );
   });
 
   if (restedBots.length === 0) {
