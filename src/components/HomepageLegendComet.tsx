@@ -354,7 +354,14 @@ export const HomepageLegendComet: React.FC<HomepageLegendCometProps> = ({
       setGeometry(null);
     };
 
-    window.addEventListener('scroll', finish, { passive: true, once: true });
+    // Lo scroll non deve interrompere la cometa: la geometria è calcolata sulla pagina,
+    // quindi spostiamo il canvas insieme al contenuto così l'animazione prosegue ancorata alle carte.
+    const readScrollY = () => window.scrollY || document.documentElement.scrollTop || 0;
+    const baseScrollY = readScrollY();
+    const onScroll = () => {
+      canvas.style.transform = `translate3d(0, ${baseScrollY - readScrollY()}px, 0)`;
+    };
+    window.addEventListener('scroll', onScroll, { passive: true });
 
     const drawStar4 = (
       x: number,
@@ -630,7 +637,8 @@ export const HomepageLegendComet: React.FC<HomepageLegendCometProps> = ({
     rafId = requestAnimationFrame(step);
     return () => {
       if (rafId) cancelAnimationFrame(rafId);
-      window.removeEventListener('scroll', finish);
+      window.removeEventListener('scroll', onScroll);
+      canvas.style.transform = '';
       resetLegendStyles(startStarEl, textEl, endStarEl);
     };
   }, [geometry, active, legendStartStarRef, legendTextRef, legendEndStarRef]);
