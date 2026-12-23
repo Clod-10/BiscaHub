@@ -1582,6 +1582,14 @@ export function computeMatchStandings(state: BiscaMatchState): PlayerStanding[] 
   const firstElimRound = elimRounds.length > 0 ? Math.min(...elimRounds) : null;
   const initialLives = state.rules?.initialLives ?? 0;
 
+  const allStats = Array.from(stats.values());
+  const maxAttonnato = Math.max(0, ...allStats.map((st) => st.attonnatoCount));
+  const maxPiccionato = Math.max(0, ...allStats.map((st) => st.piccionatoCount));
+  const maxSerpente = Math.max(0, ...allStats.map((st) => st.serpenteCount));
+  const maxMarraffa = Math.max(0, ...allStats.map((st) => st.marraffaCount));
+  const maxAllIn = Math.max(0, ...allStats.map((st) => st.allInCount));
+  const maxTermopili = Math.max(0, ...allStats.map((st) => st.termopiliCount));
+
   const rawList: (Omit<PlayerStanding, 'rank'> & { _eliminatedSignedLives: number | null })[] =
     state.players.map((p) => {
     const s = stats.get(p.id)!;
@@ -1602,7 +1610,7 @@ export function computeMatchStandings(state: BiscaMatchState): PlayerStanding[] 
         description: 'Vince la partita senza perdere nemmeno una vita',
       });
     }
-    if (s.attonnatoCount > 0) {
+    if (maxAttonnato >= 1 && s.attonnatoCount === maxAttonnato) {
       awards.push({
         id: 'attonnato',
         label: 'Attonnato',
@@ -1610,7 +1618,7 @@ export function computeMatchStandings(state: BiscaMatchState): PlayerStanding[] 
         count: s.attonnatoCount,
       });
     }
-    if (s.piccionatoCount > 0) {
+    if (maxPiccionato >= 1 && s.piccionatoCount === maxPiccionato) {
       awards.push({
         id: 'piccionato',
         label: 'Piccionato',
@@ -1618,7 +1626,7 @@ export function computeMatchStandings(state: BiscaMatchState): PlayerStanding[] 
         count: s.piccionatoCount,
       });
     }
-    if (s.serpenteCount > 0) {
+    if (maxSerpente >= 1 && s.serpenteCount === maxSerpente) {
       awards.push({
         id: 'serpiente',
         label: 'Serpiente',
@@ -1626,7 +1634,7 @@ export function computeMatchStandings(state: BiscaMatchState): PlayerStanding[] 
         count: s.serpenteCount,
       });
     }
-    if (s.marraffaCount > 0) {
+    if (maxMarraffa >= 1 && s.marraffaCount === maxMarraffa) {
       awards.push({
         id: 'marraffa',
         label: 'Marraffa',
@@ -1676,7 +1684,7 @@ export function computeMatchStandings(state: BiscaMatchState): PlayerStanding[] 
         description: 'Primo eliminato in assoluto dopo aver usato la Legge Ivan',
       });
     }
-    if (s.allInCount > 0) {
+    if (maxAllIn >= 1 && s.allInCount === maxAllIn) {
       awards.push({
         id: 'all_in',
         label: 'All-In',
@@ -1684,7 +1692,7 @@ export function computeMatchStandings(state: BiscaMatchState): PlayerStanding[] 
         count: s.allInCount,
       });
     }
-    if (s.termopiliCount > 0) {
+    if (maxTermopili >= 1 && s.termopiliCount === maxTermopili) {
       awards.push({
         id: 'termopili',
         label: 'Termopili',

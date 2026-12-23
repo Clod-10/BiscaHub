@@ -2,6 +2,7 @@ import type { TableThemeId } from './tableThemes';
 
 const HOMEPAGE_THEME_URL = '/assets/audio/hes_a_pirate_instrumental.mp3';
 const SFX_BEER_CLINK_URL = '/assets/audio/beer_clink.mp3';
+const SFX_BEER_CLINK_VOLUME = 0.45;
 const SFX_CARD_RIFFLE_URL = '/assets/audio/card_riffle_shuffle.mp3';
 const SFX_CARD_DEAL_URL = '/assets/audio/card_deal_slide.mp3';
 const FOLEY_SFX_URLS = [SFX_BEER_CLINK_URL, SFX_CARD_RIFFLE_URL, SFX_CARD_DEAL_URL] as const;
@@ -1156,14 +1157,14 @@ class SoundEngine {
       const t0 = now + offset;
       const volScale = idx === 0 ? 1.0 : 0.88;
 
-      // Hollow wooden body resonance
+      // Hollow wooden body resonance (lifted into mobile-audible range)
       const body = ctx.createOscillator();
       const bodyGain = ctx.createGain();
       body.type = 'triangle';
-      body.frequency.setValueAtTime(idx === 0 ? 174 : 162, t0);
-      body.frequency.exponentialRampToValueAtTime(92, t0 + 0.065);
+      body.frequency.setValueAtTime(idx === 0 ? 205 : 190, t0);
+      body.frequency.exponentialRampToValueAtTime(108, t0 + 0.065);
       bodyGain.gain.setValueAtTime(0.001, t0);
-      bodyGain.gain.linearRampToValueAtTime(0.18 * volScale, t0 + 0.004);
+      bodyGain.gain.linearRampToValueAtTime(0.32 * volScale, t0 + 0.004);
       bodyGain.gain.exponentialRampToValueAtTime(0.001, t0 + 0.072);
       body.connect(bodyGain).connect(ctx.destination);
       body.start(t0);
@@ -1174,11 +1175,11 @@ class SoundEngine {
       noise.buffer = noiseBuf;
       const filter = ctx.createBiquadFilter();
       filter.type = 'bandpass';
-      filter.frequency.setValueAtTime(540, t0);
-      filter.Q.setValueAtTime(3.2, t0);
+      filter.frequency.setValueAtTime(620, t0);
+      filter.Q.setValueAtTime(2.0, t0);
       const nGain = ctx.createGain();
       nGain.gain.setValueAtTime(0.001, t0);
-      nGain.gain.linearRampToValueAtTime(0.16 * volScale, t0 + 0.003);
+      nGain.gain.linearRampToValueAtTime(0.32 * volScale, t0 + 0.003);
       nGain.gain.exponentialRampToValueAtTime(0.001, t0 + 0.048);
       noise.connect(filter).connect(nGain).connect(ctx.destination);
       noise.start(t0);
@@ -1188,9 +1189,9 @@ class SoundEngine {
       const click = ctx.createOscillator();
       const clickGain = ctx.createGain();
       click.type = 'sine';
-      click.frequency.setValueAtTime(1180, t0);
-      click.frequency.exponentialRampToValueAtTime(420, t0 + 0.018);
-      clickGain.gain.setValueAtTime(0.055 * volScale, t0);
+      click.frequency.setValueAtTime(1220, t0);
+      click.frequency.exponentialRampToValueAtTime(450, t0 + 0.018);
+      clickGain.gain.setValueAtTime(0.12 * volScale, t0);
       clickGain.gain.exponentialRampToValueAtTime(0.001, t0 + 0.022);
       click.connect(clickGain).connect(ctx.destination);
       click.start(t0);
@@ -1204,10 +1205,10 @@ class SoundEngine {
     const ctx = this.ensureCtx();
     const cached = this.sfxBufferCache.get(SFX_BEER_CLINK_URL);
     if (ctx && cached) {
-      this.playDecodedSfxBuffer(ctx, cached, { volume: 0.62, playbackRate: rate });
+      this.playDecodedSfxBuffer(ctx, cached, { volume: SFX_BEER_CLINK_VOLUME, playbackRate: rate });
       return;
     }
-    this.playHtmlAudioOneShot(SFX_BEER_CLINK_URL, 0.62, rate);
+    this.playHtmlAudioOneShot(SFX_BEER_CLINK_URL, SFX_BEER_CLINK_VOLUME, rate);
     if (ctx) {
       void this.ensureSfxBuffer(ctx, SFX_BEER_CLINK_URL);
     }
@@ -1222,41 +1223,54 @@ class SoundEngine {
     const thud = ctx.createOscillator();
     const thudGain = ctx.createGain();
     thud.type = 'triangle';
-    thud.frequency.setValueAtTime(195, now);
-    thud.frequency.exponentialRampToValueAtTime(58, now + 0.15);
+    thud.frequency.setValueAtTime(215, now);
+    thud.frequency.exponentialRampToValueAtTime(68, now + 0.16);
     thudGain.gain.setValueAtTime(0.001, now);
-    thudGain.gain.linearRampToValueAtTime(0.22, now + 0.005);
+    thudGain.gain.linearRampToValueAtTime(0.38, now + 0.005);
     thudGain.gain.exponentialRampToValueAtTime(0.001, now + 0.17);
     thud.connect(thudGain).connect(ctx.destination);
     thud.start(now);
     thud.stop(now + 0.18);
+
+    // Mid-body woody knock (clearly audible on phone speakers)
+    const body = ctx.createOscillator();
+    const bodyGain = ctx.createGain();
+    body.type = 'triangle';
+    body.frequency.setValueAtTime(340, now);
+    body.frequency.exponentialRampToValueAtTime(155, now + 0.085);
+    bodyGain.gain.setValueAtTime(0.001, now);
+    bodyGain.gain.linearRampToValueAtTime(0.22, now + 0.004);
+    bodyGain.gain.exponentialRampToValueAtTime(0.001, now + 0.085);
+    body.connect(bodyGain).connect(ctx.destination);
+    body.start(now);
+    body.stop(now + 0.095);
 
     // Dry woody crack noise
     const noise = ctx.createBufferSource();
     noise.buffer = this.createShortNoiseBuffer(ctx, 0.11);
     const filter = ctx.createBiquadFilter();
     filter.type = 'bandpass';
-    filter.frequency.setValueAtTime(700, now);
-    filter.Q.setValueAtTime(2.2, now);
+    filter.frequency.setValueAtTime(820, now);
+    filter.Q.setValueAtTime(1.4, now);
     const nGain = ctx.createGain();
     nGain.gain.setValueAtTime(0.001, now);
-    nGain.gain.linearRampToValueAtTime(0.18, now + 0.004);
-    nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.095);
+    nGain.gain.linearRampToValueAtTime(0.38, now + 0.004);
+    nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.105);
     noise.connect(filter).connect(nGain).connect(ctx.destination);
     noise.start(now);
-    noise.stop(now + 0.1);
+    noise.stop(now + 0.11);
 
     // Crisp rim snap
     const snap = ctx.createOscillator();
     const snapGain = ctx.createGain();
     snap.type = 'sine';
-    snap.frequency.setValueAtTime(1420, now);
-    snap.frequency.exponentialRampToValueAtTime(380, now + 0.025);
-    snapGain.gain.setValueAtTime(0.06, now);
-    snapGain.gain.exponentialRampToValueAtTime(0.001, now + 0.03);
+    snap.frequency.setValueAtTime(1480, now);
+    snap.frequency.exponentialRampToValueAtTime(420, now + 0.028);
+    snapGain.gain.setValueAtTime(0.14, now);
+    snapGain.gain.exponentialRampToValueAtTime(0.001, now + 0.032);
     snap.connect(snapGain).connect(ctx.destination);
     snap.start(now);
-    snap.stop(now + 0.035);
+    snap.stop(now + 0.036);
   }
 
   playSciacquoneWave() {

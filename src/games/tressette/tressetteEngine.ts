@@ -1311,10 +1311,14 @@ export function computeTressetteStandings(
     }
   }
 
-  const maxAssoTaken = Math.max(
-    0,
-    ...Array.from(statsById.values()).map((s) => s.assoTakenCount)
-  );
+  const allStats = Array.from(statsById.values());
+  const maxAssoTaken = Math.max(0, ...allStats.map((s) => s.assoTakenCount));
+  const maxArmadio = Math.max(0, ...allStats.map((s) => s.armadioCount));
+  const maxArmadioParete = Math.max(0, ...allStats.map((s) => s.armadioPareteCount));
+  const maxBastonato = Math.max(0, ...allStats.map((s) => s.bastonatoCount));
+  const maxSerpiente = Math.max(0, ...allStats.map((s) => s.serpienteCount));
+  const maxSpazzino = Math.max(0, ...allStats.map((s) => s.spazzinoCount));
+  const maxIntoccabile = Math.max(0, ...allStats.map((s) => s.intoccabileCount));
   const winnerSet = new Set(state.winnerIds);
   const isOver = state.phase === 'GAME_OVER';
 
@@ -1346,7 +1350,7 @@ export function computeTressetteStandings(
         description: 'Vince con una media inferiore a 2 punti a mano',
       });
     }
-    if (s.armadioCount > 0) {
+    if (maxArmadio >= 1 && s.armadioCount === maxArmadio) {
       awards.push({
         id: 'armadio',
         label: 'Armadio',
@@ -1354,7 +1358,7 @@ export function computeTressetteStandings(
         count: s.armadioCount,
       });
     }
-    if (s.armadioPareteCount > 0) {
+    if (maxArmadioParete >= 1 && s.armadioPareteCount === maxArmadioParete) {
       awards.push({
         id: 'armadio_a_parete',
         label: 'ARMADIO',
@@ -1384,7 +1388,7 @@ export function computeTressetteStandings(
           'Realizza un Cappotto (nessun altro giocatore supera i ⅔ di punto nella mano)',
       });
     }
-    if (s.bastonatoCount > 0) {
+    if (maxBastonato >= 1 && s.bastonatoCount === maxBastonato) {
       awards.push({
         id: 'bastonato',
         label: 'Bastonato',
@@ -1399,7 +1403,7 @@ export function computeTressetteStandings(
         description: `Prende più Assi di Bastoni di tutti (${s.assoTakenCount})`,
       });
     }
-    if (s.serpienteCount > 0) {
+    if (maxSerpiente >= 1 && s.serpienteCount === maxSerpiente) {
       awards.push({
         id: 'serpiente',
         label: 'Serpiente',
@@ -1407,7 +1411,7 @@ export function computeTressetteStandings(
         count: s.serpienteCount,
       });
     }
-    if (s.spazzinoCount > 0) {
+    if (maxSpazzino >= 1 && s.spazzinoCount === maxSpazzino) {
       awards.push({
         id: 'spazzino',
         label: 'Spazzino',
@@ -1415,7 +1419,7 @@ export function computeTressetteStandings(
         count: s.spazzinoCount,
       });
     }
-    if (s.intoccabileCount > 0) {
+    if (maxIntoccabile >= 1 && s.intoccabileCount === maxIntoccabile) {
       awards.push({
         id: 'intoccabile',
         label: 'Intoccabile',

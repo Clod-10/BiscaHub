@@ -6,6 +6,8 @@ import {
 } from '../../utils/handHelpers';
 import { getBotReactionChatterRate } from '../bisca/botPersonalities';
 import {
+  getTressetteCardThirds,
+  getTressetteTrickThirds,
   hasTressetteBussoHand,
   isAssoDiBastoni,
   type TressetteHandHistoryEntry,
@@ -26,6 +28,13 @@ function pickRandom<T>(items: readonly T[], rng: () => number): T {
   return items[idx];
 }
 
+function pickAssoTauntPhrase(pool: readonly string[], rng: () => number): string {
+  if (pool.length > 1 && pool[0] === 'Stecco!') {
+    return rng() < 0.5 ? pool[0] : pickRandom(pool.slice(1), rng);
+  }
+  return pickRandom(pool, rng);
+}
+
 function shouldTressetteBotSpeak(
   player: TressettePlayerState | undefined,
   botPersonalities: boolean,
@@ -43,6 +52,9 @@ export type TressetteBotTrickReactionReason =
   | 'asso_bastoni_eaten'
   | 'asso_bastoni_self'
   | 'asso_bastoni_table'
+  | 'heavy_trick_dumped'
+  | 'heavy_trick_eaten'
+  | 'heavy_trick_table'
   | 'random_beers';
 
 export interface TressetteBotTrickReactionDecision {
@@ -156,7 +168,7 @@ export function collectTressetteAutoBussoReactions(params: {
   }
 
   const isNewRoundTransition = prevRoundIndex !== null && roundIndex !== prevRoundIndex;
-  const isFreshHandStart = trickIndex === 0 && tableTrickLength === 0;
+  const isFreshHandStart = trickIndex === 0 && tableTrickLength < players.length;
 
   if (prevRoundIndex === null && !isFreshHandStart) {
     for (const id of bussoIds) {
@@ -241,12 +253,17 @@ export function evaluateTressetteBotTrickReaction(params: {
     if (dumperId !== victimId) {
       const attackerCanSpeak = isWillingBot(dumperId);
       const victimCanSpeak = isWillingBot(victimId);
+      const bystanderIds = Array.from(botById.keys()).filter(
+        (id) => id !== dumperId && id !== victimId && isWillingBot(id)
+      );
 
       if (attackerCanSpeak && victimCanSpeak) {
         if (rng() < 0.5) {
           return {
             botId: dumperId,
-            reaction: getTressetteReactionByText(pickRandom(TRESSETTE_ASSO_ATTACKER_PHRASES, rng)),
+            reaction: getTressetteReactionByText(
+              pickAssoTauntPhrase(TRESSETTE_ASSO_ATTACKER_PHRASES, rng)
+            ),
             reason: 'asso_bastoni_dumped',
           };
         }
@@ -259,11 +276,22 @@ export function evaluateTressetteBotTrickReaction(params: {
       if (attackerCanSpeak) {
         return {
           botId: dumperId,
-          reaction: getTressetteReactionByText(pickRandom(TRESSETTE_ASSO_ATTACKER_PHRASES, rng)),
+          reaction: getTressetteReactionByText(
+            pickAssoTauntPhrase(TRESSETTE_ASSO_ATTACKER_PHRASES, rng)
+          ),
           reason: 'asso_bastoni_dumped',
         };
       }
       if (victimCanSpeak) {
+        if (bystanderIds.length > 0 && rng() < 0.5) {
+          return {
+            botId: pickRandom(bystanderIds, rng),
+            reaction: getTressetteReactionByText(
+              pickAssoTauntPhrase(TRESSETTE_ASSO_TABLE_MOCK_PHRASES, rng)
+            ),
+            reason: 'asso_bastoni_table',
+          };
+        }
         return {
           botId: victimId,
           reaction: getTressetteReactionByText(pickRandom(TRESSETTE_ASSO_VICTIM_PHRASES, rng)),
@@ -272,13 +300,12 @@ export function evaluateTressetteBotTrickReaction(params: {
       }
 
       // Neither dumper nor victim is a speaking bot: another bot at the table reacts
-      const bystanderIds = Array.from(botById.keys()).filter(
-        (id) => id !== dumperId && id !== victimId && isWillingBot(id)
-      );
       if (bystanderIds.length > 0) {
         return {
           botId: pickRandom(bystanderIds, rng),
-          reaction: getTressetteReactionByText(pickRandom(TRESSETTE_ASSO_TABLE_MOCK_PHRASES, rng)),
+          reaction: getTressetteReactionByText(
+            pickAssoTauntPhrase(TRESSETTE_ASSO_TABLE_MOCK_PHRASES, rng)
+          ),
           reason: 'asso_bastoni_table',
         };
       }
@@ -300,11 +327,63 @@ export function evaluateTressetteBotTrickReaction(params: {
     if (bystanderIds.length > 0) {
       return {
         botId: pickRandom(bystanderIds, rng),
-        reaction: getTressetteReactionByText(pickRandom(TRESSETTE_ASSO_TABLE_MOCK_PHRASES, rng)),
+        reaction: getTressetteReactionByText(
+          pickAssoTauntPhrase(TRESSETTE_ASSO_TABLE_MOCK_PHRASES, rng)
+        ),
         reason: 'asso_bastoni_table',
       };
     }
     return null;
+  }
+
+  // Heavy non-Asso-di-Bastoni tricks (>= 2 full points, e.g. 2+ Aces dumped on someone)
+  const trickThirds = getTressetteTrickThirds(completedTrick);
+  if (trickThirds >= 6 && rng() < 0.48) {
+    const victimId = trickWinnerId;
+    const aceDumperIds = Array.from(
+      new Set(
+        completedTrick
+          .filter(
+            (play) =>
+              play.playerId !== victimId &&
+              getTressetteCardThirds(play.card) >= 3 &&
+              isWillingBot(play.playerId)
+          )
+          .map((play) => play.playerId)
+      )
+    );
+    const victimCanSpeak = isWillingBot(victimId);
+    if (aceDumperIds.length > 0) {
+      if (victimCanSpeak && rng() >= 0.55) {
+        return {
+          botId: victimId,
+          reaction: getTressetteReactionByText(pickRandom(TRESSETTE_CAPPOTTO_VICTIM_PHRASES, rng)),
+          reason: 'heavy_trick_eaten',
+        };
+      }
+      return {
+        botId: pickRandom(aceDumperIds, rng),
+        reaction: getTressetteReactionByText(pickRandom(TRESSETTE_TABLE_MOCK_PHRASES, rng)),
+        reason: 'heavy_trick_dumped',
+      };
+    }
+    if (victimCanSpeak) {
+      return {
+        botId: victimId,
+        reaction: getTressetteReactionByText(pickRandom(TRESSETTE_CAPPOTTO_VICTIM_PHRASES, rng)),
+        reason: 'heavy_trick_eaten',
+      };
+    }
+    const bystanderIds = Array.from(botById.keys()).filter(
+      (id) => id !== victimId && isWillingBot(id)
+    );
+    if (bystanderIds.length > 0) {
+      return {
+        botId: pickRandom(bystanderIds, rng),
+        reaction: getTressetteReactionByText(pickRandom(TRESSETTE_TABLE_MOCK_PHRASES, rng)),
+        reason: 'heavy_trick_table',
+      };
+    }
   }
 
   if (allowRandomBeers && rng() < 0.14) {

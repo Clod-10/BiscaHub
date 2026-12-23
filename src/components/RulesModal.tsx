@@ -698,7 +698,9 @@ export const RulesModal: React.FC<RulesModalProps> = ({
                   imprese, rimonte e beffe avvenute al tavolo. I badge vengono salvati nelle
                   statistiche dell’account e, quando un’impresa riesce più volte nella stessa
                   partita, mostrano anche il relativo{' '}
-                  <span className="font-semibold text-[#f5d078]">moltiplicatore</span>.
+                  <span className="font-semibold text-[#f5d078]">moltiplicatore</span>. I badge con
+                  moltiplicatore vengono assegnati in classifica finale solo a chi ha realizzato
+                  quell’impresa più volte nella partita (a pari merito in caso di parità).
                 </p>
               </section>
 
@@ -1127,7 +1129,9 @@ export const RulesModal: React.FC<RulesModalProps> = ({
                   imprese, rimonte e beffe avvenute al tavolo. I badge vengono salvati nelle
                   statistiche dell’account e, quando un’impresa riesce più volte nella stessa
                   partita, mostrano anche il relativo{' '}
-                  <span className="font-semibold text-[#f5d078]">moltiplicatore</span>.
+                  <span className="font-semibold text-[#f5d078]">moltiplicatore</span>. I badge con
+                  moltiplicatore vengono assegnati in classifica finale solo a chi ha realizzato
+                  quell’impresa più volte nella partita (a pari merito in caso di parità).
                 </p>
               </section>
 

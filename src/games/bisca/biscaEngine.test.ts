@@ -30,6 +30,7 @@ import {
 } from './biscaEngine';
 import { chooseBotDeclaration, chooseBotPlay } from './biscaAi';
 import { simulateBiscaBotsToEnd } from './biscaSimulation';
+import { buildBiscaMatchPlayerStats } from '../elo';
 
 test('round sequence descends from initialCards to 1 and restarts immediately from initialCards', () => {
   assert.deepEqual(buildRoundSequence(5, 4), [5, 4, 3, 2, 1]);
@@ -3243,6 +3244,136 @@ test('canSimulateBiscaBotsToEnd and simulateBiscaBotsToEnd finish bot-only match
   assert.equal(finished.rules.botDifficulty, 'difficile');
   assert.ok(finished.history.length >= 1);
   assert.ok(elapsedMs < 300, `Expected fast bot simulation (<300ms), took ${elapsedMs}ms`);
+});
+
+test('Bisca counter badges are awarded only to the match leader(s), sharing ties and mirroring stats', () => {
+  const base = createMatch(
+    [
+      { id: 'p1', name: 'Uno', isBot: false },
+      { id: 'p2', name: 'Due', isBot: true },
+      { id: 'p3', name: 'Tre', isBot: true },
+      { id: 'p4', name: 'Quattro', isBot: true },
+    ],
+    { ...DEFAULT_BISCA_RULES, initialLives: 4, initialCards: 5 },
+    () => 0.25
+  );
+
+  const finished = {
+    ...base,
+    phase: 'GAME_OVER' as const,
+    winnerIds: ['p1'],
+    players: [
+      { ...base.players[0], lives: 2, eliminated: false },
+      { ...base.players[1], lives: 0, eliminated: true },
+      { ...base.players[2], lives: 0, eliminated: true },
+      { ...base.players[3], lives: 0, eliminated: true },
+    ],
+    awardEvents: [
+      // attonnato: p2 (2) > p3 (1) -> only p2
+      { kind: 'attonnato' as const, playerId: 'p2', roundNumber: 1 },
+      { kind: 'attonnato' as const, playerId: 'p2', roundNumber: 3 },
+      { kind: 'attonnato' as const, playerId: 'p3', roundNumber: 1 },
+      // piccionato: p3 (1) == p4 (1) -> tie, both get it
+      { kind: 'piccionato' as const, playerId: 'p3', roundNumber: 1 },
+      { kind: 'piccionato' as const, playerId: 'p2', roundNumber: 3 },
+      // serpiente: p1 (2) > p2 (1) -> only p1
+      { kind: 'serpente' as const, playerId: 'p1', roundNumber: 1 },
+      { kind: 'serpente' as const, playerId: 'p1', roundNumber: 3 },
+      { kind: 'serpente' as const, playerId: 'p4', roundNumber: 3 },
+      // marraffa: p1 (2) == p4 (2) -> tie, both get it (both lose 0 lives in rounds 1 & 2)
+      { kind: 'marraffa' as const, playerId: 'p1', roundNumber: 1 },
+      { kind: 'marraffa' as const, playerId: 'p1', roundNumber: 3 },
+      { kind: 'marraffa' as const, playerId: 'p4', roundNumber: 1 },
+      { kind: 'marraffa' as const, playerId: 'p4', roundNumber: 3 },
+    ],
+    history: [
+      {
+        roundNumber: 1,
+        cardsCount: 4,
+        isBlind: false,
+        leggeIvanTriggered: false,
+        results: [
+          // p1: All-In #1, 0 lives lost
+          { playerId: 'p1', name: 'Uno', declared: 4, won: 4, livesDelta: 0, livesAfter: 4, eliminatedNow: false, revivedByLeggeIvan: false },
+          // p2: Termopili #1 (-2), 0 All-In
+          { playerId: 'p2', name: 'Due', declared: 0, won: 2, livesDelta: -2, livesAfter: 2, eliminatedNow: false, revivedByLeggeIvan: false },
+          // p3: Termopili #1 (-2), 0 All-In
+          { playerId: 'p3', name: 'Tre', declared: 2, won: 0, livesDelta: -2, livesAfter: 2, eliminatedNow: false, revivedByLeggeIvan: false },
+          // p4: 0 lives lost
+          { playerId: 'p4', name: 'Quattro', declared: 0, won: 0, livesDelta: 0, livesAfter: 4, eliminatedNow: false, revivedByLeggeIvan: false },
+        ],
+      },
+      {
+        roundNumber: 2,
+        cardsCount: 3,
+        isBlind: false,
+        leggeIvanTriggered: false,
+        results: [
+          // p1: All-In #2
+          { playerId: 'p1', name: 'Uno', declared: 3, won: 3, livesDelta: 0, livesAfter: 4, eliminatedNow: false, revivedByLeggeIvan: false },
+          // p2: All-In #1 (lower than p1's 2!), Termopili #2 (-2 -> elim)
+          { playerId: 'p2', name: 'Due', declared: 3, won: 3, livesDelta: 0, livesAfter: 2, eliminatedNow: false, revivedByLeggeIvan: false },
+          // p3: 0 lives lost
+          { playerId: 'p3', name: 'Tre', declared: 0, won: 0, livesDelta: 0, livesAfter: 2, eliminatedNow: false, revivedByLeggeIvan: false },
+          // p4: 0 lives lost
+          { playerId: 'p4', name: 'Quattro', declared: 0, won: 0, livesDelta: 0, livesAfter: 4, eliminatedNow: false, revivedByLeggeIvan: false },
+        ],
+      },
+      {
+        roundNumber: 3,
+        cardsCount: 3,
+        isBlind: false,
+        leggeIvanTriggered: false,
+        results: [
+          { playerId: 'p1', name: 'Uno', declared: 0, won: 0, livesDelta: 0, livesAfter: 4, eliminatedNow: false, revivedByLeggeIvan: false },
+          // p2: Termopili #2 (-2)
+          { playerId: 'p2', name: 'Due', declared: 3, won: 1, livesDelta: -2, livesAfter: 0, eliminatedNow: true, revivedByLeggeIvan: false },
+          // p3: -1 life (stays at 1 termopili)
+          { playerId: 'p3', name: 'Tre', declared: 0, won: 1, livesDelta: -1, livesAfter: 1, eliminatedNow: false, revivedByLeggeIvan: false },
+          { playerId: 'p4', name: 'Quattro', declared: 0, won: 0, livesDelta: 0, livesAfter: 4, eliminatedNow: false, revivedByLeggeIvan: false },
+        ],
+      },
+    ],
+  };
+
+  const standings = computeMatchStandings(finished);
+  const byId = new Map(standings.map((s) => [s.playerId, s]));
+  const idsOf = (pid: string) => new Set(byId.get(pid)!.awards.map((a) => a.id));
+
+  // attonnato: p2 has 2, p3 has 1 -> only p2
+  assert.equal(byId.get('p2')!.awards.find((a) => a.id === 'attonnato')?.count, 2);
+  assert.equal(idsOf('p3').has('attonnato'), false);
+
+  // piccionato: p3 and p2 tied at 1 -> both get it
+  assert.equal(byId.get('p3')!.awards.find((a) => a.id === 'piccionato')?.count, 1);
+  assert.equal(byId.get('p2')!.awards.find((a) => a.id === 'piccionato')?.count, 1);
+
+  // serpiente: p1 has 2, p4 has 1 -> only p1
+  assert.equal(byId.get('p1')!.awards.find((a) => a.id === 'serpiente')?.count, 2);
+  assert.equal(idsOf('p4').has('serpiente'), false);
+
+  // marraffa: p1 and p4 tied at 2 -> both get it
+  assert.equal(byId.get('p1')!.awards.find((a) => a.id === 'marraffa')?.count, 2);
+  assert.equal(byId.get('p4')!.awards.find((a) => a.id === 'marraffa')?.count, 2);
+
+  // all_in: p1 has 2, p2 has 1 -> only p1
+  assert.equal(byId.get('p1')!.awards.find((a) => a.id === 'all_in')?.count, 2);
+  assert.equal(idsOf('p2').has('all_in'), false);
+
+  // termopili: p2 has 2, p3 has 1 -> only p2
+  assert.equal(byId.get('p2')!.awards.find((a) => a.id === 'termopili')?.count, 2);
+  assert.equal(idsOf('p3').has('termopili'), false);
+
+  // buildBiscaMatchPlayerStats mirrors exact leader-only awards
+  const statsById = new Map(buildBiscaMatchPlayerStats(finished).map((r) => [r.playerId, r.badges]));
+  assert.equal(statsById.get('p1')?.serpiente, 2);
+  assert.equal(statsById.get('p2')?.serpiente, undefined);
+  assert.equal(statsById.get('p1')?.all_in, 2);
+  assert.equal(statsById.get('p2')?.all_in, undefined);
+  assert.equal(statsById.get('p2')?.attonnato, 2);
+  assert.equal(statsById.get('p3')?.attonnato, undefined);
+  assert.equal(statsById.get('p2')?.termopili, 2);
+  assert.equal(statsById.get('p3')?.termopili, undefined);
 });
 
 

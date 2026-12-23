@@ -81,9 +81,12 @@ import {
   SeatBotBadge,
   SelfReactionBubble,
   ShipBellNudgeButton,
+  StandingsAwardPopover,
+  StandingsBadgeButton,
   TableEventFlashOverlay,
   TurnNudgeBanner,
   TurnTimerDisplay,
+  type ActiveStandingsAwardPopover,
 } from '../../components/table';
 import { shouldShowRoomLiveChat } from '../../utils/liveChat';
 import { soundFx } from '../../utils/sound';
@@ -295,6 +298,13 @@ export const GameTable: React.FC<GameTableProps> = ({
       unlockedTitleCode,
     });
   }, [isOnline, isRankedMatch, match.phase, matchEloUpdates, humanId, roomCode]);
+  const [activeAwardPopover, setActiveAwardPopover] =
+    useState<ActiveStandingsAwardPopover | null>(null);
+  useEffect(() => {
+    if (match.phase !== 'GAME_OVER') {
+      setActiveAwardPopover(null);
+    }
+  }, [match.phase]);
   const pendingAceCardIdRef = useRef<string | null>(pendingAceCardId);
   pendingAceCardIdRef.current = pendingAceCardId;
   const timeoutInFlightTurnKeyRef = useRef<string | null>(null);
@@ -868,6 +878,10 @@ export const GameTable: React.FC<GameTableProps> = ({
           setActiveMilestone(null);
           return;
         }
+        if (activeAwardPopover) {
+          setActiveAwardPopover(null);
+          return;
+        }
         if (pendingAbandonTarget) return;
         setSelectedCardId(null);
         if (!isActiveHumanSingleAceChoice) {
@@ -885,7 +899,7 @@ export const GameTable: React.FC<GameTableProps> = ({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [activeMilestone, isActiveHumanSingleAceChoice, pendingAbandonTarget]);
+  }, [activeAwardPopover, activeMilestone, isActiveHumanSingleAceChoice, pendingAbandonTarget]);
 
   const tableBackActionRef = useRef<() => TableBackResult>(() => 'opened_confirm');
   tableBackActionRef.current = () => {
@@ -932,6 +946,10 @@ export const GameTable: React.FC<GameTableProps> = ({
     }
     if (reactionsOpen) {
       setReactionsOpen(false);
+      return 'closed_overlay';
+    }
+    if (activeAwardPopover) {
+      setActiveAwardPopover(null);
       return 'closed_overlay';
     }
     if (match.phase === 'GAME_OVER') {
@@ -1317,9 +1335,13 @@ export const GameTable: React.FC<GameTableProps> = ({
   ]);
 
   // Bot anytime casual "Beers?" reactions at random moments during BIDDING/PLAYING (offline only; server handles online)
+  // Stays armed across TRICK_COMPLETE so rapid tricks do not cancel the timer before it fires.
+  const isOfflineBeersWindowActive =
+    !isOnline &&
+    (match.phase === 'BIDDING' || match.phase === 'PLAYING' || match.phase === 'TRICK_COMPLETE');
+
   useEffect(() => {
-    if (isOnline) return;
-    if (match.phase !== 'BIDDING' && match.phase !== 'PLAYING') return;
+    if (!isOfflineBeersWindowActive) return;
 
     const delayMs = 2400 + Math.round(Math.random() * 9100);
     const expectedRound = match.roundIndex;
@@ -1327,6 +1349,10 @@ export const GameTable: React.FC<GameTableProps> = ({
 
     const timer = setTimeout(() => {
       if (unmountedRef.current) return;
+      if (matchRef.current.phase !== 'BIDDING' && matchRef.current.phase !== 'PLAYING') {
+        setBeersCycleTick((t) => t + 1);
+        return;
+      }
       const decision = chooseAnytimeBeersBotReaction({
         players: latestPlayersRef.current,
         roundIndex: expectedRound,
@@ -1343,9 +1369,8 @@ export const GameTable: React.FC<GameTableProps> = ({
 
     return () => clearTimeout(timer);
   }, [
-    isOnline,
+    isOfflineBeersWindowActive,
     isHost,
-    match.phase,
     match.roundIndex,
     match.rules.botPersonalities,
     beersCycleTick,
@@ -4210,15 +4235,16 @@ export const GameTable: React.FC<GameTableProps> = ({
                         {s.awards.map((award, aIdx) => {
                           const countSuffix = getFinalStandingsAwardSuffix(award);
                           return (
-                            <span
+                            <StandingsBadgeButton
                               key={award.id}
-                              title={award.description}
-                              data-testid={`final-award-${s.playerId}-${award.id}`}
-                              style={{ animationDelay: `${140 + sIdx * 95 + aIdx * 75}ms` }}
-                              className="animate-badge-stamp inline-flex items-center rounded bg-[#261b12] border border-[#d4a74a]/35 px-2 py-0.5 text-[10px] font-medium text-[#f5d078]"
-                            >
-                              {countSuffix ? `${award.label} ${countSuffix}` : award.label}
-                            </span>
+                              playerId={s.playerId}
+                              award={award}
+                              definitions={PIRATE_AWARD_DEFINITIONS}
+                              countSuffix={countSuffix}
+                              animationDelayMs={140 + sIdx * 95 + aIdx * 75}
+                              activePopover={activeAwardPopover}
+                              onTogglePopover={setActiveAwardPopover}
+                            />
                           );
                         })}
                       </div>
@@ -4229,34 +4255,10 @@ export const GameTable: React.FC<GameTableProps> = ({
               </div>
             </div>
 
-            {/* Complete Pirate Badges Legend (all badges, assigned or unassigned) */}
-            <div className="text-left rounded-lg bg-[#110c09] border border-white/10 p-3.5 space-y-2">
-              <div className="text-[11px] font-semibold uppercase tracking-wider text-[#d4a74a]">
-                Legenda Badge Pirata
-              </div>
-              <dl className="space-y-1.5 text-[11px] leading-relaxed">
-                {PIRATE_AWARD_DEFINITIONS.map((def) => {
-                  const isAssigned = standings.some((st) =>
-                    st.awards.some((a) => a.id === def.id)
-                  );
-                  return (
-                    <div
-                      key={def.id}
-                      className="flex flex-col sm:flex-row sm:items-baseline gap-0.5 sm:gap-2"
-                    >
-                      <dt
-                        className={`font-semibold shrink-0 sm:min-w-[110px] ${
-                          isAssigned ? 'text-[#f5d078]' : 'text-[#cbbba0]'
-                        }`}
-                      >
-                        {def.label}
-                      </dt>
-                      <dd className="text-[#9e8d73]">{def.description}</dd>
-                    </div>
-                  );
-                })}
-              </dl>
-            </div>
+            <StandingsAwardPopover
+              active={activeAwardPopover}
+              onClose={() => setActiveAwardPopover(null)}
+            />
           </div>
         </div>
       )}

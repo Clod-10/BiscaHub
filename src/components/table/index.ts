@@ -41,3 +41,16 @@ export {
   type AnimatedTricksDeclarationProps,
   type TableEventFlashOverlayProps,
 } from './SeatAnimatedStats';
+export {
+  StandingsBadgeButton,
+  StandingsAwardPopover,
+  computeStandingsBadgePopoverLayout,
+  resolveStandingsAwardDetail,
+  type StandingsAwardLike,
+  type StandingsAwardAnchorRect,
+  type ActiveStandingsAwardPopover,
+  type StandingsAwardDetail,
+  type StandingsBadgePopoverLayout,
+  type StandingsBadgeButtonProps,
+  type StandingsAwardPopoverProps,
+} from './StandingsBadges';

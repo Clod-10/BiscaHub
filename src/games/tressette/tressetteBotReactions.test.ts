@@ -181,6 +181,102 @@ test('evaluateTressetteBotTrickReaction reacts to Asso di Bastoni dumped, eaten,
   assert.ok(beers);
   assert.equal(beers.reason, 'random_beers');
   assert.equal(beers.reaction.text, 'Beers?');
+
+  // 5. Human dumps Asso di Bastoni on bot -> bystander bot can taunt with 'Stecco!' when rng < 0.5
+  const bystanderTaunt = evaluateTressetteBotTrickReaction({
+    completedTrick: [
+      { playerId: 'b2', card: { id: 'denari-3', suit: 'denari', rank: 3 } },
+      { playerId: 'h1', card: { id: 'bastoni-1', suit: 'bastoni', rank: 1 } },
+    ],
+    trickWinnerId: 'b2',
+    players,
+    rng: () => 0.1,
+  });
+  assert.ok(bystanderTaunt);
+  assert.equal(bystanderTaunt.reason, 'asso_bastoni_table');
+  assert.notEqual(bystanderTaunt.botId, 'b2');
+  assert.equal(bystanderTaunt.reaction.text, 'Stecco!');
+
+  // 6. Statistical weight: 'Stecco!' appears ~50% of the time in Asso di Bastoni attacker taunts
+  const steccoRng = makeSeededRng(1234);
+  let steccoHits = 0;
+  for (let i = 0; i < 200; i++) {
+    const res = evaluateTressetteBotTrickReaction({
+      completedTrick: [
+        { playerId: 'h1', card: { id: 'denari-3', suit: 'denari', rank: 3 } },
+        { playerId: 'b1', card: { id: 'bastoni-1', suit: 'bastoni', rank: 1 } },
+      ],
+      trickWinnerId: 'h1',
+      players,
+      rng: steccoRng,
+    });
+    if (res?.reaction.text === 'Stecco!') steccoHits++;
+  }
+  assert.ok(steccoHits >= 75 && steccoHits <= 125, `Expected ~50% Stecco! weight (got ${steccoHits}/200)`);
+
+  // 7. Heavy non-Asso-di-Bastoni trick (>= 6 thirds, e.g. 2 Aces) emits non-Stecco! banter and respects quota
+  const heavyDumped = evaluateTressetteBotTrickReaction({
+    completedTrick: [
+      { playerId: 'h1', card: { id: 'denari-3', suit: 'denari', rank: 3 } },
+      { playerId: 'b1', card: { id: 'denari-1', suit: 'denari', rank: 1 } },
+      { playerId: 'b2', card: { id: 'coppe-1', suit: 'coppe', rank: 1 } },
+    ],
+    trickWinnerId: 'h1',
+    players,
+    rng: () => 0.1,
+  });
+  assert.ok(heavyDumped);
+  assert.equal(heavyDumped.reason, 'heavy_trick_dumped');
+  assert.ok((TRESSETTE_TABLE_MOCK_PHRASES as readonly string[]).includes(heavyDumped.reaction.text));
+  assert.notEqual(heavyDumped.reaction.text, 'Stecco!');
+
+  const heavyEaten = evaluateTressetteBotTrickReaction({
+    completedTrick: [
+      { playerId: 'b2', card: { id: 'denari-3', suit: 'denari', rank: 3 } },
+      { playerId: 'h1', card: { id: 'denari-1', suit: 'denari', rank: 1 } },
+      { playerId: 'h2', card: { id: 'coppe-1', suit: 'coppe', rank: 1 } },
+    ],
+    trickWinnerId: 'b2',
+    players: [makePlayer('h1', 'Claudio', false), makePlayer('h2', 'Marco', false), makePlayer('b2', 'Davy Jones', true)],
+    rng: () => 0.1,
+  });
+  assert.ok(heavyEaten);
+  assert.equal(heavyEaten.reason, 'heavy_trick_eaten');
+  assert.equal(heavyEaten.botId, 'b2');
+  assert.equal(heavyEaten.reaction.text, 'Lo zì...');
+
+  const heavyTable = evaluateTressetteBotTrickReaction({
+    completedTrick: [
+      { playerId: 'h1', card: { id: 'denari-3', suit: 'denari', rank: 3 } },
+      { playerId: 'h2', card: { id: 'denari-1', suit: 'denari', rank: 1 } },
+      { playerId: 'h3', card: { id: 'coppe-1', suit: 'coppe', rank: 1 } },
+    ],
+    trickWinnerId: 'h1',
+    players: [
+      makePlayer('h1', 'Claudio', false),
+      makePlayer('h2', 'Marco', false),
+      makePlayer('h3', 'Luca', false),
+      makePlayer('b1', 'Barbossa', true),
+    ],
+    rng: () => 0.1,
+  });
+  assert.ok(heavyTable);
+  assert.equal(heavyTable.reason, 'heavy_trick_table');
+  assert.equal(heavyTable.botId, 'b1');
+  assert.notEqual(heavyTable.reaction.text, 'Stecco!');
+
+  const heavyCapped = evaluateTressetteBotTrickReaction({
+    completedTrick: [
+      { playerId: 'h1', card: { id: 'denari-3', suit: 'denari', rank: 3 } },
+      { playerId: 'b1', card: { id: 'denari-1', suit: 'denari', rank: 1 } },
+      { playerId: 'b2', card: { id: 'coppe-1', suit: 'coppe', rank: 1 } },
+    ],
+    trickWinnerId: 'h1',
+    players,
+    reactionCountsThisRound: { b1: 3, b2: 3, b3: 3 },
+    rng: () => 0.1,
+  });
+  assert.equal(heavyCapped, null);
 });
 
 test('evaluateTressetteBotHandSummaryReaction reacts to Cappotto and heavy Sciacquone (>= 3 extra pts)', () => {
@@ -490,7 +586,7 @@ test('collectTressetteAutoBussoReactions fires once per hand, avoids masked onli
   });
   assert.equal(repeat0.events.length, 0);
 
-  // Mid-hand rejoin suppresses stale replay
+  // Mid-hand rejoin (trickIndex >= 1) suppresses stale replay
   const midSpoken = new Set<string>();
   const midMount = collectTressetteAutoBussoReactions({
     phase: 'PLAYING',
@@ -504,6 +600,26 @@ test('collectTressetteAutoBussoReactions fires once per hand, avoids masked onli
     spokenBussoKeys: midSpoken,
   });
   assert.equal(midMount.events.length, 0);
+
+  // Delayed initial mount during Trick 1 (online lazy-load after first bot played) still emits Busso
+  const delayedTrick1Mount = collectTressetteAutoBussoReactions({
+    phase: 'PLAYING',
+    roundIndex: 0,
+    trickIndex: 0,
+    tableTrickLength: 1,
+    players,
+    bussoPlayerIds: ['h1', 'b1'],
+    allowHandFallback: false,
+    prevRoundIndex: null,
+    spokenBussoKeys: new Set<string>(),
+  });
+  assert.deepEqual(
+    delayedTrick1Mount.events.map((e) => [e.playerId, e.reaction.text]),
+    [
+      ['h1', 'Busso'],
+      ['b1', 'Busso'],
+    ]
+  );
 
   // Transition to Hand 1 fires again for server-flagged busso players
   const nextHand = collectTressetteAutoBussoReactions({

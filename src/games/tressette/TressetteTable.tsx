@@ -43,9 +43,12 @@ import {
   SeatBotBadge,
   SelfReactionBubble,
   ShipBellNudgeButton,
+  StandingsAwardPopover,
+  StandingsBadgeButton,
   TableEventFlashOverlay,
   TurnNudgeBanner,
   TurnTimerDisplay,
+  type ActiveStandingsAwardPopover,
 } from '../../components/table';
 import { shouldShowRoomLiveChat } from '../../utils/liveChat';
 import { soundFx } from '../../utils/sound';
@@ -280,6 +283,14 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
       unlockedTitleCode,
     });
   }, [isOnline, isRankedMatch, match.phase, matchEloUpdates, humanId, roomCode]);
+
+  const [activeAwardPopover, setActiveAwardPopover] =
+    useState<ActiveStandingsAwardPopover | null>(null);
+  useEffect(() => {
+    if (match.phase !== 'GAME_OVER') {
+      setActiveAwardPopover(null);
+    }
+  }, [match.phase]);
 
   const timeoutInFlightTurnKeyRef = useRef<string | null>(null);
   const [pendingPremoveCardId, setPendingPremoveCardId] = useState<string | null>(null);
@@ -771,6 +782,10 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
           setActiveMilestone(null);
           return;
         }
+        if (activeAwardPopover) {
+          setActiveAwardPopover(null);
+          return;
+        }
         if (pendingAbandonTarget) return;
         setSelectedCardId(null);
         setPendingPremoveCardId(null);
@@ -785,7 +800,7 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [activeMilestone, pendingAbandonTarget, setAudioMenuOpen, setThemeMenuOpen]);
+  }, [activeAwardPopover, activeMilestone, pendingAbandonTarget, setAudioMenuOpen, setThemeMenuOpen]);
 
   const tableBackActionRef = useRef<() => TableBackResult>(() => 'opened_confirm');
   tableBackActionRef.current = () => {
@@ -828,6 +843,10 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
     }
     if (reactionsOpen) {
       setReactionsOpen(false);
+      return 'closed_overlay';
+    }
+    if (activeAwardPopover) {
+      setActiveAwardPopover(null);
       return 'closed_overlay';
     }
     if (match.phase === 'GAME_OVER') {
@@ -962,8 +981,17 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
     });
     prevBussoRoundRef.current = nextRoundIndex;
 
+    const baseBussoDelayMs =
+      match.tableTrick.length === 0
+        ? Math.min(1180, 500 + Math.min(10, Math.max(5, match.cardsPerPlayer)) * 68)
+        : 280;
     events.forEach((ev, idx) => {
-      scheduleLocalBussoReaction(ev.playerId, ev.reaction.emoji, ev.reaction.text, 280 + idx * 320);
+      scheduleLocalBussoReaction(
+        ev.playerId,
+        ev.reaction.emoji,
+        ev.reaction.text,
+        baseBussoDelayMs + idx * 380
+      );
     });
   }, [
     isOnline,
@@ -972,6 +1000,7 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
     match.roundIndex,
     match.trickIndex,
     match.tableTrick.length,
+    match.cardsPerPlayer,
     match.players,
     match.bussoPlayerIds,
     match.rules.botPersonalities,
@@ -1023,10 +1052,12 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
     consumeBotReactionForRound,
   ]);
 
-  // Offline ambient "Beers?" bot reactions
+  // Offline ambient "Beers?" bot reactions (stays armed across TRICK_COMPLETE so fast tricks never cancel the timer)
+  const isOfflineBeersWindowActive =
+    !isOnline && (match.phase === 'PLAYING' || match.phase === 'TRICK_COMPLETE');
+
   useEffect(() => {
-    if (isOnline) return;
-    if (match.phase !== 'PLAYING') return;
+    if (!isOfflineBeersWindowActive) return;
 
     const delayMs = 2400 + Math.round(Math.random() * 9100);
     const expectedRound = match.roundIndex;
@@ -1034,6 +1065,10 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
 
     const timer = setTimeout(() => {
       if (unmountedRef.current) return;
+      if (matchRef.current.phase !== 'PLAYING') {
+        setBeersCycleTick((t) => t + 1);
+        return;
+      }
       const decision = chooseTressetteAnytimeBeersBotReaction({
         players: latestPlayersRef.current,
         roundIndex: expectedRound,
@@ -1050,8 +1085,7 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
 
     return () => clearTimeout(timer);
   }, [
-    isOnline,
-    match.phase,
+    isOfflineBeersWindowActive,
     match.roundIndex,
     match.rules.botPersonalities,
     beersCycleTick,
@@ -1097,7 +1131,7 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
   // Offline bot hand summary reaction (Cappotto / Heavy Sciacquone)
   useEffect(() => {
     if (isOnline) return;
-    if (match.phase !== 'ROUND_SUMMARY') return;
+    if (match.phase !== 'ROUND_SUMMARY' && match.phase !== 'GAME_OVER') return;
     const latest = match.history[match.history.length - 1];
     if (!latest || lastBotSummaryReactionHandRef.current === latest.handNumber) return;
     lastBotSummaryReactionHandRef.current = latest.handNumber;
@@ -1368,8 +1402,11 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
           const next = playTressetteCard(current, actorId, executable.cardId);
           if (next.phase === 'TRICK_COMPLETE') {
             const hasAsso = next.tableTrick.some((t) => isAssoDiBastoni(t.card));
-            if (hasAsso && next.lastTrickWinnerId === humanPlayer.id) {
-              soundFx.playLifeLost();
+            if (hasAsso) {
+              soundFx.playSteccoImpact();
+              if (next.lastTrickWinnerId === humanPlayer.id && vibrationEnabled) {
+                triggerMobileVibration([45, 35, 65]);
+              }
             } else {
               soundFx.playTrickWin();
             }
@@ -1396,6 +1433,7 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
     onMatchTransition,
     driverRetryTick,
     scheduleDriverRetry,
+    vibrationEnabled,
   ]);
 
   const handleHumanPlayCard = useCallback(
@@ -3271,6 +3309,7 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
                       );
                       const scoreClass = getTressetteScoreTextClass(scoreTone);
                       const hasRowStatus = Boolean(r.revivedByLeggeIvan || r.isCappottoMaker);
+                      const rowBubble = getActiveReaction(r.playerId);
                       return (
                         <div
                           key={r.playerId}
@@ -3375,6 +3414,19 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
                           >
                             {r.totalScoreAfter} pt
                           </span>
+
+                          {rowBubble && (
+                            <div
+                              key={rowBubble.key}
+                              data-testid={`round-summary-reaction-${r.playerId}`}
+                              className="col-span-3 mt-0.5 flex items-center pl-6"
+                            >
+                              <span className="animate-emote-pop inline-flex items-center gap-1 rounded-full bg-[#19120d] border border-[#d4a74a] px-2.5 py-0.5 text-[11px] font-semibold text-[#fdf8ec] shadow-md">
+                                <span>{rowBubble.emoji}</span>
+                                <span>{rowBubble.text}</span>
+                              </span>
+                            </div>
+                          )}
                         </div>
                       );
                     })}
@@ -3489,6 +3541,7 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
               <div className="space-y-1.5">
                 {standings.map((s, sIdx) => {
                   const isStandingCreator = !s.isBot && creatorUidSet.has(s.playerId);
+                  const standingBubble = getActiveReaction(s.playerId);
                   return (
                     <div
                       key={s.playerId}
@@ -3607,20 +3660,34 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
                         </div>
                       </div>
 
+                      {standingBubble && (
+                        <div
+                          key={standingBubble.key}
+                          data-testid={`game-over-reaction-${s.playerId}`}
+                          className="mt-1.5 flex items-center pl-6"
+                        >
+                          <span className="animate-emote-pop inline-flex items-center gap-1 rounded-full bg-[#19120d] border border-[#d4a74a] px-2.5 py-0.5 text-[11px] font-semibold text-[#fdf8ec] shadow-md">
+                            <span>{standingBubble.emoji}</span>
+                            <span>{standingBubble.text}</span>
+                          </span>
+                        </div>
+                      )}
+
                       {s.awards.length > 0 && (
                         <div className="flex flex-wrap gap-1.5 mt-1.5">
                           {s.awards.map((award, aIdx) => {
                             const countSuffix = getTressetteFinalStandingsAwardSuffix(award);
                             return (
-                              <span
+                              <StandingsBadgeButton
                                 key={award.id}
-                                title={award.description}
-                                data-testid={`final-award-${s.playerId}-${award.id}`}
-                                style={{ animationDelay: `${140 + sIdx * 95 + aIdx * 75}ms` }}
-                                className="animate-badge-stamp inline-flex items-center rounded bg-[#261b12] border border-[#d4a74a]/35 px-2 py-0.5 text-[10px] font-medium text-[#f5d078]"
-                              >
-                                {countSuffix ? `${award.label} ${countSuffix}` : award.label}
-                              </span>
+                                playerId={s.playerId}
+                                award={award}
+                                definitions={TRESSETTE_AWARD_DEFINITIONS}
+                                countSuffix={countSuffix}
+                                animationDelayMs={140 + sIdx * 95 + aIdx * 75}
+                                activePopover={activeAwardPopover}
+                                onTogglePopover={setActiveAwardPopover}
+                              />
                             );
                           })}
                         </div>
@@ -3631,34 +3698,10 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
               </div>
             </div>
 
-            {/* Complete Pirate Badges Legend (all 12 badges, assigned or unassigned) */}
-            <div className="text-left rounded-lg bg-[#110c09] border border-white/10 p-3.5 space-y-2">
-              <div className="text-[11px] font-semibold uppercase tracking-wider text-[#d4a74a]">
-                Legenda Badge Pirata
-              </div>
-              <dl className="space-y-1.5 text-[11px] leading-relaxed">
-                {TRESSETTE_AWARD_DEFINITIONS.map((def) => {
-                  const isAssigned = standings.some((st) =>
-                    st.awards.some((a) => a.id === def.id)
-                  );
-                  return (
-                    <div
-                      key={def.id}
-                      className="flex flex-col sm:flex-row sm:items-baseline gap-0.5 sm:gap-2"
-                    >
-                      <dt
-                        className={`font-semibold shrink-0 sm:min-w-[110px] ${
-                          isAssigned ? 'text-[#f5d078]' : 'text-[#cbbba0]'
-                        }`}
-                      >
-                        {def.label}
-                      </dt>
-                      <dd className="text-[#9e8d73]">{def.description}</dd>
-                    </div>
-                  );
-                })}
-              </dl>
-            </div>
+            <StandingsAwardPopover
+              active={activeAwardPopover}
+              onClose={() => setActiveAwardPopover(null)}
+            />
           </div>
         </div>
       )}

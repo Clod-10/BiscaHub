@@ -878,6 +878,11 @@ test('all 12 Tressette official badges calculate accurately across tricks, hands
   assert.ok(rowP3.awards.some((a) => a.id === 're_dei_boschi'), 'Re dei Boschi shares ties');
   assert.ok(rowP3.awards.some((a) => a.id === 'serpiente'));
   assert.equal(getTressetteFinalStandingsAwardSuffix(rowP3.awards.find((a) => a.id === 'serpiente')!), 'x2');
+  assert.equal(
+    rowP3.awards.some((a) => a.id === 'intoccabile'),
+    false,
+    'Intoccabile is awarded only to the leader (p1 has 2 vs p3 has 1)'
+  );
 
   const sartoAward = rowP4.awards.find((a) => a.id === 'sarto')!;
   assert.ok(sartoAward);
@@ -1176,6 +1181,122 @@ test('Legge Ivan ∞+ on Tressette revives solo Ivan to 25 on target 31 repeated
   const converted = convertTressettePlayerToBot(simMatch, 'ivan');
   assert.equal(converted.specialRulesByPlayer, undefined);
   assert.equal(isPerpetualLeggeIvanActiveForTressettePlayer(converted, 'ivan'), false);
+});
+
+test('Tressette counter badges are awarded only to the match leader(s), sharing ties and mirroring stats', () => {
+  const base = createTressetteMatch(makePlayers(4), DEFAULT_TRESSETTE_RULES, makeSeededRng(19), {
+    randomizeSeating: false,
+    randomizeDealer: false,
+  });
+
+  const finished: TressetteMatchState = {
+    ...base,
+    phase: 'GAME_OVER',
+    roundIndex: 2,
+    winnerIds: ['p1'],
+    loserId: 'p4',
+    awardEvents: [
+      // armadio: p1 (2) > p2 (1) -> only p1
+      { kind: 'armadio', playerId: 'p1', roundNumber: 1 },
+      { kind: 'armadio', playerId: 'p1', roundNumber: 2 },
+      { kind: 'armadio', playerId: 'p2', roundNumber: 1 },
+      // armadio_a_parete: p2 (1) == p3 (1) -> tie, both get it
+      { kind: 'armadio_a_parete', playerId: 'p2', roundNumber: 2 },
+      { kind: 'armadio_a_parete', playerId: 'p3', roundNumber: 3 },
+      // bastonato: p3 (2) > p4 (1) -> only p3
+      { kind: 'bastonato', playerId: 'p3', roundNumber: 1, trickIndex: 2 },
+      { kind: 'bastonato', playerId: 'p3', roundNumber: 2, trickIndex: 3 },
+      { kind: 'bastonato', playerId: 'p4', roundNumber: 3, trickIndex: 2 },
+      // serpiente: p1 (2) == p4 (2) -> tie, both get it
+      { kind: 'serpiente', playerId: 'p1', roundNumber: 1, trickIndex: 2 },
+      { kind: 'serpiente', playerId: 'p1', roundNumber: 3, trickIndex: 2 },
+      { kind: 'serpiente', playerId: 'p4', roundNumber: 2, trickIndex: 3 },
+      { kind: 'serpiente', playerId: 'p4', roundNumber: 3, trickIndex: 4 },
+    ],
+    players: [
+      { ...base.players[0], score: 10 },
+      { ...base.players[1], score: 18 },
+      { ...base.players[2], score: 24 },
+      { ...base.players[3], score: 72 },
+    ],
+    history: [
+      {
+        handNumber: 1,
+        cardsPerPlayer: 10,
+        exposedRemovedCard: null,
+        lastTrickWinnerId: 'p4',
+        sciacquonePoints: 6, // 6 - 2 = 4 extra -> p4 spazzino #1
+        cappottoPlayerId: null,
+        tiebreakOvertimeTriggered: false,
+        results: [
+          { playerId: 'p1', name: 'Pirata 1', tricksWon: 1, cardThirds: 0, rawCardPoints: 0, wonLastTrick: false, pointsDelta: 0, totalScoreAfter: 0, isCappottoMaker: false, sufferedCappotto: false }, // p1 intoccabile #1
+          { playerId: 'p2', name: 'Bot 2', tricksWon: 2, cardThirds: 0, rawCardPoints: 0, wonLastTrick: false, pointsDelta: 0, totalScoreAfter: 0, isCappottoMaker: false, sufferedCappotto: false }, // p2 intoccabile #1
+          { playerId: 'p3', name: 'Bot 3', tricksWon: 3, cardThirds: 45, rawCardPoints: 15, wonLastTrick: false, pointsDelta: 15, totalScoreAfter: 15, isCappottoMaker: false, sufferedCappotto: false },
+          { playerId: 'p4', name: 'Bot 4', tricksWon: 4, cardThirds: 8, rawCardPoints: 2, wonLastTrick: true, pointsDelta: 6, totalScoreAfter: 6, isCappottoMaker: false, sufferedCappotto: false },
+        ],
+      },
+      {
+        handNumber: 2,
+        cardsPerPlayer: 10,
+        exposedRemovedCard: null,
+        lastTrickWinnerId: 'p4',
+        sciacquonePoints: 5, // 5 - 1 = 4 extra -> p4 spazzino #2
+        cappottoPlayerId: null,
+        tiebreakOvertimeTriggered: false,
+        results: [
+          { playerId: 'p1', name: 'Pirata 1', tricksWon: 1, cardThirds: 0, rawCardPoints: 0, wonLastTrick: false, pointsDelta: 0, totalScoreAfter: 0, isCappottoMaker: false, sufferedCappotto: false }, // p1 intoccabile #2
+          { playerId: 'p2', name: 'Bot 2', tricksWon: 3, cardThirds: 24, rawCardPoints: 8, wonLastTrick: false, pointsDelta: 8, totalScoreAfter: 8, isCappottoMaker: false, sufferedCappotto: false },
+          { playerId: 'p3', name: 'Bot 3', tricksWon: 2, cardThirds: 24, rawCardPoints: 8, wonLastTrick: false, pointsDelta: 8, totalScoreAfter: 23, isCappottoMaker: false, sufferedCappotto: false },
+          { playerId: 'p4', name: 'Bot 4', tricksWon: 4, cardThirds: 3, rawCardPoints: 1, wonLastTrick: true, pointsDelta: 5, totalScoreAfter: 11, isCappottoMaker: false, sufferedCappotto: false },
+        ],
+      },
+      {
+        handNumber: 3,
+        cardsPerPlayer: 10,
+        exposedRemovedCard: null,
+        lastTrickWinnerId: 'p2',
+        sciacquonePoints: 5, // 5 - 1 = 4 extra -> p2 spazzino #1 (lower than p4's 2!)
+        cappottoPlayerId: null,
+        tiebreakOvertimeTriggered: false,
+        results: [
+          { playerId: 'p1', name: 'Pirata 1', tricksWon: 2, cardThirds: 30, rawCardPoints: 10, wonLastTrick: false, pointsDelta: 10, totalScoreAfter: 10, isCappottoMaker: false, sufferedCappotto: false },
+          { playerId: 'p2', name: 'Bot 2', tricksWon: 2, cardThirds: 3, rawCardPoints: 1, wonLastTrick: true, pointsDelta: 5, totalScoreAfter: 13, isCappottoMaker: false, sufferedCappotto: false },
+          { playerId: 'p3', name: 'Bot 3', tricksWon: 2, cardThirds: 3, rawCardPoints: 1, wonLastTrick: false, pointsDelta: 1, totalScoreAfter: 24, isCappottoMaker: false, sufferedCappotto: false },
+          { playerId: 'p4', name: 'Bot 4', tricksWon: 4, cardThirds: 15, rawCardPoints: 5, wonLastTrick: false, pointsDelta: 5, totalScoreAfter: 16, isCappottoMaker: false, sufferedCappotto: false },
+        ],
+      },
+    ],
+  };
+
+  const standings = computeTressetteStandings(finished);
+  const byId = new Map(standings.map((r) => [r.playerId, r]));
+  const idsOf = (pid: string) => new Set(byId.get(pid)!.awards.map((a) => a.id));
+
+  assert.equal(byId.get('p1')!.awards.find((a) => a.id === 'armadio')?.count, 2);
+  assert.equal(idsOf('p2').has('armadio'), false);
+
+  assert.equal(byId.get('p2')!.awards.find((a) => a.id === 'armadio_a_parete')?.count, 1);
+  assert.equal(byId.get('p3')!.awards.find((a) => a.id === 'armadio_a_parete')?.count, 1);
+
+  assert.equal(byId.get('p3')!.awards.find((a) => a.id === 'bastonato')?.count, 2);
+  assert.equal(idsOf('p4').has('bastonato'), false);
+
+  assert.equal(byId.get('p1')!.awards.find((a) => a.id === 'serpiente')?.count, 2);
+  assert.equal(byId.get('p4')!.awards.find((a) => a.id === 'serpiente')?.count, 2);
+
+  assert.equal(byId.get('p4')!.awards.find((a) => a.id === 'spazzino')?.count, 2);
+  assert.equal(idsOf('p2').has('spazzino'), false);
+
+  assert.equal(byId.get('p1')!.awards.find((a) => a.id === 'intoccabile')?.count, 2);
+  assert.equal(idsOf('p2').has('intoccabile'), false);
+
+  const statsById = new Map(buildTressetteMatchPlayerStats(finished).map((r) => [r.playerId, r.badges]));
+  assert.equal(statsById.get('p1')?.armadio, 2);
+  assert.equal(statsById.get('p2')?.armadio, undefined);
+  assert.equal(statsById.get('p4')?.spazzino, 2);
+  assert.equal(statsById.get('p2')?.spazzino, undefined);
+  assert.equal(statsById.get('p1')?.intoccabile, 2);
+  assert.equal(statsById.get('p2')?.intoccabile, undefined);
 });
 
 
