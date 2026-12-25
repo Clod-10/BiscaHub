@@ -1,6 +1,5 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
 import {
   advanceAfterTressetteTrick,
   createTressetteMatch,
@@ -17,6 +16,7 @@ import {
   getTressettePersonalityTraits,
   pickExactPenultimateLastOpponentCard,
   pickFastRolloutCard,
+  sampleDeterminizedHands,
   scoreCandidatePenalty,
   toFastCard,
   type FastCard,
@@ -24,49 +24,41 @@ import {
 } from '../src/games/tressette/tressetteAi';
 import {
   buildTressetteBayesianProfile,
+  computeWorldBayesianWeight,
   scoreMaestroTerminalHand,
 } from '../src/games/tressette/tressetteMaestroAi';
 import {
   TRESSETTE_Q_FEATURE_DIM,
   TRESSETTE_Q_TARGET_SCALE,
-  decodeQuantizedMlp,
-  encodeQuantizedTensor,
   extractAllTressetteQFeatureVectors,
   forwardLeakyMlpScalar,
   scoreTressetteCandidatesWithQNet,
   type DecodedMlp,
-  type QuantizedMlpWeights,
 } from '../src/games/tressette/tressetteRlFeatures';
+import {
+  assertMlpFinite,
+  defaultWorkers,
+  isShardValid,
+  loadFloatMlpJson,
+  parseArgs,
+  quantizeMlp,
+  readGroupsBinaryFast,
+  runPool,
+  sampleReplayGroups,
+  saveFloatMlpJson,
+  saveJsonAtomic,
+  saveTrainState,
+  loadTrainState,
+  spawnTsxWorker,
+  toDecodedMlp,
+  writeGroupsBinary,
+  type DecisionGroup,
+  type FloatMlp,
+} from './lib/trainRuntime';
 
-const HIDDEN1 = 128;
-const HIDDEN2 = 64;
 const OUTPUT_DIM = 1;
 const LEAKY_ALPHA = 0.05;
-
-const SCRATCH_DIR =
-  'C:\\Users\\claud\\.gemini\\antigravity\\brain\\b56b1555-0154-40ef-b4bd-c002359ed27c\\scratch';
-const WEIGHTS_OUT_PATH = path.resolve('src/games/tressette/tressetteRlWeights.ts');
-
-interface FloatMlp {
-  inputDim: number;
-  hidden1: number;
-  hidden2: number;
-  outputDim: number;
-  w1: Float32Array;
-  b1: Float32Array;
-  w2: Float32Array;
-  b2: Float32Array;
-  w3: Float32Array;
-  b3: Float32Array;
-}
-
-function toDecodedMlp(m: FloatMlp): DecodedMlp {
-  return {
-    ...m,
-    h1: new Float32Array(m.hidden1),
-    h2: new Float32Array(m.hidden2),
-  };
-}
+const SCRIPT_REL = 'scripts/trainTressetteMaestroRl.ts';
 
 function createSeededRng(seed: number): () => number {
   let s = seed >>> 0;
@@ -103,7 +95,6 @@ function createRandomTressetteHandState(rng: () => number): TressetteMatchState 
     rng
   );
 
-  // Inject diverse realistic match standings (~55% mid/late match scores, ~45% early match)
   const addScores = rng() < 0.55;
   const baseLevel = addScores ? Math.floor(rng() * Math.max(10, targetScore - 8)) : 0;
   const ivanUsed = leggeIvanEnabled && rng() < 0.25;
@@ -120,11 +111,6 @@ function createRandomTressetteHandState(rng: () => number): TressetteMatchState 
   };
 }
 
-/**
- * Simulates counterfactual completion from a real TressetteMatchState after `actorIdx` plays `candidateCardId`.
- * Supports either fast heuristic rollouts (Gen 1) or self-play Q-Net rollouts (Gen 2 / Gen 3)
- * with exact penultimate/endgame handling.
- */
 function rolloutCounterfactualTerminalPenalty(
   startState: TressetteMatchState,
   actorIdx: number,
@@ -175,7 +161,6 @@ function rolloutCounterfactualTerminalPenalty(
           }
           chosenId = legalFast[bestIdx].id;
         } else {
-          // <= 2 cards: fast heuristic + exact penultimate card
           const pInfo = buildPublicKnowledge(sim, pIdx);
           const fastHands = sim.players.map((pl) => canonicalizeBotHand(pl.hand).map(toFastCard));
           const handThirds = new Int32Array(sim.players.length);
@@ -223,7 +208,6 @@ function rolloutCounterfactualTerminalPenalty(
       }
     }
   } else if (sim.phase === 'PLAYING') {
-    // Ultra-fast Gen 1 rollout using FastCard arrays directly
     const n = sim.players.length;
     const hands: FastCard[][] = sim.players.map((pl) => canonicalizeBotHand(pl.hand).map(toFastCard));
     const handThirds = new Int32Array(n);
@@ -327,7 +311,6 @@ function rolloutCounterfactualTerminalPenalty(
     return scoreMaestroTerminalHand(startState, actorInfo, handThirds, lastTrickWinnerIdx);
   }
 
-  // Extract terminal handThirds & lastTrickWinnerIdx from `sim`
   const n = sim.players.length;
   const termThirds = new Int32Array(n);
   for (let i = 0; i < n; i++) {
@@ -340,89 +323,37 @@ function rolloutCounterfactualTerminalPenalty(
     0,
     sim.players.findIndex((p) => p.id === lastTrickWinnerId)
   );
-  // IMPORTANT: scoreMaestroTerminalHand expects state BEFORE hand delta (`startState.players[i].score`) + termThirds!
   return scoreMaestroTerminalHand(startState, actorInfo, termThirds, lastTrickWinnerIdx);
 }
 
-interface DecisionGroup {
-  m: number;
-  features: Float32Array; // m * TRESSETTE_Q_FEATURE_DIM
-  targets: Float32Array; // m
-}
-
-function writeGroupsBinary(filePath: string, groups: readonly DecisionGroup[]): void {
-  let totalInts = 1; // numGroups
-  let totalFloats = 0;
-  for (const g of groups) {
-    totalInts += 1; // m
-    totalFloats += g.m * TRESSETTE_Q_FEATURE_DIM + g.m;
+function loadLeagueNets(csv: string | undefined): DecodedMlp[] {
+  if (!csv) return [];
+  const nets: DecodedMlp[] = [];
+  for (const p of csv.split(',')) {
+    const trimmed = p.trim();
+    if (!trimmed) continue;
+    const mlp = loadFloatMlpJson(trimmed);
+    if (mlp) nets.push(toDecodedMlp(mlp));
   }
-  const buf = Buffer.allocUnsafe(totalInts * 4 + totalFloats * 4);
-  let off = 0;
-  buf.writeInt32LE(groups.length, off);
-  off += 4;
-  for (const g of groups) {
-    buf.writeInt32LE(g.m, off);
-    off += 4;
-    const fBytes = new Uint8Array(g.features.buffer, g.features.byteOffset, g.features.byteLength);
-    buf.set(fBytes, off);
-    off += fBytes.byteLength;
-    const tBytes = new Uint8Array(g.targets.buffer, g.targets.byteOffset, g.targets.byteLength);
-    buf.set(tBytes, off);
-    off += tBytes.byteLength;
-  }
-  fs.writeFileSync(filePath, buf);
-}
-
-function readGroupsBinary(filePath: string): DecisionGroup[] {
-  const buf = fs.readFileSync(filePath);
-  let off = 0;
-  const count = buf.readInt32LE(off);
-  off += 4;
-  const groups: DecisionGroup[] = new Array(count);
-  for (let i = 0; i < count; i++) {
-    const m = buf.readInt32LE(off);
-    off += 4;
-    const featCount = m * TRESSETTE_Q_FEATURE_DIM;
-    const features = new Float32Array(featCount);
-    for (let j = 0; j < featCount; j++) {
-      features[j] = buf.readFloatLE(off);
-      off += 4;
-    }
-    const targets = new Float32Array(m);
-    for (let j = 0; j < m; j++) {
-      targets[j] = buf.readFloatLE(off);
-      off += 4;
-    }
-    groups[i] = { m, features, targets };
-  }
-  return groups;
+  return nets;
 }
 
 function runWorkerShard(args: Record<string, string>): void {
   const gen = Number(args.gen ?? '1');
+  const totalGens = Math.max(gen, Number(args.totalGens ?? String(gen)));
   const shard = Number(args.shard ?? '0');
   const hands = Number(args.hands ?? '2000');
+  const worldsK = Math.max(1, Number(args.worlds ?? '1'));
   const outPath = args.out;
   const weightsFile = args.weightsFile;
   if (!outPath) throw new Error('--out is required for --worker');
 
-  let prevNet: DecodedMlp | null = null;
-  if (weightsFile && fs.existsSync(weightsFile)) {
-    const raw = JSON.parse(fs.readFileSync(weightsFile, 'utf8')) as FloatMlp;
-    prevNet = toDecodedMlp({
-      inputDim: raw.inputDim,
-      hidden1: raw.hidden1,
-      hidden2: raw.hidden2,
-      outputDim: raw.outputDim,
-      w1: Float32Array.from(raw.w1),
-      b1: Float32Array.from(raw.b1),
-      w2: Float32Array.from(raw.w2),
-      b2: Float32Array.from(raw.b2),
-      w3: Float32Array.from(raw.w3),
-      b3: Float32Array.from(raw.b3),
-    });
-  }
+  const prevFloat = loadFloatMlpJson(weightsFile);
+  const prevNet: DecodedMlp | null = prevFloat ? toDecodedMlp(prevFloat) : null;
+  const leagueNets = loadLeagueNets(args.leagueWeights);
+
+  const eps =
+    totalGens <= 1 ? 0.10 : 0.10 - (0.075 * Math.min(gen - 1, totalGens - 1)) / (totalGens - 1);
 
   const rng = createSeededRng(1000003 * gen + 7919 * (shard + 1));
   const groups: DecisionGroup[] = [];
@@ -432,11 +363,12 @@ function runWorkerShard(args: Record<string, string>): void {
     let state = createRandomTressetteHandState(rng);
     const n = state.players.length;
     const modeRoll = rng();
-    const vsAvanzato = prevNet !== null && modeRoll >= 0.84;
+    const useLeague = leagueNets.length > 0 && modeRoll < 0.20;
+    const leagueNet = useLeague ? leagueNets[Math.floor(rng() * leagueNets.length)] : null;
+    const vsAvanzato = !useLeague && prevNet !== null && modeRoll >= 0.84;
     const heroIdx = Math.floor(rng() * n);
     const sampleModulo = 4;
     const sampleOffset = Math.floor(rng() * sampleModulo);
-    const eps = gen === 1 ? 0.10 : gen === 2 ? 0.06 : 0.04;
 
     let guard = 100;
     while (guard-- > 0 && state.phase === 'PLAYING') {
@@ -466,7 +398,7 @@ function runWorkerShard(args: Record<string, string>): void {
 
       const shouldSample =
         state.trickIndex % sampleModulo === sampleOffset &&
-        (pIdx === heroIdx || (!vsAvanzato && rng() < 0.22));
+        (pIdx === heroIdx || (!vsAvanzato && !useLeague && rng() < 0.22));
 
       let trajectoryChosenId: string | null = null;
 
@@ -477,18 +409,57 @@ function runWorkerShard(args: Record<string, string>): void {
         const flatFeats = new Float32Array(m * TRESSETTE_Q_FEATURE_DIM);
         const targets = new Float32Array(m);
 
+        // Build common random determinized worlds once per decision
+        const detWorlds: { state: TressetteMatchState; weight: number }[] = [];
+        if (worldsK > 1) {
+          const cardById = new Map<string, typeof p.hand[number]>();
+          for (const pl of state.players) {
+            for (const c of pl.hand) cardById.set(c.id, c);
+          }
+          for (let w = 0; w < worldsK - 1; w++) {
+            const det = sampleDeterminizedHands(state, info, rng);
+            const weight = computeWorldBayesianWeight(det, profile);
+            const worldState: TressetteMatchState = {
+              ...state,
+              players: state.players.map((pl, i) =>
+                i === pIdx ? pl : { ...pl, hand: det[i].map((fc) => cardById.get(fc.id)!) }
+              ),
+            };
+            detWorlds.push({ state: worldState, weight });
+          }
+        }
+
         let bestIdx = 0;
         let bestTarget = Infinity;
         for (let k = 0; k < m; k++) {
           flatFeats.set(featVecs[k], k * TRESSETTE_Q_FEATURE_DIM);
-          const pen = rolloutCounterfactualTerminalPenalty(
+          const truePen = rolloutCounterfactualTerminalPenalty(
             state,
             pIdx,
             info,
             legalFast[k].id,
             prevNet
           );
-          const scaled = pen / TRESSETTE_Q_TARGET_SCALE;
+          let combinedPen = truePen;
+          if (detWorlds.length > 0) {
+            let wSum = 0;
+            let pSum = 0;
+            for (let w = 0; w < detWorlds.length; w++) {
+              const dw = detWorlds[w];
+              const pen = rolloutCounterfactualTerminalPenalty(
+                dw.state,
+                pIdx,
+                info,
+                legalFast[k].id,
+                prevNet
+              );
+              pSum += pen * dw.weight;
+              wSum += dw.weight;
+            }
+            const detMean = pSum / Math.max(1e-6, wSum);
+            combinedPen = 0.5 * truePen + 0.5 * detMean;
+          }
+          const scaled = combinedPen / TRESSETTE_Q_TARGET_SCALE;
           targets[k] = scaled;
           if (scaled < bestTarget) {
             bestTarget = scaled;
@@ -497,7 +468,7 @@ function runWorkerShard(args: Record<string, string>): void {
         }
         groups.push({ m, features: flatFeats, targets });
 
-        if (!prevNet || !vsAvanzato || pIdx === heroIdx) {
+        if (!prevNet || (!vsAvanzato && !useLeague) || pIdx === heroIdx) {
           if (rng() < eps) {
             trajectoryChosenId = legalFast[Math.floor(rng() * m)].id;
           } else if (prevNet) {
@@ -512,7 +483,23 @@ function runWorkerShard(args: Record<string, string>): void {
       }
 
       if (!trajectoryChosenId) {
-        if (vsAvanzato && pIdx !== heroIdx) {
+        if (useLeague && leagueNet && pIdx !== heroIdx) {
+          if (rng() < 0.03) {
+            trajectoryChosenId = legalFast[Math.floor(rng() * legalFast.length)].id;
+          } else {
+            const qScores = scoreTressetteCandidatesWithQNet(leagueNet, {
+              state,
+              info,
+              profile,
+              myHandFast,
+              legalFast,
+              trick,
+            });
+            let b = 0;
+            for (let k = 1; k < legalFast.length; k++) if (qScores[k] < qScores[b]) b = k;
+            trajectoryChosenId = legalFast[b].id;
+          }
+        } else if (vsAvanzato && pIdx !== heroIdx) {
           trajectoryChosenId = chooseTressetteBotPlay(state, p.id, 'difficile', rng).id;
         } else if (rng() < eps) {
           trajectoryChosenId = legalFast[Math.floor(rng() * legalFast.length)].id;
@@ -558,7 +545,7 @@ function runWorkerShard(args: Record<string, string>): void {
     }
   }
 
-  writeGroupsBinary(outPath, groups);
+  writeGroupsBinary(outPath, TRESSETTE_Q_FEATURE_DIM, groups);
 }
 
 function initMlp(inputDim: number, hidden1: number, hidden2: number, rng: () => number): FloatMlp {
@@ -662,7 +649,6 @@ function trainMlpCounterfactual(
   const rng = createSeededRng(seed);
   const net = cloneMlp(initial);
 
-  // Shuffle deterministically once and take 6% validation split
   const order = new Int32Array(groups.length);
   for (let i = 0; i < groups.length; i++) order[i] = i;
   for (let i = order.length - 1; i > 0; i--) {
@@ -671,7 +657,8 @@ function trainMlpCounterfactual(
     order[i] = order[j];
     order[j] = t;
   }
-  const valCount = Math.min(4500, Math.max(500, Math.floor(groups.length * 0.06)));
+  const valCap = Math.max(1, Math.floor(groups.length * 0.25));
+  const valCount = Math.min(4500, valCap, Math.max(10, Math.floor(groups.length * 0.06)));
   const valGroups = Array.from({ length: valCount }, (_, i) => groups[order[i]]);
   const trainCount = groups.length - valCount;
   const trainOrder = order.subarray(valCount);
@@ -815,7 +802,6 @@ function trainMlpCounterfactual(
         }
       }
 
-      // Global norm clip (maxNorm = 2.0) + AdamW update
       let normSq = 0;
       for (const g of grads) {
         for (let i = 0; i < g.length; i++) normSq += g[i] * g[i];
@@ -852,7 +838,7 @@ function trainMlpCounterfactual(
       bestValLoss = val.loss;
       bestSnapshot = cloneMlp(net);
     }
-    if ((epoch + 1) % 3 === 0 || epoch === epochs - 1) {
+    if ((epoch + 1) % 2 === 0 || epoch === epochs - 1) {
       console.log(
         `  Epoch ${epoch + 1}/${epochs} (lr=${lr.toExponential(2)}) | valLoss=${val.loss.toFixed(4)} top1=${(val.top1Acc * 100).toFixed(1)}% regret=${val.avgRegretPts.toFixed(3)}`
       );
@@ -862,127 +848,210 @@ function trainMlpCounterfactual(
   return bestSnapshot;
 }
 
-function runWorkerScript(workerArgs: string[]): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const tsxCli = path.resolve('node_modules/tsx/dist/cli.mjs');
-    const scriptPath = path.resolve('scripts/trainTressetteMaestroRl.ts');
-    const child = spawn(process.execPath, [tsxCli, scriptPath, ...workerArgs], {
-      stdio: 'inherit',
-    });
-    child.on('exit', (code) => {
-      if (code === 0) resolve();
-      else reject(new Error(`Worker exited with code ${code}`));
-    });
-    child.on('error', reject);
-  });
-}
+function getGenSchedule(params: {
+  profile: 'smoke' | 'cloud';
+  generationsOverride?: number;
+  epochsOverride?: number;
+  worldsOverride?: number;
+  scale: number;
+}): {
+  generations: { gen: number; totalHands: number; epochs: number; lrMax: number; lrMin: number }[];
+  worlds: number;
+  totalGens: number;
+} {
+  const { profile, generationsOverride, epochsOverride, worldsOverride, scale } = params;
+  const isSmoke = profile === 'smoke';
+  const totalGens = generationsOverride ?? (isSmoke ? 2 : 12);
+  const worlds = worldsOverride ?? (isSmoke ? 2 : 12);
 
-function writeQuantizedWeightsFile(mlp: FloatMlp): void {
-  const quantized: QuantizedMlpWeights = {
-    inputDim: mlp.inputDim,
-    hidden1: mlp.hidden1,
-    hidden2: mlp.hidden2,
-    outputDim: mlp.outputDim,
-    w1: encodeQuantizedTensor(mlp.w1),
-    b1: encodeQuantizedTensor(mlp.b1),
-    w2: encodeQuantizedTensor(mlp.w2),
-    b2: encodeQuantizedTensor(mlp.b2),
-    w3: encodeQuantizedTensor(mlp.w3),
-    b3: encodeQuantizedTensor(mlp.b3),
-  };
-
-  // Sanity check quantized decoding round-trip
-  const dec = decodeQuantizedMlp(quantized);
-  const testVec = new Float32Array(mlp.inputDim).fill(0.25);
-  const qOut = forwardLeakyMlpScalar(dec, testVec);
-  if (!Number.isFinite(qOut)) {
-    throw new Error('Quantized MLP produced non-finite output!');
+  const generations = [];
+  for (let g = 1; g <= totalGens; g++) {
+    let baseHands: number;
+    let baseEpochs: number;
+    if (isSmoke) {
+      baseHands = g === 1 ? 300 : 200;
+      baseEpochs = 2;
+    } else {
+      baseHands = g === 1 ? 90000 : 55000;
+      baseEpochs = g === 1 ? 10 : 8;
+    }
+    const lrStart = 2.6e-3;
+    const lrEnd = 4.5e-4;
+    const frac = totalGens <= 1 ? 0 : Math.min(1, (g - 1) / Math.max(1, totalGens - 1));
+    const lrMax = lrStart * Math.pow(lrEnd / lrStart, frac);
+    generations.push({
+      gen: g,
+      totalHands: Math.max(1, Math.round(baseHands * scale)),
+      epochs: epochsOverride ?? baseEpochs,
+      lrMax,
+      lrMin: lrMax / 16,
+    });
   }
-
-  const content = `import type { QuantizedMlpWeights } from './tressetteRlFeatures';
-
-/**
- * Counterfactual Deep Monte Carlo Self-Play Q-Network for Tressette Maestro.
- * Architecture: ${mlp.inputDim} -> ${mlp.hidden1} -> ${mlp.hidden2} -> ${mlp.outputDim} (LeakyReLU, Int16-Base64 quantized).
- * Auto-generated by scripts/trainTressetteMaestroRl.ts.
- */
-export const TRESSETTE_Q_WEIGHTS: QuantizedMlpWeights = ${JSON.stringify(quantized, null, 2)};
-`;
-  fs.writeFileSync(WEIGHTS_OUT_PATH, content, 'utf8');
-  const sizeKb = (fs.statSync(WEIGHTS_OUT_PATH).size / 1024).toFixed(1);
-  console.log(`Saved quantized weights to ${WEIGHTS_OUT_PATH} (${sizeKb} KB)`);
+  return { generations, worlds, totalGens };
 }
 
-async function runMaster(): Promise<void> {
-  fs.mkdirSync(SCRATCH_DIR, { recursive: true });
-  const totalWorkers = 10;
+function readShardDir(dir: string, dim: number): DecisionGroup[] {
+  if (!fs.existsSync(dir)) return [];
+  const files = fs
+    .readdirSync(dir)
+    .filter((f) => f.startsWith('play_s') && f.endsWith('.bin'))
+    .sort();
+  let all: DecisionGroup[] = [];
+  for (const f of files) {
+    const fp = path.join(dir, f);
+    if (isShardValid(fp)) {
+      all = all.concat(readGroupsBinaryFast(fp, dim));
+    }
+  }
+  return all;
+}
 
-  const generations = [
-    { gen: 1, totalHands: 22000, epochs: 10, lrMax: 2.6e-3, lrMin: 1.5e-4 },
-    { gen: 2, totalHands: 18000, epochs: 10, lrMax: 1.5e-3, lrMin: 1.0e-4 },
-    { gen: 3, totalHands: 18000, epochs: 10, lrMax: 9.5e-4, lrMin: 6.0e-5 },
-  ];
+async function runMaster(args: Record<string, string>): Promise<void> {
+  const profile = (args.profile === 'smoke' ? 'smoke' : 'cloud') as 'smoke' | 'cloud';
+  const workers = Math.max(1, Number(args.workers ?? defaultWorkers()));
+  const checkpointDir = path.resolve(args.checkpointDir ?? '.train-runs/tressette');
+  const hidden1 = Number(args.hidden1 ?? '256');
+  const hidden2 = Number(args.hidden2 ?? '128');
+  const scale = Number(args.scale ?? '1');
+  const generationsOverride = args.generations ? Number(args.generations) : undefined;
+  const epochsOverride = args.epochs ? Number(args.epochs) : undefined;
+  const worldsOverride = args.worlds ? Number(args.worlds) : undefined;
 
-  let currentMlp = initMlp(TRESSETTE_Q_FEATURE_DIM, HIDDEN1, HIDDEN2, createSeededRng(4242));
-  const tempWeightsPath = path.join(SCRATCH_DIR, 'tressette_rl_tmp.json');
+  const { generations, worlds, totalGens } = getGenSchedule({
+    profile,
+    generationsOverride,
+    epochsOverride,
+    worldsOverride,
+    scale,
+  });
 
-  for (const cfg of generations) {
-    const t0 = Date.now();
-    console.log(`\n=== Tressette RL Generation ${cfg.gen} (${cfg.totalHands} hands across ${totalWorkers} workers) ===`);
+  const weightsDir = path.join(checkpointDir, 'weights');
+  const candidatesDir = path.join(checkpointDir, 'candidates');
+  const shardsRoot = path.join(checkpointDir, 'shards');
+  const donePath = path.join(checkpointDir, 'DONE');
+  fs.mkdirSync(weightsDir, { recursive: true });
+  fs.mkdirSync(candidatesDir, { recursive: true });
+  fs.mkdirSync(shardsRoot, { recursive: true });
 
-    if (cfg.gen > 1) {
-      fs.writeFileSync(
-        tempWeightsPath,
-        JSON.stringify({
-          inputDim: currentMlp.inputDim,
-          hidden1: currentMlp.hidden1,
-          hidden2: currentMlp.hidden2,
-          outputDim: currentMlp.outputDim,
-          w1: Array.from(currentMlp.w1),
-          b1: Array.from(currentMlp.b1),
-          w2: Array.from(currentMlp.w2),
-          b2: Array.from(currentMlp.b2),
-          w3: Array.from(currentMlp.w3),
-          b3: Array.from(currentMlp.b3),
-        })
+  const existingState = loadTrainState(checkpointDir);
+  let completedGen = 0;
+  let currentMlp = initMlp(TRESSETTE_Q_FEATURE_DIM, hidden1, hidden2, createSeededRng(4242));
+
+  if (existingState) {
+    if (existingState.hidden1 !== hidden1 || existingState.hidden2 !== hidden2) {
+      throw new Error(
+        `Checkpoint architecture mismatch: saved ${existingState.hidden1}->${existingState.hidden2}, requested ${hidden1}->${hidden2}`
       );
     }
+    completedGen = existingState.completedGen;
+    if (completedGen >= totalGens) {
+      console.log(
+        `[Tressette] Training già completo (${completedGen}/${totalGens} gen in ${checkpointDir}).`
+      );
+      if (!fs.existsSync(donePath)) fs.writeFileSync(donePath, `${completedGen}\n`, 'utf8');
+      return;
+    }
+    if (fs.existsSync(donePath)) {
+      try {
+        fs.unlinkSync(donePath);
+      } catch {
+        // ignore
+      }
+    }
+    if (completedGen > 0) {
+      const prevPath = path.join(weightsDir, `gen${completedGen}.float.json`);
+      const loaded = loadFloatMlpJson(prevPath);
+      if (!loaded) {
+        throw new Error(`Missing checkpoint weights file for resume: ${prevPath}`);
+      }
+      currentMlp = loaded;
+      console.log(
+        `[Tressette] Resume from gen ${completedGen + 1}/${totalGens} (loaded ${prevPath}, arch ${hidden1}->${hidden2})`
+      );
+    }
+  }
 
-    const perWorker = Math.ceil(cfg.totalHands / totalWorkers);
+  const shardsPerGen = Math.max(1, workers * 2);
+  console.log(
+    `[Tressette v2] profile=${profile} arch=${TRESSETTE_Q_FEATURE_DIM}->${hidden1}->${hidden2}->1 workers=${workers} shards=${shardsPerGen} worlds=${worlds} gens=${totalGens} dir=${checkpointDir}`
+  );
+
+  for (const cfg of generations) {
+    if (cfg.gen <= completedGen) continue;
+    const t0 = Date.now();
+    console.log(
+      `\n=== Tressette RL Generation ${cfg.gen}/${totalGens} (${cfg.totalHands} hands, worlds=${worlds}, ${shardsPerGen} shards @ ${workers} workers) ===`
+    );
+
+    const genShardDir = path.join(shardsRoot, `g${cfg.gen}`);
+    fs.mkdirSync(genShardDir, { recursive: true });
+
+    const prevWeightPath =
+      cfg.gen > 1 ? path.join(weightsDir, `gen${cfg.gen - 1}.float.json`) : undefined;
+    const leaguePaths: string[] = [];
+    const maxLeagueGen = cfg.gen - 2; // exclude current net (gen - 1)
+    for (let j = Math.max(1, maxLeagueGen - 3); j <= maxLeagueGen; j++) {
+      const lp = path.join(weightsDir, `gen${j}.float.json`);
+      if (fs.existsSync(lp)) leaguePaths.push(lp);
+    }
+
+    const perShard = Math.ceil(cfg.totalHands / shardsPerGen);
     const shardPaths: string[] = [];
-    const promises: Promise<void>[] = [];
+    const tasks: (() => Promise<void>)[] = [];
 
-    for (let s = 0; s < totalWorkers; s++) {
-      const shardPath = path.join(SCRATCH_DIR, `tressette_g${cfg.gen}_s${s}.bin`);
+    for (let s = 0; s < shardsPerGen; s++) {
+      const shardPath = path.join(genShardDir, `play_s${String(s).padStart(3, '0')}.bin`);
       shardPaths.push(shardPath);
+      if (isShardValid(shardPath)) {
+        continue;
+      }
       const wArgs = [
         '--worker',
         `--gen=${cfg.gen}`,
+        `--totalGens=${totalGens}`,
         `--shard=${s}`,
-        `--hands=${perWorker}`,
+        `--hands=${perShard}`,
+        `--worlds=${worlds}`,
         `--out=${shardPath}`,
       ];
-      if (cfg.gen > 1) {
-        wArgs.push(`--weightsFile=${tempWeightsPath}`);
+      if (prevWeightPath && fs.existsSync(prevWeightPath)) {
+        wArgs.push(`--weightsFile=${prevWeightPath}`);
       }
-      promises.push(runWorkerScript(wArgs));
+      if (leaguePaths.length > 0) {
+        wArgs.push(`--leagueWeights=${leaguePaths.join(',')}`);
+      }
+      tasks.push(() => spawnTsxWorker(SCRIPT_REL, wArgs));
     }
 
-    await Promise.all(promises);
+    if (tasks.length < shardsPerGen) {
+      console.log(`  Skipping ${shardsPerGen - tasks.length}/${shardsPerGen} already completed shards`);
+    }
+    if (tasks.length > 0) {
+      await runPool(tasks, workers);
+    }
     const genDataSec = ((Date.now() - t0) / 1000).toFixed(1);
 
     let allGroups: DecisionGroup[] = [];
     for (const sp of shardPaths) {
-      allGroups = allGroups.concat(readGroupsBinary(sp));
-      try {
-        fs.unlinkSync(sp);
-      } catch {
-        // ignore cleanup error
+      allGroups = allGroups.concat(readGroupsBinaryFast(sp, TRESSETTE_Q_FEATURE_DIM));
+    }
+    const currentSamples = allGroups.reduce((acc, g) => acc + g.m, 0);
+    const currentGroupCount = allGroups.length;
+
+    let replayGroupCount = 0;
+    if (cfg.gen > 1) {
+      const prevShardDir = path.join(shardsRoot, `g${cfg.gen - 1}`);
+      const prevGroups = readShardDir(prevShardDir, TRESSETTE_Q_FEATURE_DIM);
+      const replay = sampleReplayGroups(prevGroups, 0.5, 50000 + cfg.gen);
+      replayGroupCount = replay.length;
+      if (replay.length > 0) {
+        allGroups = allGroups.concat(replay);
       }
     }
-    const sampleCount = allGroups.reduce((acc, g) => acc + g.m, 0);
+
+    const totalSamples = allGroups.reduce((acc, g) => acc + g.m, 0);
     console.log(
-      `Data generated in ${genDataSec}s: ${allGroups.length} decision groups (${sampleCount} state-action pairs)`
+      `  Data generated in ${genDataSec}s: ${currentGroupCount} new groups (${currentSamples} pairs) + ${replayGroupCount} replay = ${allGroups.length} groups (${totalSamples} pairs)`
     );
 
     const tTrain = Date.now();
@@ -994,30 +1063,47 @@ async function runMaster(): Promise<void> {
       cfg.lrMin,
       9000 + cfg.gen
     );
-    console.log(`Training Gen ${cfg.gen} completed in ${((Date.now() - tTrain) / 1000).toFixed(1)}s`);
-  }
+    assertMlpFinite(currentMlp, `Tressette gen${cfg.gen}`);
+    const trainSec = ((Date.now() - tTrain) / 1000).toFixed(1);
+    console.log(`  Training Gen ${cfg.gen} completed in ${trainSec}s`);
 
-  try {
-    fs.unlinkSync(tempWeightsPath);
-  } catch {
-    // ignore
-  }
+    saveFloatMlpJson(path.join(weightsDir, `gen${cfg.gen}.float.json`), currentMlp);
+    const quantized = quantizeMlp(currentMlp);
+    saveJsonAtomic(path.join(candidatesDir, `gen${cfg.gen}.json`), {
+      game: 'tressette',
+      gen: cfg.gen,
+      q: quantized,
+    });
 
-  writeQuantizedWeightsFile(currentMlp);
-}
+    completedGen = cfg.gen;
+    saveTrainState(checkpointDir, {
+      version: 2,
+      game: 'tressette',
+      hidden1,
+      hidden2,
+      completedGen,
+    });
 
-const argv = process.argv.slice(2);
-if (argv.includes('--worker')) {
-  const argMap: Record<string, string> = {};
-  for (const a of argv) {
-    if (a.startsWith('--') && a.includes('=')) {
-      const idx = a.indexOf('=');
-      argMap[a.slice(2, idx)] = a.slice(idx + 1);
+    // Clean shards from g-2, keep g-1 for replay
+    if (cfg.gen >= 3) {
+      const oldDir = path.join(shardsRoot, `g${cfg.gen - 2}`);
+      try {
+        fs.rmSync(oldDir, { recursive: true, force: true });
+      } catch {
+        // ignore cleanup error
+      }
     }
   }
-  runWorkerShard(argMap);
+
+  fs.writeFileSync(donePath, `${completedGen}\n`, 'utf8');
+  console.log(`\n[Tressette v2] Completed ${completedGen}/${totalGens} generations -> ${candidatesDir}`);
+}
+
+const args = parseArgs(process.argv.slice(2));
+if (args.worker === 'true') {
+  runWorkerShard(args);
 } else {
-  runMaster().catch((err) => {
+  runMaster(args).catch((err) => {
     console.error(err);
     process.exit(1);
   });

@@ -182,6 +182,11 @@ function chooseMaestroBlindDeclaration(
   return pickNearestValidBid(evBid1 > evBid0 ? 1 : 0, 1, forbidden);
 }
 
+export interface BiscaMaestroNets {
+  bid?: DecodedMlp;
+  play?: DecodedMlp;
+}
+
 /**
  * Bisca Maestro Declaration (100% fair / non-clairvoyant):
  * - Sequential exact blind Bayesian inference on 1-card rounds
@@ -190,7 +195,8 @@ function chooseMaestroBlindDeclaration(
 export function chooseBiscaMaestroDeclaration(
   state: BiscaMatchState,
   botId: string,
-  _rng: () => number = Math.random
+  _rng: () => number = Math.random,
+  nets?: BiscaMaestroNets
 ): number {
   void _rng;
   const botIdx = state.players.findIndex((p) => p.id === botId);
@@ -224,7 +230,7 @@ export function chooseBiscaMaestroDeclaration(
   if (legalBids.length <= 1) return legalBids[0] ?? 0;
 
   const netScores = scoreMaestroBidsWithNet(
-    getDecodedMaestroBidNet(),
+    nets?.bid ?? getDecodedMaestroBidNet(),
     {
       state,
       botIdx,
@@ -256,7 +262,8 @@ export function chooseBiscaMaestroDeclaration(
  */
 export function chooseBiscaMaestroPlay(
   state: BiscaMatchState,
-  botId: string
+  botId: string,
+  nets?: BiscaMaestroNets
 ): { cardId: string; aceChoice?: AceDenariChoice } {
   const botIdx = state.players.findIndex((p) => p.id === botId);
   const bot = state.players[botIdx];
@@ -286,7 +293,7 @@ export function chooseBiscaMaestroPlay(
   }
 
   const maestroQValues = scoreMaestroPlayCandidatesWithQNet(
-    getDecodedMaestroPlayQNet(),
+    nets?.play ?? getDecodedMaestroPlayQNet(),
     state,
     botIdx,
     candidates,

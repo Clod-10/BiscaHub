@@ -12,3 +12,4 @@ public/assets/aistudio/
 !.env.example
 .vscode/
 package-lock.json
+.train-runs/

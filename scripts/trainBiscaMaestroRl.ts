@@ -1,12 +1,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
 import {
   advanceAfterTrick,
   createMatch,
-  submitDeclaration,
   DEFAULT_BISCA_RULES,
   playCard,
+  submitDeclaration,
   type BiscaMatchState,
   type CardInstance,
 } from '../src/games/bisca/biscaEngine';
@@ -29,6 +28,7 @@ import {
   maxUnseenOpponentScore,
   pickNearestValidBid,
   pickPlayoutMoveAvanzato,
+  sampleOpponentHandsAvanzato,
   scoreMatchAwareOutcome,
   simulateRestOfRound,
   sortHandAscInPlace,
@@ -43,70 +43,37 @@ import {
   scoreMaestroBidsWithNet,
   scoreMaestroPlayCandidatesWithQNet,
 } from '../src/games/bisca/biscaMaestroRlFeatures';
+import { forwardLeakyMlpScalar, type DecodedMlp } from '../src/games/rlMlp';
 import {
-  decodeQuantizedMlp,
-  encodeQuantizedTensor,
-  forwardLeakyMlpScalar,
-  type DecodedMlp,
-  type QuantizedMlpWeights,
-} from '../src/games/rlMlp';
+  assertMlpFinite,
+  defaultWorkers,
+  deserializeFloatMlp,
+  isShardValid,
+  loadJson,
+  loadTrainState,
+  parseArgs,
+  quantizeMlp,
+  readGroupsBinaryFast,
+  runPool,
+  sampleReplayGroups,
+  saveJsonAtomic,
+  saveTrainState,
+  serializeFloatMlp,
+  spawnTsxWorker,
+  toDecodedMlp,
+  writeGroupsBinary,
+  type DecisionGroup,
+  type FloatMlp,
+  type SerializedFloatMlp,
+} from './lib/trainRuntime';
 
-const HIDDEN1 = 128;
-const HIDDEN2 = 64;
 const OUTPUT_DIM = 1;
 const LEAKY_ALPHA = 0.05;
+const SCRIPT_REL = 'scripts/trainBiscaMaestroRl.ts';
 
-const SCRATCH_DIR =
-  'C:\\Users\\claud\\.gemini\\antigravity\\brain\\b56b1555-0154-40ef-b4bd-c002359ed27c\\scratch';
-const WEIGHTS_OUT_PATH = path.resolve('src/games/bisca/biscaMaestroRlWeights.ts');
-
-interface FloatMlp {
-  inputDim: number;
-  hidden1: number;
-  hidden2: number;
-  outputDim: number;
-  w1: Float32Array;
-  b1: Float32Array;
-  w2: Float32Array;
-  b2: Float32Array;
-  w3: Float32Array;
-  b3: Float32Array;
-}
-
-function toDecodedMlp(m: FloatMlp): DecodedMlp {
-  return {
-    ...m,
-    h1: new Float32Array(m.hidden1),
-    h2: new Float32Array(m.hidden2),
-  };
-}
-
-function loadFloatMlp(filePath: string | undefined): DecodedMlp | null {
-  if (!filePath || !fs.existsSync(filePath)) return null;
-  const raw = JSON.parse(fs.readFileSync(filePath, 'utf8')) as {
-    inputDim: number;
-    hidden1: number;
-    hidden2: number;
-    outputDim: number;
-    w1: number[];
-    b1: number[];
-    w2: number[];
-    b2: number[];
-    w3: number[];
-    b3: number[];
-  };
-  return toDecodedMlp({
-    inputDim: raw.inputDim,
-    hidden1: raw.hidden1,
-    hidden2: raw.hidden2,
-    outputDim: raw.outputDim,
-    w1: Float32Array.from(raw.w1),
-    b1: Float32Array.from(raw.b1),
-    w2: Float32Array.from(raw.w2),
-    b2: Float32Array.from(raw.b2),
-    w3: Float32Array.from(raw.w3),
-    b3: Float32Array.from(raw.b3),
-  });
+interface BiscaWeightBundleJson {
+  bid: SerializedFloatMlp;
+  play: SerializedFloatMlp;
 }
 
 function createSeededRng(seed: number): () => number {
@@ -152,29 +119,17 @@ function createRandomBiscaRoundState(rng: () => number): BiscaMatchState {
     { randomizeDealer: true }
   );
 
-  // Override roundSequence so current round has exact target `cardsCount`
   const seq: number[] = [];
   for (let c = Math.max(cardsCount, 3); c >= 1; c--) seq.push(c);
   const roundIdx = Math.max(0, seq.indexOf(cardsCount));
   const ivanUsed = initialLives <= 1 || rng() < 0.30;
 
-  // Give realistic survival distribution across players (some at 1 life, some at 2..initialLives)
   const adjustedPlayers = state.players.map((pl) => {
     const rL = rng();
     const lives = rL < 0.22 ? 1 : rL < 0.50 ? Math.min(2, initialLives) : Math.max(1, Math.ceil(rng() * initialLives));
     return { ...pl, lives };
   });
 
-  // Re-deal cards cleanly for `cardsCount`
-  const fullState: BiscaMatchState = {
-    ...state,
-    roundSequence: seq,
-    roundIndex: roundIdx,
-    leggeIvanUsed: ivanUsed,
-    players: adjustedPlayers,
-  };
-
-  // Deal `cardsCount` cards cleanly using shuffled deck
   const suits = ['denari', 'coppe', 'spade', 'bastoni'] as const;
   const ranks = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] as const;
   const deck: CardInstance[] = [];
@@ -188,7 +143,7 @@ function createRandomBiscaRoundState(rng: () => number): BiscaMatchState {
     [deck[i], deck[j]] = [deck[j], deck[i]];
   }
   let ptr = 0;
-  const dealtPlayers = fullState.players.map((pl) => {
+  const dealtPlayers = adjustedPlayers.map((pl) => {
     const h = deck.slice(ptr, ptr + cardsCount);
     ptr += cardsCount;
     sortHandAscInPlace(h);
@@ -196,7 +151,10 @@ function createRandomBiscaRoundState(rng: () => number): BiscaMatchState {
   });
 
   return {
-    ...fullState,
+    ...state,
+    roundSequence: seq,
+    roundIndex: roundIdx,
+    leggeIvanUsed: ivanUsed,
     players: dealtPlayers,
     phase: 'BIDDING',
     playedInRound: [],
@@ -238,7 +196,6 @@ function chooseRolloutPlayMove(
     return candidates[bestIdx];
   }
 
-  // Fast heuristic playout move
   const eliminated = state.players.map((p) => p.eliminated);
   const activeTotal = eliminated.filter((e) => !e).length;
   const seenMask = new Uint8Array(40);
@@ -345,7 +302,6 @@ function chooseBidPolicy(
     return legalBids[bestIdx];
   }
 
-  // Fast Gen 1 non-PIMC fallback via estimateImplicitDeclarationsFast (respecting forbidden & disallowZeroForAce)
   const hands = state.players.map((p) => p.hand);
   const unseen = getUnseenCards(state, bot.hand);
   const activeCount = state.players.filter((p) => !p.eliminated).length;
@@ -378,7 +334,6 @@ function evaluateCounterfactualBidOutcome(
   const ivanUnavailable = sim.leggeIvanUsed || sim.rules.initialLives <= 1;
 
   if (!playNet) {
-    // Ultra-fast Gen 1 simulation via simulateRestOfRound
     const baseCtx = buildSimBaseContext(sim);
     const hands = sim.players.map((p) => [...p.hand]);
     const decls = sim.players.map((p) => p.declaration ?? 0);
@@ -405,7 +360,6 @@ function evaluateCounterfactualBidOutcome(
     if (sim.phase === 'TRICK_COMPLETE') sim = advanceAfterTrick(sim);
   }
 
-  // Note: advanceAfterTrick at final trick updates `lives` on ROUND_SUMMARY/GAME_OVER; read `tricksWon` before or from last round history!
   const lastHist = sim.history[sim.history.length - 1];
   let botWon = bot.tricksWon;
   let oppLossSum = 0;
@@ -505,71 +459,73 @@ function evaluateCounterfactualPlayOutcome(
   );
 }
 
-interface DecisionGroup {
-  m: number;
-  features: Float32Array;
-  targets: Float32Array;
+interface LeagueBundle {
+  bid: DecodedMlp;
+  play: DecodedMlp;
 }
 
-function writeGroupsBinary(filePath: string, dim: number, groups: readonly DecisionGroup[]): void {
-  let totalInts = 1;
-  let totalFloats = 0;
-  for (const g of groups) {
-    totalInts += 1;
-    totalFloats += g.m * dim + g.m;
+function loadLeagueBundles(csv: string | undefined): LeagueBundle[] {
+  if (!csv) return [];
+  const out: LeagueBundle[] = [];
+  for (const p of csv.split(',')) {
+    const trimmed = p.trim();
+    if (!trimmed) continue;
+    const bundle = loadJson<BiscaWeightBundleJson>(trimmed);
+    if (bundle?.bid && bundle?.play) {
+      out.push({
+        bid: toDecodedMlp(deserializeFloatMlp(bundle.bid)),
+        play: toDecodedMlp(deserializeFloatMlp(bundle.play)),
+      });
+    }
   }
-  const buf = Buffer.allocUnsafe(totalInts * 4 + totalFloats * 4);
-  let off = 0;
-  buf.writeInt32LE(groups.length, off);
-  off += 4;
-  for (const g of groups) {
-    buf.writeInt32LE(g.m, off);
-    off += 4;
-    const fBytes = new Uint8Array(g.features.buffer, g.features.byteOffset, g.features.byteLength);
-    buf.set(fBytes, off);
-    off += fBytes.byteLength;
-    const tBytes = new Uint8Array(g.targets.buffer, g.targets.byteOffset, g.targets.byteLength);
-    buf.set(tBytes, off);
-    off += tBytes.byteLength;
-  }
-  fs.writeFileSync(filePath, buf);
+  return out;
 }
 
-function readGroupsBinary(filePath: string, dim: number): DecisionGroup[] {
-  const buf = fs.readFileSync(filePath);
-  let off = 0;
-  const count = buf.readInt32LE(off);
-  off += 4;
-  const groups: DecisionGroup[] = new Array(count);
-  for (let i = 0; i < count; i++) {
-    const m = buf.readInt32LE(off);
-    off += 4;
-    const featCount = m * dim;
-    const features = new Float32Array(featCount);
-    for (let j = 0; j < featCount; j++) {
-      features[j] = buf.readFloatLE(off);
-      off += 4;
-    }
-    const targets = new Float32Array(m);
-    for (let j = 0; j < m; j++) {
-      targets[j] = buf.readFloatLE(off);
-      off += 4;
-    }
-    groups[i] = { m, features, targets };
+function loadSingleFloatMlp(filePath: string | undefined): DecodedMlp | null {
+  if (!filePath || !fs.existsSync(filePath)) return null;
+  const raw = loadJson<SerializedFloatMlp>(filePath);
+  if (!raw) return null;
+  return toDecodedMlp(deserializeFloatMlp(raw));
+}
+
+function buildDeterminizedBiscaWorlds(
+  state: BiscaMatchState,
+  botIdx: number,
+  unseenSorted: CardInstance[],
+  worldsK: number,
+  rng: () => number
+): BiscaMatchState[] {
+  if (worldsK <= 1) return [];
+  const out: BiscaMatchState[] = [];
+  for (let w = 0; w < worldsK - 1; w++) {
+    const { hands } = sampleOpponentHandsAvanzato(state, botIdx, unseenSorted, rng);
+    out.push({
+      ...state,
+      players: state.players.map((pl, i) =>
+        i === botIdx || pl.eliminated ? pl : { ...pl, hand: hands[i] }
+      ),
+    });
   }
-  return groups;
+  return out;
 }
 
 function runWorkerShard(args: Record<string, string>): void {
   const phase = args.phase as 'bid' | 'play';
   const gen = Number(args.gen ?? '1');
+  const totalGens = Math.max(gen, Number(args.totalGens ?? String(gen)));
   const shard = Number(args.shard ?? '0');
   const rounds = Number(args.rounds ?? '2000');
+  const worldsK = Math.max(1, Number(args.worlds ?? '1'));
   const outPath = args.out;
   if (!outPath) throw new Error('--out is required');
 
-  const bidNet = loadFloatMlp(args.bidWeights);
-  const playNet = loadFloatMlp(args.playWeights);
+  const bidNet = loadSingleFloatMlp(args.bidWeights);
+  const playNet = loadSingleFloatMlp(args.playWeights);
+  const league = loadLeagueBundles(args.leagueWeights);
+
+  const eps =
+    totalGens <= 1 ? 0.10 : 0.10 - (0.075 * Math.min(gen - 1, totalGens - 1)) / (totalGens - 1);
+
   const rng = createSeededRng(2000003 * gen + (phase === 'bid' ? 17 : 53) * 997 + 7919 * (shard + 1));
   const groups: DecisionGroup[] = [];
 
@@ -577,8 +533,10 @@ function runWorkerShard(args: Record<string, string>): void {
     let state = createRandomBiscaRoundState(rng);
     const n = state.players.length;
     const heroIdx = Math.floor(rng() * n);
-    const vsAvanzato = gen >= 2 && rng() >= 0.82;
-    const eps = gen === 1 ? 0.12 : gen === 2 ? 0.06 : 0.04;
+    const modeRoll = rng();
+    const useLeague = league.length > 0 && modeRoll < 0.20;
+    const leagueEntry = useLeague ? league[Math.floor(rng() * league.length)] : null;
+    const vsAvanzato = !useLeague && gen >= 2 && modeRoll >= 0.82;
 
     if (phase === 'bid') {
       const targetSpeaker = Math.floor(rng() * n);
@@ -596,7 +554,8 @@ function runWorkerShard(args: Record<string, string>): void {
           legalBids.push(b);
         }
 
-        const shouldCollect = legalBids.length >= 2 && (pIdx === targetSpeaker || rng() < 0.15);
+        const shouldCollect =
+          legalBids.length >= 2 && (pIdx === targetSpeaker || (!vsAvanzato && !useLeague && rng() < 0.15));
         if (shouldCollect) {
           const eliminated = state.players.map((p) => p.eliminated);
           const actualLeadIdx = eliminated[state.leadPlayerIndex]
@@ -606,6 +565,7 @@ function runWorkerShard(args: Record<string, string>): void {
           const activeCount = eliminated.filter((e) => !e).length;
           const unseen = getUnseenCards(state, bot.hand);
           const winProbTable = buildUnseenWinProbTable(unseen, Math.max(1, activeCount - 1));
+          const detWorlds = buildDeterminizedBiscaWorlds(state, pIdx, unseen, worldsK, rng);
 
           const m = legalBids.length;
           const flatFeats = new Float32Array(m * MAESTRO_BID_FEATURE_DIM);
@@ -625,8 +585,16 @@ function runWorkerShard(args: Record<string, string>): void {
               winProbTable,
             });
             flatFeats.set(vec, k * MAESTRO_BID_FEATURE_DIM);
-            const val = evaluateCounterfactualBidOutcome(state, pIdx, legalBids[k], bidNet, playNet, rng);
-            const y = val / MAESTRO_BISCA_TARGET_SCALE;
+            const trueVal = evaluateCounterfactualBidOutcome(state, pIdx, legalBids[k], bidNet, playNet, rng);
+            let combinedVal = trueVal;
+            if (detWorlds.length > 0) {
+              let sumDet = 0;
+              for (let w = 0; w < detWorlds.length; w++) {
+                sumDet += evaluateCounterfactualBidOutcome(detWorlds[w], pIdx, legalBids[k], bidNet, playNet, rng);
+              }
+              combinedVal = 0.5 * trueVal + 0.5 * (sumDet / detWorlds.length);
+            }
+            const y = combinedVal / MAESTRO_BISCA_TARGET_SCALE;
             targets[k] = y;
             if (y > bestY) {
               bestY = y;
@@ -636,12 +604,17 @@ function runWorkerShard(args: Record<string, string>): void {
           groups.push({ m, features: flatFeats, targets });
 
           const chosenBid =
-            vsAvanzato && pIdx !== heroIdx
-              ? chooseSmartBotDeclaration(state, bot.id, rng)
-              : rng() < eps
-                ? legalBids[Math.floor(rng() * m)]
-                : legalBids[bestIdx];
+            useLeague && leagueEntry && pIdx !== heroIdx
+              ? chooseBidPolicy(state, pIdx, leagueEntry.bid, false, rng, 0.03)
+              : vsAvanzato && pIdx !== heroIdx
+                ? chooseSmartBotDeclaration(state, bot.id, rng)
+                : rng() < eps
+                  ? legalBids[Math.floor(rng() * m)]
+                  : legalBids[bestIdx];
           state = submitDeclaration(state, bot.id, chosenBid);
+        } else if (useLeague && leagueEntry && pIdx !== heroIdx) {
+          const b = chooseBidPolicy(state, pIdx, leagueEntry.bid, false, rng, 0.03);
+          state = submitDeclaration(state, bot.id, b);
         } else {
           const b = chooseBidPolicy(state, pIdx, bidNet, vsAvanzato && pIdx !== heroIdx, rng, eps);
           state = submitDeclaration(state, bot.id, b);
@@ -654,7 +627,10 @@ function runWorkerShard(args: Record<string, string>): void {
     let bidGuard = 16;
     while (bidGuard-- > 0 && state.phase === 'BIDDING') {
       const pIdx = state.turnIndex;
-      const b = chooseBidPolicy(state, pIdx, bidNet, vsAvanzato && pIdx !== heroIdx, rng, 0.05);
+      const b =
+        useLeague && leagueEntry && pIdx !== heroIdx
+          ? chooseBidPolicy(state, pIdx, leagueEntry.bid, false, rng, 0.03)
+          : chooseBidPolicy(state, pIdx, bidNet, vsAvanzato && pIdx !== heroIdx, rng, 0.05);
       state = submitDeclaration(state, state.players[pIdx].id, b);
     }
 
@@ -673,7 +649,7 @@ function runWorkerShard(args: Record<string, string>): void {
       const cardsLeft = bot.hand.length;
       const shouldCollect =
         (cardsLeft % 2 === sampleOffset || cardsLeft <= 2) &&
-        (pIdx === heroIdx || (!vsAvanzato && rng() < 0.16));
+        (pIdx === heroIdx || (!vsAvanzato && !useLeague && rng() < 0.16));
 
       let chosenCand: SimCandidate | null = null;
       if (shouldCollect) {
@@ -689,6 +665,7 @@ function runWorkerShard(args: Record<string, string>): void {
           winProbTable,
           upperBounds
         );
+        const detWorlds = buildDeterminizedBiscaWorlds(state, pIdx, unseenSorted, worldsK, rng);
 
         const m = candidates.length;
         const flatFeats = new Float32Array(m * MAESTRO_PLAY_Q_FEATURE_DIM);
@@ -697,8 +674,16 @@ function runWorkerShard(args: Record<string, string>): void {
         let bestY = -Infinity;
         for (let k = 0; k < m; k++) {
           flatFeats.set(vecs[k], k * MAESTRO_PLAY_Q_FEATURE_DIM);
-          const val = evaluateCounterfactualPlayOutcome(state, pIdx, candidates[k], playNet, rng);
-          const y = val / MAESTRO_BISCA_TARGET_SCALE;
+          const trueVal = evaluateCounterfactualPlayOutcome(state, pIdx, candidates[k], playNet, rng);
+          let combinedVal = trueVal;
+          if (detWorlds.length > 0) {
+            let sumDet = 0;
+            for (let w = 0; w < detWorlds.length; w++) {
+              sumDet += evaluateCounterfactualPlayOutcome(detWorlds[w], pIdx, candidates[k], playNet, rng);
+            }
+            combinedVal = 0.5 * trueVal + 0.5 * (sumDet / detWorlds.length);
+          }
+          const y = combinedVal / MAESTRO_BISCA_TARGET_SCALE;
           targets[k] = y;
           if (y > bestY) {
             bestY = y;
@@ -707,13 +692,15 @@ function runWorkerShard(args: Record<string, string>): void {
         }
         groups.push({ m, features: flatFeats, targets });
 
-        if (!vsAvanzato || pIdx === heroIdx) {
+        if ((!vsAvanzato && !useLeague) || pIdx === heroIdx) {
           chosenCand = rng() < eps ? candidates[Math.floor(rng() * m)] : candidates[bestIdx];
         }
       }
 
       if (!chosenCand) {
-        if (vsAvanzato && pIdx !== heroIdx) {
+        if (useLeague && leagueEntry && pIdx !== heroIdx) {
+          chosenCand = chooseRolloutPlayMove(state, pIdx, leagueEntry.play, rng, 0.03);
+        } else if (vsAvanzato && pIdx !== heroIdx) {
           const play = chooseSmartBotPlay(state, bot.id);
           chosenCand =
             candidates.find((c) => c.card.id === play.cardId && c.aceChoice === play.aceChoice) ??
@@ -838,7 +825,8 @@ function trainMlpCounterfactualMax(
     order[i] = order[j];
     order[j] = t;
   }
-  const valCount = Math.min(4500, Math.max(500, Math.floor(groups.length * 0.06)));
+  const valCap = Math.max(1, Math.floor(groups.length * 0.25));
+  const valCount = Math.min(4500, valCap, Math.max(10, Math.floor(groups.length * 0.06)));
   const valGroups = Array.from({ length: valCount }, (_, i) => groups[order[i]]);
   const trainCount = groups.length - valCount;
   const trainOrder = order.subarray(valCount);
@@ -1014,7 +1002,7 @@ function trainMlpCounterfactualMax(
       bestValLoss = val.loss;
       bestSnapshot = cloneMlp(net);
     }
-    if ((epoch + 1) % 3 === 0 || epoch === epochs - 1) {
+    if ((epoch + 1) % 2 === 0 || epoch === epochs - 1) {
       console.log(
         `  Epoch ${epoch + 1}/${epochs} (lr=${lr.toExponential(2)}) | valLoss=${val.loss.toFixed(4)} top1=${(val.top1Acc * 100).toFixed(1)}% regret=${val.avgRegret.toFixed(3)}`
       );
@@ -1024,181 +1012,367 @@ function trainMlpCounterfactualMax(
   return bestSnapshot;
 }
 
-function quantizeMlp(mlp: FloatMlp): QuantizedMlpWeights {
-  const quantized: QuantizedMlpWeights = {
-    inputDim: mlp.inputDim,
-    hidden1: mlp.hidden1,
-    hidden2: mlp.hidden2,
-    outputDim: mlp.outputDim,
-    w1: encodeQuantizedTensor(mlp.w1),
-    b1: encodeQuantizedTensor(mlp.b1),
-    w2: encodeQuantizedTensor(mlp.w2),
-    b2: encodeQuantizedTensor(mlp.b2),
-    w3: encodeQuantizedTensor(mlp.w3),
-    b3: encodeQuantizedTensor(mlp.b3),
-  };
-  const dec = decodeQuantizedMlp(quantized);
-  const testOut = forwardLeakyMlpScalar(dec, new Float32Array(mlp.inputDim).fill(0.25));
-  if (!Number.isFinite(testOut)) throw new Error('Quantized Bisca MLP non-finite output');
-  return quantized;
-}
+function getGenSchedule(params: {
+  profile: 'smoke' | 'cloud';
+  generationsOverride?: number;
+  epochsOverride?: number;
+  worldsOverride?: number;
+  scale: number;
+}): {
+  generations: {
+    gen: number;
+    bidRounds: number;
+    playRounds: number;
+    epochs: number;
+    lrMax: number;
+    lrMin: number;
+  }[];
+  worlds: number;
+  totalGens: number;
+} {
+  const { profile, generationsOverride, epochsOverride, worldsOverride, scale } = params;
+  const isSmoke = profile === 'smoke';
+  const totalGens = generationsOverride ?? (isSmoke ? 2 : 12);
+  const worlds = worldsOverride ?? (isSmoke ? 2 : 12);
 
-function runWorkerScript(workerArgs: string[]): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const tsxCli = path.resolve('node_modules/tsx/dist/cli.mjs');
-    const scriptPath = path.resolve('scripts/trainBiscaMaestroRl.ts');
-    const child = spawn(process.execPath, [tsxCli, scriptPath, ...workerArgs], { stdio: 'inherit' });
-    child.on('exit', (code) => {
-      if (code === 0) resolve();
-      else reject(new Error(`Worker exited with code ${code}`));
-    });
-    child.on('error', reject);
-  });
-}
-
-function saveTempFloatMlp(filePath: string, mlp: FloatMlp): void {
-  fs.writeFileSync(
-    filePath,
-    JSON.stringify({
-      inputDim: mlp.inputDim,
-      hidden1: mlp.hidden1,
-      hidden2: mlp.hidden2,
-      outputDim: mlp.outputDim,
-      w1: Array.from(mlp.w1),
-      b1: Array.from(mlp.b1),
-      w2: Array.from(mlp.w2),
-      b2: Array.from(mlp.b2),
-      w3: Array.from(mlp.w3),
-      b3: Array.from(mlp.b3),
-    })
-  );
-}
-
-async function runMaster(startGen: number = 1): Promise<void> {
-  fs.mkdirSync(SCRATCH_DIR, { recursive: true });
-  const totalWorkers = 10;
-
-  let bidMlp = initMlp(MAESTRO_BID_FEATURE_DIM, HIDDEN1, HIDDEN2, createSeededRng(1337));
-  let playMlp = initMlp(MAESTRO_PLAY_Q_FEATURE_DIM, HIDDEN1, HIDDEN2, createSeededRng(7331));
-  const bidTmp = path.join(SCRATCH_DIR, 'bisca_bid_tmp.json');
-  const playTmp = path.join(SCRATCH_DIR, 'bisca_play_tmp.json');
-
-  if (startGen > 1) {
-    const loadedBid = loadFloatMlp(bidTmp);
-    const loadedPlay = loadFloatMlp(playTmp);
-    if (!loadedBid || !loadedPlay) {
-      throw new Error(`--startGen=${startGen} requires ${bidTmp} and ${playTmp}`);
+  const generations = [];
+  for (let g = 1; g <= totalGens; g++) {
+    let basePlay: number;
+    let baseBid: number;
+    let baseEpochs: number;
+    if (isSmoke) {
+      basePlay = g === 1 ? 300 : 200;
+      baseBid = g === 1 ? 300 : 200;
+      baseEpochs = 2;
+    } else {
+      basePlay = g === 1 ? 70000 : 45000;
+      baseBid = g === 1 ? 70000 : 45000;
+      baseEpochs = g === 1 ? 10 : 8;
     }
-    bidMlp = loadedBid;
-    playMlp = loadedPlay;
-    console.log(`Loaded warm-start weights for Gen ${startGen} from ${bidTmp} & ${playTmp}`);
+    const lrStart = 2.6e-3;
+    const lrEnd = 4.5e-4;
+    const frac = totalGens <= 1 ? 0 : Math.min(1, (g - 1) / Math.max(1, totalGens - 1));
+    const lrMax = lrStart * Math.pow(lrEnd / lrStart, frac);
+    generations.push({
+      gen: g,
+      playRounds: Math.max(1, Math.round(basePlay * scale)),
+      bidRounds: Math.max(1, Math.round(baseBid * scale)),
+      epochs: epochsOverride ?? baseEpochs,
+      lrMax,
+      lrMin: lrMax / 16,
+    });
+  }
+  return { generations, worlds, totalGens };
+}
+
+function readShardDir(dir: string, phase: 'play' | 'bid', dim: number): DecisionGroup[] {
+  if (!fs.existsSync(dir)) return [];
+  const prefix = `${phase}_s`;
+  const files = fs
+    .readdirSync(dir)
+    .filter((f) => f.startsWith(prefix) && f.endsWith('.bin'))
+    .sort();
+  let all: DecisionGroup[] = [];
+  for (const f of files) {
+    const fp = path.join(dir, f);
+    if (isShardValid(fp)) {
+      all = all.concat(readGroupsBinaryFast(fp, dim));
+    }
+  }
+  return all;
+}
+
+async function runMaster(args: Record<string, string>): Promise<void> {
+  const profile = (args.profile === 'smoke' ? 'smoke' : 'cloud') as 'smoke' | 'cloud';
+  const workers = Math.max(1, Number(args.workers ?? defaultWorkers()));
+  const checkpointDir = path.resolve(args.checkpointDir ?? '.train-runs/bisca');
+  const hidden1 = Number(args.hidden1 ?? '256');
+  const hidden2 = Number(args.hidden2 ?? '128');
+  const scale = Number(args.scale ?? '1');
+  const generationsOverride = args.generations ? Number(args.generations) : undefined;
+  const epochsOverride = args.epochs ? Number(args.epochs) : undefined;
+  const worldsOverride = args.worlds ? Number(args.worlds) : undefined;
+
+  const { generations, worlds, totalGens } = getGenSchedule({
+    profile,
+    generationsOverride,
+    epochsOverride,
+    worldsOverride,
+    scale,
+  });
+
+  const weightsDir = path.join(checkpointDir, 'weights');
+  const candidatesDir = path.join(checkpointDir, 'candidates');
+  const shardsRoot = path.join(checkpointDir, 'shards');
+  const donePath = path.join(checkpointDir, 'DONE');
+  const tmpDir = path.join(checkpointDir, 'tmp');
+  fs.mkdirSync(weightsDir, { recursive: true });
+  fs.mkdirSync(candidatesDir, { recursive: true });
+  fs.mkdirSync(shardsRoot, { recursive: true });
+  fs.mkdirSync(tmpDir, { recursive: true });
+
+  let bidMlp = initMlp(MAESTRO_BID_FEATURE_DIM, hidden1, hidden2, createSeededRng(1337));
+  let playMlp = initMlp(MAESTRO_PLAY_Q_FEATURE_DIM, hidden1, hidden2, createSeededRng(7331));
+  let completedGen = 0;
+  let resumePlayDone = false;
+
+  const existingState = loadTrainState(checkpointDir);
+  if (existingState) {
+    if (existingState.hidden1 !== hidden1 || existingState.hidden2 !== hidden2) {
+      throw new Error(
+        `Checkpoint architecture mismatch: saved ${existingState.hidden1}->${existingState.hidden2}, requested ${hidden1}->${hidden2}`
+      );
+    }
+    completedGen = existingState.completedGen;
+    if (completedGen >= totalGens) {
+      console.log(
+        `[Bisca] Training già completo (${completedGen}/${totalGens} gen in ${checkpointDir}).`
+      );
+      if (!fs.existsSync(donePath)) fs.writeFileSync(donePath, `${completedGen}\n`, 'utf8');
+      return;
+    }
+    if (fs.existsSync(donePath)) {
+      try {
+        fs.unlinkSync(donePath);
+      } catch {
+        // ignore
+      }
+    }
+    if (completedGen > 0) {
+      const prevBundlePath = path.join(weightsDir, `gen${completedGen}.float.json`);
+      const prevBundle = loadJson<BiscaWeightBundleJson>(prevBundlePath);
+      if (!prevBundle) {
+        throw new Error(`Missing checkpoint bundle for resume: ${prevBundlePath}`);
+      }
+      bidMlp = deserializeFloatMlp(prevBundle.bid);
+      playMlp = deserializeFloatMlp(prevBundle.play);
+      console.log(
+        `[Bisca] Resume from gen ${completedGen + 1}/${totalGens} (loaded ${prevBundlePath}, arch ${hidden1}->${hidden2})`
+      );
+    }
+    if (existingState.partial?.gen === completedGen + 1 && existingState.partial.playDone) {
+      const partialPlayPath = path.join(weightsDir, `gen${completedGen + 1}.play.float.json`);
+      const partialPlay = loadJson<SerializedFloatMlp>(partialPlayPath);
+      if (partialPlay) {
+        playMlp = deserializeFloatMlp(partialPlay);
+        resumePlayDone = true;
+        console.log(`[Bisca] Resuming gen ${completedGen + 1} at BID phase (loaded ${partialPlayPath})`);
+      }
+    }
   }
 
-  const generations = [
-    { gen: 1, bidRounds: 24000, playRounds: 22000, epochs: 10, lrMax: 2.6e-3, lrMin: 1.5e-4 },
-    { gen: 2, bidRounds: 22000, playRounds: 20000, epochs: 10, lrMax: 1.4e-3, lrMin: 1.0e-4 },
-    { gen: 3, bidRounds: 16000, playRounds: 8500, epochs: 8, lrMax: 9.0e-4, lrMin: 6.0e-5 },
-  ];
+  const shardsPerGen = Math.max(1, workers * 2);
+  console.log(
+    `[Bisca v2] profile=${profile} arch=(${MAESTRO_BID_FEATURE_DIM},${MAESTRO_PLAY_Q_FEATURE_DIM})->${hidden1}->${hidden2}->1 workers=${workers} shards=${shardsPerGen} worlds=${worlds} gens=${totalGens} dir=${checkpointDir}`
+  );
+
+  const curBidTmp = path.join(tmpDir, 'cur_bid.json');
+  const curPlayTmp = path.join(tmpDir, 'cur_play.json');
 
   for (const cfg of generations) {
-    if (cfg.gen < startGen) continue;
+    if (cfg.gen <= completedGen) continue;
+    const genShardDir = path.join(shardsRoot, `g${cfg.gen}`);
+    fs.mkdirSync(genShardDir, { recursive: true });
+
+    const leaguePaths: string[] = [];
+    const maxLeagueGen = cfg.gen - 2; // exclude current net (gen - 1)
+    for (let j = Math.max(1, maxLeagueGen - 3); j <= maxLeagueGen; j++) {
+      const lp = path.join(weightsDir, `gen${j}.float.json`);
+      if (fs.existsSync(lp)) leaguePaths.push(lp);
+    }
+
+    const skipPlay = resumePlayDone && cfg.gen === completedGen + 1;
+    resumePlayDone = false;
+
     if (cfg.gen > 1) {
-      saveTempFloatMlp(bidTmp, bidMlp);
-      saveTempFloatMlp(playTmp, playMlp);
+      saveJsonAtomic(curBidTmp, serializeFloatMlp(bidMlp));
+      saveJsonAtomic(curPlayTmp, serializeFloatMlp(playMlp));
     }
 
-    // 1. Train Play Q-Net
-    {
+    // 1. PLAY phase
+    if (!skipPlay) {
       const t0 = Date.now();
-      console.log(`\n=== Bisca PLAY RL Generation ${cfg.gen} (${cfg.playRounds} rounds across ${totalWorkers} workers) ===`);
-      const perWorker = Math.ceil(cfg.playRounds / totalWorkers);
+      console.log(
+        `\n=== Bisca PLAY RL Generation ${cfg.gen}/${totalGens} (${cfg.playRounds} rounds, worlds=${worlds}, ${shardsPerGen} shards @ ${workers} workers) ===`
+      );
+      const perShard = Math.ceil(cfg.playRounds / shardsPerGen);
       const shardPaths: string[] = [];
-      const promises: Promise<void>[] = [];
-      for (let s = 0; s < totalWorkers; s++) {
-        const sp = path.join(SCRATCH_DIR, `bisca_play_g${cfg.gen}_s${s}.bin`);
+      const tasks: (() => Promise<void>)[] = [];
+      for (let s = 0; s < shardsPerGen; s++) {
+        const sp = path.join(genShardDir, `play_s${String(s).padStart(3, '0')}.bin`);
         shardPaths.push(sp);
-        const wArgs = ['--worker', '--phase=play', `--gen=${cfg.gen}`, `--shard=${s}`, `--rounds=${perWorker}`, `--out=${sp}`];
+        if (isShardValid(sp)) continue;
+        const wArgs = [
+          '--worker',
+          '--phase=play',
+          `--gen=${cfg.gen}`,
+          `--totalGens=${totalGens}`,
+          `--shard=${s}`,
+          `--rounds=${perShard}`,
+          `--worlds=${worlds}`,
+          `--out=${sp}`,
+        ];
         if (cfg.gen > 1) {
-          wArgs.push(`--bidWeights=${bidTmp}`, `--playWeights=${playTmp}`);
+          wArgs.push(`--bidWeights=${curBidTmp}`, `--playWeights=${curPlayTmp}`);
         }
-        promises.push(runWorkerScript(wArgs));
+        if (leaguePaths.length > 0) {
+          wArgs.push(`--leagueWeights=${leaguePaths.join(',')}`);
+        }
+        tasks.push(() => spawnTsxWorker(SCRIPT_REL, wArgs));
       }
-      await Promise.all(promises);
+      if (tasks.length < shardsPerGen) {
+        console.log(`  Skipping ${shardsPerGen - tasks.length}/${shardsPerGen} already completed PLAY shards`);
+      }
+      if (tasks.length > 0) await runPool(tasks, workers);
+      const dataSec = ((Date.now() - t0) / 1000).toFixed(1);
+
       let allGroups: DecisionGroup[] = [];
       for (const sp of shardPaths) {
-        allGroups = allGroups.concat(readGroupsBinary(sp, MAESTRO_PLAY_Q_FEATURE_DIM));
-        try { fs.unlinkSync(sp); } catch { /* ignore */ }
+        allGroups = allGroups.concat(readGroupsBinaryFast(sp, MAESTRO_PLAY_Q_FEATURE_DIM));
       }
-      const samples = allGroups.reduce((acc, g) => acc + g.m, 0);
-      console.log(`Play data in ${((Date.now() - t0) / 1000).toFixed(1)}s: ${allGroups.length} groups (${samples} pairs)`);
+      const newCount = allGroups.length;
+      const newSamples = allGroups.reduce((acc, g) => acc + g.m, 0);
+      let replayCount = 0;
+      if (cfg.gen > 1) {
+        const prevGroups = readShardDir(path.join(shardsRoot, `g${cfg.gen - 1}`), 'play', MAESTRO_PLAY_Q_FEATURE_DIM);
+        const replay = sampleReplayGroups(prevGroups, 0.5, 61000 + cfg.gen);
+        replayCount = replay.length;
+        if (replay.length > 0) allGroups = allGroups.concat(replay);
+      }
+      const totalSamples = allGroups.reduce((acc, g) => acc + g.m, 0);
+      console.log(
+        `  Play data in ${dataSec}s: ${newCount} new groups (${newSamples} pairs) + ${replayCount} replay = ${allGroups.length} groups (${totalSamples} pairs)`
+      );
+
+      const tTrain = Date.now();
       playMlp = trainMlpCounterfactualMax(playMlp, allGroups, cfg.epochs, cfg.lrMax, cfg.lrMin, 3100 + cfg.gen);
+      assertMlpFinite(playMlp, `Bisca PLAY gen${cfg.gen}`);
+      console.log(`  Play training Gen ${cfg.gen} completed in ${((Date.now() - tTrain) / 1000).toFixed(1)}s`);
+
+      saveJsonAtomic(path.join(weightsDir, `gen${cfg.gen}.play.float.json`), serializeFloatMlp(playMlp));
+      saveTrainState(checkpointDir, {
+        version: 2,
+        game: 'bisca',
+        hidden1,
+        hidden2,
+        completedGen,
+        partial: { gen: cfg.gen, playDone: true },
+      });
     }
 
-    // 2. Train Bid Net using updated Play Q-Net when gen >= 2!
-    if (cfg.gen >= 1) {
-      if (cfg.gen > 1) saveTempFloatMlp(playTmp, playMlp);
-      const t0 = Date.now();
-      console.log(`\n=== Bisca BID RL Generation ${cfg.gen} (${cfg.bidRounds} rounds across ${totalWorkers} workers) ===`);
-      const perWorker = Math.ceil(cfg.bidRounds / totalWorkers);
-      const shardPaths: string[] = [];
-      const promises: Promise<void>[] = [];
-      for (let s = 0; s < totalWorkers; s++) {
-        const sp = path.join(SCRATCH_DIR, `bisca_bid_g${cfg.gen}_s${s}.bin`);
-        shardPaths.push(sp);
-        const wArgs = ['--worker', '--phase=bid', `--gen=${cfg.gen}`, `--shard=${s}`, `--rounds=${perWorker}`, `--out=${sp}`];
-        if (cfg.gen > 1) {
-          wArgs.push(`--bidWeights=${bidTmp}`, `--playWeights=${playTmp}`);
-        }
-        promises.push(runWorkerScript(wArgs));
+    // 2. BID phase (uses updated playMlp when gen > 1)
+    {
+      if (cfg.gen > 1) {
+        saveJsonAtomic(curPlayTmp, serializeFloatMlp(playMlp));
       }
-      await Promise.all(promises);
+      const t0 = Date.now();
+      console.log(
+        `\n=== Bisca BID RL Generation ${cfg.gen}/${totalGens} (${cfg.bidRounds} rounds, worlds=${worlds}, ${shardsPerGen} shards @ ${workers} workers) ===`
+      );
+      const perShard = Math.ceil(cfg.bidRounds / shardsPerGen);
+      const shardPaths: string[] = [];
+      const tasks: (() => Promise<void>)[] = [];
+      for (let s = 0; s < shardsPerGen; s++) {
+        const sp = path.join(genShardDir, `bid_s${String(s).padStart(3, '0')}.bin`);
+        shardPaths.push(sp);
+        if (isShardValid(sp)) continue;
+        const wArgs = [
+          '--worker',
+          '--phase=bid',
+          `--gen=${cfg.gen}`,
+          `--totalGens=${totalGens}`,
+          `--shard=${s}`,
+          `--rounds=${perShard}`,
+          `--worlds=${worlds}`,
+          `--out=${sp}`,
+        ];
+        if (cfg.gen > 1) {
+          wArgs.push(`--bidWeights=${curBidTmp}`, `--playWeights=${curPlayTmp}`);
+        }
+        if (leaguePaths.length > 0) {
+          wArgs.push(`--leagueWeights=${leaguePaths.join(',')}`);
+        }
+        tasks.push(() => spawnTsxWorker(SCRIPT_REL, wArgs));
+      }
+      if (tasks.length < shardsPerGen) {
+        console.log(`  Skipping ${shardsPerGen - tasks.length}/${shardsPerGen} already completed BID shards`);
+      }
+      if (tasks.length > 0) await runPool(tasks, workers);
+      const dataSec = ((Date.now() - t0) / 1000).toFixed(1);
+
       let allGroups: DecisionGroup[] = [];
       for (const sp of shardPaths) {
-        allGroups = allGroups.concat(readGroupsBinary(sp, MAESTRO_BID_FEATURE_DIM));
-        try { fs.unlinkSync(sp); } catch { /* ignore */ }
+        allGroups = allGroups.concat(readGroupsBinaryFast(sp, MAESTRO_BID_FEATURE_DIM));
       }
-      const samples = allGroups.reduce((acc, g) => acc + g.m, 0);
-      console.log(`Bid data in ${((Date.now() - t0) / 1000).toFixed(1)}s: ${allGroups.length} groups (${samples} pairs)`);
+      const newCount = allGroups.length;
+      const newSamples = allGroups.reduce((acc, g) => acc + g.m, 0);
+      let replayCount = 0;
+      if (cfg.gen > 1) {
+        const prevGroups = readShardDir(path.join(shardsRoot, `g${cfg.gen - 1}`), 'bid', MAESTRO_BID_FEATURE_DIM);
+        const replay = sampleReplayGroups(prevGroups, 0.5, 71000 + cfg.gen);
+        replayCount = replay.length;
+        if (replay.length > 0) allGroups = allGroups.concat(replay);
+      }
+      const totalSamples = allGroups.reduce((acc, g) => acc + g.m, 0);
+      console.log(
+        `  Bid data in ${dataSec}s: ${newCount} new groups (${newSamples} pairs) + ${replayCount} replay = ${allGroups.length} groups (${totalSamples} pairs)`
+      );
+
+      const tTrain = Date.now();
       bidMlp = trainMlpCounterfactualMax(bidMlp, allGroups, cfg.epochs, cfg.lrMax, cfg.lrMin, 4100 + cfg.gen);
+      assertMlpFinite(bidMlp, `Bisca BID gen${cfg.gen}`);
+      console.log(`  Bid training Gen ${cfg.gen} completed in ${((Date.now() - tTrain) / 1000).toFixed(1)}s`);
+    }
+
+    // Save completed generation bundle & candidate
+    const bundle: BiscaWeightBundleJson = {
+      bid: serializeFloatMlp(bidMlp),
+      play: serializeFloatMlp(playMlp),
+    };
+    saveJsonAtomic(path.join(weightsDir, `gen${cfg.gen}.float.json`), bundle);
+    saveJsonAtomic(path.join(candidatesDir, `gen${cfg.gen}.json`), {
+      game: 'bisca',
+      gen: cfg.gen,
+      bid: quantizeMlp(bidMlp),
+      play: quantizeMlp(playMlp),
+    });
+
+    completedGen = cfg.gen;
+    saveTrainState(checkpointDir, {
+      version: 2,
+      game: 'bisca',
+      hidden1,
+      hidden2,
+      completedGen,
+    });
+
+    if (cfg.gen >= 3) {
+      const oldDir = path.join(shardsRoot, `g${cfg.gen - 2}`);
+      try {
+        fs.rmSync(oldDir, { recursive: true, force: true });
+      } catch {
+        // ignore cleanup error
+      }
     }
   }
 
-  for (const tmp of [bidTmp, playTmp]) {
-    try { fs.unlinkSync(tmp); } catch { /* ignore */ }
+  for (const tmp of [curBidTmp, curPlayTmp]) {
+    try {
+      fs.unlinkSync(tmp);
+    } catch {
+      // ignore
+    }
   }
 
-  const content = `import type { QuantizedMlpWeights } from '../rlMlp';
-
-/**
- * Counterfactual Deep Monte Carlo Self-Play Networks for Bisca Maestro.
- * Architectures (LeakyReLU, Int16-Base64 quantized):
- * - MAESTRO_BID_WEIGHTS: ${bidMlp.inputDim} -> ${bidMlp.hidden1} -> ${bidMlp.hidden2} -> ${bidMlp.outputDim}
- * - MAESTRO_PLAY_Q_WEIGHTS: ${playMlp.inputDim} -> ${playMlp.hidden1} -> ${playMlp.hidden2} -> ${playMlp.outputDim}
- * Auto-generated by scripts/trainBiscaMaestroRl.ts.
- */
-export const MAESTRO_BID_WEIGHTS: QuantizedMlpWeights = ${JSON.stringify(quantizeMlp(bidMlp), null, 2)};
-
-export const MAESTRO_PLAY_Q_WEIGHTS: QuantizedMlpWeights = ${JSON.stringify(quantizeMlp(playMlp), null, 2)};
-`;
-  fs.writeFileSync(WEIGHTS_OUT_PATH, content, 'utf8');
-  const sizeKb = (fs.statSync(WEIGHTS_OUT_PATH).size / 1024).toFixed(1);
-  console.log(`Saved quantized Bisca Maestro weights to ${WEIGHTS_OUT_PATH} (${sizeKb} KB)`);
+  fs.writeFileSync(donePath, `${completedGen}\n`, 'utf8');
+  console.log(`\n[Bisca v2] Completed ${completedGen}/${totalGens} generations -> ${candidatesDir}`);
 }
 
-const argv = process.argv.slice(2);
-if (argv.includes('--worker')) {
-  const argMap: Record<string, string> = {};
-  for (const a of argv) {
-    if (a.startsWith('--') && a.includes('=')) {
-      const idx = a.indexOf('=');
-      argMap[a.slice(2, idx)] = a.slice(idx + 1);
-    }
-  }
-  runWorkerShard(argMap);
+const args = parseArgs(process.argv.slice(2));
+if (args.worker === 'true') {
+  runWorkerShard(args);
 } else {
-  const startGenArg = argv.find((a) => a.startsWith('--startGen='));
-  const startGen = startGenArg ? Number(startGenArg.slice('--startGen='.length)) : 1;
-  runMaster(startGen).catch((err) => {
+  runMaster(args).catch((err) => {
     console.error(err);
     process.exit(1);
   });

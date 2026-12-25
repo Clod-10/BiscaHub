@@ -157,7 +157,7 @@ export function buildTressetteBayesianProfile(
   };
 }
 
-function computeWorldBayesianWeight(
+export function computeWorldBayesianWeight(
   hands: readonly (readonly FastCard[])[],
   profile: TressetteBayesianProfile
 ): number {
@@ -763,6 +763,7 @@ export interface TressetteMaestroTuneParams {
   workerBudgetMs?: number;
   workerStage1Scale?: number;
   workerPly2Target?: number;
+  qNet?: DecodedMlp;
 }
 
 /**
@@ -809,7 +810,7 @@ export function chooseTressetteMaestroPlay(
   const trick = getCurrentTrickState(state);
   const neutralTraits = getTressettePersonalityTraits('', false);
 
-  const qValues = scoreTressetteCandidatesWithQNet(getDecodedTressetteQNet(), {
+  const qValues = scoreTressetteCandidatesWithQNet(tune?.qNet ?? getDecodedTressetteQNet(), {
     state,
     info,
     profile,
