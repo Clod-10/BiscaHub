@@ -2066,10 +2066,16 @@ def render_dashboard(
                         delta_raw = ""
 
                     bar_s = diverging_bar(r["score"], pal)
-                    lines.append(
-                        f"             Gen {r['gen']:2d}: {bar_s} {score_pct_raw} (±{r['ci95'] * 100:.1f}%)  "
+                    is_best = r["gen"] == best_row["gen"]
+                    gen_lbl = f"Gen {r['gen']:2d}:"
+                    rest_txt = (
+                        f"{score_pct_raw} (±{r['ci95'] * 100:.1f}%)  "
                         f"{elo_raw}{delta_raw:<26} [{tag}]"
                     )
+                    if is_best:
+                        gen_lbl = pal.bold(gen_lbl)
+                        rest_txt = pal.bold(rest_txt)
+                    lines.append(f"             {gen_lbl} {bar_s} {rest_txt}")
 
                 if best_row.get("elo") is not None:
                     best_elo_str = f"{best_row['elo']} ELO"
@@ -2089,7 +2095,7 @@ def render_dashboard(
                         f"Gen {best_row['gen']} ({best_elo_str}, "
                         f"{best_row['score'] * 100:.1f}% ± {best_row['ci95'] * 100:.1f}%)"
                     )
-                best_col = pal.green(best_summary) if best_row["elo_delta"] >= 0 else pal.red(best_summary)
+                best_col = pal.bold_green(best_summary) if best_row["elo_delta"] >= 0 else pal.bold_red(best_summary)
                 lines.append(f"             Migliore: {best_col}")
 
             if lat_verdict is not None:
