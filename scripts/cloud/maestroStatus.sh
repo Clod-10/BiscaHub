@@ -125,11 +125,11 @@ run_vs_prod_sync() {
     if [[ "$g" == "tressette" ]]; then
       prod_boards="${BOARDS_OVERRIDE:-24}"
       prod_seed=770999
-      weights_rel="src/games/tressette/tressetteMaestroWeights.ts"
+      weights_rel="src/games/tressette/tressetteRlWeights.ts"
     else
       prod_boards="${BOARDS_OVERRIDE:-60}"
       prod_seed=780999
-      weights_rel="src/games/bisca/biscaMaestroWeights.ts"
+      weights_rel="src/games/bisca/biscaMaestroRlWeights.ts"
     fi
 
     local weights_path="${REPO_DIR}/${weights_rel}"
