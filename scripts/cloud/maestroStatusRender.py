@@ -681,6 +681,14 @@ def _estimate_data_sec(
     return DEFAULT_DATA_GN_SEC[key]
 
 
+def gen_pair_ratio(game: str, gen: int) -> float:
+    if gen <= 1:
+        return 1.0
+    if game == "tressette":
+        return 0.89 if gen == 2 else 0.73
+    return 0.91 if gen == 2 else 0.77
+
+
 def _estimate_phase_train_sec(
     game: str,
     phase: str,
@@ -707,6 +715,19 @@ def _estimate_phase_train_sec(
     if rec and rec.get("total_pairs") and rec.get("total_epochs"):
         return rate * float(rec["total_pairs"]) * float(rec["total_epochs"]), is_proxy
 
+    proj_epochs = default_epochs_for_gen(gen, parsed["profile"])
+
+    # For gen >= 3, prefer average measured total_pairs from previous gen >= 3 phases of same type
+    if gen >= 3:
+        measured_g3_pairs = [
+            float(r["total_pairs"])
+            for (g, ph), r in phases.items()
+            if g >= 3 and ph == phase and r.get("total_pairs")
+        ]
+        if measured_g3_pairs:
+            avg_pairs = sum(measured_g3_pairs) / len(measured_g3_pairs)
+            return rate * avg_pairs * proj_epochs, is_proxy
+
     # Otherwise project from gen 1 pair count of same phase (or play proxy for bisca bid)
     base_pairs = ref_g1_pairs
     if base_pairs is None:
@@ -720,16 +741,90 @@ def _estimate_phase_train_sec(
     if base_pairs is None:
         return None, True
 
-    proj_epochs = default_epochs_for_gen(gen, parsed["profile"])
     if gen == 1:
         proj_pairs = base_pairs
     else:
-        # Scale pairs using theoretical replay/round factor relative to g1 epochs (10 -> 8)
-        g1_ep = default_epochs_for_gen(1, parsed["profile"])
-        target_ratio = gen_scale_factor(gen) * (g1_ep / max(1, proj_epochs))
-        proj_pairs = base_pairs * target_ratio
+        proj_pairs = base_pairs * gen_pair_ratio(game, gen)
 
-    return rate * proj_pairs * proj_epochs, True
+    return rate * proj_pairs * proj_epochs, is_proxy
+
+
+def build_phase_history_lines(
+    phases: Dict[Tuple[int, str], Dict[str, Any]],
+    phase: str,
+    total_gens: int,
+    cur_gen: int,
+    cur_phase: str,
+    done: bool,
+    shards_done: int,
+    shards_per_gen: int,
+    profile: str,
+) -> List[str]:
+    out: List[str] = []
+    gens = sorted(
+        {
+            g
+            for (g, ph), r in phases.items()
+            if ph == phase and (r.get("epochs") or r.get("init") or (g == cur_gen and ph == cur_phase and not done))
+        }
+    )
+    if not gens:
+        return out
+
+    g1_init = (phases.get((1, phase)) or {}).get("init")
+    if g1_init:
+        col_t = f"top1 {g1_init['top1']:4.1f}%".ljust(20)
+        col_r = f"reg {g1_init['regret']:.3f}".ljust(18)
+        col_l = f"loss {g1_init['valLoss']:.4f}"
+        out.append(f"Inizio  : {col_t} | {col_r} | {col_l}")
+
+    prev_ref = g1_init
+    last_seen_ep: Optional[Dict[str, Any]] = None
+    for g in gens:
+        rec = phases.get((g, phase))
+        if rec is None:
+            continue
+        eps = rec.get("epochs") or []
+        if eps:
+            ep = eps[-1]
+            last_seen_ep = ep
+            if prev_ref is not None:
+                d_t = ep["top1"] - prev_ref["top1"]
+                d_r = ep["regret"] - prev_ref["regret"]
+                d_l = ep["valLoss"] - prev_ref["valLoss"]
+                col_t = f"top1 {ep['top1']:4.1f}% ({d_t:+.1f})".ljust(20)
+                col_r = f"reg {ep['regret']:.3f} ({d_r:+.3f})".ljust(18)
+                col_l = f"loss {ep['valLoss']:.4f} ({d_l:+.4f})".ljust(21)
+            else:
+                col_t = f"top1 {ep['top1']:4.1f}%".ljust(20)
+                col_r = f"reg {ep['regret']:.3f}".ljust(18)
+                col_l = f"loss {ep['valLoss']:.4f}".ljust(21)
+
+            if rec.get("completed") and rec.get("train_sec") is not None:
+                tag = fmt_dur(float(rec.get("data_sec") or 0.0) + float(rec["train_sec"]))
+            else:
+                tag = f"Ep {ep['epoch']}/{ep['total']}"
+            out.append(f"Gen {g:2d}  : {col_t} | {col_r} | {col_l}  [{tag}]")
+            prev_ref = ep
+        elif g == cur_gen and phase == cur_phase and not done:
+            if rec.get("data_sec") is None:
+                out.append(f"Gen {g:2d}  : generazione dati     [shard {shards_done}/{shards_per_gen}]")
+            else:
+                tot_ep = rec.get("total_epochs", default_epochs_for_gen(g, profile))
+                out.append(f"Gen {g:2d}  : dati pronti ({rec['data_sec']:.1f}s)  [Ep 0/{tot_ep}]")
+
+    if g1_init and last_seen_ep:
+        d_t = last_seen_ep["top1"] - g1_init["top1"]
+        d_r = last_seen_ep["regret"] - g1_init["regret"]
+        d_l = last_seen_ep["valLoss"] - g1_init["valLoss"]
+        reg_pct_s = f" ({(d_r / g1_init['regret']) * 100.0:+.0f}%)" if g1_init["regret"] > 0 else ""
+        loss_pct_s = f" ({(d_l / g1_init['valLoss']) * 100.0:+.0f}%)" if g1_init["valLoss"] > 0 else ""
+        col_t = f"top1 {d_t:+.1f}%".ljust(20)
+        col_r = f"reg {d_r:+.3f}{reg_pct_s}".ljust(18)
+        col_l = f"loss {d_l:+.4f}{loss_pct_s}"
+        out.append(f"Totale  : {col_t} | {col_r} | {col_l}")
+
+    return out
 
 
 def analyze_game_training(
@@ -763,6 +858,7 @@ def analyze_game_training(
             "trend_line": None,
             "gen_times_line": None,
             "history_lines": [],
+            "history_sections": [],
             "cur_gen": 0,
             "total_gens": total_gens,
             "profile": profile,
@@ -784,8 +880,9 @@ def analyze_game_training(
         elapsed_total = (ref_ts - train_start_ts).total_seconds()
         elapsed_train = elapsed_total - float(g1_rec["data_sec"])
         if elapsed_train >= 30.0:
-            # Add ~0.5 epoch cushion for time between last logged epoch and file sync
-            eff_epochs = float(g1_rec["last_epoch"]) + (0.5 if train_meta_ts is None else 0.25)
+            # Epochs are logged every 2 (2, 4, 6, 8, 10): midpoint between k and k+2
+            tot_ep = float(g1_rec.get("total_epochs", default_epochs_for_gen(1, profile)))
+            eff_epochs = min(tot_ep, float(g1_rec["last_epoch"]) + 1.0)
             fallback_rate = elapsed_train / (float(g1_rec["total_pairs"]) * eff_epochs)
 
     # Determine active generation & phase
@@ -865,15 +962,24 @@ def analyze_game_training(
                 if t_est is not None:
                     total_sec += d_est + t_est
 
+    has_g2_data = any(
+        g >= 2 and r.get("data_sec") is not None
+        for (g, _), r in phases.items()
+    )
+    if total_gens >= 2 and not has_g2_data and not parsed["done"]:
+        any_provisional = True
+
     if parsed["done"]:
         pct = 100.0
         eta_sec: Optional[float] = 0.0
         any_provisional = False
     elif all_have_train_est and total_sec > 0:
-        pct = max(0.0, min(99.5, (done_sec / total_sec) * 100.0))
         raw_rem = max(0.0, total_sec - done_sec)
         if vm_running and sync_age_sec is not None and sync_age_sec > 0:
-            raw_rem = max(0.0, raw_rem - min(sync_age_sec, 300.0))
+            adj = min(min(sync_age_sec, 300.0), raw_rem)
+            raw_rem -= adj
+            done_sec = min(total_sec, done_sec + adj)
+        pct = max(0.0, min(99.5, (done_sec / total_sec) * 100.0))
         eta_sec = raw_rem
     else:
         pct = max(0.0, min(99.0, (weight_done / max(1e-9, weight_total)) * 100.0))
@@ -969,133 +1075,29 @@ def analyze_game_training(
                 gen_durs.append(f"G{g} {fmt_dur(tot_g)}")
     gen_times_line = " | ".join(gen_durs[-4:]) if gen_durs else None
 
-    # Full gen-by-gen history (from Gen 1 Init up to current gen)
-    history_lines: List[str] = []
-    gens_with_data = sorted({g for (g, _), r in phases.items() if r.get("epochs") or r.get("init") or (g == cur_gen and not parsed["done"])})
+    # Full gen-by-gen history sections with deltas on all 3 metrics (top1, reg, loss)
+    history_sections: List[Tuple[str, List[str]]] = []
     if game == "tressette":
-        g1_init = (phases.get((1, "play")) or {}).get("init")
-        if g1_init:
-            history_lines.append(
-                f"Inizio  : top1 {g1_init['top1']:4.1f}% | reg {g1_init['regret']:.3f} | loss {g1_init['valLoss']:.4f}"
-            )
-        prev_ref = g1_init
-        last_seen_ep: Optional[Dict[str, Any]] = None
-        for g in gens_with_data:
-            rec = phases.get((g, "play"))
-            if rec is None:
-                continue
-            eps = rec.get("epochs") or []
-            if eps:
-                ep = eps[-1]
-                last_seen_ep = ep
-                if prev_ref is not None:
-                    d_t = ep["top1"] - prev_ref["top1"]
-                    d_r = ep["regret"] - prev_ref["regret"]
-                    dt_str = f" ({d_t:+.1f})"
-                    dr_str = f" ({d_r:+.3f})"
-                else:
-                    dt_str = ""
-                    dr_str = ""
-                if rec.get("completed") and rec.get("train_sec") is not None:
-                    tag = fmt_dur(float(rec.get("data_sec") or 0.0) + float(rec["train_sec"]))
-                else:
-                    tag = f"Ep {ep['epoch']}/{ep['total']}"
-                history_lines.append(
-                    f"Gen {g:2d}  : top1 {ep['top1']:4.1f}%{dt_str} | reg {ep['regret']:.3f}{dr_str} | loss {ep['valLoss']:.4f}  [{tag}]"
-                )
-                prev_ref = ep
-            elif g == cur_gen and not parsed["done"]:
-                if rec.get("data_sec") is None:
-                    history_lines.append(
-                        f"Gen {g:2d}  : generazione dati  [shard {shards_done}/{shards_per_gen}]"
-                    )
-                else:
-                    history_lines.append(
-                        f"Gen {g:2d}  : dati pronti ({rec['data_sec']:.1f}s)  [Ep 0/{rec.get('total_epochs', 10)}]"
-                    )
-        if g1_init and last_seen_ep:
-            d_t = last_seen_ep["top1"] - g1_init["top1"]
-            d_r = last_seen_ep["regret"] - g1_init["regret"]
-            d_l = last_seen_ep["valLoss"] - g1_init["valLoss"]
-            reg_pct_str = ""
-            if g1_init["regret"] > 0:
-                reg_pct = (d_r / g1_init["regret"]) * 100.0
-                reg_pct_str = f" ({reg_pct:+.0f}%)"
-            history_lines.append(
-                f"Totale  : top1 {d_t:+.1f}% | reg {d_r:+.3f}{reg_pct_str} | loss {d_l:+.4f}"
-            )
+        play_lines = build_phase_history_lines(
+            phases, "play", total_gens, cur_gen, cur_phase, parsed["done"], shards_done, shards_per_gen, profile
+        )
+        if play_lines:
+            history_sections.append(("Storico gen-per-gen", play_lines))
     else:
-        g1_p_init = (phases.get((1, "play")) or {}).get("init")
-        g1_b_init = (phases.get((1, "bid")) or {}).get("init")
-        init_parts: List[str] = []
-        if g1_p_init:
-            init_parts.append(f"PLAY {g1_p_init['top1']:.1f}% reg {g1_p_init['regret']:.2f}")
-        if g1_b_init:
-            init_parts.append(f"BID {g1_b_init['top1']:.1f}% reg {g1_b_init['regret']:.2f}")
-        if init_parts:
-            history_lines.append(f"Inizio  : {' | '.join(init_parts)}")
+        play_lines = build_phase_history_lines(
+            phases, "play", total_gens, cur_gen, cur_phase, parsed["done"], shards_done, shards_per_gen, profile
+        )
+        bid_lines = build_phase_history_lines(
+            phases, "bid", total_gens, cur_gen, cur_phase, parsed["done"], shards_done, shards_per_gen, profile
+        )
+        if play_lines:
+            history_sections.append(("Storico PLAY (gen-per-gen)", play_lines))
+        if bid_lines:
+            history_sections.append(("Storico BID  (gen-per-gen)", bid_lines))
+        elif play_lines and not parsed["done"]:
+            history_sections.append(("Storico BID  (gen-per-gen)", ["(in attesa fine PLAY Gen 1)"]))
 
-        prev_p = g1_p_init
-        prev_b = g1_b_init
-        last_p: Optional[Dict[str, Any]] = None
-        last_b: Optional[Dict[str, Any]] = None
-        for g in gens_with_data:
-            rp = phases.get((g, "play"))
-            rb = phases.get((g, "bid"))
-            segs: List[str] = []
-            # PLAY segment
-            if rp and rp.get("epochs"):
-                ep = rp["epochs"][-1]
-                last_p = ep
-                d_str = f" ({ep['top1'] - prev_p['top1']:+.1f})" if prev_p else ""
-                ep_tag = "" if rp.get("completed") else f" [Ep {ep['epoch']}/{ep['total']}]"
-                segs.append(f"PLAY {ep['top1']:.1f}%{d_str} reg {ep['regret']:.2f}{ep_tag}")
-                prev_p = ep
-            elif g == cur_gen and cur_phase == "play" and rp and not parsed["done"]:
-                if rp.get("data_sec") is None:
-                    segs.append(f"PLAY shard {shards_done}/{shards_per_gen}")
-                else:
-                    segs.append(f"PLAY Ep 0/{rp.get('total_epochs', 10)}")
-            # BID segment
-            if rb and rb.get("epochs"):
-                eb = rb["epochs"][-1]
-                last_b = eb
-                d_str = f" ({eb['top1'] - prev_b['top1']:+.1f})" if prev_b else ""
-                ep_tag = "" if rb.get("completed") else f" [Ep {eb['epoch']}/{eb['total']}]"
-                segs.append(f"BID {eb['top1']:.1f}%{d_str} reg {eb['regret']:.2f}{ep_tag}")
-                prev_b = eb
-            elif g == cur_gen and cur_phase == "bid" and rb and not parsed["done"]:
-                if rb.get("data_sec") is None:
-                    segs.append(f"BID shard {shards_done}/{shards_per_gen}")
-                else:
-                    segs.append(f"BID Ep 0/{rb.get('total_epochs', 10)}")
-            if not segs:
-                continue
-            both_done = (
-                rp and rb and rp.get("completed") and rb.get("completed")
-                and rp.get("train_sec") is not None and rb.get("train_sec") is not None
-            )
-            if both_done:
-                tot_g = (
-                    float(rp.get("data_sec") or 0.0) + float(rp["train_sec"])
-                    + float(rb.get("data_sec") or 0.0) + float(rb["train_sec"])
-                )
-                tag_g = f"  [{fmt_dur(tot_g)}]"
-            else:
-                tag_g = ""
-            history_lines.append(f"Gen {g:2d}  : {' | '.join(segs)}{tag_g}")
-
-        tot_parts: List[str] = []
-        if g1_p_init and last_p:
-            dt = last_p["top1"] - g1_p_init["top1"]
-            rpct = ((last_p["regret"] - g1_p_init["regret"]) / g1_p_init["regret"] * 100.0) if g1_p_init["regret"] > 0 else 0.0
-            tot_parts.append(f"PLAY {dt:+.1f}% reg {rpct:+.0f}%")
-        if g1_b_init and last_b:
-            dt = last_b["top1"] - g1_b_init["top1"]
-            rpct = ((last_b["regret"] - g1_b_init["regret"]) / g1_b_init["regret"] * 100.0) if g1_b_init["regret"] > 0 else 0.0
-            tot_parts.append(f"BID {dt:+.1f}% reg {rpct:+.0f}%")
-        if tot_parts:
-            history_lines.append(f"Totale  : {' | '.join(tot_parts)}")
+    history_lines: List[str] = [ln for _, sec_lines in history_sections for ln in sec_lines]
 
     return {
         "game": game,
@@ -1110,6 +1112,7 @@ def analyze_game_training(
         "trend_line": trend_line,
         "gen_times_line": gen_times_line,
         "history_lines": history_lines,
+        "history_sections": history_sections,
         "cur_gen": cur_gen,
         "total_gens": total_gens,
         "profile": profile,
@@ -1436,9 +1439,14 @@ def render_dashboard(data_dir: Path, now_utc: datetime, vs_prod_dir: Optional[Pa
     calib_info: Dict[str, Dict[str, Any]] = {}
     vs_prod_info: Dict[str, Tuple[List[Dict[str, Any]], Optional[int]]] = {}
 
+    ref_now = last_sync_dt if (not vm["running"] and last_sync_dt is not None) else now_utc
+
     for g in ("tressette", "bisca"):
         parsed_t = parse_train_log(g, data_dir / f"{g}_train.log", data_dir / f"{g}_state.json")
         t_meta = extract_updated_ts(data_dir / f"{g}_train_meta.json")
+        game_sync_age = (
+            max(0.0, (now_utc - t_meta).total_seconds()) if t_meta is not None else sync_age_sec
+        )
         games_info[g] = analyze_game_training(
             game=g,
             parsed=parsed_t,
@@ -1448,7 +1456,7 @@ def render_dashboard(data_dir: Path, now_utc: datetime, vs_prod_dir: Optional[Pa
             now_utc=now_utc,
             vm_running=vm["running"],
             resumed_vm=mlog["resumed_vm"],
-            sync_age_sec=sync_age_sec,
+            sync_age_sec=game_sync_age,
         )
         prof = parsed_t["profile"]
         eval_info[g] = analyze_eval(
@@ -1456,7 +1464,7 @@ def render_dashboard(data_dir: Path, now_utc: datetime, vs_prod_dir: Optional[Pa
             data_dir / f"{g}_eval.log",
             data_dir / f"{g}_eval_report.json",
             mlog["start_ts"].get(f"eval_{g}"),
-            now_utc,
+            ref_now,
             prof,
         )
         calib_info[g] = analyze_calib(
@@ -1464,7 +1472,7 @@ def render_dashboard(data_dir: Path, now_utc: datetime, vs_prod_dir: Optional[Pa
             data_dir / f"{g}_calib.log",
             data_dir / f"{g}_calib_report.json",
             mlog["start_ts"].get(f"calib_{g}"),
-            now_utc,
+            ref_now,
             prof,
         )
         vs_prod_info[g] = collect_vs_prod_rows(
@@ -1524,14 +1532,14 @@ def render_dashboard(data_dir: Path, now_utc: datetime, vs_prod_dir: Optional[Pa
             and max(gt["total_est_sec"], gb["total_est_sec"]) > 60.0
         )
         if has_real_train_tot:
-            # Weight phases using real wall-clock estimates
-            train_tot = max(gt["total_est_sec"], gb["total_est_sec"])
-            grand_tot = train_tot + eval_tot + calib_tot
-            global_pct = (
-                (train_pct_avg / 100.0) * train_tot
-                + (eval_pct / 100.0) * eval_tot
-                + (calib_pct / 100.0) * calib_tot
-            ) / grand_tot * 100.0
+            # Wall-clock bottleneck progress for parallel training
+            train_wall_total = max(gt["total_est_sec"], gb["total_est_sec"])
+            train_wall_rem = 0.0 if train_both_done else max(gt["eta_sec"], gb["eta_sec"])
+            train_wall_done = max(0.0, train_wall_total - train_wall_rem)
+            eval_done = sum((e["pct"] / 100.0) * e["total_est_sec"] for e in eval_info.values())
+            calib_done = sum((c["pct"] / 100.0) * c["total_est_sec"] for c in calib_info.values())
+            grand_tot = train_wall_total + eval_tot + calib_tot
+            global_pct = (train_wall_done + eval_done + calib_done) / grand_tot * 100.0
         else:
             global_pct = 0.88 * train_pct_avg + 0.07 * eval_pct + 0.05 * calib_pct
         global_pct = max(0.0, min(99.5, global_pct))
@@ -1619,10 +1627,11 @@ def render_dashboard(data_dir: Path, now_utc: datetime, vs_prod_dir: Optional[Pa
                 lines.append(f"           ETA training: ~{fmt_dur(info['eta_sec'])}{prov}")
             else:
                 lines.append(f"           ETA training: {info.get('eta_hint', 'in calcolo')}")
-        if info.get("history_lines"):
-            lines.append("           Storico gen-per-gen:")
-            for hl in info["history_lines"]:
-                lines.append(f"             {hl}")
+        if info.get("history_sections"):
+            for sec_title, sec_lines in info["history_sections"]:
+                lines.append(f"           {sec_title}:")
+                for hl in sec_lines:
+                    lines.append(f"             {hl}")
         elif info["metrics_line"]:
             lines.append(f"           Metriche: {info['metrics_line']}")
 
