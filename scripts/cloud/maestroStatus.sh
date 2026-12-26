@@ -10,6 +10,7 @@ CACHE_DIR="${HOME}/.cache/biscahub-maestro-vsprod"
 MODE="dashboard"
 WATCH_SEC=120
 DO_VS_PROD=0
+FORCE_VS_PROD=0
 BOARDS_OVERRIDE=""
 
 while [[ $# -gt 0 ]]; do
@@ -18,8 +19,13 @@ while [[ $# -gt 0 ]]; do
       MODE="raw"
       shift
       ;;
-    --vs-prod)
+    --vs-prod|--prod)
       DO_VS_PROD=1
+      shift
+      ;;
+    --vs-prod-all|--prodall)
+      DO_VS_PROD=1
+      FORCE_VS_PROD=1
       shift
       ;;
     --boards)
@@ -59,9 +65,13 @@ Uso: bash scripts/cloud/maestroStatus.sh [opzioni]
 
 Opzioni:
   (nessuna)       Mostra dashboard compatta con %, storico gen-per-gen ed ETA
-  --vs-prod       Sfida dal vivo ogni nuova generazione contro il Maestro pre-VM
-                  (con cache locale: ogni gen viene testata una sola volta)
-  --boards=N      Forza il numero di board per --vs-prod (default: 24 tressette, 80 bisca)
+  --vs-prod, --prod
+                  Sfida dal vivo solo le nuove generazioni contro il Maestro pre-VM
+                  (usa cache locale: ogni gen viene testata una sola volta)
+  --vs-prod-all, --prodall
+                  Risimula da zero baseline pre-VM e tutte le generazioni senza cache
+                  (nuove partite, salvate poi in cache per i successivi --prod)
+  --boards=N      Forza il numero di board per --prod / --prodall (default: 24 tressette, 80 bisca)
   --watch [sec]   Aggiorna automaticamente ogni N secondi (default: 120, min: 15)
   --raw           Mostra la coda grezza dei log (utile per debug)
   -h, --help      Mostra questo messaggio
@@ -121,16 +131,29 @@ run_vs_prod_sync() {
   if [[ "$workers" -lt 1 ]]; then workers=1; fi
 
   for g in tressette bisca; do
-    local prod_boards prod_seed weights_rel
+    local base_seed prod_boards boards seed weights_rel
     if [[ "$g" == "tressette" ]]; then
+      base_seed=770001
       prod_boards="${BOARDS_OVERRIDE:-24}"
-      prod_seed=770999
+      boards="${BOARDS_OVERRIDE:-24}"
       weights_rel="src/games/tressette/tressetteRlWeights.ts"
     else
+      base_seed=780001
       prod_boards="${BOARDS_OVERRIDE:-60}"
-      prod_seed=780999
+      boards="${BOARDS_OVERRIDE:-80}"
       weights_rel="src/games/bisca/biscaMaestroRlWeights.ts"
     fi
+
+    local seed_file="${CACHE_DIR}/${g}_seed.txt"
+    if [[ "$FORCE_VS_PROD" -eq 1 ]]; then
+      seed="$(( base_seed + ($(date +%s) % 50000) + 1 ))"
+      printf '%s\n' "$seed" >"$seed_file"
+    elif [[ -f "$seed_file" ]] && [[ "$(cat "$seed_file" 2>/dev/null || true)" =~ ^[0-9]+$ ]]; then
+      seed="$(cat "$seed_file")"
+    else
+      seed="$base_seed"
+    fi
+    local prod_seed=$(( seed + 998 ))
 
     local weights_path="${REPO_DIR}/${weights_rel}"
     if [[ -f "$weights_path" ]]; then
@@ -147,8 +170,8 @@ PY
       if [[ -f "$prod_ver_file" ]]; then
         cached_prod_ver="$(cat "$prod_ver_file" 2>/dev/null || true)"
       fi
-      if [[ ! -s "$prod_json" || "$cached_prod_ver" != "$prod_ver" ]]; then
-        echo "Misurazione baseline ELO Maestro pre-VM per ${g} (${prod_boards} board vs Avanzato=2000, una sola volta)..."
+      if [[ "$FORCE_VS_PROD" -eq 1 || ! -s "$prod_json" || "$cached_prod_ver" != "$prod_ver" ]]; then
+        echo "Misurazione baseline ELO Maestro pre-VM per ${g} (${prod_boards} board vs Avanzato=2000)..."
         (
           cd "$REPO_DIR"
           node node_modules/tsx/dist/cli.mjs scripts/benchMaestro.ts \
@@ -169,15 +192,6 @@ PY
     if ! gcloud storage ls -l "gs://${BUCKET}/checkpoints/${g}/candidates/" >"$ls_file" 2>/dev/null; then
       echo "Nessun candidato ancora presente su GCS per ${g}."
       continue
-    fi
-
-    local boards seed
-    if [[ "$g" == "tressette" ]]; then
-      boards="${BOARDS_OVERRIDE:-24}"
-      seed=770001
-    else
-      boards="${BOARDS_OVERRIDE:-80}"
-      seed=780001
     fi
 
     local list_out
@@ -218,7 +232,7 @@ PY
       if [[ -f "$out_ver" ]]; then
         cached_ver="$(cat "$out_ver" 2>/dev/null || true)"
       fi
-      if [[ -s "$out_json" && "$cached_ver" == "$ver" ]]; then
+      if [[ "$FORCE_VS_PROD" -eq 0 && -s "$out_json" && "$cached_ver" == "$ver" ]]; then
         continue
       fi
 
@@ -242,6 +256,7 @@ PY
       rm -f "$cand_file"
     done <<< "$list_out"
   done
+  FORCE_VS_PROD=0
 }
 
 run_raw() {
