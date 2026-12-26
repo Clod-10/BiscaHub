@@ -186,11 +186,7 @@ def progress_bar(pct: float, width: int = 20, pal: Optional[Palette] = None, col
         full_part = "#" * filled
         empty_part = "." * (width - filled)
     if pal and pal.enabled:
-        if color_fn is not None:
-            full_part = color_fn(full_part)
-        else:
-            full_part = pal.green(full_part) if clamped >= 99.9 else pal.cyan(full_part)
-        empty_part = pal.dim(empty_part)
+        full_part = color_fn(full_part) if color_fn is not None else pal.cyan(full_part)
     return full_part + empty_part
 
 
@@ -211,19 +207,23 @@ def diverging_bar(score: float, pal: Palette, half_width: int = 6) -> str:
         right_fill = fill_ch * full_cells + (("▌" if utf8 else "#") if (has_half and full_cells < half_width) else "")
         right_empty = empty_ch * max(0, half_width - len(right_fill))
         if pal.enabled:
-            return pal.dim(left_raw) + pal.dim("|") + pal.green(right_fill) + pal.dim(right_empty)
+            return left_raw + "|" + pal.green(right_fill) + right_empty
         return left_raw + "|" + right_fill + right_empty
     else:
         left_fill = (("▐" if utf8 else "#") if (has_half and full_cells < half_width) else "") + fill_ch * full_cells
         left_empty = empty_ch * max(0, half_width - len(left_fill))
         right_raw = empty_ch * half_width
         if pal.enabled:
-            return pal.dim(left_empty) + pal.red(left_fill) + pal.dim("|") + pal.dim(right_raw)
+            return left_empty + pal.red(left_fill) + "|" + right_raw
         return left_empty + left_fill + "|" + right_raw
 
 
-def evaluate_server_latency(latencies: List[Dict[str, Any]]) -> Optional[Tuple[str, str]]:
-    """Valuta se i tempi di risposta rientrano nei limiti server senza stampare ms."""
+def _fmt_ms_val(val: float) -> str:
+    return f"{val:.2f}" if val < 1.0 else f"{val:.1f}"
+
+
+def evaluate_server_latency(latencies: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """Valuta i tempi di risposta rispetto ai limiti Cloudflare Worker (12 / 25 ms)."""
     avgs: List[float] = []
     p95s: List[float] = []
     for lat in latencies:
@@ -244,10 +244,29 @@ def evaluate_server_latency(latencies: List[Dict[str, Any]]) -> Optional[Tuple[s
     worst_avg = max(avgs) if avgs else 0.0
     worst_p95 = max(p95s) if p95s else 0.0
     if worst_avg <= 12.0 and worst_p95 <= 25.0:
-        return ("ok", "OK (ampiamente nei limiti)")
-    if worst_avg <= 16.0 and worst_p95 <= 35.0:
-        return ("warn", "ATTENZIONE (vicino al limite)")
-    return ("bad", "FUORI LIMITE")
+        level, badge = "ok", "OK"
+    elif worst_avg <= 16.0 and worst_p95 <= 35.0:
+        level, badge = "warn", "ATTENZIONE"
+    else:
+        level, badge = "bad", "FUORI LIMITE"
+    return {
+        "level": level,
+        "badge": badge,
+        "avg": worst_avg,
+        "p95": worst_p95,
+    }
+
+
+def format_server_latency(info: Dict[str, Any], pal: Palette) -> str:
+    badge = info["badge"]
+    if info["level"] == "ok":
+        badge_disp = pal.green(badge)
+    elif info["level"] == "warn":
+        badge_disp = pal.yellow(badge)
+    else:
+        badge_disp = pal.red(badge)
+    details = f"(media {_fmt_ms_val(info['avg'])} ms, p95 {_fmt_ms_val(info['p95'])} ms | limite: 12 / 25 ms)"
+    return f"{badge_disp} {details}"
 
 
 def merge_bench_files(target_path: Path, new_path: Path, seed_str: Optional[str]) -> int:
@@ -1544,19 +1563,15 @@ def collect_game_latencies(
 
 
 def _colorize_history_line(line: str, pal: Palette) -> str:
-    if not pal.enabled:
+    if not pal.enabled or not line.startswith("Totale  :"):
         return line
-    if line.startswith("Inizio  :"):
-        return pal.dim(line)
-    if line.startswith("(in attesa"):
-        return pal.dim(line)
 
     def color_delta(m: re.Match[str], higher_is_better: bool) -> str:
         raw = m.group(0)
         sign = m.group(1)
         val = float(m.group(2))
         if abs(val) < 1e-9:
-            return pal.dim(raw)
+            return raw
         is_good = (sign == "+") if higher_is_better else (sign == "-")
         return pal.green(raw) if is_good else pal.red(raw)
 
@@ -1569,10 +1584,7 @@ def _colorize_history_line(line: str, pal: Palette) -> str:
             out_parts.append(re.sub(r"([+-])(\d+(?:\.\d+)?)%?", lambda m: color_delta(m, False), part))
         else:
             out_parts.append(part)
-    res = "|".join(out_parts)
-    if line.startswith("Totale  :"):
-        return pal.bold(res)
-    return res
+    return "|".join(out_parts)
 
 
 def analyze_eval(
@@ -1920,15 +1932,14 @@ def render_dashboard(
 
     lines: List[str] = []
     sep = "─" * 62 if can_utf8_bars() else "-" * 62
-    sep_disp = pal.dim(sep)
-    lines.append(sep_disp)
-    lines.append(pal.bold_cyan(f"  BISCAHUB MAESTRO · STATO PIPELINE ({now_str} IT)"))
-    lines.append(sep_disp)
+    lines.append(sep)
+    lines.append(pal.bold(f"  BISCAHUB MAESTRO · STATO PIPELINE ({now_str} IT)"))
+    lines.append(sep)
 
     # 1. VM & cost header
     if vm["active"]:
         spot_tag = " Spot" if vm["is_spot"] else ""
-        st_txt = pal.bold_green(vm["status"]) if vm["running"] else pal.bold_yellow(vm["status"])
+        st_txt = pal.bold_green(vm["status"]) if vm["running"] else pal.yellow(vm["status"])
         lines.append(
             f"VM:        {st_txt} ({vm['machine']}{spot_tag}, {vm['zone']})"
         )
@@ -1952,7 +1963,7 @@ def render_dashboard(
             and sync_age_sec > 720
         ):
             lines.append(
-                pal.yellow(f"Nota:      nessun sync GCS da {fmt_dur(sync_age_sec)} (atteso ogni 5m).")
+                f"Nota:      nessun sync GCS da {fmt_dur(sync_age_sec)} (atteso ogni 5m)."
             )
     else:
         if pipeline_done:
@@ -1969,10 +1980,10 @@ def render_dashboard(
     # 2. Global progress
     lines.append("")
     lines.append(
-        f"{pal.bold('PIPELINE')}   [{progress_bar(global_pct, pal=pal)}]  {global_pct:5.1f}%  · {pal.cyan(current_phase_label)}"
+        f"{pal.bold('PIPELINE')}   [{progress_bar(global_pct, pal=pal)}]  {global_pct:5.1f}%  · {current_phase_label}"
     )
     if pipeline_done:
-        lines.append(f"ETA:       {pal.bold_green('completata!')}")
+        lines.append("ETA:       completata!")
     elif total_rem is None:
         lines.append("ETA:       in calcolo (attesa prime epoche completate)")
     else:
@@ -1990,7 +2001,7 @@ def render_dashboard(
             f"{pal.bold(lbl)} [{progress_bar(info['pct'], pal=pal)}]  {info['pct']:5.1f}%  · {info['status_line']}"
         )
         if info["done"]:
-            lines.append(f"           {pal.green('Training completato')}")
+            lines.append("           Training completato")
         elif info["started"]:
             if info["eta_sec"] is not None:
                 prov = " (stima iniziale)" if info["provisional"] else ""
@@ -2037,15 +2048,12 @@ def render_dashboard(
                         tag = "eval finale"
 
                     score_pct_raw = f"{r['score'] * 100:4.1f}%"
-                    score_pct_col = pal.green(score_pct_raw) if r["score"] >= 0.50 else pal.red(score_pct_raw)
-
                     if r.get("elo") is not None:
                         elo_raw = f"{r['elo']} ELO"
                     elif prod_elo_info:
                         elo_raw = f"~{prod_elo_info['elo'] + r['elo_delta']} ELO"
                     else:
                         elo_raw = f"{r['elo_delta']:+d} ELO"
-                    elo_col = pal.green(elo_raw) if r["elo_delta"] >= 0 else pal.red(elo_raw)
 
                     if prod_elo_info:
                         deltas = [f"{r['elo_delta']:+d} vs pre-VM"]
@@ -2056,14 +2064,11 @@ def render_dashboard(
                         delta_raw = f" ({r['step_delta']:+d} vs G{r['prev_gen']})"
                     else:
                         delta_raw = ""
-                    delta_col = pad_visible(delta_raw, 26)
-                    if r["elo_delta"] >= 0 and pal.enabled:
-                        delta_col = pal.green(delta_raw) + (" " * max(0, 26 - len(delta_raw)))
 
                     bar_s = diverging_bar(r["score"], pal)
                     lines.append(
-                        f"             Gen {r['gen']:2d}: {bar_s} {score_pct_col} (±{r['ci95'] * 100:.1f}%)  "
-                        f"{elo_col}{delta_col} {pal.dim('[' + tag + ']')}"
+                        f"             Gen {r['gen']:2d}: {bar_s} {score_pct_raw} (±{r['ci95'] * 100:.1f}%)  "
+                        f"{elo_raw}{delta_raw:<26} [{tag}]"
                     )
 
                 if best_row.get("elo") is not None:
@@ -2084,13 +2089,11 @@ def render_dashboard(
                         f"Gen {best_row['gen']} ({best_elo_str}, "
                         f"{best_row['score'] * 100:.1f}% ± {best_row['ci95'] * 100:.1f}%)"
                     )
-                best_col = pal.bold_green(best_summary) if best_row["elo_delta"] >= 0 else pal.bold_yellow(best_summary)
+                best_col = pal.green(best_summary) if best_row["elo_delta"] >= 0 else pal.red(best_summary)
                 lines.append(f"             Migliore: {best_col}")
 
             if lat_verdict is not None:
-                lvl, txt = lat_verdict
-                v_col = pal.green(txt) if lvl == "ok" else (pal.yellow(txt) if lvl == "warn" else pal.bold_red(txt))
-                lines.append(f"             Tempi server: {v_col}")
+                lines.append(f"             Tempi server: {format_server_latency(lat_verdict, pal)}")
 
             if vp6_rows:
                 parts6 = []
@@ -2098,8 +2101,7 @@ def render_dashboard(
                     b6 = f" {r6['boards']}b" if r6.get("boards") else ""
                     tag6 = f"live{b6}" if r6["source"] == "live" else "eval"
                     sc6 = f"{r6['score'] * 100:.1f}%"
-                    sc6_col = pal.green(sc6) if r6["score"] >= 0.50 else pal.red(sc6)
-                    parts6.append(f"G{r6['gen']} {sc6_col} (±{r6['ci95'] * 100:.1f}%, {r6['elo_delta']:+d} ELO) [{tag6}]")
+                    parts6.append(f"G{r6['gen']} {sc6} (±{r6['ci95'] * 100:.1f}%, {r6['elo_delta']:+d} ELO) [{tag6}]")
                 lines.append(f"             6p vs pre-VM: {' | '.join(parts6)}")
 
     # 4. Evaluation & Calibration (mostrate solo quando avviate o completate)
@@ -2113,7 +2115,7 @@ def render_dashboard(
             for g in ("tressette", "bisca"):
                 e = eval_info[g]
                 if e["state"] == "done":
-                    eval_parts.append(f"{GAME_LABELS[g]} {pal.green('OK')} ({e['summary']})")
+                    eval_parts.append(f"{GAME_LABELS[g]} OK ({e['summary']})")
                 elif e["state"] == "running":
                     eval_parts.append(
                         f"{GAME_LABELS[g]} {e['pct']:.0f}% · {e['summary']} (ETA ~{fmt_dur(e['eta_sec'])})"
@@ -2126,7 +2128,7 @@ def render_dashboard(
             for g in ("tressette", "bisca"):
                 c = calib_info[g]
                 if c["state"] == "done":
-                    calib_parts.append(f"{GAME_LABELS[g]} {pal.green('OK')} ({c['summary']})")
+                    calib_parts.append(f"{GAME_LABELS[g]} OK ({c['summary']})")
                 elif c["state"] == "running":
                     calib_parts.append(
                         f"{GAME_LABELS[g]} {c['pct']:.0f}% · {c['summary']} (ETA ~{fmt_dur(c['eta_sec'])})"
@@ -2160,8 +2162,8 @@ def render_dashboard(
         s6 = float(h6.get("score") or 0.5)
         c6 = float(h6.get("ci95") or 0.0)
         lat_v = evaluate_server_latency(collect_game_latencies(g, data_dir / f"{g}_eval_report.json", vs_prod_dir))
-        lat_ok = lat_v is None or lat_v[0] == "ok"
-        lat_bad = lat_v is not None and lat_v[0] == "bad"
+        lat_ok = lat_v is None or lat_v["level"] == "ok"
+        lat_bad = lat_v is not None and lat_v["level"] == "bad"
         sig_4p = (s4 - c4) > 0.50
         ok_6p = (s6 + c6) >= 0.495
 
@@ -2175,7 +2177,7 @@ def render_dashboard(
         elo_part = ""
         if prod.get("elo") is not None and va.get("elo") is not None:
             elo_part = f" | ELO {prod['elo']} → {va['elo']}"
-        lat_part = f" | tempi server: {lat_v[1]}" if lat_v is not None else ""
+        lat_part = f" | tempi server: {format_server_latency(lat_v, pal)}" if lat_v is not None else ""
         verdict_lines.append(
             f"  {GAME_LABELS[g].ljust(10)} {badge} · Gen {best_fin.get('gen')} "
             f"(4p {s4 * 100:.1f}% ±{c4 * 100:.1f}%, 6p {s6 * 100:.1f}%){elo_part}{lat_part}"
@@ -2189,14 +2191,7 @@ def render_dashboard(
                     return f"{name} n/d"
                 v = int(val)
                 d = v - target
-                d_txt = f"{d:+d}"
-                if abs(d) <= 25:
-                    d_txt = pal.green(d_txt)
-                elif abs(d) <= 60:
-                    d_txt = pal.yellow(d_txt)
-                else:
-                    d_txt = pal.red(d_txt)
-                return f"{name} {v} ({d_txt} vs {target})"
+                return f"{name} {v} ({d:+d} vs {target})"
             verdict_lines.append(
                 f"             Calibrazione: {fmt_target('Principiante', est.get('principiante'), 1000)} | "
                 f"{fmt_target('Intermedio', est.get('intermedio'), 1500)} | Avanzato 2000"
@@ -2210,13 +2205,13 @@ def render_dashboard(
     # 6. Actionable footer banner
     if pipeline_done:
         lines.append("")
-        lines.append(sep_disp)
-        lines.append(pal.bold_green("  PIPELINE COMPLETATA! Per scaricare report e pesi esegui:"))
+        lines.append(sep)
+        lines.append(pal.bold("  PIPELINE COMPLETATA! Per scaricare report e pesi esegui:"))
         lines.append("  bash scripts/cloud/shareResults.sh")
-        lines.append(sep_disp)
+        lines.append(sep)
     elif not vm["active"]:
         lines.append("")
-        lines.append(sep_disp)
+        lines.append(sep)
         if mlog["fatal_error"]:
             lines.append(pal.bold_red("  ATTENZIONE: la VM si è fermata per ERRORE FATALE."))
             for err_l in mlog["error_lines"][:3]:
@@ -2227,9 +2222,9 @@ def render_dashboard(
             lines.append("  (probabile preemption Spot o limite maxRunDuration raggiunto).")
             lines.append("  I checkpoint sono al sicuro su GCS. Per riprendere esegui:")
             lines.append("  bash scripts/cloud/launchMaestroVm.sh")
-        lines.append(sep_disp)
+        lines.append(sep)
     else:
-        lines.append(sep_disp)
+        lines.append(sep)
 
     return "\n".join(lines)
 
