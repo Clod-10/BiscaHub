@@ -121,6 +121,50 @@ run_vs_prod_sync() {
   if [[ "$workers" -lt 1 ]]; then workers=1; fi
 
   for g in tressette bisca; do
+    local prod_boards prod_seed weights_rel
+    if [[ "$g" == "tressette" ]]; then
+      prod_boards="${BOARDS_OVERRIDE:-24}"
+      prod_seed=770999
+      weights_rel="src/games/tressette/tressetteMaestroWeights.ts"
+    else
+      prod_boards="${BOARDS_OVERRIDE:-60}"
+      prod_seed=780999
+      weights_rel="src/games/bisca/biscaMaestroWeights.ts"
+    fi
+
+    local weights_path="${REPO_DIR}/${weights_rel}"
+    if [[ -f "$weights_path" ]]; then
+      local prod_json="${CACHE_DIR}/${g}_prod_elo.json"
+      local prod_ver_file="${CACHE_DIR}/${g}_prod_elo.ver"
+      local prod_ver
+      prod_ver="$("$PY_BIN" - "$weights_path" "$prod_boards" <<'PY'
+import hashlib, sys
+h = hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest()[:12]
+print(f"{sys.argv[2]}:{h}")
+PY
+)"
+      local cached_prod_ver=""
+      if [[ -f "$prod_ver_file" ]]; then
+        cached_prod_ver="$(cat "$prod_ver_file" 2>/dev/null || true)"
+      fi
+      if [[ ! -s "$prod_json" || "$cached_prod_ver" != "$prod_ver" ]]; then
+        echo "Misurazione baseline ELO Maestro pre-VM per ${g} (${prod_boards} board vs Avanzato=2000, una sola volta)..."
+        (
+          cd "$REPO_DIR"
+          node node_modules/tsx/dist/cli.mjs scripts/benchMaestro.ts \
+            --game="$g" \
+            --mode=vsAvanzato \
+            --players=4 \
+            --boards="$prod_boards" \
+            --seed="$prod_seed" \
+            --env=worker \
+            --workers="$workers" \
+            --json="$prod_json" >/dev/null
+        )
+        printf '%s\n' "$prod_ver" >"$prod_ver_file"
+      fi
+    fi
+
     local ls_file="${tmp_cand_dir}/${g}_cands.txt"
     if ! gcloud storage ls -l "gs://${BUCKET}/checkpoints/${g}/candidates/" >"$ls_file" 2>/dev/null; then
       echo "Nessun candidato ancora presente su GCS per ${g}."

@@ -1135,14 +1135,14 @@ def collect_vs_prod_rows(
     eval_log_path: Path,
     eval_report_path: Path,
     vs_prod_dir: Optional[Path],
-) -> Tuple[List[Dict[str, Any]], Optional[int]]:
+) -> Tuple[List[Dict[str, Any]], Optional[Dict[str, Any]]]:
     """Raccoglie i confronti h2h 4p gen-per-gen contro il Maestro pre-VM.
 
     Priorità sorgenti: live (cache --vs-prod) < screen (eval) < final (eval).
     """
     priority = {"live": 1, "screen": 2, "final": 3}
     by_gen: Dict[int, Dict[str, Any]] = {}
-    prod_elo: Optional[int] = None
+    prod_elo_info: Optional[Dict[str, Any]] = None
 
     def upsert(gen: int, score: float, ci95: float, source: str, **extra: Any) -> None:
         existing = by_gen.get(gen)
@@ -1160,6 +1160,16 @@ def collect_vs_prod_rows(
 
     # 1. Cached live results from --vs-prod
     if vs_prod_dir is not None and vs_prod_dir.is_dir():
+        prod_file = vs_prod_dir / f"{game}_prod_elo.json"
+        if prod_file.is_file():
+            pobj = read_json(prod_file)
+            if isinstance(pobj, dict) and pobj.get("elo") is not None:
+                prod_elo_info = {
+                    "elo": int(pobj["elo"]),
+                    "source": "live",
+                    "boards": int(pobj.get("boards") or 0),
+                }
+
         pat = re.compile(rf"^{re.escape(game)}_gen(\d+)\.json$")
         for p in sorted(vs_prod_dir.iterdir()):
             m = pat.match(p.name)
@@ -1186,7 +1196,7 @@ def collect_vs_prod_rows(
                 continue
             mp = EVAL_PROD_ROW_RE.search(line)
             if mp:
-                prod_elo = int(mp.group(3))
+                prod_elo_info = {"elo": int(mp.group(3)), "source": "eval", "boards": 0}
                 continue
             mf = EVAL_FULL_ROW_RE.search(line)
             if mf:
@@ -1204,7 +1214,11 @@ def collect_vs_prod_rows(
     if isinstance(report, dict):
         prod = report.get("productionVsAvanzato4p")
         if isinstance(prod, dict) and prod.get("elo") is not None:
-            prod_elo = int(prod["elo"])
+            prod_elo_info = {
+                "elo": int(prod["elo"]),
+                "source": "eval",
+                "boards": int(prod.get("boards") or 0),
+            }
         for s in report.get("screening") or []:
             if isinstance(s, dict) and s.get("gen") is not None and s.get("score") is not None:
                 upsert(int(s["gen"]), float(s["score"]), float(s.get("ci95") or 0.0), "screen")
@@ -1225,12 +1239,13 @@ def collect_vs_prod_rows(
 
     rows = [by_gen[g] for g in sorted(by_gen.keys())]
     prev_elo: Optional[int] = None
+    prev_gen: Optional[int] = None
     for row in rows:
         row["step_delta"] = (row["elo_delta"] - prev_elo) if prev_elo is not None else None
         row["prev_gen"] = prev_gen if prev_elo is not None else None
         prev_elo = row["elo_delta"]
         prev_gen = row["gen"]
-    return rows, prod_elo
+    return rows, prod_elo_info
 
 
 def analyze_eval(
@@ -1443,7 +1458,7 @@ def render_dashboard(data_dir: Path, now_utc: datetime, vs_prod_dir: Optional[Pa
     games_info: Dict[str, Dict[str, Any]] = {}
     eval_info: Dict[str, Dict[str, Any]] = {}
     calib_info: Dict[str, Dict[str, Any]] = {}
-    vs_prod_info: Dict[str, Tuple[List[Dict[str, Any]], Optional[int]]] = {}
+    vs_prod_info: Dict[str, Tuple[List[Dict[str, Any]], Optional[Dict[str, Any]]]] = {}
 
     ref_now = last_sync_dt if (not vm["running"] and last_sync_dt is not None) else now_utc
 
@@ -1641,32 +1656,79 @@ def render_dashboard(data_dir: Path, now_utc: datetime, vs_prod_dir: Optional[Pa
         elif info["metrics_line"]:
             lines.append(f"           Metriche: {info['metrics_line']}")
 
-        vp_rows, prod_elo = vs_prod_info[g]
-        if vp_rows:
-            lines.append("           vs Maestro pre-VM (4p testa-a-testa, parità = 50.0% / +0 ELO):")
-            best_row = max(vp_rows, key=lambda r: r["score"])
-            for r in vp_rows:
-                step_str = ""
-                if r.get("step_delta") is not None and r.get("prev_gen") is not None:
-                    step_str = f" ({r['step_delta']:+d} vs G{r['prev_gen']})"
-                if r["source"] == "live":
-                    b = r.get("boards")
-                    tag = f"live {b}b" if b else "live"
-                elif r["source"] == "screen":
-                    tag = "eval screen"
-                else:
-                    tag = "eval finale"
+        vp_rows, prod_elo_info = vs_prod_info[g]
+        if vp_rows or prod_elo_info:
+            if prod_elo_info and prod_elo_info["source"] == "eval":
                 lines.append(
-                    f"             Gen {r['gen']:2d}: {r['score'] * 100:4.1f}% (±{r['ci95'] * 100:.1f}%)  "
-                    f"{r['elo_delta']:+d} ELO{step_str:<16} [{tag}]"
+                    f"           vs Maestro pre-VM ({prod_elo_info['elo']} ELO ufficiale, Avanzato=2000):"
                 )
-            best_summary = (
-                f"Gen {best_row['gen']} ({best_row['elo_delta']:+d} ELO, "
-                f"{best_row['score'] * 100:.1f}% ± {best_row['ci95'] * 100:.1f}%)"
-            )
-            if prod_elo is not None and best_row.get("elo") is not None:
-                best_summary += f" | ELO pre-VM {prod_elo} → {best_row['elo']}"
-            lines.append(f"             Migliore vs pre-VM: {best_summary}")
+            elif prod_elo_info:
+                b_txt = f" {prod_elo_info['boards']}b" if prod_elo_info.get("boards") else ""
+                lines.append(
+                    f"           vs Maestro pre-VM (~{prod_elo_info['elo']} ELO, stima live{b_txt}, Avanzato=2000):"
+                )
+            else:
+                lines.append("           vs Maestro pre-VM (4p testa-a-testa, parità = 50.0% / +0 ELO):")
+
+            if vp_rows:
+                best_row = max(
+                    vp_rows,
+                    key=lambda r: (
+                        r["elo"]
+                        if r.get("elo") is not None
+                        else ((prod_elo_info["elo"] + r["elo_delta"]) if prod_elo_info else r["elo_delta"])
+                    ),
+                )
+                for r in vp_rows:
+                    if r["source"] == "live":
+                        b = r.get("boards")
+                        tag = f"live {b}b" if b else "live"
+                    elif r["source"] == "screen":
+                        tag = "eval screen"
+                    else:
+                        tag = "eval finale"
+
+                    if r.get("elo") is not None:
+                        elo_str = f"{r['elo']} ELO"
+                    elif prod_elo_info:
+                        elo_str = f"~{prod_elo_info['elo'] + r['elo_delta']} ELO"
+                    else:
+                        elo_str = f"{r['elo_delta']:+d} ELO"
+
+                    if prod_elo_info:
+                        deltas = [f"{r['elo_delta']:+d} vs pre-VM"]
+                        if r.get("step_delta") is not None and r.get("prev_gen") is not None:
+                            deltas.append(f"{r['step_delta']:+d} vs G{r['prev_gen']}")
+                        delta_str = f" ({', '.join(deltas)})"
+                    elif r.get("step_delta") is not None and r.get("prev_gen") is not None:
+                        delta_str = f" ({r['step_delta']:+d} vs G{r['prev_gen']})"
+                    else:
+                        delta_str = ""
+
+                    lines.append(
+                        f"             Gen {r['gen']:2d}: {r['score'] * 100:4.1f}% (±{r['ci95'] * 100:.1f}%)  "
+                        f"{elo_str}{delta_str:<26} [{tag}]"
+                    )
+
+                if best_row.get("elo") is not None:
+                    best_elo_str = f"{best_row['elo']} ELO"
+                elif prod_elo_info:
+                    best_elo_str = f"~{prod_elo_info['elo'] + best_row['elo_delta']} ELO"
+                else:
+                    best_elo_str = f"{best_row['elo_delta']:+d} ELO"
+
+                if prod_elo_info:
+                    pre_prefix = "" if prod_elo_info["source"] == "eval" else "~"
+                    best_summary = (
+                        f"Gen {best_row['gen']} ({best_elo_str}, "
+                        f"{best_row['elo_delta']:+d} vs pre-VM {pre_prefix}{prod_elo_info['elo']})"
+                    )
+                else:
+                    best_summary = (
+                        f"Gen {best_row['gen']} ({best_elo_str}, "
+                        f"{best_row['score'] * 100:.1f}% ± {best_row['ci95'] * 100:.1f}%)"
+                    )
+                lines.append(f"             Migliore: {best_summary}")
 
     # 4. Evaluation & Calibration (mostrate solo quando avviate o completate)
     any_eval_active = any(eval_info[g]["state"] != "pending" for g in ("tressette", "bisca"))
