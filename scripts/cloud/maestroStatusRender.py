@@ -1018,7 +1018,6 @@ def build_phase_history_lines(
         out.append(f"Inizio  : {col_t} | {col_r} | {col_l}")
 
     prev_ref = g1_init
-    last_seen_ep: Optional[Dict[str, Any]] = None
     for g in gens:
         rec = phases.get((g, phase))
         if rec is None:
@@ -1026,7 +1025,6 @@ def build_phase_history_lines(
         eps = rec.get("epochs") or []
         if eps:
             ep = eps[-1]
-            last_seen_ep = ep
             if prev_ref is not None:
                 d_t = ep["top1"] - prev_ref["top1"]
                 d_r = ep["regret"] - prev_ref["regret"]
@@ -1051,17 +1049,6 @@ def build_phase_history_lines(
             else:
                 tot_ep = rec.get("total_epochs", default_epochs_for_gen(g, profile))
                 out.append(f"Gen {g:2d}  : dati pronti ({rec['data_sec']:.1f}s)  [Ep 0/{tot_ep}]")
-
-    if g1_init and last_seen_ep:
-        d_t = last_seen_ep["top1"] - g1_init["top1"]
-        d_r = last_seen_ep["regret"] - g1_init["regret"]
-        d_l = last_seen_ep["valLoss"] - g1_init["valLoss"]
-        reg_pct_s = f" ({(d_r / g1_init['regret']) * 100.0:+.0f}%)" if g1_init["regret"] > 0 else ""
-        loss_pct_s = f" ({(d_l / g1_init['valLoss']) * 100.0:+.0f}%)" if g1_init["valLoss"] > 0 else ""
-        col_t = f"top1 {d_t:+.1f}%".ljust(20)
-        col_r = f"regret {d_r:+.3f}{reg_pct_s}".ljust(23)
-        col_l = f"loss {d_l:+.4f}{loss_pct_s}"
-        out.append(f"Totale  : {col_t} | {col_r} | {col_l}")
 
     return out
 
@@ -1562,31 +1549,6 @@ def collect_game_latencies(
     return lats
 
 
-def _colorize_history_line(line: str, pal: Palette) -> str:
-    if not pal.enabled or not line.startswith("Totale  :"):
-        return line
-
-    def color_delta(m: re.Match[str], higher_is_better: bool) -> str:
-        raw = m.group(0)
-        sign = m.group(1)
-        val = float(m.group(2))
-        if abs(val) < 1e-9:
-            return raw
-        is_good = (sign == "+") if higher_is_better else (sign == "-")
-        return pal.green(raw) if is_good else pal.red(raw)
-
-    parts = line.split("|")
-    out_parts: List[str] = []
-    for part in parts:
-        if "top1" in part:
-            out_parts.append(re.sub(r"([+-])(\d+(?:\.\d+)?)%?", lambda m: color_delta(m, True), part))
-        elif "regret" in part or "loss" in part:
-            out_parts.append(re.sub(r"([+-])(\d+(?:\.\d+)?)%?", lambda m: color_delta(m, False), part))
-        else:
-            out_parts.append(part)
-    return "|".join(out_parts)
-
-
 def analyze_eval(
     game: str,
     log_path: Path,
@@ -2012,7 +1974,7 @@ def render_dashboard(
             for sec_title, sec_lines in info["history_sections"]:
                 lines.append(f"           {pal.bold(sec_title + ':')}")
                 for hl in sec_lines:
-                    lines.append(f"             {_colorize_history_line(hl, pal)}")
+                    lines.append(f"             {hl}")
         elif info["metrics_line"]:
             lines.append(f"           Metriche: {info['metrics_line']}")
 
