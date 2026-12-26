@@ -14,15 +14,6 @@ echo "=== Configurazione kill switch su ${PROJECT_ID} ==="
 gcloud config set project "$PROJECT_ID"
 gcloud config set billing/quota_project "$PROJECT_ID"
 
-BILLING_ACCOUNT="$(gcloud billing projects describe "$PROJECT_ID" --format='value(billingAccountName)' | sed 's#billingAccounts/##')"
-if [[ -z "$BILLING_ACCOUNT" ]]; then
-  echo "ERRORE: nessun account di fatturazione collegato a ${PROJECT_ID}."
-  exit 1
-fi
-CURRENCY="$(gcloud billing accounts describe "$BILLING_ACCOUNT" --format='value(currencyCode)')"
-PROJECT_NUMBER="$(gcloud projects describe "$PROJECT_ID" --format='value(projectNumber)')"
-echo "Billing account: ${BILLING_ACCOUNT} (${CURRENCY}) | Project number: ${PROJECT_NUMBER}"
-
 echo "=== Abilitazione API richieste ==="
 gcloud services enable \
   cloudbilling.googleapis.com \
@@ -36,6 +27,15 @@ gcloud services enable \
   logging.googleapis.com \
   compute.googleapis.com \
   storage.googleapis.com
+
+BILLING_ACCOUNT="$(gcloud billing projects describe "$PROJECT_ID" --format='value(billingAccountName)' | sed 's#billingAccounts/##')"
+if [[ -z "$BILLING_ACCOUNT" ]]; then
+  echo "ERRORE: nessun account di fatturazione collegato a ${PROJECT_ID}."
+  exit 1
+fi
+CURRENCY="$(gcloud billing accounts describe "$BILLING_ACCOUNT" --format='value(currencyCode)')"
+PROJECT_NUMBER="$(gcloud projects describe "$PROJECT_ID" --format='value(projectNumber)')"
+echo "Billing account: ${BILLING_ACCOUNT} (${CURRENCY}) | Project number: ${PROJECT_NUMBER}"
 
 echo "=== Topic Pub/Sub ${TOPIC} ==="
 if ! gcloud pubsub topics describe "$TOPIC" >/dev/null 2>&1; then
@@ -59,6 +59,11 @@ fi
 
 gcloud projects add-iam-policy-binding "$PROJECT_ID" \
   --member="serviceAccount:${SA_EMAIL}" \
+  --role="roles/viewer" \
+  --condition=None >/dev/null
+
+gcloud projects add-iam-policy-binding "$PROJECT_ID" \
+  --member="serviceAccount:${SA_EMAIL}" \
   --role="roles/billing.projectManager" \
   --condition=None >/dev/null
 
@@ -66,6 +71,10 @@ gcloud projects add-iam-policy-binding "$PROJECT_ID" \
   --member="serviceAccount:${SA_EMAIL}" \
   --role="roles/run.invoker" \
   --condition=None >/dev/null
+
+gcloud billing accounts add-iam-policy-binding "$BILLING_ACCOUNT" \
+  --member="serviceAccount:${SA_EMAIL}" \
+  --role="roles/billing.admin" >/dev/null
 
 gcloud projects add-iam-policy-binding "$PROJECT_ID" \
   --member="serviceAccount:${PROJECT_NUMBER}-compute@developer.gserviceaccount.com" \
