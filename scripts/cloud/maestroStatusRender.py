@@ -240,6 +240,12 @@ def fmt_eur(amount: float) -> str:
     return f"{amount:.2f}".replace(".", ",") + " €"
 
 
+def pw_to_elo_delta(pw: float) -> int:
+    clamped = max(0.125, min(0.875, pw))
+    p_adj = (clamped - 0.12) / 0.76
+    return int(round(800.0 * math.log10(p_adj / (1.0 - p_adj))))
+
+
 def gen_scale_factor(gen: int) -> float:
     if gen <= 1:
         return 1.0
@@ -756,6 +762,7 @@ def analyze_game_training(
             "metrics_line": None,
             "trend_line": None,
             "gen_times_line": None,
+            "history_lines": [],
             "cur_gen": 0,
             "total_gens": total_gens,
             "profile": profile,
@@ -962,6 +969,134 @@ def analyze_game_training(
                 gen_durs.append(f"G{g} {fmt_dur(tot_g)}")
     gen_times_line = " | ".join(gen_durs[-4:]) if gen_durs else None
 
+    # Full gen-by-gen history (from Gen 1 Init up to current gen)
+    history_lines: List[str] = []
+    gens_with_data = sorted({g for (g, _), r in phases.items() if r.get("epochs") or r.get("init") or (g == cur_gen and not parsed["done"])})
+    if game == "tressette":
+        g1_init = (phases.get((1, "play")) or {}).get("init")
+        if g1_init:
+            history_lines.append(
+                f"Inizio  : top1 {g1_init['top1']:4.1f}% | reg {g1_init['regret']:.3f} | loss {g1_init['valLoss']:.4f}"
+            )
+        prev_ref = g1_init
+        last_seen_ep: Optional[Dict[str, Any]] = None
+        for g in gens_with_data:
+            rec = phases.get((g, "play"))
+            if rec is None:
+                continue
+            eps = rec.get("epochs") or []
+            if eps:
+                ep = eps[-1]
+                last_seen_ep = ep
+                if prev_ref is not None:
+                    d_t = ep["top1"] - prev_ref["top1"]
+                    d_r = ep["regret"] - prev_ref["regret"]
+                    dt_str = f" ({d_t:+.1f})"
+                    dr_str = f" ({d_r:+.3f})"
+                else:
+                    dt_str = ""
+                    dr_str = ""
+                if rec.get("completed") and rec.get("train_sec") is not None:
+                    tag = fmt_dur(float(rec.get("data_sec") or 0.0) + float(rec["train_sec"]))
+                else:
+                    tag = f"Ep {ep['epoch']}/{ep['total']}"
+                history_lines.append(
+                    f"Gen {g:2d}  : top1 {ep['top1']:4.1f}%{dt_str} | reg {ep['regret']:.3f}{dr_str} | loss {ep['valLoss']:.4f}  [{tag}]"
+                )
+                prev_ref = ep
+            elif g == cur_gen and not parsed["done"]:
+                if rec.get("data_sec") is None:
+                    history_lines.append(
+                        f"Gen {g:2d}  : generazione dati  [shard {shards_done}/{shards_per_gen}]"
+                    )
+                else:
+                    history_lines.append(
+                        f"Gen {g:2d}  : dati pronti ({rec['data_sec']:.1f}s)  [Ep 0/{rec.get('total_epochs', 10)}]"
+                    )
+        if g1_init and last_seen_ep:
+            d_t = last_seen_ep["top1"] - g1_init["top1"]
+            d_r = last_seen_ep["regret"] - g1_init["regret"]
+            d_l = last_seen_ep["valLoss"] - g1_init["valLoss"]
+            reg_pct_str = ""
+            if g1_init["regret"] > 0:
+                reg_pct = (d_r / g1_init["regret"]) * 100.0
+                reg_pct_str = f" ({reg_pct:+.0f}%)"
+            history_lines.append(
+                f"Totale  : top1 {d_t:+.1f}% | reg {d_r:+.3f}{reg_pct_str} | loss {d_l:+.4f}"
+            )
+    else:
+        g1_p_init = (phases.get((1, "play")) or {}).get("init")
+        g1_b_init = (phases.get((1, "bid")) or {}).get("init")
+        init_parts: List[str] = []
+        if g1_p_init:
+            init_parts.append(f"PLAY {g1_p_init['top1']:.1f}% reg {g1_p_init['regret']:.2f}")
+        if g1_b_init:
+            init_parts.append(f"BID {g1_b_init['top1']:.1f}% reg {g1_b_init['regret']:.2f}")
+        if init_parts:
+            history_lines.append(f"Inizio  : {' | '.join(init_parts)}")
+
+        prev_p = g1_p_init
+        prev_b = g1_b_init
+        last_p: Optional[Dict[str, Any]] = None
+        last_b: Optional[Dict[str, Any]] = None
+        for g in gens_with_data:
+            rp = phases.get((g, "play"))
+            rb = phases.get((g, "bid"))
+            segs: List[str] = []
+            # PLAY segment
+            if rp and rp.get("epochs"):
+                ep = rp["epochs"][-1]
+                last_p = ep
+                d_str = f" ({ep['top1'] - prev_p['top1']:+.1f})" if prev_p else ""
+                ep_tag = "" if rp.get("completed") else f" [Ep {ep['epoch']}/{ep['total']}]"
+                segs.append(f"PLAY {ep['top1']:.1f}%{d_str} reg {ep['regret']:.2f}{ep_tag}")
+                prev_p = ep
+            elif g == cur_gen and cur_phase == "play" and rp and not parsed["done"]:
+                if rp.get("data_sec") is None:
+                    segs.append(f"PLAY shard {shards_done}/{shards_per_gen}")
+                else:
+                    segs.append(f"PLAY Ep 0/{rp.get('total_epochs', 10)}")
+            # BID segment
+            if rb and rb.get("epochs"):
+                eb = rb["epochs"][-1]
+                last_b = eb
+                d_str = f" ({eb['top1'] - prev_b['top1']:+.1f})" if prev_b else ""
+                ep_tag = "" if rb.get("completed") else f" [Ep {eb['epoch']}/{eb['total']}]"
+                segs.append(f"BID {eb['top1']:.1f}%{d_str} reg {eb['regret']:.2f}{ep_tag}")
+                prev_b = eb
+            elif g == cur_gen and cur_phase == "bid" and rb and not parsed["done"]:
+                if rb.get("data_sec") is None:
+                    segs.append(f"BID shard {shards_done}/{shards_per_gen}")
+                else:
+                    segs.append(f"BID Ep 0/{rb.get('total_epochs', 10)}")
+            if not segs:
+                continue
+            both_done = (
+                rp and rb and rp.get("completed") and rb.get("completed")
+                and rp.get("train_sec") is not None and rb.get("train_sec") is not None
+            )
+            if both_done:
+                tot_g = (
+                    float(rp.get("data_sec") or 0.0) + float(rp["train_sec"])
+                    + float(rb.get("data_sec") or 0.0) + float(rb["train_sec"])
+                )
+                tag_g = f"  [{fmt_dur(tot_g)}]"
+            else:
+                tag_g = ""
+            history_lines.append(f"Gen {g:2d}  : {' | '.join(segs)}{tag_g}")
+
+        tot_parts: List[str] = []
+        if g1_p_init and last_p:
+            dt = last_p["top1"] - g1_p_init["top1"]
+            rpct = ((last_p["regret"] - g1_p_init["regret"]) / g1_p_init["regret"] * 100.0) if g1_p_init["regret"] > 0 else 0.0
+            tot_parts.append(f"PLAY {dt:+.1f}% reg {rpct:+.0f}%")
+        if g1_b_init and last_b:
+            dt = last_b["top1"] - g1_b_init["top1"]
+            rpct = ((last_b["regret"] - g1_b_init["regret"]) / g1_b_init["regret"] * 100.0) if g1_b_init["regret"] > 0 else 0.0
+            tot_parts.append(f"BID {dt:+.1f}% reg {rpct:+.0f}%")
+        if tot_parts:
+            history_lines.append(f"Totale  : {' | '.join(tot_parts)}")
+
     return {
         "game": game,
         "started": True,
@@ -974,6 +1109,7 @@ def analyze_game_training(
         "metrics_line": metrics_line,
         "trend_line": trend_line,
         "gen_times_line": gen_times_line,
+        "history_lines": history_lines,
         "cur_gen": cur_gen,
         "total_gens": total_gens,
         "profile": profile,
@@ -983,6 +1119,109 @@ def analyze_game_training(
             else "in calcolo"
         ),
     }
+
+
+def collect_vs_prod_rows(
+    game: str,
+    eval_log_path: Path,
+    eval_report_path: Path,
+    vs_prod_dir: Optional[Path],
+) -> Tuple[List[Dict[str, Any]], Optional[int]]:
+    """Raccoglie i confronti h2h 4p gen-per-gen contro il Maestro pre-VM.
+
+    Priorità sorgenti: live (cache --vs-prod) < screen (eval) < final (eval).
+    """
+    priority = {"live": 1, "screen": 2, "final": 3}
+    by_gen: Dict[int, Dict[str, Any]] = {}
+    prod_elo: Optional[int] = None
+
+    def upsert(gen: int, score: float, ci95: float, source: str, **extra: Any) -> None:
+        existing = by_gen.get(gen)
+        if existing is not None and priority.get(existing["source"], 0) > priority.get(source, 0):
+            return
+        row: Dict[str, Any] = {
+            "gen": gen,
+            "score": float(score),
+            "ci95": float(ci95),
+            "elo_delta": pw_to_elo_delta(float(score)),
+            "source": source,
+        }
+        row.update(extra)
+        by_gen[gen] = row
+
+    # 1. Cached live results from --vs-prod
+    if vs_prod_dir is not None and vs_prod_dir.is_dir():
+        pat = re.compile(rf"^{re.escape(game)}_gen(\d+)\.json$")
+        for p in sorted(vs_prod_dir.iterdir()):
+            m = pat.match(p.name)
+            if not m:
+                continue
+            obj = read_json(p)
+            if not isinstance(obj, dict) or obj.get("score") is None:
+                continue
+            upsert(
+                int(m.group(1)),
+                float(obj["score"]),
+                float(obj.get("ci95") or 0.0),
+                "live",
+                boards=int(obj.get("boards") or 0),
+            )
+
+    # 2. Parse eval.log (in case eval is running or finished)
+    eval_text = read_text(eval_log_path)
+    if eval_text.strip():
+        for line in eval_text.splitlines():
+            ms = EVAL_SCREEN_ROW_RE.search(line)
+            if ms:
+                upsert(int(ms.group(1)), float(ms.group(2)), float(ms.group(3)), "screen")
+                continue
+            mp = EVAL_PROD_ROW_RE.search(line)
+            if mp:
+                prod_elo = int(mp.group(3))
+                continue
+            mf = EVAL_FULL_ROW_RE.search(line)
+            if mf:
+                upsert(
+                    int(mf.group(1)),
+                    float(mf.group(2)),
+                    float(mf.group(3)),
+                    "final",
+                    h2h6p=float(mf.group(4)),
+                    elo=int(mf.group(6)),
+                )
+
+    # 3. Parse eval/report.json (authoritative)
+    report = read_json(eval_report_path)
+    if isinstance(report, dict):
+        prod = report.get("productionVsAvanzato4p")
+        if isinstance(prod, dict) and prod.get("elo") is not None:
+            prod_elo = int(prod["elo"])
+        for s in report.get("screening") or []:
+            if isinstance(s, dict) and s.get("gen") is not None and s.get("score") is not None:
+                upsert(int(s["gen"]), float(s["score"]), float(s.get("ci95") or 0.0), "screen")
+        for f in report.get("finalists") or []:
+            if not isinstance(f, dict) or f.get("gen") is None:
+                continue
+            h4 = f.get("h2h4p") or {}
+            h6 = f.get("h2h6p") or {}
+            va = f.get("vsAvanzato4p") or {}
+            if h4.get("score") is None:
+                continue
+            extra: Dict[str, Any] = {}
+            if h6.get("score") is not None:
+                extra["h2h6p"] = float(h6["score"])
+            if va.get("elo") is not None:
+                extra["elo"] = int(va["elo"])
+            upsert(int(f["gen"]), float(h4["score"]), float(h4.get("ci95") or 0.0), "final", **extra)
+
+    rows = [by_gen[g] for g in sorted(by_gen.keys())]
+    prev_elo: Optional[int] = None
+    for row in rows:
+        row["step_delta"] = (row["elo_delta"] - prev_elo) if prev_elo is not None else None
+        row["prev_gen"] = prev_gen if prev_elo is not None else None
+        prev_elo = row["elo_delta"]
+        prev_gen = row["gen"]
+    return rows, prod_elo
 
 
 def analyze_eval(
@@ -1174,7 +1413,7 @@ def analyze_calib(
     }
 
 
-def render_dashboard(data_dir: Path, now_utc: datetime) -> str:
+def render_dashboard(data_dir: Path, now_utc: datetime, vs_prod_dir: Optional[Path] = None) -> str:
     pipeline_done_txt = read_text(data_dir / "pipeline_done.txt").strip()
     pipeline_done = bool(pipeline_done_txt)
 
@@ -1195,6 +1434,7 @@ def render_dashboard(data_dir: Path, now_utc: datetime) -> str:
     games_info: Dict[str, Dict[str, Any]] = {}
     eval_info: Dict[str, Dict[str, Any]] = {}
     calib_info: Dict[str, Dict[str, Any]] = {}
+    vs_prod_info: Dict[str, Tuple[List[Dict[str, Any]], Optional[int]]] = {}
 
     for g in ("tressette", "bisca"):
         parsed_t = parse_train_log(g, data_dir / f"{g}_train.log", data_dir / f"{g}_state.json")
@@ -1226,6 +1466,12 @@ def render_dashboard(data_dir: Path, now_utc: datetime) -> str:
             mlog["start_ts"].get(f"calib_{g}"),
             now_utc,
             prof,
+        )
+        vs_prod_info[g] = collect_vs_prod_rows(
+            g,
+            data_dir / f"{g}_eval.log",
+            data_dir / f"{g}_eval_report.json",
+            vs_prod_dir,
         )
 
     # Combine global progress & ETA
@@ -1358,7 +1604,8 @@ def render_dashboard(data_dir: Path, now_utc: datetime) -> str:
         prov_note = " (provvisoria)" if train_rem_provisional else ""
         lines.append(f"ETA:       {approx}{fmt_dur(total_rem)}  (fine stimata: {clock}){prov_note}")
 
-    # 3. Per-game training
+    # 3. Per-game training & gen-by-gen comparisons
+    any_vs_prod = any(bool(vs_prod_info[g][0]) for g in ("tressette", "bisca"))
     lines.append("")
     for g in ("tressette", "bisca"):
         info = games_info[g]
@@ -1372,12 +1619,39 @@ def render_dashboard(data_dir: Path, now_utc: datetime) -> str:
                 lines.append(f"           ETA training: ~{fmt_dur(info['eta_sec'])}{prov}")
             else:
                 lines.append(f"           ETA training: {info.get('eta_hint', 'in calcolo')}")
-        if info["metrics_line"]:
+        if info.get("history_lines"):
+            lines.append("           Storico gen-per-gen:")
+            for hl in info["history_lines"]:
+                lines.append(f"             {hl}")
+        elif info["metrics_line"]:
             lines.append(f"           Metriche: {info['metrics_line']}")
-        if info["trend_line"]:
-            lines.append(f"           {info['trend_line']}")
-        if info["gen_times_line"]:
-            lines.append(f"           Tempi gen: {info['gen_times_line']}")
+
+        vp_rows, prod_elo = vs_prod_info[g]
+        if vp_rows:
+            lines.append("           vs Maestro pre-VM (4p testa-a-testa, parità = 50.0% / +0 ELO):")
+            best_row = max(vp_rows, key=lambda r: r["score"])
+            for r in vp_rows:
+                step_str = ""
+                if r.get("step_delta") is not None and r.get("prev_gen") is not None:
+                    step_str = f" ({r['step_delta']:+d} vs G{r['prev_gen']})"
+                if r["source"] == "live":
+                    b = r.get("boards")
+                    tag = f"live {b}b" if b else "live"
+                elif r["source"] == "screen":
+                    tag = "eval screen"
+                else:
+                    tag = "eval finale"
+                lines.append(
+                    f"             Gen {r['gen']:2d}: {r['score'] * 100:4.1f}% (±{r['ci95'] * 100:.1f}%)  "
+                    f"{r['elo_delta']:+d} ELO{step_str:<16} [{tag}]"
+                )
+            best_summary = (
+                f"Gen {best_row['gen']} ({best_row['elo_delta']:+d} ELO, "
+                f"{best_row['score'] * 100:.1f}% ± {best_row['ci95'] * 100:.1f}%)"
+            )
+            if prod_elo is not None and best_row.get("elo") is not None:
+                best_summary += f" | ELO pre-VM {prod_elo} → {best_row['elo']}"
+            lines.append(f"             Migliore vs pre-VM: {best_summary}")
 
     # 4. Evaluation & Calibration
     lines.append("")
@@ -1407,6 +1681,12 @@ def render_dashboard(data_dir: Path, now_utc: datetime) -> str:
         else:
             calib_parts.append(f"{GAME_LABELS[g]} in attesa (~{fmt_dur(c['eta_sec'])})")
     lines.append(f"  Calibrazione: {' | '.join(calib_parts)}")
+
+    # Tip when no vs-prod data is cached or evaluated yet
+    if not any_vs_prod and (gt["started"] or gb["started"]) and not pipeline_done:
+        lines.append("")
+        lines.append("Nota: dopo Gen 1 le metriche interne variano poco perché gli avversari crescono a ogni gen.")
+        lines.append("Per sfidare subito il vecchio Maestro pre-VM: bash scripts/cloud/maestroStatus.sh --vs-prod")
 
     # 5. Filtered milestones
     if mlog["milestones"]:
@@ -1445,19 +1725,24 @@ def render_dashboard(data_dir: Path, now_utc: datetime) -> str:
 def main(argv: List[str]) -> int:
     data_dir: Optional[Path] = None
     now_override: Optional[datetime] = None
+    vs_prod_dir: Optional[Path] = None
 
     for arg in argv:
         if arg.startswith("--now="):
             now_override = parse_iso(arg.split("=", 1)[1])
+        elif arg.startswith("--vs-prod-dir="):
+            val = arg.split("=", 1)[1].strip()
+            if val:
+                vs_prod_dir = Path(val)
         elif data_dir is None:
             data_dir = Path(arg)
 
     if data_dir is None:
-        print("Uso: maestroStatusRender.py <data_dir> [--now=<ISO>]", file=sys.stderr)
+        print("Uso: maestroStatusRender.py <data_dir> [--now=<ISO>] [--vs-prod-dir=<path>]", file=sys.stderr)
         return 2
 
     now_utc = now_override or datetime.now(timezone.utc)
-    print(render_dashboard(data_dir, now_utc))
+    print(render_dashboard(data_dir, now_utc, vs_prod_dir=vs_prod_dir))
     return 0
 
 

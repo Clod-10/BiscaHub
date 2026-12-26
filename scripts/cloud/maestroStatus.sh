@@ -4,14 +4,39 @@ set -euo pipefail
 PROJECT_ID="biscahub-training"
 BUCKET="${PROJECT_ID}-maestro"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_DIR="$(cd "${SCRIPT_DIR}/../.." && pwd)"
+CACHE_DIR="${HOME}/.cache/biscahub-maestro-vsprod"
 
 MODE="dashboard"
 WATCH_SEC=120
+DO_VS_PROD=0
+BOARDS_OVERRIDE=""
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --raw)
       MODE="raw"
+      shift
+      ;;
+    --vs-prod)
+      DO_VS_PROD=1
+      shift
+      ;;
+    --boards)
+      if [[ $# -ge 2 && "$2" =~ ^[0-9]+$ ]]; then
+        BOARDS_OVERRIDE="$2"
+        shift 2
+      else
+        echo "Errore: --boards richiede un numero intero." >&2
+        exit 2
+      fi
+      ;;
+    --boards=*)
+      BOARDS_OVERRIDE="${1#--boards=}"
+      if ! [[ "$BOARDS_OVERRIDE" =~ ^[0-9]+$ ]] || [[ "$BOARDS_OVERRIDE" -lt 2 ]]; then
+        echo "Errore: --boards richiede un numero intero >= 2." >&2
+        exit 2
+      fi
       shift
       ;;
     --watch)
@@ -33,7 +58,10 @@ while [[ $# -gt 0 ]]; do
 Uso: bash scripts/cloud/maestroStatus.sh [opzioni]
 
 Opzioni:
-  (nessuna)       Mostra dashboard compatta con %, metriche ed ETA
+  (nessuna)       Mostra dashboard compatta con %, storico gen-per-gen ed ETA
+  --vs-prod       Sfida dal vivo ogni nuova generazione contro il Maestro pre-VM
+                  (con cache locale: ogni gen viene testata una sola volta)
+  --boards=N      Forza il numero di board per --vs-prod (default: 24 tressette, 80 bisca)
   --watch [sec]   Aggiorna automaticamente ogni N secondi (default: 120, min: 15)
   --raw           Mostra la coda grezza dei log (utile per debug)
   -h, --help      Mostra questo messaggio
@@ -58,6 +86,110 @@ elif command -v python >/dev/null 2>&1; then
 else
   PY_BIN=""
 fi
+
+run_vs_prod_sync() {
+  if [[ -z "$PY_BIN" ]]; then
+    echo "ERRORE: python3 necessario per --vs-prod." >&2
+    return 1
+  fi
+  if ! command -v node >/dev/null 2>&1 || ! command -v npm >/dev/null 2>&1; then
+    echo "ERRORE: node e npm sono necessari per --vs-prod." >&2
+    return 1
+  fi
+
+  if [[ ! -f "${REPO_DIR}/node_modules/tsx/dist/cli.mjs" ]]; then
+    echo "Installazione dipendenze locali in ${REPO_DIR} (solo la prima volta)..."
+    (cd "$REPO_DIR" && npm install --no-audit --no-fund)
+  fi
+
+  mkdir -p "$CACHE_DIR"
+  local tmp_cand_dir
+  tmp_cand_dir="$(mktemp -d)"
+  # shellcheck disable=SC2064
+  trap "rm -rf '$tmp_cand_dir'; trap - RETURN" RETURN
+
+  local workers
+  workers="$(nproc 2>/dev/null || echo 2)"
+  if [[ "$workers" -gt 4 ]]; then workers=4; fi
+  if [[ "$workers" -lt 1 ]]; then workers=1; fi
+
+  for g in tressette bisca; do
+    local meta_file="${tmp_cand_dir}/${g}_cands.json"
+    if ! gcloud storage ls --json "gs://${BUCKET}/checkpoints/${g}/candidates/" >"$meta_file" 2>/dev/null; then
+      continue
+    fi
+
+    local boards seed
+    if [[ "$g" == "tressette" ]]; then
+      boards="${BOARDS_OVERRIDE:-24}"
+      seed=770001
+    else
+      boards="${BOARDS_OVERRIDE:-80}"
+      seed=780001
+    fi
+
+    local list_out
+    list_out="$("$PY_BIN" - "$meta_file" <<'PY'
+import json, re, sys
+p = sys.argv[1]
+try:
+    data = json.load(open(p, encoding="utf-8"))
+except Exception:
+    sys.exit(0)
+if not isinstance(data, list):
+    sys.exit(0)
+rows = []
+for item in data:
+    if not isinstance(item, dict):
+        continue
+    url = str(item.get("url") or item.get("name") or "")
+    m = re.search(r"/gen(\d+)\.json$", url)
+    if not m:
+        continue
+    meta = item.get("metadata") if isinstance(item.get("metadata"), dict) else {}
+    ver = str(meta.get("generation") or meta.get("updated") or meta.get("etag") or "0")
+    rows.append((int(m.group(1)), url, ver))
+for gen, url, ver in sorted(rows):
+    print(f"{gen}\t{url}\t{ver}")
+PY
+)"
+    if [[ -z "$list_out" ]]; then
+      continue
+    fi
+
+    while IFS=$'\t' read -r gen url ver; do
+      [[ -z "$gen" || -z "$url" ]] && continue
+      local out_json="${CACHE_DIR}/${g}_gen${gen}.json"
+      local out_ver="${CACHE_DIR}/${g}_gen${gen}.ver"
+      local cached_ver=""
+      if [[ -f "$out_ver" ]]; then
+        cached_ver="$(cat "$out_ver" 2>/dev/null || true)"
+      fi
+      if [[ -s "$out_json" && "$cached_ver" == "$ver" ]]; then
+        continue
+      fi
+
+      local cand_file="${tmp_cand_dir}/${g}_gen${gen}.json"
+      echo "Test live ${g} Gen ${gen} vs Maestro pre-VM (${boards} board, ${workers} workers)..."
+      gcloud storage cp "$url" "$cand_file" >/dev/null
+      (
+        cd "$REPO_DIR"
+        node node_modules/tsx/dist/cli.mjs scripts/benchMaestro.ts \
+          --game="$g" \
+          --mode=h2h \
+          --candidate="$cand_file" \
+          --players=4 \
+          --boards="$boards" \
+          --seed="$seed" \
+          --env=worker \
+          --workers="$workers" \
+          --json="$out_json" >/dev/null
+      )
+      printf '%s\n' "$ver" >"$out_ver"
+      rm -f "$cand_file"
+    done <<< "$list_out"
+  done
+}
 
 run_raw() {
   echo "=== VM attive su ${PROJECT_ID} ==="
@@ -109,6 +241,10 @@ run_dashboard() {
     return 0
   fi
 
+  if [[ "$DO_VS_PROD" -eq 1 ]]; then
+    run_vs_prod_sync
+  fi
+
   local tmp_dir
   tmp_dir="$(mktemp -d)"
   # shellcheck disable=SC2064
@@ -133,7 +269,12 @@ run_dashboard() {
 
   wait || true
 
-  "$PY_BIN" "${SCRIPT_DIR}/maestroStatusRender.py" "$tmp_dir"
+  local extra_args=()
+  if [[ -d "$CACHE_DIR" ]]; then
+    extra_args+=("--vs-prod-dir=${CACHE_DIR}")
+  fi
+
+  "$PY_BIN" "${SCRIPT_DIR}/maestroStatusRender.py" "$tmp_dir" "${extra_args[@]}"
 
   if [[ -s "${tmp_dir}/pipeline_done.txt" ]]; then
     return 10
