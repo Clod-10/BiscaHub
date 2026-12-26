@@ -44,8 +44,14 @@ GAME_LABELS = {
 }
 
 DEFAULT_GENS = 12
-DEFAULT_EVAL_SEC = {"cloud": 1500.0, "smoke": 30.0}
-DEFAULT_CALIB_SEC = {"cloud": 1200.0, "smoke": 20.0}
+DEFAULT_EVAL_SEC = {
+    "cloud": {"tressette": 1200.0, "bisca": 480.0},
+    "smoke": {"tressette": 30.0, "bisca": 20.0},
+}
+DEFAULT_CALIB_SEC = {
+    "cloud": {"tressette": 600.0, "bisca": 480.0},
+    "smoke": {"tressette": 20.0, "bisca": 15.0},
+}
 DEFAULT_DATA_G1_SEC = {"tressette": 25.0, "bisca_play": 25.0, "bisca_bid": 25.0}
 DEFAULT_DATA_GN_SEC = {"tressette": 180.0, "bisca_play": 120.0, "bisca_bid": 120.0}
 
@@ -1235,7 +1241,7 @@ def analyze_eval(
     now_utc: datetime,
     profile: str,
 ) -> Dict[str, Any]:
-    default_sec = DEFAULT_EVAL_SEC.get(profile, DEFAULT_EVAL_SEC["cloud"])
+    default_sec = DEFAULT_EVAL_SEC.get(profile, DEFAULT_EVAL_SEC["cloud"]).get(game, 900.0)
     report = read_json(report_path)
     if isinstance(report, dict) and report.get("finalists") is not None:
         prod = report.get("productionVsAvanzato4p") or {}
@@ -1337,7 +1343,7 @@ def analyze_calib(
     now_utc: datetime,
     profile: str,
 ) -> Dict[str, Any]:
-    default_sec = DEFAULT_CALIB_SEC.get(profile, DEFAULT_CALIB_SEC["cloud"])
+    default_sec = DEFAULT_CALIB_SEC.get(profile, DEFAULT_CALIB_SEC["cloud"]).get(game, 540.0)
     report = read_json(report_path)
     if isinstance(report, dict) and report.get("chainedEloEstimate"):
         est = report["chainedEloEstimate"]
@@ -1662,49 +1668,40 @@ def render_dashboard(data_dir: Path, now_utc: datetime, vs_prod_dir: Optional[Pa
                 best_summary += f" | ELO pre-VM {prod_elo} → {best_row['elo']}"
             lines.append(f"             Migliore vs pre-VM: {best_summary}")
 
-    # 4. Evaluation & Calibration
-    lines.append("")
-    lines.append("FASI SUCCESSIVE")
-    eval_parts = []
-    for g in ("tressette", "bisca"):
-        e = eval_info[g]
-        if e["state"] == "done":
-            eval_parts.append(f"{GAME_LABELS[g]} OK ({e['summary']})")
-        elif e["state"] == "running":
-            eval_parts.append(
-                f"{GAME_LABELS[g]} {e['pct']:.0f}% · {e['summary']} (ETA ~{fmt_dur(e['eta_sec'])})"
-            )
-        else:
-            eval_parts.append(f"{GAME_LABELS[g]} in attesa (~{fmt_dur(e['eta_sec'])})")
-    lines.append(f"  Evaluation:   {' | '.join(eval_parts)}")
-
-    calib_parts = []
-    for g in ("tressette", "bisca"):
-        c = calib_info[g]
-        if c["state"] == "done":
-            calib_parts.append(f"{GAME_LABELS[g]} OK ({c['summary']})")
-        elif c["state"] == "running":
-            calib_parts.append(
-                f"{GAME_LABELS[g]} {c['pct']:.0f}% · {c['summary']} (ETA ~{fmt_dur(c['eta_sec'])})"
-            )
-        else:
-            calib_parts.append(f"{GAME_LABELS[g]} in attesa (~{fmt_dur(c['eta_sec'])})")
-    lines.append(f"  Calibrazione: {' | '.join(calib_parts)}")
-
-    # Tip when no vs-prod data is cached or evaluated yet
-    if not any_vs_prod and (gt["started"] or gb["started"]) and not pipeline_done:
+    # 4. Evaluation & Calibration (mostrate solo quando avviate o completate)
+    any_eval_active = any(eval_info[g]["state"] != "pending" for g in ("tressette", "bisca"))
+    any_calib_active = any(calib_info[g]["state"] != "pending" for g in ("tressette", "bisca"))
+    if any_eval_active or any_calib_active:
         lines.append("")
-        lines.append("Nota: dopo Gen 1 le metriche interne variano poco perché gli avversari crescono a ogni gen.")
-        lines.append("Per sfidare subito il vecchio Maestro pre-VM: bash scripts/cloud/maestroStatus.sh --vs-prod")
+        lines.append("FASI SUCCESSIVE")
+        if any_eval_active:
+            eval_parts = []
+            for g in ("tressette", "bisca"):
+                e = eval_info[g]
+                if e["state"] == "done":
+                    eval_parts.append(f"{GAME_LABELS[g]} OK ({e['summary']})")
+                elif e["state"] == "running":
+                    eval_parts.append(
+                        f"{GAME_LABELS[g]} {e['pct']:.0f}% · {e['summary']} (ETA ~{fmt_dur(e['eta_sec'])})"
+                    )
+                else:
+                    eval_parts.append(f"{GAME_LABELS[g]} in attesa (~{fmt_dur(e['eta_sec'])})")
+            lines.append(f"  Evaluation:   {' | '.join(eval_parts)}")
+        if any_calib_active:
+            calib_parts = []
+            for g in ("tressette", "bisca"):
+                c = calib_info[g]
+                if c["state"] == "done":
+                    calib_parts.append(f"{GAME_LABELS[g]} OK ({c['summary']})")
+                elif c["state"] == "running":
+                    calib_parts.append(
+                        f"{GAME_LABELS[g]} {c['pct']:.0f}% · {c['summary']} (ETA ~{fmt_dur(c['eta_sec'])})"
+                    )
+                else:
+                    calib_parts.append(f"{GAME_LABELS[g]} in attesa (~{fmt_dur(c['eta_sec'])})")
+            lines.append(f"  Calibrazione: {' | '.join(calib_parts)}")
 
-    # 5. Filtered milestones
-    if mlog["milestones"]:
-        lines.append("")
-        lines.append("ULTIME TAPPE")
-        for item in mlog["milestones"]:
-            lines.append(f"  {item}")
-
-    # 6. Actionable footer banner
+    # 5. Actionable footer banner
     if pipeline_done:
         lines.append("")
         lines.append(sep)
