@@ -117,17 +117,231 @@ CALIB_LADDER_RE = re.compile(r"\[ladder\]\s+([^:]+):\s+pw=([0-9.]+)")
 CALIB_PERS_RE = re.compile(r"^\s+\[(principiante|intermedio|difficile)\]\s+(\S+)\s+\(([^)]+)\):")
 
 
+ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
+
+
+class Palette:
+    def __init__(self, enabled: bool) -> None:
+        self.enabled = enabled
+
+    def _wrap(self, code: str, text: str) -> str:
+        if not self.enabled or not text:
+            return text
+        return f"\x1b[{code}m{text}\x1b[0m"
+
+    def green(self, text: str) -> str:
+        return self._wrap("32", text)
+
+    def red(self, text: str) -> str:
+        return self._wrap("31", text)
+
+    def yellow(self, text: str) -> str:
+        return self._wrap("33", text)
+
+    def cyan(self, text: str) -> str:
+        return self._wrap("36", text)
+
+    def bold(self, text: str) -> str:
+        return self._wrap("1", text)
+
+    def dim(self, text: str) -> str:
+        return self._wrap("2", text)
+
+    def bold_green(self, text: str) -> str:
+        return self._wrap("1;32", text)
+
+    def bold_red(self, text: str) -> str:
+        return self._wrap("1;31", text)
+
+    def bold_yellow(self, text: str) -> str:
+        return self._wrap("1;33", text)
+
+    def bold_cyan(self, text: str) -> str:
+        return self._wrap("1;36", text)
+
+
+def visible_len(text: str) -> int:
+    return len(ANSI_RE.sub("", text))
+
+
+def pad_visible(text: str, width: int) -> str:
+    extra = width - visible_len(text)
+    if extra <= 0:
+        return text
+    return text + (" " * extra)
+
+
 def can_utf8_bars() -> bool:
     enc = getattr(sys.stdout, "encoding", None) or ""
     return "utf" in enc.lower()
 
 
-def progress_bar(pct: float, width: int = 20) -> str:
+def progress_bar(pct: float, width: int = 20, pal: Optional[Palette] = None, color_fn: Optional[Any] = None) -> str:
     clamped = max(0.0, min(100.0, pct))
     filled = int(round((clamped / 100.0) * width))
     if can_utf8_bars():
-        return "█" * filled + "░" * (width - filled)
-    return "#" * filled + "." * (width - filled)
+        full_part = "█" * filled
+        empty_part = "░" * (width - filled)
+    else:
+        full_part = "#" * filled
+        empty_part = "." * (width - filled)
+    if pal and pal.enabled:
+        if color_fn is not None:
+            full_part = color_fn(full_part)
+        else:
+            full_part = pal.green(full_part) if clamped >= 99.9 else pal.cyan(full_part)
+        empty_part = pal.dim(empty_part)
+    return full_part + empty_part
+
+
+def diverging_bar(score: float, pal: Palette, half_width: int = 6) -> str:
+    """Mini-grafico orizzontale centrato sul 50% (vecchio Maestro = '|')."""
+    utf8 = can_utf8_bars()
+    step = 0.02  # 6 cells -> ±12% (38% .. 62%)
+    diff = score - 0.50
+    clamped_cells = min(float(half_width), abs(diff) / step)
+    full_cells = int(clamped_cells)
+    has_half = (clamped_cells - full_cells) >= 0.35
+
+    fill_ch = "█" if utf8 else "#"
+    empty_ch = "·" if utf8 else "."
+
+    if diff >= 0:
+        left_raw = empty_ch * half_width
+        right_fill = fill_ch * full_cells + (("▌" if utf8 else "#") if (has_half and full_cells < half_width) else "")
+        right_empty = empty_ch * max(0, half_width - len(right_fill))
+        if pal.enabled:
+            return pal.dim(left_raw) + pal.dim("|") + pal.green(right_fill) + pal.dim(right_empty)
+        return left_raw + "|" + right_fill + right_empty
+    else:
+        left_fill = (("▐" if utf8 else "#") if (has_half and full_cells < half_width) else "") + fill_ch * full_cells
+        left_empty = empty_ch * max(0, half_width - len(left_fill))
+        right_raw = empty_ch * half_width
+        if pal.enabled:
+            return pal.dim(left_empty) + pal.red(left_fill) + pal.dim("|") + pal.dim(right_raw)
+        return left_empty + left_fill + "|" + right_raw
+
+
+def evaluate_server_latency(latencies: List[Dict[str, Any]]) -> Optional[Tuple[str, str]]:
+    """Valuta se i tempi di risposta rientrano nei limiti server senza stampare ms."""
+    avgs: List[float] = []
+    p95s: List[float] = []
+    for lat in latencies:
+        if not isinstance(lat, dict):
+            continue
+        if lat.get("avg") is not None:
+            try:
+                avgs.append(float(lat["avg"]))
+            except Exception:
+                pass
+        if lat.get("p95") is not None:
+            try:
+                p95s.append(float(lat["p95"]))
+            except Exception:
+                pass
+    if not avgs and not p95s:
+        return None
+    worst_avg = max(avgs) if avgs else 0.0
+    worst_p95 = max(p95s) if p95s else 0.0
+    if worst_avg <= 12.0 and worst_p95 <= 25.0:
+        return ("ok", "OK (ampiamente nei limiti)")
+    if worst_avg <= 16.0 and worst_p95 <= 35.0:
+        return ("warn", "ATTENZIONE (vicino al limite)")
+    return ("bad", "FUORI LIMITE")
+
+
+def merge_bench_files(target_path: Path, new_path: Path, seed_str: Optional[str]) -> int:
+    """Combina un nuovo risultato benchMaestro.ts nella cache esistente (pooling esatto)."""
+    new_obj = read_json(new_path)
+    if not isinstance(new_obj, dict) or new_obj.get("score") is None or new_obj.get("boards") is None:
+        print(f"ERRORE: file bench non valido: {new_path}", file=sys.stderr)
+        return 1
+
+    def to_run(obj: Dict[str, Any], seed_val: Optional[int] = None) -> Dict[str, Any]:
+        run: Dict[str, Any] = {
+            "boards": int(obj.get("boards") or 0),
+            "games": int(obj.get("games") or 0),
+            "score": float(obj["score"]),
+            "ci95": float(obj.get("ci95") or 0.0),
+            "firstPct": float(obj.get("firstPct") or 0.0),
+        }
+        if seed_val is not None:
+            run["seed"] = seed_val
+        elif obj.get("seed") is not None:
+            run["seed"] = int(obj["seed"])
+        if isinstance(obj.get("latency"), dict):
+            run["latency"] = obj["latency"]
+        return run
+
+    new_seed: Optional[int] = None
+    if seed_str is not None:
+        try:
+            new_seed = int(seed_str)
+        except Exception:
+            new_seed = None
+
+    runs: List[Dict[str, Any]] = []
+    existing = read_json(target_path) if target_path.exists() else None
+    if isinstance(existing, dict) and existing.get("score") is not None:
+        if isinstance(existing.get("runs"), list) and len(existing["runs"]) > 0:
+            for r in existing["runs"]:
+                if isinstance(r, dict) and r.get("boards") and r.get("score") is not None:
+                    runs.append(r)
+        else:
+            runs.append(to_run(existing))
+
+    runs.append(to_run(new_obj, new_seed))
+
+    total_boards = sum(max(1, int(r["boards"])) for r in runs)
+    total_games = sum(int(r.get("games") or 0) for r in runs)
+    mean_score = sum(max(1, int(r["boards"])) * float(r["score"]) for r in runs) / total_boards
+    mean_first = sum(max(1, int(r["boards"])) * float(r.get("firstPct") or 0.0) for r in runs) / total_boards
+
+    if total_boards > 1:
+        ss = 0.0
+        for r in runs:
+            n_k = max(1, int(r["boards"]))
+            m_k = float(r["score"])
+            ci_k = float(r.get("ci95") or 0.0)
+            v_k = (n_k * ((ci_k / 1.96) ** 2)) if n_k > 1 else 0.0
+            ss += (n_k - 1) * v_k + n_k * ((m_k - mean_score) ** 2)
+        pooled_ci95 = 1.96 * math.sqrt((ss / (total_boards - 1)) / total_boards)
+    else:
+        pooled_ci95 = 0.0
+
+    # Latency aggregate
+    lat_avgs = [(max(1, int(r["boards"])), float(r["latency"]["avg"])) for r in runs if isinstance(r.get("latency"), dict) and r["latency"].get("avg") is not None]
+    lat_p95s = [float(r["latency"]["p95"]) for r in runs if isinstance(r.get("latency"), dict) and r["latency"].get("p95") is not None]
+    lat_maxs = [float(r["latency"]["max"]) for r in runs if isinstance(r.get("latency"), dict) and r["latency"].get("max") is not None]
+    agg_lat: Optional[Dict[str, float]] = None
+    if lat_avgs or lat_p95s or lat_maxs:
+        agg_lat = {
+            "avg": round(sum(n * a for n, a in lat_avgs) / max(1, sum(n for n, _ in lat_avgs)), 2) if lat_avgs else 0.0,
+            "p95": round(max(lat_p95s), 2) if lat_p95s else 0.0,
+            "max": round(max(lat_maxs), 2) if lat_maxs else 0.0,
+        }
+
+    merged: Dict[str, Any] = {
+        "game": new_obj.get("game") or (existing.get("game") if isinstance(existing, dict) else None),
+        "mode": new_obj.get("mode") or (existing.get("mode") if isinstance(existing, dict) else None),
+        "players": int(new_obj.get("players") or (existing.get("players") if isinstance(existing, dict) else 4)),
+        "boards": total_boards,
+        "games": total_games,
+        "score": round(mean_score, 5),
+        "ci95": round(pooled_ci95, 5),
+        "firstPct": round(mean_first, 2),
+        "runs": runs,
+    }
+    if merged.get("mode") == "vsAvanzato":
+        merged["elo"] = 2000 + pw_to_elo_delta(mean_score)
+    if agg_lat is not None:
+        merged["latency"] = agg_lat
+
+    target_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = target_path.with_suffix(target_path.suffix + ".tmp")
+    tmp_path.write_text(json.dumps(merged, indent=2), encoding="utf-8")
+    os.replace(tmp_path, target_path)
+    return 0
 
 
 def italy_tz():
@@ -1248,6 +1462,119 @@ def collect_vs_prod_rows(
     return rows, prod_elo_info
 
 
+def collect_vs_prod_6p_rows(
+    game: str,
+    eval_log_path: Path,
+    eval_report_path: Path,
+    vs_prod_dir: Optional[Path],
+) -> List[Dict[str, Any]]:
+    """Raccoglie i confronti h2h 6p contro il Maestro pre-VM (final > live)."""
+    priority = {"live": 1, "final": 2}
+    by_gen: Dict[int, Dict[str, Any]] = {}
+
+    def upsert(gen: int, score: float, ci95: float, source: str, boards: int = 0) -> None:
+        existing = by_gen.get(gen)
+        if existing is not None and priority.get(existing["source"], 0) > priority.get(source, 0):
+            return
+        by_gen[gen] = {
+            "gen": gen,
+            "score": float(score),
+            "ci95": float(ci95),
+            "elo_delta": pw_to_elo_delta(float(score)),
+            "source": source,
+            "boards": boards,
+        }
+
+    if vs_prod_dir is not None and vs_prod_dir.is_dir():
+        pat = re.compile(rf"^{re.escape(game)}_6p_gen(\d+)\.json$")
+        for p in sorted(vs_prod_dir.iterdir()):
+            m = pat.match(p.name)
+            if not m:
+                continue
+            obj = read_json(p)
+            if not isinstance(obj, dict) or obj.get("score") is None:
+                continue
+            upsert(int(m.group(1)), float(obj["score"]), float(obj.get("ci95") or 0.0), "live", int(obj.get("boards") or 0))
+
+    eval_text = read_text(eval_log_path)
+    if eval_text.strip():
+        for line in eval_text.splitlines():
+            mf = EVAL_FULL_ROW_RE.search(line)
+            if mf:
+                upsert(int(mf.group(1)), float(mf.group(4)), float(mf.group(5)), "final")
+
+    report = read_json(eval_report_path)
+    if isinstance(report, dict):
+        for f in report.get("finalists") or []:
+            if not isinstance(f, dict) or f.get("gen") is None:
+                continue
+            h6 = f.get("h2h6p") or {}
+            if h6.get("score") is not None:
+                upsert(int(f["gen"]), float(h6["score"]), float(h6.get("ci95") or 0.0), "final", int(h6.get("boards") or 0))
+
+    return [by_gen[g] for g in sorted(by_gen.keys())]
+
+
+def collect_game_latencies(
+    game: str,
+    eval_report_path: Path,
+    vs_prod_dir: Optional[Path],
+) -> List[Dict[str, Any]]:
+    lats: List[Dict[str, Any]] = []
+    if vs_prod_dir is not None and vs_prod_dir.is_dir():
+        pat = re.compile(rf"^{re.escape(game)}(?:_6p)?_(?:gen\d+|prod_elo)\.json$")
+        for p in sorted(vs_prod_dir.iterdir()):
+            if not pat.match(p.name):
+                continue
+            obj = read_json(p)
+            if isinstance(obj, dict) and isinstance(obj.get("latency"), dict):
+                lats.append(obj["latency"])
+    report = read_json(eval_report_path)
+    if isinstance(report, dict):
+        prod = report.get("productionVsAvanzato4p")
+        if isinstance(prod, dict) and isinstance(prod.get("latency"), dict):
+            lats.append(prod["latency"])
+        for f in report.get("finalists") or []:
+            if not isinstance(f, dict):
+                continue
+            va = f.get("vsAvanzato4p")
+            if isinstance(va, dict) and isinstance(va.get("latency"), dict):
+                lats.append(va["latency"])
+    return lats
+
+
+def _colorize_history_line(line: str, pal: Palette) -> str:
+    if not pal.enabled:
+        return line
+    if line.startswith("Inizio  :"):
+        return pal.dim(line)
+    if line.startswith("(in attesa"):
+        return pal.dim(line)
+
+    def color_delta(m: re.Match[str], higher_is_better: bool) -> str:
+        raw = m.group(0)
+        sign = m.group(1)
+        val = float(m.group(2))
+        if abs(val) < 1e-9:
+            return pal.dim(raw)
+        is_good = (sign == "+") if higher_is_better else (sign == "-")
+        return pal.green(raw) if is_good else pal.red(raw)
+
+    parts = line.split("|")
+    out_parts: List[str] = []
+    for part in parts:
+        if "top1" in part:
+            out_parts.append(re.sub(r"([+-])(\d+(?:\.\d+)?)%?", lambda m: color_delta(m, True), part))
+        elif "regret" in part or "loss" in part:
+            out_parts.append(re.sub(r"([+-])(\d+(?:\.\d+)?)%?", lambda m: color_delta(m, False), part))
+        else:
+            out_parts.append(part)
+    res = "|".join(out_parts)
+    if line.startswith("Totale  :"):
+        return pal.bold(res)
+    return res
+
+
 def analyze_eval(
     game: str,
     log_path: Path,
@@ -1437,7 +1764,13 @@ def analyze_calib(
     }
 
 
-def render_dashboard(data_dir: Path, now_utc: datetime, vs_prod_dir: Optional[Path] = None) -> str:
+def render_dashboard(
+    data_dir: Path,
+    now_utc: datetime,
+    vs_prod_dir: Optional[Path] = None,
+    use_color: bool = False,
+) -> str:
+    pal = Palette(use_color)
     pipeline_done_txt = read_text(data_dir / "pipeline_done.txt").strip()
     pipeline_done = bool(pipeline_done_txt)
 
@@ -1459,6 +1792,8 @@ def render_dashboard(data_dir: Path, now_utc: datetime, vs_prod_dir: Optional[Pa
     eval_info: Dict[str, Dict[str, Any]] = {}
     calib_info: Dict[str, Dict[str, Any]] = {}
     vs_prod_info: Dict[str, Tuple[List[Dict[str, Any]], Optional[Dict[str, Any]]]] = {}
+    vs_prod_6p_info: Dict[str, List[Dict[str, Any]]] = {}
+    lat_info: Dict[str, Optional[Tuple[str, str]]] = {}
 
     ref_now = last_sync_dt if (not vm["running"] and last_sync_dt is not None) else now_utc
 
@@ -1501,6 +1836,15 @@ def render_dashboard(data_dir: Path, now_utc: datetime, vs_prod_dir: Optional[Pa
             data_dir / f"{g}_eval.log",
             data_dir / f"{g}_eval_report.json",
             vs_prod_dir,
+        )
+        vs_prod_6p_info[g] = collect_vs_prod_6p_rows(
+            g,
+            data_dir / f"{g}_eval.log",
+            data_dir / f"{g}_eval_report.json",
+            vs_prod_dir,
+        )
+        lat_info[g] = evaluate_server_latency(
+            collect_game_latencies(g, data_dir / f"{g}_eval_report.json", vs_prod_dir)
         )
 
     # Combine global progress & ETA
@@ -1576,15 +1920,17 @@ def render_dashboard(data_dir: Path, now_utc: datetime, vs_prod_dir: Optional[Pa
 
     lines: List[str] = []
     sep = "─" * 62 if can_utf8_bars() else "-" * 62
-    lines.append(sep)
-    lines.append(f"  BISCAHUB MAESTRO · STATO PIPELINE ({now_str} IT)")
-    lines.append(sep)
+    sep_disp = pal.dim(sep)
+    lines.append(sep_disp)
+    lines.append(pal.bold_cyan(f"  BISCAHUB MAESTRO · STATO PIPELINE ({now_str} IT)"))
+    lines.append(sep_disp)
 
     # 1. VM & cost header
     if vm["active"]:
         spot_tag = " Spot" if vm["is_spot"] else ""
+        st_txt = pal.bold_green(vm["status"]) if vm["running"] else pal.bold_yellow(vm["status"])
         lines.append(
-            f"VM:        {vm['status']} ({vm['machine']}{spot_tag}, {vm['zone']})"
+            f"VM:        {st_txt} ({vm['machine']}{spot_tag}, {vm['zone']})"
         )
         if vm["uptime_sec"] is not None:
             up_str = fmt_dur(vm["uptime_sec"])
@@ -1606,7 +1952,7 @@ def render_dashboard(data_dir: Path, now_utc: datetime, vs_prod_dir: Optional[Pa
             and sync_age_sec > 720
         ):
             lines.append(
-                f"Nota:      nessun sync GCS da {fmt_dur(sync_age_sec)} (atteso ogni 5m)."
+                pal.yellow(f"Nota:      nessun sync GCS da {fmt_dur(sync_age_sec)} (atteso ogni 5m).")
             )
     else:
         if pipeline_done:
@@ -1616,15 +1962,17 @@ def render_dashboard(data_dir: Path, now_utc: datetime, vs_prod_dir: Optional[Pa
                 if done_dt
                 else pipeline_done_txt
             )
-            lines.append(f"VM:        chiusa (auto-eliminata) · PIPELINE_DONE {done_disp}")
+            lines.append(f"VM:        {pal.green('chiusa (auto-eliminata)')} · PIPELINE_DONE {done_disp}")
         else:
-            lines.append("VM:        NON ATTIVA (nessuna istanza su biscahub-training)")
+            lines.append(f"VM:        {pal.bold_red('NON ATTIVA')} (nessuna istanza su biscahub-training)")
 
     # 2. Global progress
     lines.append("")
-    lines.append(f"PIPELINE   [{progress_bar(global_pct)}]  {global_pct:5.1f}%  · {current_phase_label}")
+    lines.append(
+        f"{pal.bold('PIPELINE')}   [{progress_bar(global_pct, pal=pal)}]  {global_pct:5.1f}%  · {pal.cyan(current_phase_label)}"
+    )
     if pipeline_done:
-        lines.append("ETA:       completata!")
+        lines.append(f"ETA:       {pal.bold_green('completata!')}")
     elif total_rem is None:
         lines.append("ETA:       in calcolo (attesa prime epoche completate)")
     else:
@@ -1634,14 +1982,15 @@ def render_dashboard(data_dir: Path, now_utc: datetime, vs_prod_dir: Optional[Pa
         lines.append(f"ETA:       {approx}{fmt_dur(total_rem)}  (fine stimata: {clock}){prov_note}")
 
     # 3. Per-game training & gen-by-gen comparisons
-    any_vs_prod = any(bool(vs_prod_info[g][0]) for g in ("tressette", "bisca"))
     lines.append("")
     for g in ("tressette", "bisca"):
         info = games_info[g]
         lbl = GAME_LABELS[g].upper().ljust(10)
-        lines.append(f"{lbl} [{progress_bar(info['pct'])}]  {info['pct']:5.1f}%  · {info['status_line']}")
+        lines.append(
+            f"{pal.bold(lbl)} [{progress_bar(info['pct'], pal=pal)}]  {info['pct']:5.1f}%  · {info['status_line']}"
+        )
         if info["done"]:
-            lines.append("           Training completato")
+            lines.append(f"           {pal.green('Training completato')}")
         elif info["started"]:
             if info["eta_sec"] is not None:
                 prov = " (stima iniziale)" if info["provisional"] else ""
@@ -1650,25 +1999,24 @@ def render_dashboard(data_dir: Path, now_utc: datetime, vs_prod_dir: Optional[Pa
                 lines.append(f"           ETA training: {info.get('eta_hint', 'in calcolo')}")
         if info.get("history_sections"):
             for sec_title, sec_lines in info["history_sections"]:
-                lines.append(f"           {sec_title}:")
+                lines.append(f"           {pal.bold(sec_title + ':')}")
                 for hl in sec_lines:
-                    lines.append(f"             {hl}")
+                    lines.append(f"             {_colorize_history_line(hl, pal)}")
         elif info["metrics_line"]:
             lines.append(f"           Metriche: {info['metrics_line']}")
 
         vp_rows, prod_elo_info = vs_prod_info[g]
-        if vp_rows or prod_elo_info:
+        vp6_rows = vs_prod_6p_info[g]
+        lat_verdict = lat_info[g]
+        if vp_rows or prod_elo_info or vp6_rows:
             if prod_elo_info and prod_elo_info["source"] == "eval":
-                lines.append(
-                    f"           vs Maestro pre-VM ({prod_elo_info['elo']} ELO ufficiale, Avanzato=2000):"
-                )
+                hdr_txt = f"vs Maestro pre-VM ({prod_elo_info['elo']} ELO ufficiale, Avanzato=2000):"
             elif prod_elo_info:
                 b_txt = f" {prod_elo_info['boards']}b" if prod_elo_info.get("boards") else ""
-                lines.append(
-                    f"           vs Maestro pre-VM (~{prod_elo_info['elo']} ELO, stima live{b_txt}, Avanzato=2000):"
-                )
+                hdr_txt = f"vs Maestro pre-VM (~{prod_elo_info['elo']} ELO, stima live{b_txt}, Avanzato=2000):"
             else:
-                lines.append("           vs Maestro pre-VM (4p testa-a-testa, parità = 50.0% / +0 ELO):")
+                hdr_txt = "vs Maestro pre-VM (4p testa-a-testa, parità = 50.0% / +0 ELO):"
+            lines.append(f"           {pal.bold(hdr_txt)}")
 
             if vp_rows:
                 best_row = max(
@@ -1688,26 +2036,34 @@ def render_dashboard(data_dir: Path, now_utc: datetime, vs_prod_dir: Optional[Pa
                     else:
                         tag = "eval finale"
 
+                    score_pct_raw = f"{r['score'] * 100:4.1f}%"
+                    score_pct_col = pal.green(score_pct_raw) if r["score"] >= 0.50 else pal.red(score_pct_raw)
+
                     if r.get("elo") is not None:
-                        elo_str = f"{r['elo']} ELO"
+                        elo_raw = f"{r['elo']} ELO"
                     elif prod_elo_info:
-                        elo_str = f"~{prod_elo_info['elo'] + r['elo_delta']} ELO"
+                        elo_raw = f"~{prod_elo_info['elo'] + r['elo_delta']} ELO"
                     else:
-                        elo_str = f"{r['elo_delta']:+d} ELO"
+                        elo_raw = f"{r['elo_delta']:+d} ELO"
+                    elo_col = pal.green(elo_raw) if r["elo_delta"] >= 0 else pal.red(elo_raw)
 
                     if prod_elo_info:
                         deltas = [f"{r['elo_delta']:+d} vs pre-VM"]
                         if r.get("step_delta") is not None and r.get("prev_gen") is not None:
                             deltas.append(f"{r['step_delta']:+d} vs G{r['prev_gen']}")
-                        delta_str = f" ({', '.join(deltas)})"
+                        delta_raw = f" ({', '.join(deltas)})"
                     elif r.get("step_delta") is not None and r.get("prev_gen") is not None:
-                        delta_str = f" ({r['step_delta']:+d} vs G{r['prev_gen']})"
+                        delta_raw = f" ({r['step_delta']:+d} vs G{r['prev_gen']})"
                     else:
-                        delta_str = ""
+                        delta_raw = ""
+                    delta_col = pad_visible(delta_raw, 26)
+                    if r["elo_delta"] >= 0 and pal.enabled:
+                        delta_col = pal.green(delta_raw) + (" " * max(0, 26 - len(delta_raw)))
 
+                    bar_s = diverging_bar(r["score"], pal)
                     lines.append(
-                        f"             Gen {r['gen']:2d}: {r['score'] * 100:4.1f}% (±{r['ci95'] * 100:.1f}%)  "
-                        f"{elo_str}{delta_str:<26} [{tag}]"
+                        f"             Gen {r['gen']:2d}: {bar_s} {score_pct_col} (±{r['ci95'] * 100:.1f}%)  "
+                        f"{elo_col}{delta_col} {pal.dim('[' + tag + ']')}"
                     )
 
                 if best_row.get("elo") is not None:
@@ -1728,20 +2084,36 @@ def render_dashboard(data_dir: Path, now_utc: datetime, vs_prod_dir: Optional[Pa
                         f"Gen {best_row['gen']} ({best_elo_str}, "
                         f"{best_row['score'] * 100:.1f}% ± {best_row['ci95'] * 100:.1f}%)"
                     )
-                lines.append(f"             Migliore: {best_summary}")
+                best_col = pal.bold_green(best_summary) if best_row["elo_delta"] >= 0 else pal.bold_yellow(best_summary)
+                lines.append(f"             Migliore: {best_col}")
+
+            if lat_verdict is not None:
+                lvl, txt = lat_verdict
+                v_col = pal.green(txt) if lvl == "ok" else (pal.yellow(txt) if lvl == "warn" else pal.bold_red(txt))
+                lines.append(f"             Tempi server: {v_col}")
+
+            if vp6_rows:
+                parts6 = []
+                for r6 in vp6_rows:
+                    b6 = f" {r6['boards']}b" if r6.get("boards") else ""
+                    tag6 = f"live{b6}" if r6["source"] == "live" else "eval"
+                    sc6 = f"{r6['score'] * 100:.1f}%"
+                    sc6_col = pal.green(sc6) if r6["score"] >= 0.50 else pal.red(sc6)
+                    parts6.append(f"G{r6['gen']} {sc6_col} (±{r6['ci95'] * 100:.1f}%, {r6['elo_delta']:+d} ELO) [{tag6}]")
+                lines.append(f"             6p vs pre-VM: {' | '.join(parts6)}")
 
     # 4. Evaluation & Calibration (mostrate solo quando avviate o completate)
     any_eval_active = any(eval_info[g]["state"] != "pending" for g in ("tressette", "bisca"))
     any_calib_active = any(calib_info[g]["state"] != "pending" for g in ("tressette", "bisca"))
     if any_eval_active or any_calib_active:
         lines.append("")
-        lines.append("FASI SUCCESSIVE")
+        lines.append(pal.bold("FASI SUCCESSIVE"))
         if any_eval_active:
             eval_parts = []
             for g in ("tressette", "bisca"):
                 e = eval_info[g]
                 if e["state"] == "done":
-                    eval_parts.append(f"{GAME_LABELS[g]} OK ({e['summary']})")
+                    eval_parts.append(f"{GAME_LABELS[g]} {pal.green('OK')} ({e['summary']})")
                 elif e["state"] == "running":
                     eval_parts.append(
                         f"{GAME_LABELS[g]} {e['pct']:.0f}% · {e['summary']} (ETA ~{fmt_dur(e['eta_sec'])})"
@@ -1754,7 +2126,7 @@ def render_dashboard(data_dir: Path, now_utc: datetime, vs_prod_dir: Optional[Pa
             for g in ("tressette", "bisca"):
                 c = calib_info[g]
                 if c["state"] == "done":
-                    calib_parts.append(f"{GAME_LABELS[g]} OK ({c['summary']})")
+                    calib_parts.append(f"{GAME_LABELS[g]} {pal.green('OK')} ({c['summary']})")
                 elif c["state"] == "running":
                     calib_parts.append(
                         f"{GAME_LABELS[g]} {c['pct']:.0f}% · {c['summary']} (ETA ~{fmt_dur(c['eta_sec'])})"
@@ -1763,37 +2135,116 @@ def render_dashboard(data_dir: Path, now_utc: datetime, vs_prod_dir: Optional[Pa
                     calib_parts.append(f"{GAME_LABELS[g]} in attesa (~{fmt_dur(c['eta_sec'])})")
             lines.append(f"  Calibrazione: {' | '.join(calib_parts)}")
 
-    # 5. Actionable footer banner
+    # 5. Automated Final Verdict (when eval reports are available)
+    verdict_lines: List[str] = []
+    for g in ("tressette", "bisca"):
+        rep = read_json(data_dir / f"{g}_eval_report.json")
+        if not isinstance(rep, dict) or not rep.get("finalists"):
+            continue
+        best_fin = None
+        for f in rep["finalists"]:
+            if not isinstance(f, dict):
+                continue
+            sc = (f.get("h2h4p") or {}).get("score", -1)
+            if best_fin is None or sc > (best_fin.get("h2h4p") or {}).get("score", -1):
+                best_fin = f
+        if best_fin is None:
+            continue
+        h4 = best_fin.get("h2h4p") or {}
+        h6 = best_fin.get("h2h6p") or {}
+        va = best_fin.get("vsAvanzato4p") or {}
+        prod = rep.get("productionVsAvanzato4p") or {}
+
+        s4 = float(h4.get("score") or 0.0)
+        c4 = float(h4.get("ci95") or 0.0)
+        s6 = float(h6.get("score") or 0.5)
+        c6 = float(h6.get("ci95") or 0.0)
+        lat_v = evaluate_server_latency(collect_game_latencies(g, data_dir / f"{g}_eval_report.json", vs_prod_dir))
+        lat_ok = lat_v is None or lat_v[0] == "ok"
+        lat_bad = lat_v is not None and lat_v[0] == "bad"
+        sig_4p = (s4 - c4) > 0.50
+        ok_6p = (s6 + c6) >= 0.495
+
+        if lat_bad or (s4 + c4) < 0.50:
+            badge = pal.bold_red("NON PROMOSSO")
+        elif sig_4p and ok_6p and lat_ok:
+            badge = pal.bold_green("PROMOSSO")
+        else:
+            badge = pal.bold_yellow("DA VERIFICARE")
+
+        elo_part = ""
+        if prod.get("elo") is not None and va.get("elo") is not None:
+            elo_part = f" | ELO {prod['elo']} → {va['elo']}"
+        lat_part = f" | tempi server: {lat_v[1]}" if lat_v is not None else ""
+        verdict_lines.append(
+            f"  {GAME_LABELS[g].ljust(10)} {badge} · Gen {best_fin.get('gen')} "
+            f"(4p {s4 * 100:.1f}% ±{c4 * 100:.1f}%, 6p {s6 * 100:.1f}%){elo_part}{lat_part}"
+        )
+
+        crep = read_json(data_dir / f"{g}_calib_report.json")
+        if isinstance(crep, dict) and isinstance(crep.get("chainedEloEstimate"), dict):
+            est = crep["chainedEloEstimate"]
+            def fmt_target(name: str, val: Any, target: int) -> str:
+                if val is None:
+                    return f"{name} n/d"
+                v = int(val)
+                d = v - target
+                d_txt = f"{d:+d}"
+                if abs(d) <= 25:
+                    d_txt = pal.green(d_txt)
+                elif abs(d) <= 60:
+                    d_txt = pal.yellow(d_txt)
+                else:
+                    d_txt = pal.red(d_txt)
+                return f"{name} {v} ({d_txt} vs {target})"
+            verdict_lines.append(
+                f"             Calibrazione: {fmt_target('Principiante', est.get('principiante'), 1000)} | "
+                f"{fmt_target('Intermedio', est.get('intermedio'), 1500)} | Avanzato 2000"
+            )
+
+    if verdict_lines:
+        lines.append("")
+        lines.append(pal.bold("VERDETTO FINALE"))
+        lines.extend(verdict_lines)
+
+    # 6. Actionable footer banner
     if pipeline_done:
         lines.append("")
-        lines.append(sep)
-        lines.append("  PIPELINE COMPLETATA! Per scaricare report e pesi esegui:")
+        lines.append(sep_disp)
+        lines.append(pal.bold_green("  PIPELINE COMPLETATA! Per scaricare report e pesi esegui:"))
         lines.append("  bash scripts/cloud/shareResults.sh")
-        lines.append(sep)
+        lines.append(sep_disp)
     elif not vm["active"]:
         lines.append("")
-        lines.append(sep)
+        lines.append(sep_disp)
         if mlog["fatal_error"]:
-            lines.append("  ATTENZIONE: la VM si è fermata per ERRORE FATALE.")
+            lines.append(pal.bold_red("  ATTENZIONE: la VM si è fermata per ERRORE FATALE."))
             for err_l in mlog["error_lines"][:3]:
                 lines.append(f"    {err_l}")
             lines.append("  Controlla il dettaglio con: bash scripts/cloud/maestroStatus.sh --raw")
         else:
-            lines.append("  ATTENZIONE: VM assente prima di PIPELINE_DONE")
+            lines.append(pal.bold_yellow("  ATTENZIONE: VM assente prima di PIPELINE_DONE"))
             lines.append("  (probabile preemption Spot o limite maxRunDuration raggiunto).")
             lines.append("  I checkpoint sono al sicuro su GCS. Per riprendere esegui:")
             lines.append("  bash scripts/cloud/launchMaestroVm.sh")
-        lines.append(sep)
+        lines.append(sep_disp)
     else:
-        lines.append(sep)
+        lines.append(sep_disp)
 
     return "\n".join(lines)
 
 
 def main(argv: List[str]) -> int:
+    if len(argv) >= 3 and argv[0] == "--merge-bench":
+        target_p = Path(argv[1])
+        new_p = Path(argv[2])
+        seed_s = argv[3] if len(argv) >= 4 else None
+        return merge_bench_files(target_p, new_p, seed_s)
+
     data_dir: Optional[Path] = None
     now_override: Optional[datetime] = None
     vs_prod_dir: Optional[Path] = None
+    color_mode: Optional[bool] = None
 
     for arg in argv:
         if arg.startswith("--now="):
@@ -1802,15 +2253,28 @@ def main(argv: List[str]) -> int:
             val = arg.split("=", 1)[1].strip()
             if val:
                 vs_prod_dir = Path(val)
+        elif arg == "--color":
+            color_mode = True
+        elif arg == "--no-color":
+            color_mode = False
         elif data_dir is None:
             data_dir = Path(arg)
 
     if data_dir is None:
-        print("Uso: maestroStatusRender.py <data_dir> [--now=<ISO>] [--vs-prod-dir=<path>]", file=sys.stderr)
+        print(
+            "Uso: maestroStatusRender.py <data_dir> [--now=<ISO>] [--vs-prod-dir=<path>] [--color|--no-color]\n"
+            "     maestroStatusRender.py --merge-bench <target_json> <new_json> [seed]",
+            file=sys.stderr,
+        )
         return 2
 
+    if color_mode is None:
+        use_color = sys.stdout.isatty() and not os.environ.get("NO_COLOR")
+    else:
+        use_color = color_mode
+
     now_utc = now_override or datetime.now(timezone.utc)
-    print(render_dashboard(data_dir, now_utc, vs_prod_dir=vs_prod_dir))
+    print(render_dashboard(data_dir, now_utc, vs_prod_dir=vs_prod_dir, use_color=use_color))
     return 0
 
 

@@ -11,7 +11,11 @@ MODE="dashboard"
 WATCH_SEC=120
 DO_VS_PROD=0
 FORCE_VS_PROD=0
+SUM_VS_PROD=0
+PLAYERS_MODE=4
+GAME_FILTER=""
 BOARDS_OVERRIDE=""
+COLOR_FLAG=""
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -26,6 +30,41 @@ while [[ $# -gt 0 ]]; do
     --vs-prod-all|--prodall)
       DO_VS_PROD=1
       FORCE_VS_PROD=1
+      shift
+      ;;
+    --vs-prod-sum|--prodsum)
+      DO_VS_PROD=1
+      SUM_VS_PROD=1
+      shift
+      ;;
+    --6p)
+      DO_VS_PROD=1
+      PLAYERS_MODE=6
+      shift
+      ;;
+    --game)
+      if [[ $# -ge 2 && ( "$2" == "tressette" || "$2" == "bisca" ) ]]; then
+        GAME_FILTER="$2"
+        shift 2
+      else
+        echo "Errore: --game richiede 'tressette' oppure 'bisca'." >&2
+        exit 2
+      fi
+      ;;
+    --game=*)
+      GAME_FILTER="${1#--game=}"
+      if [[ "$GAME_FILTER" != "tressette" && "$GAME_FILTER" != "bisca" ]]; then
+        echo "Errore: --game richiede 'tressette' oppure 'bisca'." >&2
+        exit 2
+      fi
+      shift
+      ;;
+    --color)
+      COLOR_FLAG="--color"
+      shift
+      ;;
+    --no-color)
+      COLOR_FLAG="--no-color"
       shift
       ;;
     --boards)
@@ -64,15 +103,21 @@ while [[ $# -gt 0 ]]; do
 Uso: bash scripts/cloud/maestroStatus.sh [opzioni]
 
 Opzioni:
-  (nessuna)       Mostra dashboard compatta con %, storico gen-per-gen ed ETA
-  --vs-prod, --prod
-                  Sfida dal vivo solo le nuove generazioni contro il Maestro pre-VM
-                  (usa cache locale: ogni gen viene testata una sola volta)
-  --vs-prod-all, --prodall
-                  Risimula da zero baseline pre-VM e tutte le generazioni senza cache
-                  (nuove partite, salvate poi in cache per i successivi --prod)
-  --boards=N      Forza il numero di board per --prod / --prodall (default: 24 tressette, 80 bisca)
+  (nessuna)       Mostra dashboard compatta colorata con %, storico gen-per-gen ed ETA
+  --prod          Sfida dal vivo solo le nuove generazioni contro il Maestro pre-VM
+                  (alias: --vs-prod; usa la cache locale)
+  --prodsum       Aggiunge nuove partite e le SOMMA alla cache esistente riducendo il margine
+                  (alias: --vs-prod-sum)
+  --prodall       Risimula da zero baseline pre-VM e tutte le generazioni senza cache
+                  (alias: --vs-prod-all)
+  --6p            Testa/accumula sfide contro il Maestro pre-VM su tavoli da 6 giocatori
+                  (combinabile con --prod, --prodsum, --prodall, --game)
+  --game=GIOCO    Filtra i test live solo su 'tressette' oppure 'bisca'
+  --boards=N      Forza il numero di board per i test live
+                  (default 4p: 24 tressette, 80 bisca | default 6p: 16 tressette, 40 bisca)
   --watch [sec]   Aggiorna automaticamente ogni N secondi (default: 120, min: 15)
+  --color         Forza i colori nel terminale
+  --no-color      Disattiva i colori nel terminale
   --raw           Mostra la coda grezza dei log (utile per debug)
   -h, --help      Mostra questo messaggio
 EOF
@@ -99,11 +144,11 @@ fi
 
 run_vs_prod_sync() {
   if [[ -z "$PY_BIN" ]]; then
-    echo "ERRORE: python3 necessario per --vs-prod." >&2
+    echo "ERRORE: python3 necessario per --prod." >&2
     return 1
   fi
   if ! command -v node >/dev/null 2>&1 || ! command -v npm >/dev/null 2>&1; then
-    echo "ERRORE: node e npm sono necessari per --vs-prod." >&2
+    echo "ERRORE: node e npm sono necessari per --prod." >&2
     return 1
   fi
 
@@ -130,24 +175,46 @@ run_vs_prod_sync() {
   if [[ "$workers" -gt 4 ]]; then workers=4; fi
   if [[ "$workers" -lt 1 ]]; then workers=1; fi
 
-  for g in tressette bisca; do
-    local base_seed prod_boards boards seed weights_rel
-    if [[ "$g" == "tressette" ]]; then
-      base_seed=770001
-      prod_boards="${BOARDS_OVERRIDE:-24}"
-      boards="${BOARDS_OVERRIDE:-24}"
-      weights_rel="src/games/tressette/tressetteRlWeights.ts"
+  local games_to_run=("tressette" "bisca")
+  if [[ -n "$GAME_FILTER" ]]; then
+    games_to_run=("$GAME_FILTER")
+  fi
+
+  for g in "${games_to_run[@]}"; do
+    local base_seed prod_boards boards seed weights_rel key_prefix seed_file
+    if [[ "$PLAYERS_MODE" -eq 6 ]]; then
+      key_prefix="${g}_6p"
+      seed_file="${CACHE_DIR}/${g}_6p_seed.txt"
+      if [[ "$g" == "tressette" ]]; then
+        base_seed=870001
+        boards="${BOARDS_OVERRIDE:-16}"
+      else
+        base_seed=880001
+        boards="${BOARDS_OVERRIDE:-40}"
+      fi
+      prod_boards=0
+      weights_rel=""
     else
-      base_seed=780001
-      prod_boards="${BOARDS_OVERRIDE:-60}"
-      boards="${BOARDS_OVERRIDE:-80}"
-      weights_rel="src/games/bisca/biscaMaestroRlWeights.ts"
+      key_prefix="${g}"
+      seed_file="${CACHE_DIR}/${g}_seed.txt"
+      if [[ "$g" == "tressette" ]]; then
+        base_seed=770001
+        prod_boards="${BOARDS_OVERRIDE:-24}"
+        boards="${BOARDS_OVERRIDE:-24}"
+        weights_rel="src/games/tressette/tressetteRlWeights.ts"
+      else
+        base_seed=780001
+        prod_boards="${BOARDS_OVERRIDE:-60}"
+        boards="${BOARDS_OVERRIDE:-80}"
+        weights_rel="src/games/bisca/biscaMaestroRlWeights.ts"
+      fi
     fi
 
-    local seed_file="${CACHE_DIR}/${g}_seed.txt"
-    if [[ "$FORCE_VS_PROD" -eq 1 ]]; then
+    if [[ "$FORCE_VS_PROD" -eq 1 || "$SUM_VS_PROD" -eq 1 ]]; then
       seed="$(( base_seed + ($(date +%s) % 50000) + 1 ))"
-      printf '%s\n' "$seed" >"$seed_file"
+      if [[ "$FORCE_VS_PROD" -eq 1 ]]; then
+        printf '%s\n' "$seed" >"$seed_file"
+      fi
     elif [[ -f "$seed_file" ]] && [[ "$(cat "$seed_file" 2>/dev/null || true)" =~ ^[0-9]+$ ]]; then
       seed="$(cat "$seed_file")"
     else
@@ -155,36 +222,49 @@ run_vs_prod_sync() {
     fi
     local prod_seed=$(( seed + 998 ))
 
-    local weights_path="${REPO_DIR}/${weights_rel}"
-    if [[ -f "$weights_path" ]]; then
-      local prod_json="${CACHE_DIR}/${g}_prod_elo.json"
-      local prod_ver_file="${CACHE_DIR}/${g}_prod_elo.ver"
-      local prod_ver
-      prod_ver="$("$PY_BIN" - "$weights_path" "$prod_boards" <<'PY'
+    # Baseline ELO Maestro pre-VM (solo 4p)
+    if [[ "$PLAYERS_MODE" -eq 4 && -n "$weights_rel" ]]; then
+      local weights_path="${REPO_DIR}/${weights_rel}"
+      if [[ -f "$weights_path" ]]; then
+        local prod_json="${CACHE_DIR}/${g}_prod_elo.json"
+        local prod_ver_file="${CACHE_DIR}/${g}_prod_elo.ver"
+        local prod_ver
+        prod_ver="$("$PY_BIN" - "$weights_path" "$prod_boards" <<'PY'
 import hashlib, sys
 h = hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest()[:12]
 print(f"{sys.argv[2]}:{h}")
 PY
 )"
-      local cached_prod_ver=""
-      if [[ -f "$prod_ver_file" ]]; then
-        cached_prod_ver="$(cat "$prod_ver_file" 2>/dev/null || true)"
-      fi
-      if [[ "$FORCE_VS_PROD" -eq 1 || ! -s "$prod_json" || "$cached_prod_ver" != "$prod_ver" ]]; then
-        echo "Misurazione baseline ELO Maestro pre-VM per ${g} (${prod_boards} board vs Avanzato=2000)..."
-        (
-          cd "$REPO_DIR"
-          node node_modules/tsx/dist/cli.mjs scripts/benchMaestro.ts \
-            --game="$g" \
-            --mode=vsAvanzato \
-            --players=4 \
-            --boards="$prod_boards" \
-            --seed="$prod_seed" \
-            --env=worker \
-            --workers="$workers" \
-            --json="$prod_json" >/dev/null
-        )
-        printf '%s\n' "$prod_ver" >"$prod_ver_file"
+        local cached_prod_ver=""
+        if [[ -f "$prod_ver_file" ]]; then
+          cached_prod_ver="$(cat "$prod_ver_file" 2>/dev/null || true)"
+        fi
+        if [[ "$FORCE_VS_PROD" -eq 1 || "$SUM_VS_PROD" -eq 1 || ! -s "$prod_json" || "$cached_prod_ver" != "$prod_ver" ]]; then
+          local prod_action="Misurazione"
+          if [[ "$SUM_VS_PROD" -eq 1 && -s "$prod_json" ]]; then
+            prod_action="Aggiunta partite"
+          fi
+          echo "${prod_action} baseline ELO Maestro pre-VM per ${g} (+${prod_boards} board vs Avanzato=2000)..."
+          local batch_prod="${tmp_cand_dir}/${g}_prod_batch.json"
+          (
+            cd "$REPO_DIR"
+            node node_modules/tsx/dist/cli.mjs scripts/benchMaestro.ts \
+              --game="$g" \
+              --mode=vsAvanzato \
+              --players=4 \
+              --boards="$prod_boards" \
+              --seed="$prod_seed" \
+              --env=worker \
+              --workers="$workers" \
+              --json="$batch_prod" >/dev/null
+          )
+          if [[ "$SUM_VS_PROD" -eq 1 && -s "$prod_json" ]]; then
+            "$PY_BIN" "${SCRIPT_DIR}/maestroStatusRender.py" --merge-bench "$prod_json" "$batch_prod" "$prod_seed"
+          else
+            mv "$batch_prod" "$prod_json"
+          fi
+          printf '%s\n' "$prod_ver" >"$prod_ver_file"
+        fi
       fi
     fi
 
@@ -226,18 +306,23 @@ PY
 
     while IFS=$'\t' read -r gen url ver; do
       [[ -z "$gen" || -z "$url" ]] && continue
-      local out_json="${CACHE_DIR}/${g}_gen${gen}.json"
-      local out_ver="${CACHE_DIR}/${g}_gen${gen}.ver"
+      local out_json="${CACHE_DIR}/${key_prefix}_gen${gen}.json"
+      local out_ver="${CACHE_DIR}/${key_prefix}_gen${gen}.ver"
       local cached_ver=""
       if [[ -f "$out_ver" ]]; then
         cached_ver="$(cat "$out_ver" 2>/dev/null || true)"
       fi
-      if [[ "$FORCE_VS_PROD" -eq 0 && -s "$out_json" && "$cached_ver" == "$ver" ]]; then
+      if [[ "$FORCE_VS_PROD" -eq 0 && "$SUM_VS_PROD" -eq 0 && -s "$out_json" && "$cached_ver" == "$ver" ]]; then
         continue
       fi
 
-      local cand_file="${tmp_cand_dir}/${g}_gen${gen}.json"
-      echo "Test live ${g} Gen ${gen} vs Maestro pre-VM (${boards} board, ${workers} workers)..."
+      local cand_file="${tmp_cand_dir}/${key_prefix}_gen${gen}.json"
+      local batch_json="${tmp_cand_dir}/${key_prefix}_gen${gen}_batch.json"
+      local label_mode="Test live"
+      if [[ "$SUM_VS_PROD" -eq 1 && -s "$out_json" ]]; then
+        label_mode="Somma (+${boards}b)"
+      fi
+      echo "${label_mode} ${g} ${PLAYERS_MODE}p Gen ${gen} vs Maestro pre-VM (${boards} board, ${workers} workers)..."
       gcloud storage cp "$url" "$cand_file" >/dev/null
       (
         cd "$REPO_DIR"
@@ -245,18 +330,24 @@ PY
           --game="$g" \
           --mode=h2h \
           --candidate="$cand_file" \
-          --players=4 \
+          --players="$PLAYERS_MODE" \
           --boards="$boards" \
           --seed="$seed" \
           --env=worker \
           --workers="$workers" \
-          --json="$out_json" >/dev/null
+          --json="$batch_json" >/dev/null
       )
+      if [[ "$SUM_VS_PROD" -eq 1 && -s "$out_json" ]]; then
+        "$PY_BIN" "${SCRIPT_DIR}/maestroStatusRender.py" --merge-bench "$out_json" "$batch_json" "$seed"
+      else
+        mv "$batch_json" "$out_json"
+      fi
       printf '%s\n' "$ver" >"$out_ver"
       rm -f "$cand_file"
     done <<< "$list_out"
   done
   FORCE_VS_PROD=0
+  SUM_VS_PROD=0
 }
 
 run_raw() {
@@ -340,6 +431,9 @@ run_dashboard() {
   local extra_args=()
   if [[ -d "$CACHE_DIR" ]]; then
     extra_args+=("--vs-prod-dir=${CACHE_DIR}")
+  fi
+  if [[ -n "$COLOR_FLAG" ]]; then
+    extra_args+=("$COLOR_FLAG")
   fi
 
   "$PY_BIN" "${SCRIPT_DIR}/maestroStatusRender.py" "$tmp_dir" "${extra_args[@]}"
