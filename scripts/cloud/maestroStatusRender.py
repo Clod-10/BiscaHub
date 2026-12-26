@@ -780,7 +780,7 @@ def build_phase_history_lines(
     g1_init = (phases.get((1, phase)) or {}).get("init")
     if g1_init:
         col_t = f"top1 {g1_init['top1']:4.1f}%".ljust(20)
-        col_r = f"reg {g1_init['regret']:.3f}".ljust(18)
+        col_r = f"regret {g1_init['regret']:.3f}".ljust(23)
         col_l = f"loss {g1_init['valLoss']:.4f}"
         out.append(f"Inizio  : {col_t} | {col_r} | {col_l}")
 
@@ -799,12 +799,12 @@ def build_phase_history_lines(
                 d_r = ep["regret"] - prev_ref["regret"]
                 d_l = ep["valLoss"] - prev_ref["valLoss"]
                 col_t = f"top1 {ep['top1']:4.1f}% ({d_t:+.1f})".ljust(20)
-                col_r = f"reg {ep['regret']:.3f} ({d_r:+.3f})".ljust(18)
-                col_l = f"loss {ep['valLoss']:.4f} ({d_l:+.4f})".ljust(21)
+                col_r = f"regret {ep['regret']:.3f} ({d_r:+.3f})".ljust(23)
+                col_l = f"loss {ep['valLoss']:.4f} ({d_l:+.4f})".ljust(22)
             else:
                 col_t = f"top1 {ep['top1']:4.1f}%".ljust(20)
-                col_r = f"reg {ep['regret']:.3f}".ljust(18)
-                col_l = f"loss {ep['valLoss']:.4f}".ljust(21)
+                col_r = f"regret {ep['regret']:.3f}".ljust(23)
+                col_l = f"loss {ep['valLoss']:.4f}".ljust(22)
 
             if rec.get("completed") and rec.get("train_sec") is not None:
                 tag = fmt_dur(float(rec.get("data_sec") or 0.0) + float(rec["train_sec"]))
@@ -826,7 +826,7 @@ def build_phase_history_lines(
         reg_pct_s = f" ({(d_r / g1_init['regret']) * 100.0:+.0f}%)" if g1_init["regret"] > 0 else ""
         loss_pct_s = f" ({(d_l / g1_init['valLoss']) * 100.0:+.0f}%)" if g1_init["valLoss"] > 0 else ""
         col_t = f"top1 {d_t:+.1f}%".ljust(20)
-        col_r = f"reg {d_r:+.3f}{reg_pct_s}".ljust(18)
+        col_r = f"regret {d_r:+.3f}{reg_pct_s}".ljust(23)
         col_l = f"loss {d_l:+.4f}{loss_pct_s}"
         out.append(f"Totale  : {col_t} | {col_r} | {col_l}")
 
