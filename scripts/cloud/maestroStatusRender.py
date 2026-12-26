@@ -1,0 +1,1465 @@
+#!/usr/bin/env python3
+"""Renderer compatto e in italiano per scripts/cloud/maestroStatus.sh.
+
+Usa solo stdlib Python 3.8+ e legge i file raccolti in data_dir senza dipendenze
+esterne. Tutti i file di input sono opzionali.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import os
+import re
+import sys
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
+
+try:
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+except Exception:
+    pass
+
+try:
+    from zoneinfo import ZoneInfo
+except Exception:
+    ZoneInfo = None  # type: ignore
+
+HOURLY_RATE_EUR_BY_MACHINE = {
+    "c2d-highcpu-32": 0.54,
+    "c2d-highcpu-16": 0.27,
+    "c2d-highcpu-8": 0.14,
+    "c2d-standard-32": 0.72,
+    "c2d-standard-16": 0.36,
+    "n2-highcpu-32": 0.58,
+    "n2-standard-32": 0.78,
+    "c3-highcpu-22": 0.48,
+}
+DEFAULT_HOURLY_RATE_EUR = 0.54
+
+GAME_LABELS = {
+    "tressette": "Tressette",
+    "bisca": "Bisca",
+}
+
+DEFAULT_GENS = 12
+DEFAULT_EVAL_SEC = {"cloud": 1500.0, "smoke": 30.0}
+DEFAULT_CALIB_SEC = {"cloud": 1200.0, "smoke": 20.0}
+DEFAULT_DATA_G1_SEC = {"tressette": 25.0, "bisca_play": 25.0, "bisca_bid": 25.0}
+DEFAULT_DATA_GN_SEC = {"tressette": 180.0, "bisca_play": 120.0, "bisca_bid": 120.0}
+
+MILESTONE_PATTERNS = [
+    r"Avvio Maestro VM",
+    r"Ripristino checkpoint",
+    r"Nessun checkpoint precedente",
+    r"Avvio training ",
+    r"Training .+ completato",
+    r"Training .+ FALLITO",
+    r"Avvio evaluation ",
+    r"Evaluation .+ completata",
+    r"Avvio calibrazione ",
+    r"Calibrazione .+ completata",
+    r"Sincronizzazione finale",
+    r"PIPELINE COMPLETATA",
+    r"ERRORE FATALE",
+    r"Auto-eliminazione",
+]
+MILESTONE_RE = re.compile("|".join(MILESTONE_PATTERNS))
+TS_BRACKET_RE = re.compile(r"\[(\d{4}-\d{2}-\d{2}T[0-9:.]+(?:Z|[+-]\d{2}:?\d{2})?)\]")
+
+HEADER_TRESSETTE_RE = re.compile(
+    r"\[Tressette v2\]\s+profile=(\S+)\s+arch=(\S+)\s+workers=(\d+)\s+shards=(\d+)\s+worlds=(\d+)\s+gens=(\d+)"
+)
+HEADER_BISCA_RE = re.compile(
+    r"\[Bisca v2\]\s+profile=(\S+)\s+arch=(\S+)\s+workers=(\d+)\s+shards=(\d+)\s+worlds=(\d+)\s+gens=(\d+)"
+)
+TRESSETTE_GEN_RE = re.compile(
+    r"=== Tressette RL Generation (\d+)/(\d+) \((\d+) hands,"
+)
+BISCA_GEN_RE = re.compile(
+    r"=== Bisca (PLAY|BID) RL Generation (\d+)/(\d+) \((\d+) rounds,"
+)
+SKIP_SHARDS_RE = re.compile(r"Skipping (\d+)/(\d+) already completed")
+TRESSETTE_DATA_RE = re.compile(
+    r"Data generated in ([0-9.]+)s:\s+(\d+) new groups \((\d+) pairs\)\s+\+\s+(\d+) replay\s+=\s+(\d+) groups \((\d+) pairs\)"
+)
+BISCA_DATA_RE = re.compile(
+    r"(Play|Bid) data in ([0-9.]+)s:\s+(\d+) new groups \((\d+) pairs\)\s+\+\s+(\d+) replay\s+=\s+(\d+) groups \((\d+) pairs\)"
+)
+INIT_RE = re.compile(
+    r"\[Init\]\s+groups=(\d+) train / (\d+) val \| valLoss=([0-9.]+)\s+top1=([0-9.]+)%\s+regret=([0-9.]+)"
+)
+EPOCH_RE = re.compile(
+    r"Epoch (\d+)/(\d+) \(lr=([^)]+)\) \| valLoss=([0-9.]+)\s+top1=([0-9.]+)%\s+regret=([0-9.]+)"
+)
+TRESSETTE_DONE_GEN_RE = re.compile(r"Training Gen (\d+) completed in ([0-9.]+)s")
+BISCA_DONE_GEN_RE = re.compile(r"(Play|Bid) training Gen (\d+) completed in ([0-9.]+)s")
+COMPLETED_ALL_RE = re.compile(r"Completed (\d+)/(\d+) generations")
+ALREADY_DONE_RE = re.compile(r"Training già completo \((\d+)/(\d+) gen")
+
+EVAL_SCREEN_HDR_RE = re.compile(r"Screening (\d+) candidates")
+EVAL_SCREEN_ROW_RE = re.compile(r"\[screen gen(\d+)\]\s+h2h4p=([0-9.]+)\s*±\s*([0-9.]+)")
+EVAL_PROD_ROW_RE = re.compile(r"\[prod\]\s+vsAvanzato4p=([0-9.]+)\s*±\s*([0-9.]+)\s+ELO=(-?\d+)")
+EVAL_FULL_HDR_RE = re.compile(r"Full eval gen(\d+)")
+EVAL_FULL_ROW_RE = re.compile(
+    r"\[gen(\d+)\]\s+h2h4p=([0-9.]+)±([0-9.]+)\s*\|\s*h2h6p=([0-9.]+)±([0-9.]+)\s*\|\s*ELO=(-?\d+)"
+)
+
+CALIB_HDR_RE = re.compile(r"profile=(\S+)\s+workers=\d+\s+candidate=(\S+)\s+ladder4p=(\d+)\s+ladder6p=(\d+)\s+persBoards=(\d+)")
+CALIB_LADDER_RE = re.compile(r"\[ladder\]\s+([^:]+):\s+pw=([0-9.]+)")
+CALIB_PERS_RE = re.compile(r"^\s+\[(principiante|intermedio|difficile)\]\s+(\S+)\s+\(([^)]+)\):")
+
+
+def can_utf8_bars() -> bool:
+    enc = getattr(sys.stdout, "encoding", None) or ""
+    return "utf" in enc.lower()
+
+
+def progress_bar(pct: float, width: int = 20) -> str:
+    clamped = max(0.0, min(100.0, pct))
+    filled = int(round((clamped / 100.0) * width))
+    if can_utf8_bars():
+        return "█" * filled + "░" * (width - filled)
+    return "#" * filled + "." * (width - filled)
+
+
+def italy_tz():
+    if ZoneInfo is not None:
+        try:
+            return ZoneInfo("Europe/Rome")
+        except Exception:
+            pass
+    return timezone(timedelta(hours=1))
+
+
+def parse_iso(s: Optional[str]) -> Optional[datetime]:
+    if not s:
+        return None
+    raw = s.strip()
+    if not raw:
+        return None
+    if raw.endswith("Z"):
+        raw = raw[:-1] + "+00:00"
+    # Normalize +HHMM / -HHMM without colon
+    if re.search(r"[+-]\d{4}$", raw):
+        raw = raw[:-2] + ":" + raw[-2:]
+    # Trim nanoseconds to microseconds if present
+    m = re.match(r"^(.*?\.)(\d{7,})([+-]\d{2}:\d{2})$", raw)
+    if m:
+        raw = f"{m.group(1)}{m.group(2)[:6]}{m.group(3)}"
+    try:
+        dt = datetime.fromisoformat(raw)
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
+
+
+def read_text(path: Path) -> str:
+    try:
+        if not path.exists():
+            return ""
+        return path.read_text(encoding="utf-8", errors="replace")
+    except Exception:
+        return ""
+
+
+def read_json(path: Path) -> Any:
+    txt = read_text(path).strip()
+    if not txt:
+        return None
+    try:
+        return json.loads(txt)
+    except Exception:
+        return None
+
+
+def _find_updated_key(obj: Any) -> Optional[datetime]:
+    if isinstance(obj, dict):
+        for key in ("updated", "updateTime", "update_time", "timeUpdated"):
+            if key in obj and isinstance(obj[key], str):
+                dt = parse_iso(obj[key])
+                if dt is not None:
+                    return dt
+        for val in obj.values():
+            dt = _find_updated_key(val)
+            if dt is not None:
+                return dt
+    elif isinstance(obj, list):
+        best: Optional[datetime] = None
+        for item in obj:
+            dt = _find_updated_key(item)
+            if dt is not None and (best is None or dt > best):
+                best = dt
+        return best
+    return None
+
+
+def extract_updated_ts(meta_path: Path) -> Optional[datetime]:
+    data = read_json(meta_path)
+    if data is None:
+        return None
+    return _find_updated_key(data)
+
+
+def fmt_dur(sec: Optional[float]) -> str:
+    if sec is None or not math.isfinite(sec):
+        return "n/d"
+    s = max(0, int(round(sec)))
+    if s < 60:
+        return f"{s}s"
+    if s < 3600:
+        m = s // 60
+        rem_s = s % 60
+        return f"{m}m {rem_s}s" if m < 5 and rem_s > 0 else f"{m}m"
+    if s < 86400:
+        h = s // 3600
+        m = (s % 3600) // 60
+        return f"{h}h {m:02d}m"
+    d = s // 86400
+    h = (s % 86400) // 3600
+    return f"{d}g {h}h"
+
+
+def fmt_eta_clock(now_utc: datetime, eta_sec: float) -> str:
+    tz = italy_tz()
+    now_local = now_utc.astimezone(tz)
+    end_local = (now_utc + timedelta(seconds=max(0.0, eta_sec))).astimezone(tz)
+    day_diff = (end_local.date() - now_local.date()).days
+    hm = end_local.strftime("%H:%M")
+    if day_diff == 0:
+        return f"oggi {hm}"
+    if day_diff == 1:
+        return f"domani {hm}"
+    return f"{end_local.strftime('%d/%m')} {hm}"
+
+
+def fmt_eur(amount: float) -> str:
+    return f"{amount:.2f}".replace(".", ",") + " €"
+
+
+def gen_scale_factor(gen: int) -> float:
+    if gen <= 1:
+        return 1.0
+    if gen == 2:
+        return 0.90
+    return 0.75
+
+
+def default_epochs_for_gen(gen: int, profile: str) -> int:
+    if profile == "smoke":
+        return 2
+    return 10 if gen == 1 else 8
+
+
+def parse_vm_info(vms_path: Path, now_utc: datetime) -> Dict[str, Any]:
+    raw = read_json(vms_path)
+    vm = None
+    if isinstance(raw, list) and len(raw) > 0:
+        for item in raw:
+            if isinstance(item, dict) and item.get("name") == "maestro-train":
+                vm = item
+                break
+        if vm is None and isinstance(raw[0], dict):
+            vm = raw[0]
+
+    if vm is None:
+        return {"active": False, "running": False, "rate_eur_h": DEFAULT_HOURLY_RATE_EUR}
+
+    name = str(vm.get("name", "maestro-train"))
+    zone = str(vm.get("zone", "")).rsplit("/", 1)[-1]
+    machine = str(vm.get("machineType", "")).rsplit("/", 1)[-1]
+    status = str(vm.get("status", "UNKNOWN"))
+    sched = vm.get("scheduling") if isinstance(vm.get("scheduling"), dict) else {}
+    prov_model = str(sched.get("provisioningModel", "")).upper()
+    is_spot = prov_model == "SPOT" or bool(sched.get("preemptible"))
+    max_run_sec: Optional[float] = None
+    mrd = sched.get("maxRunDuration")
+    if isinstance(mrd, dict) and mrd.get("seconds") is not None:
+        try:
+            max_run_sec = float(mrd["seconds"])
+        except Exception:
+            pass
+    elif isinstance(mrd, str) and mrd.endswith("s"):
+        try:
+            max_run_sec = float(mrd[:-1])
+        except Exception:
+            pass
+
+    created_dt = parse_iso(vm.get("creationTimestamp"))
+    uptime_sec = max(0.0, (now_utc - created_dt).total_seconds()) if created_dt else None
+    rate = HOURLY_RATE_EUR_BY_MACHINE.get(machine, DEFAULT_HOURLY_RATE_EUR)
+    cost_so_far = (uptime_sec / 3600.0) * rate if uptime_sec is not None else None
+
+    return {
+        "active": True,
+        "running": status.upper() == "RUNNING",
+        "name": name,
+        "zone": zone,
+        "machine": machine,
+        "status": status,
+        "is_spot": is_spot,
+        "created_dt": created_dt,
+        "uptime_sec": uptime_sec,
+        "max_run_sec": max_run_sec,
+        "rate_eur_h": rate,
+        "cost_so_far": cost_so_far,
+    }
+
+
+def parse_maestro_log(log_path: Path) -> Dict[str, Any]:
+    text = read_text(log_path)
+    if not text.strip():
+        return {
+            "exists": False,
+            "milestones": [],
+            "start_ts": {},
+            "fatal_error": False,
+            "error_lines": [],
+            "resumed_vm": False,
+        }
+
+    lines = text.splitlines()
+    tz = italy_tz()
+    milestones: List[str] = []
+    start_ts: Dict[str, datetime] = {}
+    last_session_start_idx = 0
+
+    for idx, line in enumerate(lines):
+        if "Avvio Maestro VM" in line:
+            last_session_start_idx = idx
+
+    fatal_error = False
+    error_lines: List[str] = []
+    resumed_vm = False
+
+    for idx, line in enumerate(lines):
+        stripped = line.strip()
+        if not stripped:
+            continue
+        ts_m = TS_BRACKET_RE.search(stripped)
+        dt = parse_iso(ts_m.group(1)) if ts_m else None
+
+        if idx >= last_session_start_idx:
+            if "Ripristino checkpoint" in stripped:
+                resumed_vm = True
+            if "ERRORE FATALE" in stripped:
+                fatal_error = True
+                error_lines.append(stripped)
+            elif fatal_error and len(error_lines) < 4 and "Auto-eliminazione" not in stripped:
+                error_lines.append(stripped)
+
+        if dt is not None:
+            for g in ("tressette", "bisca"):
+                if f"Avvio training {g}" in stripped:
+                    start_ts[f"train_{g}"] = dt
+                elif f"Avvio evaluation {g}" in stripped:
+                    start_ts[f"eval_{g}"] = dt
+                elif f"Avvio calibrazione ELO/personalità {g}" in stripped:
+                    start_ts[f"calib_{g}"] = dt
+
+        # Ignore rsync/transfer/apt noise
+        if (
+            stripped.startswith("Copying file://")
+            or stripped.startswith("Average throughput")
+            or stripped.startswith("...")
+        ):
+            continue
+
+        if MILESTONE_RE.search(stripped):
+            clean = re.sub(r"^===\s*", "", stripped)
+            clean = re.sub(r"\s*===$", "", clean)
+            if dt is not None:
+                msg = TS_BRACKET_RE.sub("", clean, count=1).strip()
+                msg = re.sub(r"^[-:]\s*", "", msg)
+                hhmm = dt.astimezone(tz).strftime("%H:%M")
+                milestones.append(f"{hhmm}  {msg}")
+            else:
+                milestones.append(clean)
+
+    return {
+        "exists": True,
+        "milestones": milestones[-8:],
+        "start_ts": start_ts,
+        "fatal_error": fatal_error,
+        "error_lines": error_lines,
+        "resumed_vm": resumed_vm,
+    }
+
+
+def count_shards_for_gen(shards_path: Path, gen: int, phase_prefix: str) -> int:
+    text = read_text(shards_path)
+    if not text:
+        return 0
+    pat = re.compile(rf"/g{gen}/{phase_prefix}_s\d+\.bin\s*$")
+    count = 0
+    for line in text.splitlines():
+        if pat.search(line.strip()):
+            count += 1
+    return count
+
+
+def parse_train_log(game: str, log_path: Path, state_path: Path) -> Dict[str, Any]:
+    text = read_text(log_path)
+    state = read_json(state_path)
+    state_completed = 0
+    state_partial_play_done = False
+    state_partial_gen: Optional[int] = None
+    if isinstance(state, dict):
+        try:
+            state_completed = int(state.get("completedGen", 0))
+        except Exception:
+            state_completed = 0
+        partial = state.get("partial")
+        if isinstance(partial, dict):
+            state_partial_play_done = bool(partial.get("playDone"))
+            if partial.get("gen") is not None:
+                try:
+                    state_partial_gen = int(partial["gen"])
+                except Exception:
+                    pass
+
+    profile = "cloud"
+    arch = ""
+    workers = 0
+    shards_per_gen = 62
+    worlds = 12
+    total_gens = DEFAULT_GENS
+
+    # Map (gen, phase) -> dict; phase is "play" for tressette, "play"/"bid" for bisca
+    phases: Dict[Tuple[int, str], Dict[str, Any]] = {}
+    cur_key: Optional[Tuple[int, str]] = None
+    cur_gen = 0
+    cur_phase = "play"
+    done_all = False
+    has_log = bool(text.strip())
+
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+
+        if game == "tressette":
+            hm = HEADER_TRESSETTE_RE.search(line)
+            if hm:
+                profile, arch = hm.group(1), hm.group(2)
+                workers, shards_per_gen, worlds, total_gens = (
+                    int(hm.group(3)), int(hm.group(4)), int(hm.group(5)), int(hm.group(6))
+                )
+                continue
+            gm = TRESSETTE_GEN_RE.search(line)
+            if gm:
+                cur_gen = int(gm.group(1))
+                total_gens = int(gm.group(2))
+                cur_phase = "play"
+                cur_key = (cur_gen, cur_phase)
+                phases[cur_key] = {
+                    "gen": cur_gen,
+                    "phase": cur_phase,
+                    "units": int(gm.group(3)),
+                    "skipped_shards": 0,
+                    "data_sec": None,
+                    "new_groups": None,
+                    "total_groups": None,
+                    "total_pairs": None,
+                    "init": None,
+                    "epochs": [],
+                    "last_epoch": 0,
+                    "total_epochs": default_epochs_for_gen(cur_gen, profile),
+                    "train_sec": None,
+                    "completed": False,
+                }
+                continue
+            dm = TRESSETTE_DATA_RE.search(line)
+            if dm and cur_key in phases:
+                rec = phases[cur_key]
+                rec["data_sec"] = float(dm.group(1))
+                rec["new_groups"] = int(dm.group(2))
+                rec["total_groups"] = int(dm.group(5))
+                rec["total_pairs"] = int(dm.group(6))
+                continue
+            cm = TRESSETTE_DONE_GEN_RE.search(line)
+            if cm:
+                g_num = int(cm.group(1))
+                key = (g_num, "play")
+                if key not in phases:
+                    phases[key] = {"gen": g_num, "phase": "play", "epochs": [], "total_epochs": default_epochs_for_gen(g_num, profile)}
+                phases[key]["train_sec"] = float(cm.group(2))
+                phases[key]["completed"] = True
+                continue
+        else:
+            hm = HEADER_BISCA_RE.search(line)
+            if hm:
+                profile, arch = hm.group(1), hm.group(2)
+                workers, shards_per_gen, worlds, total_gens = (
+                    int(hm.group(3)), int(hm.group(4)), int(hm.group(5)), int(hm.group(6))
+                )
+                continue
+            gm = BISCA_GEN_RE.search(line)
+            if gm:
+                cur_phase = gm.group(1).lower()
+                cur_gen = int(gm.group(2))
+                total_gens = int(gm.group(3))
+                cur_key = (cur_gen, cur_phase)
+                phases[cur_key] = {
+                    "gen": cur_gen,
+                    "phase": cur_phase,
+                    "units": int(gm.group(4)),
+                    "skipped_shards": 0,
+                    "data_sec": None,
+                    "new_groups": None,
+                    "total_groups": None,
+                    "total_pairs": None,
+                    "init": None,
+                    "epochs": [],
+                    "last_epoch": 0,
+                    "total_epochs": default_epochs_for_gen(cur_gen, profile),
+                    "train_sec": None,
+                    "completed": False,
+                }
+                continue
+            dm = BISCA_DATA_RE.search(line)
+            if dm:
+                ph = dm.group(1).lower()
+                key = (cur_gen, ph) if cur_key and cur_key[1] == ph else cur_key
+                if key in phases:
+                    rec = phases[key]
+                    rec["data_sec"] = float(dm.group(2))
+                    rec["new_groups"] = int(dm.group(3))
+                    rec["total_groups"] = int(dm.group(6))
+                    rec["total_pairs"] = int(dm.group(7))
+                continue
+            cm = BISCA_DONE_GEN_RE.search(line)
+            if cm:
+                ph = cm.group(1).lower()
+                g_num = int(cm.group(2))
+                key = (g_num, ph)
+                if key not in phases:
+                    phases[key] = {"gen": g_num, "phase": ph, "epochs": [], "total_epochs": default_epochs_for_gen(g_num, profile)}
+                phases[key]["train_sec"] = float(cm.group(3))
+                phases[key]["completed"] = True
+                continue
+
+        sm = SKIP_SHARDS_RE.search(line)
+        if sm and cur_key in phases:
+            phases[cur_key]["skipped_shards"] = int(sm.group(1))
+            continue
+
+        im = INIT_RE.search(line)
+        if im and cur_key in phases:
+            phases[cur_key]["init"] = {
+                "valLoss": float(im.group(3)),
+                "top1": float(im.group(4)),
+                "regret": float(im.group(5)),
+            }
+            continue
+
+        em = EPOCH_RE.search(line)
+        if em and cur_key in phases:
+            ep_num = int(em.group(1))
+            ep_tot = int(em.group(2))
+            ep_rec = {
+                "epoch": ep_num,
+                "total": ep_tot,
+                "lr": em.group(3),
+                "valLoss": float(em.group(4)),
+                "top1": float(em.group(5)),
+                "regret": float(em.group(6)),
+            }
+            phases[cur_key]["epochs"].append(ep_rec)
+            phases[cur_key]["last_epoch"] = ep_num
+            phases[cur_key]["total_epochs"] = ep_tot
+            continue
+
+        am = COMPLETED_ALL_RE.search(line) or ALREADY_DONE_RE.search(line)
+        if am:
+            c_gen = int(am.group(1))
+            t_gen = int(am.group(2))
+            total_gens = t_gen
+            if c_gen >= t_gen:
+                done_all = True
+
+    # Integrate state.json truth
+    if state_completed >= total_gens and total_gens > 0 and state_completed > 0:
+        done_all = True
+    for g in range(1, state_completed + 1):
+        for ph in (("play",) if game == "tressette" else ("play", "bid")):
+            if (g, ph) in phases:
+                phases[(g, ph)]["completed"] = True
+    if game == "bisca" and state_partial_play_done and state_partial_gen is not None:
+        if (state_partial_gen, "play") in phases:
+            phases[(state_partial_gen, "play")]["completed"] = True
+
+    return {
+        "game": game,
+        "has_log": has_log,
+        "profile": profile,
+        "arch": arch,
+        "workers": workers,
+        "shards_per_gen": max(1, shards_per_gen),
+        "worlds": worlds,
+        "total_gens": max(1, total_gens),
+        "state_completed": state_completed,
+        "state_partial_gen": state_partial_gen,
+        "state_partial_play_done": state_partial_play_done,
+        "phases": phases,
+        "cur_gen": cur_gen,
+        "cur_phase": cur_phase,
+        "done": done_all,
+    }
+
+
+def _phase_pair_epochs(rec: Dict[str, Any]) -> Optional[float]:
+    pairs = rec.get("total_pairs")
+    tot_ep = rec.get("total_epochs")
+    if pairs and tot_ep:
+        return float(pairs) * float(tot_ep)
+    return None
+
+
+def _estimate_sec_per_pair_epoch(
+    game: str,
+    phase: str,
+    phases: Dict[Tuple[int, str], Dict[str, Any]],
+) -> Tuple[Optional[float], bool]:
+    # Direct completed phases of same type
+    tot_sec = 0.0
+    tot_pe = 0.0
+    for (_, ph), rec in phases.items():
+        if ph == phase and rec.get("completed") and rec.get("train_sec"):
+            pe = _phase_pair_epochs(rec)
+            if pe and pe > 0:
+                tot_sec += float(rec["train_sec"])
+                tot_pe += pe
+    if tot_pe > 0:
+        return tot_sec / tot_pe, False
+
+    # Proxy: for Bisca BID, reuse completed PLAY rate if available
+    if game == "bisca" and phase == "bid":
+        for (_, ph), rec in phases.items():
+            if ph == "play" and rec.get("completed") and rec.get("train_sec"):
+                pe = _phase_pair_epochs(rec)
+                if pe and pe > 0:
+                    tot_sec += float(rec["train_sec"])
+                    tot_pe += pe
+        if tot_pe > 0:
+            return tot_sec / tot_pe, True
+
+    return None, False
+
+
+def _estimate_data_sec(
+    game: str,
+    phase: str,
+    gen: int,
+    phases: Dict[Tuple[int, str], Dict[str, Any]],
+    profile: str,
+) -> float:
+    rec = phases.get((gen, phase))
+    if rec and rec.get("data_sec") is not None:
+        return float(rec["data_sec"])
+    if profile == "smoke":
+        return 3.0
+    key = "tressette" if game == "tressette" else f"bisca_{phase}"
+    if gen == 1:
+        return DEFAULT_DATA_G1_SEC[key]
+    measured_gn = [
+        float(r["data_sec"])
+        for (g, ph), r in phases.items()
+        if g >= 2 and ph == phase and r.get("data_sec") is not None
+    ]
+    if measured_gn:
+        return sum(measured_gn) / len(measured_gn)
+    return DEFAULT_DATA_GN_SEC[key]
+
+
+def _estimate_phase_train_sec(
+    game: str,
+    phase: str,
+    gen: int,
+    parsed: Dict[str, Any],
+    ref_g1_rate: Optional[float],
+    ref_g1_pairs: Optional[float],
+    fallback_rate_from_elapsed: Optional[float],
+) -> Tuple[Optional[float], bool]:
+    phases = parsed["phases"]
+    rec = phases.get((gen, phase))
+    if rec and rec.get("completed") and rec.get("train_sec") is not None:
+        return float(rec["train_sec"]), False
+
+    rate, is_proxy = _estimate_sec_per_pair_epoch(game, phase, phases)
+    if rate is None and fallback_rate_from_elapsed is not None:
+        rate = fallback_rate_from_elapsed
+        is_proxy = True
+
+    if rate is None:
+        return None, True
+
+    # If this phase already knows its exact pair count, use it directly
+    if rec and rec.get("total_pairs") and rec.get("total_epochs"):
+        return rate * float(rec["total_pairs"]) * float(rec["total_epochs"]), is_proxy
+
+    # Otherwise project from gen 1 pair count of same phase (or play proxy for bisca bid)
+    base_pairs = ref_g1_pairs
+    if base_pairs is None:
+        g1 = phases.get((1, phase))
+        if g1 and g1.get("total_pairs"):
+            base_pairs = float(g1["total_pairs"])
+        elif game == "bisca":
+            g1p = phases.get((1, "play"))
+            if g1p and g1p.get("total_pairs"):
+                base_pairs = float(g1p["total_pairs"])
+    if base_pairs is None:
+        return None, True
+
+    proj_epochs = default_epochs_for_gen(gen, parsed["profile"])
+    if gen == 1:
+        proj_pairs = base_pairs
+    else:
+        # Scale pairs using theoretical replay/round factor relative to g1 epochs (10 -> 8)
+        g1_ep = default_epochs_for_gen(1, parsed["profile"])
+        target_ratio = gen_scale_factor(gen) * (g1_ep / max(1, proj_epochs))
+        proj_pairs = base_pairs * target_ratio
+
+    return rate * proj_pairs * proj_epochs, True
+
+
+def analyze_game_training(
+    game: str,
+    parsed: Dict[str, Any],
+    shards_path: Path,
+    train_start_ts: Optional[datetime],
+    train_meta_ts: Optional[datetime],
+    now_utc: datetime,
+    vm_running: bool,
+    resumed_vm: bool,
+    sync_age_sec: Optional[float],
+) -> Dict[str, Any]:
+    total_gens = parsed["total_gens"]
+    phase_list = ("play",) if game == "tressette" else ("play", "bid")
+    phases = parsed["phases"]
+    shards_per_gen = parsed["shards_per_gen"]
+    profile = parsed["profile"]
+
+    if not parsed["has_log"] and parsed["state_completed"] == 0:
+        return {
+            "game": game,
+            "started": False,
+            "done": False,
+            "pct": 0.0,
+            "eta_sec": None,
+            "provisional": True,
+            "total_est_sec": None,
+            "status_line": "in attesa di avvio",
+            "metrics_line": None,
+            "trend_line": None,
+            "gen_times_line": None,
+            "cur_gen": 0,
+            "total_gens": total_gens,
+            "profile": profile,
+        }
+
+    # Fallback rate during Gen 1 before any phase finishes (only if not resumed & epoch >= 2)
+    fallback_rate: Optional[float] = None
+    g1_rec = phases.get((1, "play"))
+    if (
+        g1_rec
+        and not g1_rec.get("completed")
+        and g1_rec.get("last_epoch", 0) >= 2
+        and g1_rec.get("data_sec") is not None
+        and g1_rec.get("total_pairs")
+        and train_start_ts is not None
+        and not resumed_vm
+    ):
+        ref_ts = train_meta_ts if (train_meta_ts and train_meta_ts > train_start_ts) else now_utc
+        elapsed_total = (ref_ts - train_start_ts).total_seconds()
+        elapsed_train = elapsed_total - float(g1_rec["data_sec"])
+        if elapsed_train >= 30.0:
+            # Add ~0.5 epoch cushion for time between last logged epoch and file sync
+            eff_epochs = float(g1_rec["last_epoch"]) + (0.5 if train_meta_ts is None else 0.25)
+            fallback_rate = elapsed_train / (float(g1_rec["total_pairs"]) * eff_epochs)
+
+    # Determine active generation & phase
+    cur_gen = parsed["cur_gen"] or max(1, parsed["state_completed"] + 1)
+    cur_gen = min(cur_gen, total_gens)
+    cur_phase = parsed["cur_phase"] if parsed["cur_phase"] in phase_list else phase_list[0]
+    if parsed["done"]:
+        cur_gen = total_gens
+        cur_phase = phase_list[-1]
+
+    # Check shard progress if active phase hasn't finished data generation
+    active_rec = phases.get((cur_gen, cur_phase))
+    shards_done = 0
+    if not parsed["done"] and active_rec is not None and active_rec.get("data_sec") is None:
+        shards_done = count_shards_for_gen(shards_path, cur_gen, cur_phase)
+        if shards_done == 0 and active_rec.get("skipped_shards"):
+            shards_done = int(active_rec["skipped_shards"])
+        shards_done = min(shards_done, shards_per_gen)
+
+    # Compute total & done time estimates
+    done_sec = 0.0
+    total_sec = 0.0
+    all_have_train_est = True
+    any_provisional = False
+
+    # Weight fallback for percentage if ETA cannot yet be calibrated
+    weight_done = 0.0
+    weight_total = 0.0
+
+    for g in range(1, total_gens + 1):
+        gf = gen_scale_factor(g)
+        for ph in phase_list:
+            w_phase = gf
+            weight_total += w_phase
+            rec = phases.get((g, ph))
+
+            d_est = _estimate_data_sec(game, ph, g, phases, profile)
+            t_est, t_prov = _estimate_phase_train_sec(
+                game, ph, g, parsed, None, None, fallback_rate
+            )
+            if t_est is None:
+                all_have_train_est = False
+            elif t_prov:
+                any_provisional = True
+
+            if rec and rec.get("completed"):
+                weight_done += w_phase
+                if t_est is not None:
+                    done_sec += d_est + t_est
+                    total_sec += d_est + t_est
+                continue
+
+            if parsed["done"] or g <= parsed["state_completed"]:
+                weight_done += w_phase
+                if t_est is not None:
+                    done_sec += d_est + t_est
+                    total_sec += d_est + t_est
+                continue
+
+            # Partial progress inside active phase
+            if g == cur_gen and ph == cur_phase and rec is not None:
+                if rec.get("data_sec") is None:
+                    frac_d = shards_done / max(1, shards_per_gen)
+                    weight_done += w_phase * (0.12 * frac_d)
+                    if t_est is not None:
+                        done_sec += d_est * frac_d
+                        total_sec += d_est + t_est
+                else:
+                    ep_done = rec.get("last_epoch", 0)
+                    ep_tot = max(1, rec.get("total_epochs", default_epochs_for_gen(g, profile)))
+                    frac_t = min(0.99, ep_done / ep_tot)
+                    weight_done += w_phase * (0.12 + 0.88 * frac_t)
+                    if t_est is not None:
+                        done_sec += d_est + t_est * frac_t
+                        total_sec += d_est + t_est
+            else:
+                if t_est is not None:
+                    total_sec += d_est + t_est
+
+    if parsed["done"]:
+        pct = 100.0
+        eta_sec: Optional[float] = 0.0
+        any_provisional = False
+    elif all_have_train_est and total_sec > 0:
+        pct = max(0.0, min(99.5, (done_sec / total_sec) * 100.0))
+        raw_rem = max(0.0, total_sec - done_sec)
+        if vm_running and sync_age_sec is not None and sync_age_sec > 0:
+            raw_rem = max(0.0, raw_rem - min(sync_age_sec, 300.0))
+        eta_sec = raw_rem
+    else:
+        pct = max(0.0, min(99.0, (weight_done / max(1e-9, weight_total)) * 100.0))
+        eta_sec = None
+        any_provisional = True
+
+    # Status line
+    if parsed["done"]:
+        status_line = f"completato ({total_gens}/{total_gens} gen)"
+    elif active_rec is None:
+        status_line = f"Gen {cur_gen}/{total_gens} · inizializzazione"
+    else:
+        phase_lbl = ""
+        if game == "bisca":
+            phase_lbl = "PLAY · " if cur_phase == "play" else "BID · "
+        if active_rec.get("data_sec") is None:
+            status_line = (
+                f"Gen {cur_gen}/{total_gens} · {phase_lbl}generazione dati "
+                f"(shard {shards_done}/{shards_per_gen})"
+            )
+        elif active_rec.get("last_epoch", 0) == 0:
+            status_line = (
+                f"Gen {cur_gen}/{total_gens} · {phase_lbl}dati pronti ({active_rec['data_sec']:.1f}s), "
+                f"avvio epoche (0/{active_rec.get('total_epochs', 10)})"
+            )
+        else:
+            last_ep = active_rec["epochs"][-1]
+            status_line = (
+                f"Gen {cur_gen}/{total_gens} · {phase_lbl}Epoch {last_ep['epoch']}/{last_ep['total']} "
+                f"(lr {last_ep['lr']})"
+            )
+
+    # Metrics line (latest phase Init -> Ep)
+    metrics_line: Optional[str] = None
+    m_rec = active_rec
+    if m_rec is None or (not m_rec.get("init") and not m_rec.get("epochs")):
+        # Fall back to last phase with metrics
+        for key in sorted(phases.keys(), reverse=True):
+            if phases[key].get("init") or phases[key].get("epochs"):
+                m_rec = phases[key]
+                break
+    if m_rec is not None:
+        init = m_rec.get("init")
+        epochs = m_rec.get("epochs") or []
+        if init and epochs:
+            last = epochs[-1]
+            metrics_line = (
+                f"valLoss {init['valLoss']:.4f} → {last['valLoss']:.4f} | "
+                f"top1 {init['top1']:.1f}% → {last['top1']:.1f}% | "
+                f"regret {init['regret']:.3f} → {last['regret']:.3f}"
+            )
+        elif init:
+            metrics_line = (
+                f"Init: valLoss {init['valLoss']:.4f} | "
+                f"top1 {init['top1']:.1f}% | regret {init['regret']:.3f}"
+            )
+
+    # Trend across generations (compare Gen 1 final vs latest gen final for main play phase)
+    trend_line: Optional[str] = None
+    completed_play_gens = sorted(
+        g for (g, ph), r in phases.items() if ph == "play" and r.get("epochs") and (r.get("completed") or g == cur_gen)
+    )
+    if len(completed_play_gens) >= 2:
+        g_first = completed_play_gens[0]
+        g_last = completed_play_gens[-1]
+        e1 = phases[(g_first, "play")]["epochs"][-1]
+        e2 = phases[(g_last, "play")]["epochs"][-1]
+        d_top1 = e2["top1"] - e1["top1"]
+        d_reg = e2["regret"] - e1["regret"]
+        sign_t = "+" if d_top1 >= 0 else ""
+        sign_r = "+" if d_reg >= 0 else ""
+        trend_line = (
+            f"Trend Gen {g_first}→{g_last}: top1 {e1['top1']:.1f}% → {e2['top1']:.1f}% ({sign_t}{d_top1:.1f}%) | "
+            f"regret {e1['regret']:.3f} → {e2['regret']:.3f} ({sign_r}{d_reg:.3f})"
+        )
+
+    # Completed gen durations summary (last 3)
+    gen_durs: List[str] = []
+    for g in range(1, total_gens + 1):
+        if game == "tressette":
+            r = phases.get((g, "play"))
+            if r and r.get("completed") and r.get("train_sec") is not None:
+                tot_g = float(r.get("data_sec") or 0.0) + float(r["train_sec"])
+                gen_durs.append(f"G{g} {fmt_dur(tot_g)}")
+        else:
+            rp = phases.get((g, "play"))
+            rb = phases.get((g, "bid"))
+            if rp and rb and rp.get("completed") and rb.get("completed") and rp.get("train_sec") and rb.get("train_sec"):
+                tot_g = (
+                    float(rp.get("data_sec") or 0.0) + float(rp["train_sec"])
+                    + float(rb.get("data_sec") or 0.0) + float(rb["train_sec"])
+                )
+                gen_durs.append(f"G{g} {fmt_dur(tot_g)}")
+    gen_times_line = " | ".join(gen_durs[-4:]) if gen_durs else None
+
+    return {
+        "game": game,
+        "started": True,
+        "done": parsed["done"],
+        "pct": pct,
+        "eta_sec": eta_sec,
+        "provisional": any_provisional,
+        "total_est_sec": total_sec if (all_have_train_est and total_sec > 0) else None,
+        "status_line": status_line,
+        "metrics_line": metrics_line,
+        "trend_line": trend_line,
+        "gen_times_line": gen_times_line,
+        "cur_gen": cur_gen,
+        "total_gens": total_gens,
+        "profile": profile,
+        "eta_hint": (
+            f"in calcolo (attesa Epoch 2/{active_rec.get('total_epochs', 10)})"
+            if (active_rec and active_rec.get("last_epoch", 0) < 2 and eta_sec is None)
+            else "in calcolo"
+        ),
+    }
+
+
+def analyze_eval(
+    game: str,
+    log_path: Path,
+    report_path: Path,
+    start_ts: Optional[datetime],
+    now_utc: datetime,
+    profile: str,
+) -> Dict[str, Any]:
+    default_sec = DEFAULT_EVAL_SEC.get(profile, DEFAULT_EVAL_SEC["cloud"])
+    report = read_json(report_path)
+    if isinstance(report, dict) and report.get("finalists") is not None:
+        prod = report.get("productionVsAvanzato4p") or {}
+        prod_elo = prod.get("elo")
+        best_fin = None
+        for f in report.get("finalists") or []:
+            if not isinstance(f, dict):
+                continue
+            h2h4 = (f.get("h2h4p") or {}).get("score", -1)
+            if best_fin is None or h2h4 > (best_fin.get("h2h4p") or {}).get("score", -1):
+                best_fin = f
+        summary = f"prod ELO {prod_elo}" if prod_elo is not None else "completata"
+        if best_fin:
+            h4 = best_fin.get("h2h4p") or {}
+            h6 = best_fin.get("h2h6p") or {}
+            va = best_fin.get("vsAvanzato4p") or {}
+            summary = (
+                f"best gen{best_fin.get('gen')}: h2h4p {h4.get('score', 0):.3f}±{h4.get('ci95', 0):.3f} | "
+                f"h2h6p {h6.get('score', 0):.3f} | ELO {va.get('elo', '?')} (prod {prod_elo})"
+            )
+        return {
+            "game": game,
+            "state": "done",
+            "pct": 100.0,
+            "eta_sec": 0.0,
+            "total_est_sec": default_sec,
+            "summary": summary,
+        }
+
+    text = read_text(log_path)
+    if not text.strip():
+        return {
+            "game": game,
+            "state": "pending",
+            "pct": 0.0,
+            "eta_sec": default_sec,
+            "total_est_sec": default_sec,
+            "summary": "in attesa",
+        }
+
+    n_screen_total = 11
+    n_screen_done = 0
+    prod_done = False
+    n_full_done = 0
+    cur_full_gen: Optional[str] = None
+    last_prod_elo: Optional[str] = None
+
+    for line in text.splitlines():
+        m = EVAL_SCREEN_HDR_RE.search(line)
+        if m:
+            n_screen_total = max(1, int(m.group(1)))
+        elif EVAL_SCREEN_ROW_RE.search(line):
+            n_screen_done += 1
+        elif EVAL_PROD_ROW_RE.search(line):
+            prod_done = True
+            last_prod_elo = EVAL_PROD_ROW_RE.search(line).group(3)  # type: ignore
+        elif EVAL_FULL_HDR_RE.search(line):
+            cur_full_gen = EVAL_FULL_HDR_RE.search(line).group(1)  # type: ignore
+        elif EVAL_FULL_ROW_RE.search(line):
+            n_full_done += 1
+            cur_full_gen = None
+
+    expected_finalists = min(3, n_screen_total)
+    w_total = n_screen_total * 1.0 + 1.7 + expected_finalists * 7.0
+    w_done = n_screen_done * 1.0 + (1.7 if prod_done else 0.0) + n_full_done * 7.0
+    frac = max(0.02, min(0.99, w_done / max(1.0, w_total)))
+
+    eta_sec = default_sec * (1.0 - frac)
+    total_est = default_sec
+    if start_ts is not None and (n_screen_done + (1 if prod_done else 0) + n_full_done) >= 2:
+        elapsed = max(1.0, (now_utc - start_ts).total_seconds())
+        total_est = elapsed / frac
+        eta_sec = max(0.0, total_est - elapsed)
+
+    if n_full_done > 0 or cur_full_gen is not None:
+        step = f"finalisti {n_full_done}/{expected_finalists}"
+        if cur_full_gen is not None:
+            step += f" (gen{cur_full_gen})"
+    elif prod_done:
+        step = f"baseline prod ELO {last_prod_elo}"
+    else:
+        step = f"screening {n_screen_done}/{n_screen_total}"
+
+    return {
+        "game": game,
+        "state": "running",
+        "pct": frac * 100.0,
+        "eta_sec": eta_sec,
+        "total_est_sec": total_est,
+        "summary": step,
+    }
+
+
+def analyze_calib(
+    game: str,
+    log_path: Path,
+    report_path: Path,
+    start_ts: Optional[datetime],
+    now_utc: datetime,
+    profile: str,
+) -> Dict[str, Any]:
+    default_sec = DEFAULT_CALIB_SEC.get(profile, DEFAULT_CALIB_SEC["cloud"])
+    report = read_json(report_path)
+    if isinstance(report, dict) and report.get("chainedEloEstimate"):
+        est = report["chainedEloEstimate"]
+        m_prod = None
+        m_v2 = None
+        for row in report.get("ladder") or []:
+            if not isinstance(row, dict):
+                continue
+            lbl = str(row.get("label", ""))
+            if lbl == "maestro_prod_vs_difficile_4p":
+                m_prod = row.get("elo")
+            elif lbl.startswith("maestro_v2_") and lbl.endswith("_4p"):
+                m_v2 = row.get("elo")
+        parts = [f"P {est.get('principiante')}", f"I {est.get('intermedio')}", f"A {est.get('difficile')}"]
+        if m_prod is not None:
+            parts.append(f"M-prod {m_prod}")
+        if m_v2 is not None:
+            parts.append(f"M-v2 {m_v2}")
+        return {
+            "game": game,
+            "state": "done",
+            "pct": 100.0,
+            "eta_sec": 0.0,
+            "total_est_sec": default_sec,
+            "summary": "ELO " + " | ".join(parts),
+        }
+
+    text = read_text(log_path)
+    if not text.strip():
+        return {
+            "game": game,
+            "state": "pending",
+            "pct": 0.0,
+            "eta_sec": default_sec,
+            "total_est_sec": default_sec,
+            "summary": "in attesa",
+        }
+
+    ladder_done = 0
+    pers_done = 0
+    cand_tag = None
+    for line in text.splitlines():
+        hm = CALIB_HDR_RE.search(line)
+        if hm:
+            cand_tag = hm.group(2)
+        if CALIB_LADDER_RE.search(line):
+            ladder_done += 1
+        elif CALIB_PERS_RE.search(line):
+            pers_done += 1
+
+    expected_ladder = 7 if (cand_tag and cand_tag != "none") else 5
+    expected_pers = 1 if profile == "smoke" else 18
+    total_steps = expected_ladder + expected_pers
+    done_steps = ladder_done + pers_done
+    frac = max(0.02, min(0.99, done_steps / max(1, total_steps)))
+
+    eta_sec = default_sec * (1.0 - frac)
+    total_est = default_sec
+    if start_ts is not None and done_steps >= 2:
+        elapsed = max(1.0, (now_utc - start_ts).total_seconds())
+        total_est = elapsed / frac
+        eta_sec = max(0.0, total_est - elapsed)
+
+    if pers_done > 0:
+        summary = f"personalità {pers_done}/{expected_pers}"
+    else:
+        summary = f"ladder ELO {ladder_done}/{expected_ladder}"
+
+    return {
+        "game": game,
+        "state": "running",
+        "pct": frac * 100.0,
+        "eta_sec": eta_sec,
+        "total_est_sec": total_est,
+        "summary": summary,
+    }
+
+
+def render_dashboard(data_dir: Path, now_utc: datetime) -> str:
+    pipeline_done_txt = read_text(data_dir / "pipeline_done.txt").strip()
+    pipeline_done = bool(pipeline_done_txt)
+
+    vm = parse_vm_info(data_dir / "vms.json", now_utc)
+    mlog = parse_maestro_log(data_dir / "maestro.log")
+
+    # Sync freshness from GCS metadata
+    meta_candidates: List[datetime] = []
+    for meta_name in ("maestro_log_meta.json", "tressette_train_meta.json", "bisca_train_meta.json"):
+        dt = extract_updated_ts(data_dir / meta_name)
+        if dt is not None:
+            meta_candidates.append(dt)
+    last_sync_dt = max(meta_candidates) if meta_candidates else None
+    sync_age_sec = (
+        max(0.0, (now_utc - last_sync_dt).total_seconds()) if last_sync_dt is not None else None
+    )
+
+    games_info: Dict[str, Dict[str, Any]] = {}
+    eval_info: Dict[str, Dict[str, Any]] = {}
+    calib_info: Dict[str, Dict[str, Any]] = {}
+
+    for g in ("tressette", "bisca"):
+        parsed_t = parse_train_log(g, data_dir / f"{g}_train.log", data_dir / f"{g}_state.json")
+        t_meta = extract_updated_ts(data_dir / f"{g}_train_meta.json")
+        games_info[g] = analyze_game_training(
+            game=g,
+            parsed=parsed_t,
+            shards_path=data_dir / f"{g}_shards.txt",
+            train_start_ts=mlog["start_ts"].get(f"train_{g}"),
+            train_meta_ts=t_meta,
+            now_utc=now_utc,
+            vm_running=vm["running"],
+            resumed_vm=mlog["resumed_vm"],
+            sync_age_sec=sync_age_sec,
+        )
+        prof = parsed_t["profile"]
+        eval_info[g] = analyze_eval(
+            g,
+            data_dir / f"{g}_eval.log",
+            data_dir / f"{g}_eval_report.json",
+            mlog["start_ts"].get(f"eval_{g}"),
+            now_utc,
+            prof,
+        )
+        calib_info[g] = analyze_calib(
+            g,
+            data_dir / f"{g}_calib.log",
+            data_dir / f"{g}_calib_report.json",
+            mlog["start_ts"].get(f"calib_{g}"),
+            now_utc,
+            prof,
+        )
+
+    # Combine global progress & ETA
+    gt = games_info["tressette"]
+    gb = games_info["bisca"]
+    train_both_done = gt["done"] and gb["done"]
+    eval_both_done = eval_info["tressette"]["state"] == "done" and eval_info["bisca"]["state"] == "done"
+    calib_both_done = calib_info["tressette"]["state"] == "done" and calib_info["bisca"]["state"] == "done"
+
+    if pipeline_done:
+        current_phase_label = "Completata"
+    elif any(c["state"] == "running" for c in calib_info.values()) or eval_both_done:
+        current_phase_label = "Calibrazione ELO e personalità"
+    elif any(e["state"] == "running" for e in eval_info.values()) or train_both_done:
+        current_phase_label = "Evaluation candidati"
+    elif gt["started"] or gb["started"]:
+        current_phase_label = "Training parallelo"
+    else:
+        current_phase_label = "Avvio VM / setup"
+
+    eval_rem = sum(e["eta_sec"] for e in eval_info.values())
+    calib_rem = sum(c["eta_sec"] for c in calib_info.values())
+    eval_pct = (eval_info["tressette"]["pct"] + eval_info["bisca"]["pct"]) / 2.0
+    calib_pct = (calib_info["tressette"]["pct"] + calib_info["bisca"]["pct"]) / 2.0
+    train_pct_avg = (gt["pct"] + gb["pct"]) / 2.0
+
+    train_rem: Optional[float] = None
+    train_rem_provisional = False
+    train_rem_lower_bound = False
+    if train_both_done:
+        train_rem = 0.0
+    elif gt["eta_sec"] is not None and gb["eta_sec"] is not None:
+        train_rem = max(gt["eta_sec"], gb["eta_sec"])
+        train_rem_provisional = gt["provisional"] or gb["provisional"]
+    elif gt["eta_sec"] is not None or gb["eta_sec"] is not None:
+        train_rem = gt["eta_sec"] if gt["eta_sec"] is not None else gb["eta_sec"]
+        train_rem_provisional = True
+        train_rem_lower_bound = True
+
+    if pipeline_done:
+        global_pct = 100.0
+        total_rem: Optional[float] = 0.0
+    elif train_rem is not None and not train_rem_lower_bound:
+        total_rem = train_rem + eval_rem + calib_rem
+        eval_tot = sum(e["total_est_sec"] for e in eval_info.values())
+        calib_tot = sum(c["total_est_sec"] for c in calib_info.values())
+        has_real_train_tot = (
+            gt["total_est_sec"] is not None
+            and gb["total_est_sec"] is not None
+            and max(gt["total_est_sec"], gb["total_est_sec"]) > 60.0
+        )
+        if has_real_train_tot:
+            # Weight phases using real wall-clock estimates
+            train_tot = max(gt["total_est_sec"], gb["total_est_sec"])
+            grand_tot = train_tot + eval_tot + calib_tot
+            global_pct = (
+                (train_pct_avg / 100.0) * train_tot
+                + (eval_pct / 100.0) * eval_tot
+                + (calib_pct / 100.0) * calib_tot
+            ) / grand_tot * 100.0
+        else:
+            global_pct = 0.88 * train_pct_avg + 0.07 * eval_pct + 0.05 * calib_pct
+        global_pct = max(0.0, min(99.5, global_pct))
+    else:
+        total_rem = (train_rem + eval_rem + calib_rem) if train_rem is not None else None
+        global_pct = max(
+            0.0,
+            min(99.0, 0.88 * train_pct_avg + 0.07 * eval_pct + 0.05 * calib_pct),
+        )
+
+    tz = italy_tz()
+    now_str = now_utc.astimezone(tz).strftime("%H:%M")
+
+    lines: List[str] = []
+    sep = "─" * 62 if can_utf8_bars() else "-" * 62
+    lines.append(sep)
+    lines.append(f"  BISCAHUB MAESTRO · STATO PIPELINE ({now_str} IT)")
+    lines.append(sep)
+
+    # 1. VM & cost header
+    if vm["active"]:
+        spot_tag = " Spot" if vm["is_spot"] else ""
+        lines.append(
+            f"VM:        {vm['status']} ({vm['machine']}{spot_tag}, {vm['zone']})"
+        )
+        if vm["uptime_sec"] is not None:
+            up_str = fmt_dur(vm["uptime_sec"])
+            if vm["max_run_sec"]:
+                up_str += f" / max {fmt_dur(vm['max_run_sec'])}"
+            sync_str = f"{fmt_dur(sync_age_sec)} fa" if sync_age_sec is not None else "n/d"
+            lines.append(f"Uptime:    {up_str}   |   Ultimo sync: {sync_str}")
+        if vm["cost_so_far"] is not None:
+            cost_line = f"Costo:     ~{fmt_eur(vm['cost_so_far'])} finora ({fmt_eur(vm['rate_eur_h'])}/h)"
+            if total_rem is not None and not pipeline_done and not train_rem_lower_bound:
+                est_final = vm["cost_so_far"] + (total_rem / 3600.0) * vm["rate_eur_h"]
+                cost_line += f" · stimati ~{fmt_eur(est_final)} totali"
+            lines.append(cost_line)
+        if (
+            vm["running"]
+            and vm["uptime_sec"] is not None
+            and vm["uptime_sec"] > 480
+            and sync_age_sec is not None
+            and sync_age_sec > 720
+        ):
+            lines.append(
+                f"Nota:      nessun sync GCS da {fmt_dur(sync_age_sec)} (atteso ogni 5m)."
+            )
+    else:
+        if pipeline_done:
+            done_dt = parse_iso(pipeline_done_txt)
+            done_disp = (
+                done_dt.astimezone(tz).strftime("%d/%m %H:%M IT")
+                if done_dt
+                else pipeline_done_txt
+            )
+            lines.append(f"VM:        chiusa (auto-eliminata) · PIPELINE_DONE {done_disp}")
+        else:
+            lines.append("VM:        NON ATTIVA (nessuna istanza su biscahub-training)")
+
+    # 2. Global progress
+    lines.append("")
+    lines.append(f"PIPELINE   [{progress_bar(global_pct)}]  {global_pct:5.1f}%  · {current_phase_label}")
+    if pipeline_done:
+        lines.append("ETA:       completata!")
+    elif total_rem is None:
+        lines.append("ETA:       in calcolo (attesa prime epoche completate)")
+    else:
+        approx = "≥" if train_rem_lower_bound else "~"
+        clock = fmt_eta_clock(now_utc, total_rem)
+        prov_note = " (provvisoria)" if train_rem_provisional else ""
+        lines.append(f"ETA:       {approx}{fmt_dur(total_rem)}  (fine stimata: {clock}){prov_note}")
+
+    # 3. Per-game training
+    lines.append("")
+    for g in ("tressette", "bisca"):
+        info = games_info[g]
+        lbl = GAME_LABELS[g].upper().ljust(10)
+        lines.append(f"{lbl} [{progress_bar(info['pct'])}]  {info['pct']:5.1f}%  · {info['status_line']}")
+        if info["done"]:
+            lines.append("           Training completato")
+        elif info["started"]:
+            if info["eta_sec"] is not None:
+                prov = " (stima iniziale)" if info["provisional"] else ""
+                lines.append(f"           ETA training: ~{fmt_dur(info['eta_sec'])}{prov}")
+            else:
+                lines.append(f"           ETA training: {info.get('eta_hint', 'in calcolo')}")
+        if info["metrics_line"]:
+            lines.append(f"           Metriche: {info['metrics_line']}")
+        if info["trend_line"]:
+            lines.append(f"           {info['trend_line']}")
+        if info["gen_times_line"]:
+            lines.append(f"           Tempi gen: {info['gen_times_line']}")
+
+    # 4. Evaluation & Calibration
+    lines.append("")
+    lines.append("FASI SUCCESSIVE")
+    eval_parts = []
+    for g in ("tressette", "bisca"):
+        e = eval_info[g]
+        if e["state"] == "done":
+            eval_parts.append(f"{GAME_LABELS[g]} OK ({e['summary']})")
+        elif e["state"] == "running":
+            eval_parts.append(
+                f"{GAME_LABELS[g]} {e['pct']:.0f}% · {e['summary']} (ETA ~{fmt_dur(e['eta_sec'])})"
+            )
+        else:
+            eval_parts.append(f"{GAME_LABELS[g]} in attesa (~{fmt_dur(e['eta_sec'])})")
+    lines.append(f"  Evaluation:   {' | '.join(eval_parts)}")
+
+    calib_parts = []
+    for g in ("tressette", "bisca"):
+        c = calib_info[g]
+        if c["state"] == "done":
+            calib_parts.append(f"{GAME_LABELS[g]} OK ({c['summary']})")
+        elif c["state"] == "running":
+            calib_parts.append(
+                f"{GAME_LABELS[g]} {c['pct']:.0f}% · {c['summary']} (ETA ~{fmt_dur(c['eta_sec'])})"
+            )
+        else:
+            calib_parts.append(f"{GAME_LABELS[g]} in attesa (~{fmt_dur(c['eta_sec'])})")
+    lines.append(f"  Calibrazione: {' | '.join(calib_parts)}")
+
+    # 5. Filtered milestones
+    if mlog["milestones"]:
+        lines.append("")
+        lines.append("ULTIME TAPPE")
+        for item in mlog["milestones"]:
+            lines.append(f"  {item}")
+
+    # 6. Actionable footer banner
+    if pipeline_done:
+        lines.append("")
+        lines.append(sep)
+        lines.append("  PIPELINE COMPLETATA! Per scaricare report e pesi esegui:")
+        lines.append("  bash scripts/cloud/shareResults.sh")
+        lines.append(sep)
+    elif not vm["active"]:
+        lines.append("")
+        lines.append(sep)
+        if mlog["fatal_error"]:
+            lines.append("  ATTENZIONE: la VM si è fermata per ERRORE FATALE.")
+            for err_l in mlog["error_lines"][:3]:
+                lines.append(f"    {err_l}")
+            lines.append("  Controlla il dettaglio con: bash scripts/cloud/maestroStatus.sh --raw")
+        else:
+            lines.append("  ATTENZIONE: VM assente prima di PIPELINE_DONE")
+            lines.append("  (probabile preemption Spot o limite maxRunDuration raggiunto).")
+            lines.append("  I checkpoint sono al sicuro su GCS. Per riprendere esegui:")
+            lines.append("  bash scripts/cloud/launchMaestroVm.sh")
+        lines.append(sep)
+    else:
+        lines.append(sep)
+
+    return "\n".join(lines)
+
+
+def main(argv: List[str]) -> int:
+    data_dir: Optional[Path] = None
+    now_override: Optional[datetime] = None
+
+    for arg in argv:
+        if arg.startswith("--now="):
+            now_override = parse_iso(arg.split("=", 1)[1])
+        elif data_dir is None:
+            data_dir = Path(arg)
+
+    if data_dir is None:
+        print("Uso: maestroStatusRender.py <data_dir> [--now=<ISO>]", file=sys.stderr)
+        return 2
+
+    now_utc = now_override or datetime.now(timezone.utc)
+    print(render_dashboard(data_dir, now_utc))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))
