@@ -102,6 +102,13 @@ run_vs_prod_sync() {
     (cd "$REPO_DIR" && npm install --no-audit --no-fund)
   fi
 
+  if ! (cd "$REPO_DIR" && node node_modules/tsx/dist/cli.mjs -e "process.exit(0)" >/dev/null 2>&1); then
+    if [[ -f "${REPO_DIR}/node_modules/esbuild/install.js" ]]; then
+      echo "Attivazione esbuild..."
+      (cd "$REPO_DIR" && node node_modules/esbuild/install.js)
+    fi
+  fi
+
   mkdir -p "$CACHE_DIR"
   local tmp_cand_dir
   tmp_cand_dir="$(mktemp -d)"
@@ -114,8 +121,9 @@ run_vs_prod_sync() {
   if [[ "$workers" -lt 1 ]]; then workers=1; fi
 
   for g in tressette bisca; do
-    local meta_file="${tmp_cand_dir}/${g}_cands.json"
-    if ! gcloud storage ls --json "gs://${BUCKET}/checkpoints/${g}/candidates/" >"$meta_file" 2>/dev/null; then
+    local ls_file="${tmp_cand_dir}/${g}_cands.txt"
+    if ! gcloud storage ls -l "gs://${BUCKET}/checkpoints/${g}/candidates/" >"$ls_file" 2>/dev/null; then
+      echo "Nessun candidato ancora presente su GCS per ${g}."
       continue
     fi
 
@@ -129,31 +137,32 @@ run_vs_prod_sync() {
     fi
 
     local list_out
-    list_out="$("$PY_BIN" - "$meta_file" <<'PY'
-import json, re, sys
+    list_out="$("$PY_BIN" - "$ls_file" <<'PY'
+import re, sys
 p = sys.argv[1]
-try:
-    data = json.load(open(p, encoding="utf-8"))
-except Exception:
-    sys.exit(0)
-if not isinstance(data, list):
-    sys.exit(0)
+full_re = re.compile(r"^\s*(\d+)\s+(\S+)\s+(gs://\S+/gen(\d+)\.json)\s*$")
+fallback_re = re.compile(r"(gs://\S+/gen(\d+)\.json)")
 rows = []
-for item in data:
-    if not isinstance(item, dict):
-        continue
-    url = str(item.get("url") or item.get("name") or "")
-    m = re.search(r"/gen(\d+)\.json$", url)
-    if not m:
-        continue
-    meta = item.get("metadata") if isinstance(item.get("metadata"), dict) else {}
-    ver = str(meta.get("generation") or meta.get("updated") or meta.get("etag") or "0")
-    rows.append((int(m.group(1)), url, ver))
+with open(p, encoding="utf-8", errors="replace") as f:
+    for line in f:
+        s = line.strip()
+        if not s or s.startswith("TOTAL:"):
+            continue
+        m = full_re.match(s)
+        if m:
+            size, updated, url, gen = m.group(1), m.group(2), m.group(3), int(m.group(4))
+            rows.append((gen, url, f"{size}:{updated}"))
+            continue
+        mf = fallback_re.search(s)
+        if mf:
+            url, gen = mf.group(1), int(mf.group(2))
+            rows.append((gen, url, "0"))
 for gen, url, ver in sorted(rows):
     print(f"{gen}\t{url}\t{ver}")
 PY
 )"
     if [[ -z "$list_out" ]]; then
+      echo "Nessun file gen*.json trovato per ${g}."
       continue
     fi
 
