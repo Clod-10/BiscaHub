@@ -48,6 +48,13 @@ import {
   type BiscaMaestroTuneParams,
 } from '../src/games/bisca/biscaMaestroAi';
 import {
+  chooseBiscaMaestroDeclaration as chooseBiscaMaestroPreVmDeclaration,
+  chooseBiscaMaestroPlay as chooseBiscaMaestroPreVmPlay,
+} from './lib/preVm/biscaMaestroAiPreVm';
+import {
+  chooseTressetteMaestroPlay as chooseTressetteMaestroPreVmPlay,
+} from './lib/preVm/tressetteMaestroAiPreVm';
+import {
   decodeQuantizedMlp,
   type DecodedMlp,
   type QuantizedMlpWeights,
@@ -62,10 +69,12 @@ import {
 export type BenchGame = 'bisca' | 'tressette';
 export type BenchMode = 'h2h' | 'vsAvanzato' | 'oracle';
 export type BenchEnv = 'worker' | 'browser';
+export type BenchOpponent = 'v3' | 'prevm';
 
 export interface BenchOptions {
   game: BenchGame;
   mode: BenchMode;
+  opponent?: BenchOpponent;
   candidate?: string;
   players: number;
   boards: number;
@@ -78,6 +87,7 @@ export interface BenchOptions {
 export interface BenchResult {
   game: BenchGame;
   mode: BenchMode;
+  opponent?: BenchOpponent;
   candidate?: string;
   players: number;
   boards: number;
@@ -393,6 +403,7 @@ function chooseTressetteOraclePlay(state: TressetteMatchState, heroIdx: number):
 
 function runTressetteChild(params: {
   mode: BenchMode;
+  opponent?: BenchOpponent;
   candidate?: string;
   players: number;
   boardStart: number;
@@ -403,6 +414,7 @@ function runTressetteChild(params: {
 }): ChildResult {
   applyNavigatorEnv(params.env);
   const { mode, players: playerCount, boardStart, boardEnd, seed } = params;
+  const opponent: BenchOpponent = params.opponent === 'prevm' ? 'prevm' : 'v3';
   const candNet = params.candidate ? loadTressetteCandidate(params.candidate) : undefined;
   const tuneParams = params.tuneJson
     ? (JSON.parse(params.tuneJson) as TressetteMaestroTuneParams)
@@ -411,7 +423,7 @@ function runTressetteChild(params: {
     candNet || tuneParams
       ? { ...(tuneParams ?? {}), ...(candNet ? { qNet: candNet } : {}) }
       : undefined;
-  if (mode === 'h2h' && !candNet) {
+  if (mode === 'h2h' && !candNet && opponent !== 'prevm') {
     throw new Error('h2h mode requires --candidate=<file>');
   }
 
@@ -497,12 +509,11 @@ function runTressetteChild(params: {
             const actor = state.players[actorIdx];
             const isA = actorIdx % 2 === swap;
             const t0 = performance.now();
-            const chosen = chooseTressetteMaestroPlay(
-              state,
-              actor.id,
-              aiRng,
-              isA ? maestroTune : undefined
-            );
+            const chosen = isA
+              ? chooseTressetteMaestroPlay(state, actor.id, aiRng, maestroTune)
+              : opponent === 'prevm'
+                ? chooseTressetteMaestroPreVmPlay(state, actor.id, aiRng)
+                : chooseTressetteMaestroPlay(state, actor.id, aiRng, undefined);
             if (isA) latencies.push(roundMs(performance.now() - t0));
             state = playTressetteCard(state, actor.id, chosen.id);
             if (state.phase === 'TRICK_COMPLETE') state = advanceAfterTressetteTrick(state);
@@ -540,6 +551,7 @@ function runTressetteChild(params: {
 
 function runBiscaChild(params: {
   mode: BenchMode;
+  opponent?: BenchOpponent;
   candidate?: string;
   players: number;
   boardStart: number;
@@ -550,6 +562,7 @@ function runBiscaChild(params: {
 }): ChildResult {
   applyNavigatorEnv(params.env);
   const { mode, players: playerCount, boardStart, boardEnd, seed } = params;
+  const opponent: BenchOpponent = params.opponent === 'prevm' ? 'prevm' : 'v3';
   const baseCand = params.candidate ? loadBiscaCandidate(params.candidate) : undefined;
   const tuneParams = params.tuneJson
     ? (JSON.parse(params.tuneJson) as BiscaMaestroTuneParams)
@@ -558,7 +571,7 @@ function runBiscaChild(params: {
     baseCand || tuneParams
       ? { ...(baseCand ?? {}), ...(tuneParams ? { tune: tuneParams } : {}) }
       : undefined;
-  if (mode === 'h2h' && !baseCand) {
+  if (mode === 'h2h' && !baseCand && opponent !== 'prevm') {
     throw new Error('h2h mode requires --candidate=<file>');
   }
 
@@ -664,7 +677,11 @@ function runBiscaChild(params: {
             const p = state.players[pIdx];
             const isA = pIdx % 2 === swap;
             const t0 = performance.now();
-            const bid = chooseBiscaMaestroDeclaration(state, p.id, aiRng, isA ? candNets : undefined);
+            const bid = isA
+              ? chooseBiscaMaestroDeclaration(state, p.id, aiRng, candNets)
+              : opponent === 'prevm'
+                ? chooseBiscaMaestroPreVmDeclaration(state, p.id, aiRng)
+                : chooseBiscaMaestroDeclaration(state, p.id, aiRng, undefined);
             if (isA) latencies.push(roundMs(performance.now() - t0));
             state = submitDeclaration(state, p.id, bid);
           } else if (state.phase === 'PLAYING') {
@@ -672,7 +689,11 @@ function runBiscaChild(params: {
             const p = state.players[pIdx];
             const isA = pIdx % 2 === swap;
             const t0 = performance.now();
-            const play = chooseBiscaMaestroPlay(state, p.id, isA ? candNets : undefined, aiRng);
+            const play = isA
+              ? chooseBiscaMaestroPlay(state, p.id, candNets, aiRng)
+              : opponent === 'prevm'
+                ? chooseBiscaMaestroPreVmPlay(state, p.id)
+                : chooseBiscaMaestroPlay(state, p.id, undefined, aiRng);
             if (isA) latencies.push(roundMs(performance.now() - t0));
             state = playCard(state, p.id, play.cardId, play.aceChoice);
             if (state.phase === 'TRICK_COMPLETE') state = advanceAfterTrick(state);
@@ -754,6 +775,7 @@ export async function runBenchmark(opts: BenchOptions): Promise<BenchResult> {
       `--seed=${opts.seed}`,
       `--env=${opts.env}`,
     ];
+    if (opts.opponent === 'prevm') childArgs.push('--opponent=prevm');
     if (opts.candidate) childArgs.push(`--candidate=${opts.candidate}`);
     if (opts.tune) childArgs.push(`--tuneJson=${JSON.stringify(opts.tune)}`);
     tasks.push(() => spawnBenchChild(childArgs));
@@ -786,6 +808,7 @@ export async function runBenchmark(opts: BenchOptions): Promise<BenchResult> {
   const result: BenchResult = {
     game: opts.game,
     mode: opts.mode,
+    ...(opts.opponent === 'prevm' ? { opponent: 'prevm' as BenchOpponent } : {}),
     ...(opts.candidate ? { candidate: opts.candidate } : {}),
     players: opts.players,
     boards: opts.boards,
@@ -817,6 +840,7 @@ if (isMainModule()) {
     const mode = args.mode as BenchMode;
     const params = {
       mode,
+      opponent: (args.opponent === 'prevm' ? 'prevm' : 'v3') as BenchOpponent,
       candidate: args.candidate,
       players: Number(args.players ?? '4'),
       boardStart: Number(args.boardStart ?? '0'),
@@ -833,6 +857,7 @@ if (isMainModule()) {
     const opts: BenchOptions = {
       game,
       mode,
+      opponent: (args.opponent === 'prevm' ? 'prevm' : 'v3') as BenchOpponent,
       candidate: args.candidate ? path.resolve(args.candidate) : undefined,
       players: Number(args.players ?? '4'),
       boards: Number(args.boards ?? '50'),

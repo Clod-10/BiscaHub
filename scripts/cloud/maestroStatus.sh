@@ -18,6 +18,7 @@ PLAYERS_MODE=4
 GAME_FILTER=""
 BOARDS_OVERRIDE=""
 COLOR_FLAG=""
+VS_TARGET=""
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -79,6 +80,23 @@ while [[ $# -gt 0 ]]; do
       RUN_ID="${1#--run=}"
       shift
       ;;
+    --vs)
+      if [[ $# -ge 2 && ( "$2" == "both" || "$2" == "v3" || "$2" == "prevm" ) ]]; then
+        VS_TARGET="$2"
+        shift 2
+      else
+        echo "Errore: --vs richiede 'both', 'v3' oppure 'prevm'." >&2
+        exit 2
+      fi
+      ;;
+    --vs=*)
+      VS_TARGET="${1#--vs=}"
+      if [[ "$VS_TARGET" != "both" && "$VS_TARGET" != "v3" && "$VS_TARGET" != "prevm" ]]; then
+        echo "Errore: --vs richiede 'both', 'v3' oppure 'prevm'." >&2
+        exit 2
+      fi
+      shift
+      ;;
     --color)
       COLOR_FLAG="--color"
       shift
@@ -124,16 +142,17 @@ Uso: bash scripts/cloud/maestroStatus.sh [opzioni]
 
 Opzioni:
   (nessuna)       Mostra dashboard compatta colorata con %, storico gen-per-gen ed ETA
-  --prod          Sfida dal vivo solo le nuove generazioni contro il Maestro pre-VM
+  --prod          Sfida dal vivo solo le nuove generazioni (nel Round 2: sia vs v3 sia vs pre-VM)
                   (alias: --vs-prod; usa la cache locale)
   --prodsum       Aggiunge nuove partite e le SOMMA alla cache esistente riducendo il margine
                   (alias: --vs-prod-sum)
   --prodeven      Simula e somma solo i board mancanti per portare tutte le gen a parità
                   (alias: --vs-prod-even; usa il max attuale o --boards=N)
-  --prodall       Risimula da zero baseline pre-VM e tutte le generazioni senza cache
+  --prodall       Risimula da zero baseline e tutte le generazioni senza cache
                   (alias: --vs-prod-all)
-  --6p            Testa/accumula sfide contro il Maestro pre-VM su tavoli da 6 giocatori
-                  (combinabile con --prod, --prodsum, --prodall, --game)
+  --vs=MODO       Seleziona l'avversario nei test live: both (default Round 2), v3, prevm
+  --6p            Testa/accumula sfide su tavoli da 6 giocatori
+                  (combinabile con --prod, --prodsum, --prodeven, --prodall, --game, --vs)
   --game=GIOCO    Filtra i test live solo su 'tressette' oppure 'bisca'
   --run=ID        Seleziona il run GCS (default: r2; passa --run= per Round 1)
   --boards=N      Forza il numero di board per i test live
@@ -160,9 +179,15 @@ fi
 if [[ -n "$RUN_ID" ]]; then
   GCS_BASE="gs://${BUCKET}/runs/${RUN_ID}"
   CACHE_DIR="${HOME}/.cache/biscahub-maestro-vsprod-${RUN_ID}"
+  if [[ -z "$VS_TARGET" ]]; then
+    VS_TARGET="both"
+  fi
 else
   GCS_BASE="gs://${BUCKET}"
   CACHE_DIR="${HOME}/.cache/biscahub-maestro-vsprod"
+  if [[ -z "$VS_TARGET" ]]; then
+    VS_TARGET="v3"
+  fi
 fi
 
 if command -v python3 >/dev/null 2>&1; then
@@ -211,11 +236,26 @@ run_vs_prod_sync() {
     games_to_run=("$GAME_FILTER")
   fi
 
+  local opponents=()
+  if [[ "$VS_TARGET" == "both" ]]; then
+    opponents=("v3" "prevm")
+  else
+    opponents=("$VS_TARGET")
+  fi
+
+  local has_v3=0
+  for o in "${opponents[@]}"; do
+    if [[ "$o" == "v3" ]]; then has_v3=1; fi
+  done
+
+  local v3_label="Maestro pre-VM"
+  if [[ -n "$RUN_ID" ]]; then
+    v3_label="Maestro v3 (R1)"
+  fi
+
   for g in "${games_to_run[@]}"; do
-    local base_seed prod_boards boards seed weights_rel key_prefix seed_file
+    local base_seed prod_boards boards weights_rel ai_rel v3_ver
     if [[ "$PLAYERS_MODE" -eq 6 ]]; then
-      key_prefix="${g}_6p"
-      seed_file="${CACHE_DIR}/${g}_6p_seed.txt"
       if [[ "$g" == "tressette" ]]; then
         base_seed=870001
         boards="${BOARDS_OVERRIDE:-16}"
@@ -224,10 +264,7 @@ run_vs_prod_sync() {
         boards="${BOARDS_OVERRIDE:-40}"
       fi
       prod_boards=0
-      weights_rel=""
     else
-      key_prefix="${g}"
-      seed_file="${CACHE_DIR}/${g}_seed.txt"
       if [[ "$g" == "tressette" ]]; then
         base_seed=770001
         if [[ "$EVEN_VS_PROD" -eq 1 ]]; then
@@ -236,7 +273,6 @@ run_vs_prod_sync() {
           prod_boards="${BOARDS_OVERRIDE:-24}"
         fi
         boards="${BOARDS_OVERRIDE:-24}"
-        weights_rel="src/games/tressette/tressetteRlWeights.ts"
       else
         base_seed=780001
         if [[ "$EVEN_VS_PROD" -eq 1 ]]; then
@@ -245,76 +281,84 @@ run_vs_prod_sync() {
           prod_boards="${BOARDS_OVERRIDE:-60}"
         fi
         boards="${BOARDS_OVERRIDE:-80}"
-        weights_rel="src/games/bisca/biscaMaestroRlWeights.ts"
       fi
     fi
 
-    if [[ "$FORCE_VS_PROD" -eq 1 || "$SUM_VS_PROD" -eq 1 ]]; then
-      seed="$(( base_seed + ($(date +%s) % 50000) + 1 ))"
-      if [[ "$FORCE_VS_PROD" -eq 1 ]]; then
-        printf '%s\n' "$seed" >"$seed_file"
-      fi
-    elif [[ -f "$seed_file" ]] && [[ "$(cat "$seed_file" 2>/dev/null || true)" =~ ^[0-9]+$ ]]; then
-      seed="$(cat "$seed_file")"
+    if [[ "$g" == "tressette" ]]; then
+      weights_rel="src/games/tressette/tressetteRlWeights.ts"
+      ai_rel="src/games/tressette/tressetteMaestroAi.ts"
     else
-      seed="$base_seed"
+      weights_rel="src/games/bisca/biscaMaestroRlWeights.ts"
+      ai_rel="src/games/bisca/biscaMaestroAi.ts"
     fi
-    local prod_seed=$(( seed + 998 ))
 
-    # Baseline ELO Maestro pre-VM (solo 4p)
-    if [[ "$PLAYERS_MODE" -eq 4 && -n "$weights_rel" ]]; then
-      local weights_path="${REPO_DIR}/${weights_rel}"
-      if [[ -f "$weights_path" ]]; then
-        local prod_json="${CACHE_DIR}/${g}_prod_elo.json"
-        local prod_ver_file="${CACHE_DIR}/${g}_prod_elo.ver"
-        local prod_ver
-        prod_ver="$("$PY_BIN" - "$weights_path" "$prod_boards" <<'PY'
+    v3_ver=""
+    local weights_path="${REPO_DIR}/${weights_rel}"
+    local ai_path="${REPO_DIR}/${ai_rel}"
+    if [[ -f "$weights_path" && -f "$ai_path" ]]; then
+      v3_ver="$("$PY_BIN" - "$weights_path" "$ai_path" <<'PY'
 import hashlib, sys
-h = hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest()[:12]
-print(f"{sys.argv[2]}:{h}")
+h = hashlib.sha256()
+for p in sys.argv[1:]:
+    h.update(open(p, "rb").read())
+print(h.hexdigest()[:12])
 PY
 )"
-        local cached_prod_ver=""
-        if [[ -f "$prod_ver_file" ]]; then
-          cached_prod_ver="$(cat "$prod_ver_file" 2>/dev/null || true)"
+    fi
+
+    # Baseline ELO Maestro v3 (R1) vs Avanzato=2000 (solo 4p, quando 'v3' è richiesto)
+    if [[ "$PLAYERS_MODE" -eq 4 && "$has_v3" -eq 1 && -n "$v3_ver" ]]; then
+      local prod_seed_file="${CACHE_DIR}/${g}_seed.txt"
+      local prod_base_seed
+      if [[ "$FORCE_VS_PROD" -eq 1 || "$SUM_VS_PROD" -eq 1 ]]; then
+        prod_base_seed="$(( base_seed + ($(date +%s) % 50000) + 1 ))"
+      elif [[ -f "$prod_seed_file" ]] && [[ "$(cat "$prod_seed_file" 2>/dev/null || true)" =~ ^[0-9]+$ ]]; then
+        prod_base_seed="$(cat "$prod_seed_file")"
+      else
+        prod_base_seed="$base_seed"
+      fi
+      local prod_seed=$(( prod_base_seed + 998 ))
+
+      local prod_json="${CACHE_DIR}/${g}_prod_elo.json"
+      local prod_ver_file="${CACHE_DIR}/${g}_prod_elo.ver"
+      local prod_ver="${prod_boards}:${v3_ver}"
+      local cached_prod_ver=""
+      if [[ -f "$prod_ver_file" ]]; then
+        cached_prod_ver="$(cat "$prod_ver_file" 2>/dev/null || true)"
+      fi
+      if [[ "$FORCE_VS_PROD" -eq 1 || "$SUM_VS_PROD" -eq 1 || ! -s "$prod_json" || "$cached_prod_ver" != "$prod_ver" ]]; then
+        local prod_action="Misurazione"
+        if [[ "$SUM_VS_PROD" -eq 1 && -s "$prod_json" ]]; then
+          prod_action="Aggiunta partite"
         fi
-        if [[ "$FORCE_VS_PROD" -eq 1 || "$SUM_VS_PROD" -eq 1 || ! -s "$prod_json" || "$cached_prod_ver" != "$prod_ver" ]]; then
-          local prod_action="Misurazione"
-          if [[ "$SUM_VS_PROD" -eq 1 && -s "$prod_json" ]]; then
-            prod_action="Aggiunta partite"
-          fi
-          echo "${prod_action} baseline ELO Maestro pre-VM per ${g} (+${prod_boards} board vs Avanzato=2000)..."
-          local batch_prod="${tmp_cand_dir}/${g}_prod_batch.json"
-          (
-            cd "$REPO_DIR"
-            node node_modules/tsx/dist/cli.mjs scripts/benchMaestro.ts \
-              --game="$g" \
-              --mode=vsAvanzato \
-              --players=4 \
-              --boards="$prod_boards" \
-              --seed="$prod_seed" \
-              --env=worker \
-              --workers="$workers" \
-              --json="$batch_prod" >/dev/null
-          )
-          if [[ "$SUM_VS_PROD" -eq 1 && -s "$prod_json" ]]; then
-            "$PY_BIN" "${SCRIPT_DIR}/maestroStatusRender.py" --merge-bench "$prod_json" "$batch_prod" "$prod_seed"
-          else
-            mv "$batch_prod" "$prod_json"
-          fi
-          printf '%s\n' "$prod_ver" >"$prod_ver_file"
+        echo "${prod_action} baseline ELO ${v3_label} per ${g} (+${prod_boards} board vs Avanzato=2000)..."
+        local batch_prod="${tmp_cand_dir}/${g}_prod_batch.json"
+        (
+          cd "$REPO_DIR"
+          node node_modules/tsx/dist/cli.mjs scripts/benchMaestro.ts \
+            --game="$g" \
+            --mode=vsAvanzato \
+            --players=4 \
+            --boards="$prod_boards" \
+            --seed="$prod_seed" \
+            --env=worker \
+            --workers="$workers" \
+            --json="$batch_prod" >/dev/null
+        )
+        if [[ "$SUM_VS_PROD" -eq 1 && -s "$prod_json" ]]; then
+          "$PY_BIN" "${SCRIPT_DIR}/maestroStatusRender.py" --merge-bench "$prod_json" "$batch_prod" "$prod_seed"
+        else
+          mv "$batch_prod" "$prod_json"
         fi
+        printf '%s\n' "$prod_ver" >"$prod_ver_file"
       fi
     fi
 
+    # Recupera candidati GCS una volta sola (non fare continue prima del baseline v3 vs pre-VM)
+    local list_out=""
     local ls_file="${tmp_cand_dir}/${g}_cands.txt"
-    if ! gcloud storage ls -l "${GCS_BASE}/checkpoints/${g}/candidates/" >"$ls_file" 2>/dev/null; then
-      echo "Nessun candidato ancora presente su GCS per ${g}."
-      continue
-    fi
-
-    local list_out
-    list_out="$("$PY_BIN" - "$ls_file" <<'PY'
+    if gcloud storage ls -l "${GCS_BASE}/checkpoints/${g}/candidates/" >"$ls_file" 2>/dev/null; then
+      list_out="$("$PY_BIN" - "$ls_file" <<'PY'
 import re, sys
 p = sys.argv[1]
 full_re = re.compile(r"^\s*(\d+)\s+(\S+)\s+(gs://\S+/gen(\d+)\.json)\s*$")
@@ -338,14 +382,55 @@ for gen, url, ver in sorted(rows):
     print(f"{gen}\t{url}\t{ver}")
 PY
 )"
-    if [[ -z "$list_out" ]]; then
-      echo "Nessun file gen*.json trovato per ${g}."
-      continue
     fi
 
-    if [[ "$EVEN_VS_PROD" -eq 1 ]]; then
-      local plan_out
-      plan_out="$("$PY_BIN" - "$CACHE_DIR" "$key_prefix" "$boards" "$BOARDS_OVERRIDE" "$base_seed" "$seed_file" "$list_out" <<'PY'
+    if [[ -z "$list_out" ]]; then
+      echo "Nessun candidato ancora presente su GCS per ${g}."
+    fi
+
+    for opp in "${opponents[@]}"; do
+      local key_prefix opp_label opp_args=() seed_file seed
+      if [[ "$opp" == "prevm" ]]; then
+        if [[ "$PLAYERS_MODE" -eq 6 ]]; then
+          key_prefix="${g}_prevm_6p"
+        else
+          key_prefix="${g}_prevm"
+        fi
+        opp_label="Maestro pre-VM"
+        opp_args=("--opponent=prevm")
+      else
+        if [[ "$PLAYERS_MODE" -eq 6 ]]; then
+          key_prefix="${g}_6p"
+        else
+          key_prefix="${g}"
+        fi
+        opp_label="$v3_label"
+        opp_args=()
+      fi
+
+      seed_file="${CACHE_DIR}/${key_prefix}_seed.txt"
+      if [[ "$FORCE_VS_PROD" -eq 1 || "$SUM_VS_PROD" -eq 1 ]]; then
+        seed="$(( base_seed + ($(date +%s) % 50000) + 1 ))"
+        if [[ "$FORCE_VS_PROD" -eq 1 ]]; then
+          printf '%s\n' "$seed" >"$seed_file"
+        fi
+      elif [[ -f "$seed_file" ]] && [[ "$(cat "$seed_file" 2>/dev/null || true)" =~ ^[0-9]+$ ]]; then
+        seed="$(cat "$seed_file")"
+      else
+        seed="$base_seed"
+      fi
+
+      local v3_base_ver=""
+      if [[ "$opp" == "prevm" && -n "$v3_ver" ]]; then
+        v3_base_ver="$v3_ver"
+      fi
+
+      if [[ "$EVEN_VS_PROD" -eq 1 ]]; then
+        if [[ -z "$list_out" && -z "$v3_base_ver" ]]; then
+          continue
+        fi
+        local plan_out
+        plan_out="$("$PY_BIN" - "$CACHE_DIR" "$key_prefix" "$boards" "$BOARDS_OVERRIDE" "$base_seed" "$seed_file" "$list_out" "$v3_base_ver" <<'PY'
 import json, pathlib, sys, time
 
 cache_dir = pathlib.Path(sys.argv[1])
@@ -355,6 +440,7 @@ override_raw = sys.argv[4].strip()
 base_seed = int(sys.argv[5])
 seed_file = pathlib.Path(sys.argv[6])
 list_out = sys.argv[7]
+v3_base_ver = sys.argv[8].strip()
 
 used_seeds = set()
 if seed_file.is_file():
@@ -365,16 +451,25 @@ if seed_file.is_file():
     except Exception:
         pass
 
-items = []
+raw_entries = []
+if v3_base_ver:
+    raw_entries.append((0, "V3_BASE", v3_base_ver))
 for line in list_out.splitlines():
     if not line.strip():
         continue
     parts = line.split("\t")
     if len(parts) < 3:
         continue
-    gen, url, ver = int(parts[0]), parts[1], parts[2]
-    out_json = cache_dir / f"{key_prefix}_gen{gen}.json"
-    out_ver = cache_dir / f"{key_prefix}_gen{gen}.ver"
+    raw_entries.append((int(parts[0]), parts[1], parts[2]))
+
+items = []
+for gen, url, ver in raw_entries:
+    if gen == 0:
+        out_json = cache_dir / f"{key_prefix}_v3.json"
+        out_ver = cache_dir / f"{key_prefix}_v3.ver"
+    else:
+        out_json = cache_dir / f"{key_prefix}_gen{gen}.json"
+        out_ver = cache_dir / f"{key_prefix}_gen{gen}.ver"
     cur_boards = 0
     ver_ok = True
     if out_ver.is_file():
@@ -414,92 +509,165 @@ for gen, url, ver, cur_boards in items:
     print(f"{gen}\t{url}\t{ver}\t{cur_boards}\t{missing}\t{target_boards}\t{gen_seed}")
 PY
 )"
-      local any_ran=0
-      local last_target="$boards"
-      while IFS=$'\t' read -r gen url ver cur_boards missing target_boards gen_seed; do
-        [[ -z "$gen" || -z "$url" ]] && continue
-        last_target="$target_boards"
-        if [[ "$missing" -le 0 ]]; then
-          continue
+        local any_ran=0
+        local last_target="$boards"
+        while IFS=$'\t' read -r gen url ver cur_boards missing target_boards gen_seed; do
+          [[ -z "$gen" || -z "$url" ]] && continue
+          last_target="$target_boards"
+          if [[ "$missing" -le 0 ]]; then
+            continue
+          fi
+          any_ran=1
+          local out_json out_ver batch_json item_lbl
+          if [[ "$gen" -eq 0 ]]; then
+            out_json="${CACHE_DIR}/${key_prefix}_v3.json"
+            out_ver="${CACHE_DIR}/${key_prefix}_v3.ver"
+            batch_json="${tmp_cand_dir}/${key_prefix}_v3_batch.json"
+            item_lbl="v3 (R1)"
+            if [[ "$cur_boards" -gt 0 ]]; then
+              echo "Pareggio (+${missing}b -> ${target_boards}b) ${g} ${PLAYERS_MODE}p ${item_lbl} vs ${opp_label} (${workers} workers)..."
+            else
+              echo "Test live (0 -> ${target_boards}b) ${g} ${PLAYERS_MODE}p ${item_lbl} vs ${opp_label} (${workers} workers)..."
+            fi
+            (
+              cd "$REPO_DIR"
+              node node_modules/tsx/dist/cli.mjs scripts/benchMaestro.ts \
+                --game="$g" \
+                --mode=h2h \
+                ${opp_args[@]+"${opp_args[@]}"} \
+                --players="$PLAYERS_MODE" \
+                --boards="$missing" \
+                --seed="$gen_seed" \
+                --env=worker \
+                --workers="$workers" \
+                --json="$batch_json" >/dev/null
+            )
+          else
+            out_json="${CACHE_DIR}/${key_prefix}_gen${gen}.json"
+            out_ver="${CACHE_DIR}/${key_prefix}_gen${gen}.ver"
+            batch_json="${tmp_cand_dir}/${key_prefix}_gen${gen}_batch.json"
+            local cand_file="${tmp_cand_dir}/${g}_gen${gen}.json"
+            item_lbl="Gen ${gen}"
+            if [[ "$cur_boards" -gt 0 ]]; then
+              echo "Pareggio (+${missing}b -> ${target_boards}b) ${g} ${PLAYERS_MODE}p ${item_lbl} vs ${opp_label} (${workers} workers)..."
+            else
+              echo "Test live (0 -> ${target_boards}b) ${g} ${PLAYERS_MODE}p ${item_lbl} vs ${opp_label} (${workers} workers)..."
+            fi
+            if [[ ! -s "$cand_file" ]]; then
+              gcloud storage cp "$url" "$cand_file" >/dev/null
+            fi
+            (
+              cd "$REPO_DIR"
+              node node_modules/tsx/dist/cli.mjs scripts/benchMaestro.ts \
+                --game="$g" \
+                --mode=h2h \
+                ${opp_args[@]+"${opp_args[@]}"} \
+                --candidate="$cand_file" \
+                --players="$PLAYERS_MODE" \
+                --boards="$missing" \
+                --seed="$gen_seed" \
+                --env=worker \
+                --workers="$workers" \
+                --json="$batch_json" >/dev/null
+            )
+          fi
+          if [[ "$cur_boards" -gt 0 && -s "$out_json" ]]; then
+            "$PY_BIN" "${SCRIPT_DIR}/maestroStatusRender.py" --merge-bench "$out_json" "$batch_json" "$gen_seed"
+          else
+            mv "$batch_json" "$out_json"
+          fi
+          printf '%s\n' "$ver" >"$out_ver"
+        done <<< "$plan_out"
+        if [[ "$any_ran" -eq 0 ]]; then
+          echo "${g} ${PLAYERS_MODE}p vs ${opp_label}: già allineato a ${last_target} board."
         fi
-        any_ran=1
-        local out_json="${CACHE_DIR}/${key_prefix}_gen${gen}.json"
-        local out_ver="${CACHE_DIR}/${key_prefix}_gen${gen}.ver"
-        local cand_file="${tmp_cand_dir}/${key_prefix}_gen${gen}.json"
-        local batch_json="${tmp_cand_dir}/${key_prefix}_gen${gen}_batch.json"
-        if [[ "$cur_boards" -gt 0 ]]; then
-          echo "Pareggio (+${missing}b -> ${target_boards}b) ${g} ${PLAYERS_MODE}p Gen ${gen} vs Maestro pre-VM (${workers} workers)..."
-        else
-          echo "Test live (0 -> ${target_boards}b) ${g} ${PLAYERS_MODE}p Gen ${gen} vs Maestro pre-VM (${workers} workers)..."
+      else
+        # Baseline v3 (R1) vs Maestro pre-VM
+        if [[ -n "$v3_base_ver" ]]; then
+          local base_json="${CACHE_DIR}/${key_prefix}_v3.json"
+          local base_ver_file="${CACHE_DIR}/${key_prefix}_v3.ver"
+          local cached_base_ver=""
+          if [[ -f "$base_ver_file" ]]; then
+            cached_base_ver="$(cat "$base_ver_file" 2>/dev/null || true)"
+          fi
+          if [[ "$FORCE_VS_PROD" -eq 1 || "$SUM_VS_PROD" -eq 1 || ! -s "$base_json" || "$cached_base_ver" != "$v3_base_ver" ]]; then
+            local batch_base="${tmp_cand_dir}/${key_prefix}_v3_batch.json"
+            local base_lbl="Test live"
+            if [[ "$SUM_VS_PROD" -eq 1 && -s "$base_json" ]]; then
+              base_lbl="Somma (+${boards}b)"
+            fi
+            echo "${base_lbl} ${g} ${PLAYERS_MODE}p v3 (R1) vs ${opp_label} (${boards} board, ${workers} workers)..."
+            (
+              cd "$REPO_DIR"
+              node node_modules/tsx/dist/cli.mjs scripts/benchMaestro.ts \
+                --game="$g" \
+                --mode=h2h \
+                ${opp_args[@]+"${opp_args[@]}"} \
+                --players="$PLAYERS_MODE" \
+                --boards="$boards" \
+                --seed="$seed" \
+                --env=worker \
+                --workers="$workers" \
+                --json="$batch_base" >/dev/null
+            )
+            if [[ "$SUM_VS_PROD" -eq 1 && -s "$base_json" ]]; then
+              "$PY_BIN" "${SCRIPT_DIR}/maestroStatusRender.py" --merge-bench "$base_json" "$batch_base" "$seed"
+            else
+              mv "$batch_base" "$base_json"
+            fi
+            printf '%s\n' "$v3_base_ver" >"$base_ver_file"
+          fi
         fi
-        gcloud storage cp "$url" "$cand_file" >/dev/null
-        (
-          cd "$REPO_DIR"
-          node node_modules/tsx/dist/cli.mjs scripts/benchMaestro.ts \
-            --game="$g" \
-            --mode=h2h \
-            --candidate="$cand_file" \
-            --players="$PLAYERS_MODE" \
-            --boards="$missing" \
-            --seed="$gen_seed" \
-            --env=worker \
-            --workers="$workers" \
-            --json="$batch_json" >/dev/null
-        )
-        if [[ "$cur_boards" -gt 0 && -s "$out_json" ]]; then
-          "$PY_BIN" "${SCRIPT_DIR}/maestroStatusRender.py" --merge-bench "$out_json" "$batch_json" "$gen_seed"
-        else
-          mv "$batch_json" "$out_json"
-        fi
-        printf '%s\n' "$ver" >"$out_ver"
-        rm -f "$cand_file"
-      done <<< "$plan_out"
-      if [[ "$any_ran" -eq 0 ]]; then
-        echo "${g} ${PLAYERS_MODE}p: tutte le gen già allineate a ${last_target} board."
-      fi
-    else
-      while IFS=$'\t' read -r gen url ver; do
-        [[ -z "$gen" || -z "$url" ]] && continue
-        local out_json="${CACHE_DIR}/${key_prefix}_gen${gen}.json"
-        local out_ver="${CACHE_DIR}/${key_prefix}_gen${gen}.ver"
-        local cached_ver=""
-        if [[ -f "$out_ver" ]]; then
-          cached_ver="$(cat "$out_ver" 2>/dev/null || true)"
-        fi
-        if [[ "$FORCE_VS_PROD" -eq 0 && "$SUM_VS_PROD" -eq 0 && -s "$out_json" && "$cached_ver" == "$ver" ]]; then
+
+        if [[ -z "$list_out" ]]; then
           continue
         fi
 
-        local cand_file="${tmp_cand_dir}/${key_prefix}_gen${gen}.json"
-        local batch_json="${tmp_cand_dir}/${key_prefix}_gen${gen}_batch.json"
-        local label_mode="Test live"
-        if [[ "$SUM_VS_PROD" -eq 1 && -s "$out_json" ]]; then
-          label_mode="Somma (+${boards}b)"
-        fi
-        echo "${label_mode} ${g} ${PLAYERS_MODE}p Gen ${gen} vs Maestro pre-VM (${boards} board, ${workers} workers)..."
-        gcloud storage cp "$url" "$cand_file" >/dev/null
-        (
-          cd "$REPO_DIR"
-          node node_modules/tsx/dist/cli.mjs scripts/benchMaestro.ts \
-            --game="$g" \
-            --mode=h2h \
-            --candidate="$cand_file" \
-            --players="$PLAYERS_MODE" \
-            --boards="$boards" \
-            --seed="$seed" \
-            --env=worker \
-            --workers="$workers" \
-            --json="$batch_json" >/dev/null
-        )
-        if [[ "$SUM_VS_PROD" -eq 1 && -s "$out_json" ]]; then
-          "$PY_BIN" "${SCRIPT_DIR}/maestroStatusRender.py" --merge-bench "$out_json" "$batch_json" "$seed"
-        else
-          mv "$batch_json" "$out_json"
-        fi
-        printf '%s\n' "$ver" >"$out_ver"
-        rm -f "$cand_file"
-      done <<< "$list_out"
-    fi
+        while IFS=$'\t' read -r gen url ver; do
+          [[ -z "$gen" || -z "$url" ]] && continue
+          local out_json="${CACHE_DIR}/${key_prefix}_gen${gen}.json"
+          local out_ver="${CACHE_DIR}/${key_prefix}_gen${gen}.ver"
+          local cached_ver=""
+          if [[ -f "$out_ver" ]]; then
+            cached_ver="$(cat "$out_ver" 2>/dev/null || true)"
+          fi
+          if [[ "$FORCE_VS_PROD" -eq 0 && "$SUM_VS_PROD" -eq 0 && -s "$out_json" && "$cached_ver" == "$ver" ]]; then
+            continue
+          fi
+
+          local cand_file="${tmp_cand_dir}/${g}_gen${gen}.json"
+          local batch_json="${tmp_cand_dir}/${key_prefix}_gen${gen}_batch.json"
+          local label_mode="Test live"
+          if [[ "$SUM_VS_PROD" -eq 1 && -s "$out_json" ]]; then
+            label_mode="Somma (+${boards}b)"
+          fi
+          echo "${label_mode} ${g} ${PLAYERS_MODE}p Gen ${gen} vs ${opp_label} (${boards} board, ${workers} workers)..."
+          if [[ ! -s "$cand_file" ]]; then
+            gcloud storage cp "$url" "$cand_file" >/dev/null
+          fi
+          (
+            cd "$REPO_DIR"
+            node node_modules/tsx/dist/cli.mjs scripts/benchMaestro.ts \
+              --game="$g" \
+              --mode=h2h \
+              ${opp_args[@]+"${opp_args[@]}"} \
+              --candidate="$cand_file" \
+              --players="$PLAYERS_MODE" \
+              --boards="$boards" \
+              --seed="$seed" \
+              --env=worker \
+              --workers="$workers" \
+              --json="$batch_json" >/dev/null
+          )
+          if [[ "$SUM_VS_PROD" -eq 1 && -s "$out_json" ]]; then
+            "$PY_BIN" "${SCRIPT_DIR}/maestroStatusRender.py" --merge-bench "$out_json" "$batch_json" "$seed"
+          else
+            mv "$batch_json" "$out_json"
+          fi
+          printf '%s\n' "$ver" >"$out_ver"
+        done <<< "$list_out"
+      fi
+    done
   done
   FORCE_VS_PROD=0
   SUM_VS_PROD=0
@@ -587,12 +755,15 @@ run_dashboard() {
     gcloud storage cat "${GCS_BASE}/checkpoints/tuning/${g}_tune.json" >"${tmp_dir}/${g}_tune.json" 2>/dev/null &
     gcloud storage cat "${GCS_BASE}/checkpoints/calibration/${g}.log" >"${tmp_dir}/${g}_calib.log" 2>/dev/null &
     gcloud storage cat "${GCS_BASE}/checkpoints/calibration/${g}_report.json" >"${tmp_dir}/${g}_calib_report.json" 2>/dev/null &
+    if [[ -n "$RUN_ID" ]]; then
+      gcloud storage cat "gs://${BUCKET}/checkpoints/${g}/eval/report.json" >"${tmp_dir}/${g}_prevm_eval_report.json" 2>/dev/null &
+    fi
   done
   gcloud storage cat "${GCS_BASE}/checkpoints/tuning/tressette_oracle.json" >"${tmp_dir}/tressette_oracle.json" 2>/dev/null &
 
   wait || true
 
-  local extra_args=()
+  local extra_args=("--run-id=${RUN_ID}")
   if [[ -d "$CACHE_DIR" ]]; then
     extra_args+=("--vs-prod-dir=${CACHE_DIR}")
   fi
