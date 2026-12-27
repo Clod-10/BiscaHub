@@ -1633,7 +1633,7 @@ export function chooseSmartBotDeclaration(
     // Principiante (~1000 ELO): rough by-eye blind read with beginner hesitation mistakes
     if (difficulty === 'principiante') {
       let bid = maxOppScore <= 306 ? 1 : 0;
-      if (rng() < 0.34) {
+      if (rng() < 0.24) {
         bid = 1 - bid;
       }
       return pickNearestValidBid(bid, cardsCount, forbidden);
@@ -1726,12 +1726,12 @@ export function chooseSmartBotDeclaration(
       rawEst += -Math.max(-2.0, Math.min(2.0, tableBidPressure)) * tableAdaptStrength * 2.5;
     }
     if (personality) {
-      rawEst += personality.bidAggressionBias * 3.5;
+      rawEst += personality.bidAggressionBias * 1.4;
       if (!disallowZeroForAce && personality.zeroBidBias !== 0 && rawEst < 0.95) {
-        rawEst -= personality.zeroBidBias * 2.5;
+        rawEst -= personality.zeroBidBias * 1.0;
       }
       if (personality.bidVariance > 0) {
-        rawEst += (simRng() - 0.5) * 2 * personality.bidVariance * 3.0;
+        rawEst += (simRng() - 0.5) * 2 * personality.bidVariance * 1.8;
       }
     }
     // Universal forced-dealer rule: with [Asso di Denari, weak non-Ace] and forbidden===1, always bid 0 over reckless 2
@@ -1742,8 +1742,8 @@ export function chooseSmartBotDeclaration(
       }
     }
 
-    // Realistic beginner misjudgment (~43-45% exact bids -> ~1000 ELO)
-    rawEst += 0.13 + (simRng() - 0.5) * 2.82;
+    // Realistic beginner misjudgment calibrated to ~1000 ELO without systematic overbid bias
+    rawEst += (simRng() - 0.5) * 2.05;
 
     const legalBids: number[] = [];
     for (let b = 0; b <= cardsCount; b++) {
@@ -2083,7 +2083,7 @@ export function chooseSmartBotDeclaration(
     const combined =
       cand.rlScore +
       clubNoise +
-      computeBidStyleAdjustment(cand.bid, baseBestBid, simRng) * 4.0;
+      computeBidStyleAdjustment(cand.bid, baseBestBid, simRng) * 2.4;
     if (combined > bestCombined) {
       bestCombined = combined;
       bestBid = cand.bid;
@@ -2860,13 +2860,13 @@ export function chooseSmartBotPlay(
         } else {
           const topLeadProb = personality
             ? personality.earlyLeadTempoBias > 0.0005
-              ? 0.58
+              ? 0.62
               : personality.earlyLeadTempoBias < -0.0004
-                ? 0.25
+                ? 0.34
                 : personality.id === 'opportunista' && !saturatedPri
-                  ? 0.52
-                  : 0.41
-            : 0.41;
+                  ? 0.58
+                  : 0.50
+            : 0.50;
           chosenCard =
             simRng() < topLeadProb
               ? sortedPool[sortedPool.length - 1]
@@ -2875,14 +2875,14 @@ export function chooseSmartBotPlay(
       } else {
         const beating = sortedPool.filter((c) => cardScore(c, 'max') > currentBestScore);
         if (beating.length > 0) {
-          // 39% minimal winning card, 61% overspend a higher winning card or misread
+          // 52% minimal winning card, 48% overspend a higher winning card or misread
           chosenCard =
-            simRng() < 0.39
+            simRng() < 0.52
               ? beating[0]
               : sortedPool[Math.floor(simRng() * sortedPool.length)];
         } else {
           chosenCard =
-            simRng() < 0.45
+            simRng() < 0.55
               ? sortedPool[0]
               : sortedPool[Math.floor(simRng() * sortedPool.length)];
         }
@@ -2891,8 +2891,8 @@ export function chooseSmartBotPlay(
       if (state.tableTrick.length === 0) {
         const lowLeadProb =
           personality && (personality.earlyLeadTempoBias < -0.0004 || (personality.id === 'opportunista' && saturatedPri))
-            ? 0.62
-            : 0.43;
+            ? 0.68
+            : 0.52;
         chosenCard =
           simRng() < lowLeadProb
             ? sortedPool[0]
@@ -2900,11 +2900,11 @@ export function chooseSmartBotPlay(
       } else {
         const losing = sortedPool.filter((c) => cardScore(c, 'max') < currentBestScore);
         if (losing.length > 0) {
-          // 41% highest losing card, 59% suboptimal discard
-          chosenCard = simRng() < 0.41 ? losing[losing.length - 1] : sortedPool[Math.floor(simRng() * sortedPool.length)];
+          // 54% highest losing card, 46% suboptimal discard
+          chosenCard = simRng() < 0.54 ? losing[losing.length - 1] : sortedPool[Math.floor(simRng() * sortedPool.length)];
         } else {
           chosenCard =
-            simRng() < 0.45
+            simRng() < 0.55
               ? sortedPool[0]
               : sortedPool[Math.floor(simRng() * sortedPool.length)];
         }

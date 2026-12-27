@@ -283,7 +283,7 @@ function runBiscaChild(params: {
           };
           const play =
             isHero && heroTier === 'maestro'
-              ? chooseBiscaMaestroPlay(viewState, p.id, candNets)
+              ? chooseBiscaMaestroPlay(viewState, p.id, candNets, aiRng)
               : chooseSmartBotPlay(viewState, p.id);
           if (trackMetrics && isHero && isLead) {
             const cardObj = p.hand.find((c) => c.id === play.cardId);

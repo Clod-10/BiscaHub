@@ -13,10 +13,15 @@ import {
   MAESTRO_PLAY_Q_WEIGHTS,
 } from './biscaMaestroRlWeights';
 import {
+  CARD_ID_TO_DECK_IDX,
+  buildSimBaseContext,
   buildUnseenWinProbTable,
   cardScore,
+  computeWorldLikelihood,
+  estimateImplicitDeclarationsFast,
   evaluateAceDenariEndgameSabotage,
   evaluateDifficileTrapOpportunity,
+  evaluateInfoSetTrick2Branches,
   getCardsForCurrentRound,
   getForbiddenBid,
   getNextAliveIdx,
@@ -26,7 +31,35 @@ import {
   isAceDenari,
   listCandidateActions,
   pickNearestValidBid,
+  pickPlayoutMoveAvanzato,
+  sampleOpponentHandsAvanzato,
+  scoreMatchAwareOutcome,
+  simulateRestOfRound,
 } from './biscaAi';
+
+function isCloudflareWorkerRuntime(): boolean {
+  return typeof navigator !== 'undefined' && navigator.userAgent === 'Cloudflare-Workers';
+}
+
+function hashSeed32(str: string): number {
+  let h = 2166136261 >>> 0;
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+
+function createMulberry32(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a |= 0;
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
 
 let cachedMaestroBidNet: DecodedMlp | null = null;
 function getDecodedMaestroBidNet(): DecodedMlp {
@@ -182,23 +215,36 @@ function chooseMaestroBlindDeclaration(
   return pickNearestValidBid(evBid1 > evBid0 ? 1 : 0, 1, forbidden);
 }
 
+export interface BiscaMaestroTuneParams {
+  bidGapThreshold?: number;
+  bidPimcBlend?: number;
+  bidRolloutScale?: number;
+  playGapThreshold?: number;
+  playPimcBlendEnd?: number;
+  playPimcBlendMid?: number;
+  play2PlyBlend?: number;
+  playRolloutScale?: number;
+  workerBudgetMs?: number;
+}
+
 export interface BiscaMaestroNets {
   bid?: DecodedMlp;
   play?: DecodedMlp;
+  tune?: BiscaMaestroTuneParams;
 }
 
 /**
  * Bisca Maestro Declaration (100% fair / non-clairvoyant):
  * - Sequential exact blind Bayesian inference on 1-card rounds
  * - Self-Play Counterfactual RL Bid Network (`MAESTRO_BID_WEIGHTS`) on 2..8 card rounds
+ * - Tight-bid Bayesian-weighted PIMC verification when top 2 neural bids are close
  */
 export function chooseBiscaMaestroDeclaration(
   state: BiscaMatchState,
   botId: string,
-  _rng: () => number = Math.random,
+  rng: () => number = Math.random,
   nets?: BiscaMaestroNets
 ): number {
-  void _rng;
   const botIdx = state.players.findIndex((p) => p.id === botId);
   const bot = state.players[botIdx];
   if (!bot) return 0;
@@ -244,12 +290,224 @@ export function chooseBiscaMaestroDeclaration(
     legalBids
   );
 
-  let bestBid = legalBids[0];
-  let bestScore = netScores[0];
-  for (let i = 1; i < legalBids.length; i++) {
-    if (netScores[i] > bestScore) {
-      bestScore = netScores[i];
-      bestBid = legalBids[i];
+  const ranked = legalBids
+    .map((bid, i) => ({ bid, netScore: netScores[i] }))
+    .sort((a, b) => b.netScore - a.netScore);
+
+  const tune = nets?.tune;
+  const bidGapThreshold = tune?.bidGapThreshold ?? 3.8;
+  if (ranked.length < 2 || ranked[0].netScore - ranked[1].netScore >= bidGapThreshold) {
+    return ranked[0].bid;
+  }
+
+  const isWorker = isCloudflareWorkerRuntime();
+  const bidPimcBlend = tune?.bidPimcBlend ?? 0.48;
+  const scale = tune?.bidRolloutScale ?? 1.0;
+  const workerBudgetMs = tune?.workerBudgetMs ?? 8;
+  const maxContenders = isWorker ? 2 : 3;
+  const contenders = ranked
+    .filter((item, idx) => idx < 2 || ranked[0].netScore - item.netScore < bidGapThreshold)
+    .slice(0, maxContenders);
+
+  const declSig = state.players
+    .map((p) => (p.eliminated ? 'x' : p.declaration === null ? '_' : String(p.declaration)))
+    .join(',');
+  const seedStr = `mbid:${state.roundIndex}:${botId}:${bot.hand.map((c) => c.id).join(',')}:${declSig}:${Math.floor(rng() * 1e6)}`;
+  const simRng = createMulberry32(hashSeed32(seedStr));
+  const simBaseCtx = buildSimBaseContext(state);
+  const upperBounds = inferTableTrickUpperBounds(state, botIdx);
+  const ivanUnavailable = state.leggeIvanUsed || state.rules.initialLives <= 1;
+
+  const rollouts = isWorker
+    ? Math.max(
+        12,
+        Math.min(
+          40,
+          Math.floor((950 * scale) / Math.max(1, contenders.length * cardsCount * alivePlayers.length))
+        )
+      )
+    : Math.max(12, Math.round(72 * scale));
+
+  const botLeads2Card = actualLeadIdx === botIdx && cardsCount === 2;
+  const bot2CardLeads = botLeads2Card ? listCandidateActions(bot.hand) : null;
+  const rolloutTotals = new Float64Array(contenders.length);
+  const lead2Totals = bot2CardLeads
+    ? contenders.map(() => new Float64Array(bot2CardLeads.length))
+    : null;
+  let totalWorldWeight = 0;
+
+  const t0 = isWorker ? Date.now() : 0;
+  const minWorlds = 10;
+
+  for (let w = 0; w < rollouts; w++) {
+    if (isWorker && w >= minWorlds && Date.now() - t0 >= workerBudgetMs) break;
+    const sampled = sampleOpponentHandsAvanzato(state, botIdx, unseenSorted, simRng, upperBounds);
+    const hands = sampled.hands;
+    const baseDecls = estimateImplicitDeclarationsFast(state, hands, unseenSorted, winProbTable);
+    const worldW = computeWorldLikelihood(
+      state,
+      botIdx,
+      hands,
+      unseenSorted,
+      winProbTable,
+      sampled.usedPureUniform
+    );
+
+    const dealerNeedsForbiddenCheck =
+      cardsCount > 1 &&
+      state.dealerIndex >= 0 &&
+      state.dealerIndex < baseDecls.length &&
+      !state.players[state.dealerIndex].eliminated &&
+      state.players[state.dealerIndex].declaration === null &&
+      state.dealerIndex !== botIdx;
+    let dealerRawEst = 0;
+    if (dealerNeedsForbiddenCheck) {
+      const dHand = hands[state.dealerIndex];
+      for (let k = 0; k < dHand.length; k++) {
+        const c = dHand[k];
+        if (isAceDenari(c)) {
+          dealerRawEst += dHand.length >= 2 ? 0.72 : 0.95;
+        } else {
+          const dIdx = CARD_ID_TO_DECK_IDX.get(c.id);
+          if (dIdx !== undefined) dealerRawEst += winProbTable[dIdx];
+        }
+      }
+    }
+
+    const leaderHand = hands[actualLeadIdx];
+    if (leaderHand.length === 0) continue;
+    let leaderMaxUnseen = -1;
+    for (let p = 0; p < hands.length; p++) {
+      if (p === actualLeadIdx || state.players[p].eliminated) continue;
+      const oppHand = hands[p];
+      if (oppHand.length > 0) {
+        const sc = cardScore(oppHand[oppHand.length - 1], 'max');
+        if (sc > leaderMaxUnseen) leaderMaxUnseen = sc;
+      }
+    }
+
+    totalWorldWeight += worldW;
+
+    for (let cIdx = 0; cIdx < contenders.length; cIdx++) {
+      const b = contenders[cIdx].bid;
+      const decls = [...baseDecls];
+      decls[botIdx] = b;
+      if (dealerNeedsForbiddenCheck) {
+        let sumWithoutDealer = 0;
+        for (let idx = 0; idx < decls.length; idx++) {
+          if (!state.players[idx].eliminated && idx !== state.dealerIndex) {
+            sumWithoutDealer += decls[idx];
+          }
+        }
+        const dealerForbidden = cardsCount - sumWithoutDealer;
+        if (decls[state.dealerIndex] === dealerForbidden) {
+          if (dealerForbidden <= 0) {
+            decls[state.dealerIndex] = 1;
+          } else if (dealerForbidden >= cardsCount) {
+            decls[state.dealerIndex] = Math.max(0, cardsCount - 1);
+          } else {
+            decls[state.dealerIndex] =
+              dealerRawEst >= dealerForbidden ? dealerForbidden + 1 : dealerForbidden - 1;
+          }
+        }
+      }
+
+      if (bot2CardLeads && lead2Totals) {
+        const arr = lead2Totals[cIdx];
+        for (let lIdx = 0; lIdx < bot2CardLeads.length; lIdx++) {
+          const outcome = simulateRestOfRound(
+            state,
+            actualLeadIdx,
+            botIdx,
+            hands,
+            decls,
+            bot2CardLeads[lIdx],
+            false,
+            true,
+            simBaseCtx
+          );
+          const val = scoreMatchAwareOutcome(
+            outcome.botWon,
+            b,
+            bot.lives,
+            ivanUnavailable,
+            outcome.oppLossSum,
+            outcome.oppEliminations,
+            outcome.oppDroppedToOne,
+            true
+          );
+          arr[lIdx] += val * worldW;
+        }
+      } else {
+        let totalRemNeed = 0;
+        let anyOppNeeds = false;
+        for (let idx = 0; idx < decls.length; idx++) {
+          if (!state.players[idx].eliminated) {
+            totalRemNeed += decls[idx];
+            if (idx !== actualLeadIdx && decls[idx] > 0) anyOppNeeds = true;
+          }
+        }
+        const leadMove = pickPlayoutMoveAvanzato(
+          leaderHand,
+          decls[actualLeadIdx],
+          0,
+          [],
+          leaderMaxUnseen,
+          anyOppNeeds,
+          anyOppNeeds,
+          numOpponents,
+          numOpponents,
+          totalRemNeed,
+          true
+        );
+        const outcome = simulateRestOfRound(
+          state,
+          actualLeadIdx,
+          botIdx,
+          hands,
+          decls,
+          leadMove,
+          false,
+          true,
+          simBaseCtx
+        );
+        const val = scoreMatchAwareOutcome(
+          outcome.botWon,
+          b,
+          bot.lives,
+          ivanUnavailable,
+          outcome.oppLossSum,
+          outcome.oppEliminations,
+          outcome.oppDroppedToOne,
+          true
+        );
+        rolloutTotals[cIdx] += val * worldW;
+      }
+    }
+  }
+
+  if (totalWorldWeight <= 1e-6) {
+    return ranked[0].bid;
+  }
+
+  let bestBid = contenders[0].bid;
+  let bestScore = -Infinity;
+  for (let cIdx = 0; cIdx < contenders.length; cIdx++) {
+    let pimcAvg: number;
+    if (lead2Totals) {
+      const arr = lead2Totals[cIdx];
+      let bestLead = -Infinity;
+      for (let lIdx = 0; lIdx < arr.length; lIdx++) {
+        if (arr[lIdx] > bestLead) bestLead = arr[lIdx];
+      }
+      pimcAvg = bestLead / totalWorldWeight;
+    } else {
+      pimcAvg = rolloutTotals[cIdx] / totalWorldWeight;
+    }
+    const finalScore = (1 - bidPimcBlend) * contenders[cIdx].netScore + bidPimcBlend * pimcAvg;
+    if (finalScore > bestScore) {
+      bestScore = finalScore;
+      bestBid = contenders[cIdx].bid;
     }
   }
   return bestBid;
@@ -258,12 +516,14 @@ export function chooseBiscaMaestroDeclaration(
 /**
  * Bisca Maestro Card Play (100% fair / non-clairvoyant):
  * - Self-Play Counterfactual Q-Network (`MAESTRO_PLAY_Q_WEIGHTS`) with full roundTrickHistory bounds
+ * - Tight-decision Bayesian PIMC + Information-Set 2-Ply Expectimax verification
  * - Safety-gated Piccionato / Attonnato / Ace Denari endgame sabotage + clean tie-breaker
  */
 export function chooseBiscaMaestroPlay(
   state: BiscaMatchState,
   botId: string,
-  nets?: BiscaMaestroNets
+  nets?: BiscaMaestroNets,
+  rng?: () => number
 ): { cardId: string; aceChoice?: AceDenariChoice } {
   const botIdx = state.players.findIndex((p) => p.id === botId);
   const bot = state.players[botIdx];
@@ -302,9 +562,272 @@ export function chooseBiscaMaestroPlay(
     upperBounds
   );
 
-  let maxQ = -Infinity;
-  for (let i = 0; i < maestroQValues.length; i++) {
-    if (maestroQValues[i] > maxQ) maxQ = maestroQValues[i];
+  const rankedIndices = candidates.map((_, i) => i).sort((a, b) => maestroQValues[b] - maestroQValues[a]);
+  const maxQ = maestroQValues[rankedIndices[0]];
+  const secondQ = rankedIndices.length >= 2 ? maestroQValues[rankedIndices[1]] : -Infinity;
+  const topQGap = maxQ - secondQ;
+
+  const tune = nets?.tune;
+  const playGapThreshold = tune?.playGapThreshold ?? 3.8;
+  const baseValues = new Float64Array(candidates.length);
+  for (let i = 0; i < candidates.length; i++) {
+    baseValues[i] = maestroQValues[i];
+  }
+
+  if (candidates.length >= 2 && topQGap < playGapThreshold) {
+    const isWorker = isCloudflareWorkerRuntime();
+    const scale = tune?.playRolloutScale ?? 1.0;
+    const workerBudgetMs = tune?.workerBudgetMs ?? 8;
+    const blendEnd = tune?.playPimcBlendEnd ?? 0.62;
+    const blendMid = tune?.playPimcBlendMid ?? 0.45;
+    const play2PlyBlend = tune?.play2PlyBlend ?? 0.70;
+    const ivanUnavailable = state.leggeIvanUsed || state.rules.initialLives <= 1;
+
+    const tableKey = state.tableTrick.map((t) => `${t.playerId}:${t.card.id}`).join('|');
+    const callerEntropy = rng ? `:${Math.floor(rng() * 1e6)}` : '';
+    const seedStr = `mplay:${state.roundIndex}:${state.playedInRound?.length ?? 0}:${botId}:${bot.hand.map((c) => c.id).join(',')}:${declared}:${bot.tricksWon}:${tableKey}${callerEntropy}`;
+    const simRng = createMulberry32(hashSeed32(seedStr));
+    const simBaseCtx = buildSimBaseContext(state);
+
+    const allDeclsKnown = state.players.every((p) => p.eliminated || p.declaration !== null);
+    const knownDecls = allDeclsKnown
+      ? state.players.map((p) => (p.eliminated ? 0 : p.declaration ?? 0))
+      : null;
+    if (knownDecls) knownDecls[botIdx] = declared;
+
+    const t0 = isWorker ? Date.now() : 0;
+    const minWorlds = 10;
+
+    if (legal.length <= 3 && (!isWorker || activeAliveCount <= 6)) {
+      const evalCands = rankedIndices.slice(0, Math.min(3, candidates.length));
+      const rollouts = isWorker
+        ? Math.max(
+            14,
+            Math.min(
+              48,
+              Math.floor(
+                (900 * scale) /
+                  Math.max(1, evalCands.length * activeAliveCount * (legal.length === 2 ? 1.7 : 2.3))
+              )
+            )
+          )
+        : Math.max(14, Math.round((legal.length === 2 ? 96 : 80) * scale));
+
+      const wonBuckets = evalCands.map(() => new Map<string, number>());
+      const lostBuckets = evalCands.map(() => new Map<string, number>());
+      let totalWorldWeight = 0;
+
+      for (let w = 0; w < rollouts; w++) {
+        if (isWorker && w >= minWorlds && Date.now() - t0 >= workerBudgetMs) break;
+        const sampled = sampleOpponentHandsAvanzato(state, botIdx, unseenSorted, simRng, upperBounds);
+        const hands = sampled.hands;
+        const decls =
+          knownDecls ?? estimateImplicitDeclarationsFast(state, hands, unseenSorted, winProbTable);
+        if (!knownDecls) decls[botIdx] = declared;
+        const worldW = computeWorldLikelihood(
+          state,
+          botIdx,
+          hands,
+          unseenSorted,
+          winProbTable,
+          sampled.usedPureUniform
+        );
+        totalWorldWeight += worldW;
+
+        for (let k = 0; k < evalCands.length; k++) {
+          const cIdx = evalCands[k];
+          const res = evaluateInfoSetTrick2Branches(
+            state,
+            botIdx,
+            hands,
+            decls,
+            candidates[cIdx],
+            true,
+            simBaseCtx
+          );
+          const bucket = res.wonTrick1 ? wonBuckets[k] : lostBuckets[k];
+          for (const br of res.branches) {
+            bucket.set(br.key, (bucket.get(br.key) ?? 0) + br.outcomeScore * worldW);
+          }
+        }
+      }
+
+      if (totalWorldWeight > 1e-6) {
+        for (let k = 0; k < evalCands.length; k++) {
+          const cIdx = evalCands[k];
+          let bestWon = 0;
+          if (wonBuckets[k].size > 0) {
+            bestWon = -Infinity;
+            for (const v of wonBuckets[k].values()) {
+              if (v > bestWon) bestWon = v;
+            }
+          }
+          let bestLost = 0;
+          if (lostBuckets[k].size > 0) {
+            bestLost = -Infinity;
+            for (const v of lostBuckets[k].values()) {
+              if (v > bestLost) bestLost = v;
+            }
+          }
+          const pimcAvg = (bestWon + bestLost) / totalWorldWeight;
+          baseValues[cIdx] = (1 - blendEnd) * maestroQValues[cIdx] + blendEnd * pimcAvg;
+        }
+      }
+    } else {
+      const evalCands = rankedIndices.slice(0, Math.min(isWorker ? 2 : 3, candidates.length));
+      const rollouts = isWorker
+        ? Math.max(
+            12,
+            Math.min(
+              36,
+              Math.floor(
+                (950 * scale) / Math.max(1, evalCands.length * legal.length * activeAliveCount)
+              )
+            )
+          )
+        : Math.max(12, Math.round(72 * scale));
+
+      const pimcTotals = new Float64Array(evalCands.length);
+      let totalWorldWeight = 0;
+
+      for (let w = 0; w < rollouts; w++) {
+        if (isWorker && w >= minWorlds && Date.now() - t0 >= workerBudgetMs) break;
+        const sampled = sampleOpponentHandsAvanzato(state, botIdx, unseenSorted, simRng, upperBounds);
+        const hands = sampled.hands;
+        const decls =
+          knownDecls ?? estimateImplicitDeclarationsFast(state, hands, unseenSorted, winProbTable);
+        if (!knownDecls) decls[botIdx] = declared;
+        const worldW = computeWorldLikelihood(
+          state,
+          botIdx,
+          hands,
+          unseenSorted,
+          winProbTable,
+          sampled.usedPureUniform
+        );
+        totalWorldWeight += worldW;
+
+        for (let k = 0; k < evalCands.length; k++) {
+          const cIdx = evalCands[k];
+          const outcome = simulateRestOfRound(
+            state,
+            botIdx,
+            botIdx,
+            hands,
+            decls,
+            candidates[cIdx],
+            false,
+            true,
+            simBaseCtx
+          );
+          pimcTotals[k] +=
+            worldW *
+            scoreMatchAwareOutcome(
+              outcome.botWon,
+              outcome.botDecl,
+              bot.lives,
+              ivanUnavailable,
+              outcome.oppLossSum,
+              outcome.oppEliminations,
+              outcome.oppDroppedToOne,
+              false
+            );
+        }
+      }
+
+      if (totalWorldWeight > 1e-6) {
+        const pimcAvgs = evalCands.map((_, k) => pimcTotals[k] / totalWorldWeight);
+
+        if (
+          legal.length <= 5 &&
+          evalCands.length >= 2 &&
+          (!isWorker || Date.now() - t0 < workerBudgetMs * 0.65)
+        ) {
+          const topOrder = evalCands.map((_, k) => k).sort((a, b) => pimcAvgs[b] - pimcAvgs[a]);
+          if (pimcAvgs[topOrder[0]] - pimcAvgs[topOrder[1]] < 1.8) {
+            const fPair = [evalCands[topOrder[0]], evalCands[topOrder[1]]];
+            const ply2Worlds = isWorker ? 16 : 48;
+            const wonBuckets = [new Map<string, number>(), new Map<string, number>()];
+            const lostBuckets = [new Map<string, number>(), new Map<string, number>()];
+            let ply2Weight = 0;
+
+            for (let w = 0; w < ply2Worlds; w++) {
+              if (isWorker && w >= 8 && Date.now() - t0 >= workerBudgetMs) break;
+              const sampled = sampleOpponentHandsAvanzato(
+                state,
+                botIdx,
+                unseenSorted,
+                simRng,
+                upperBounds
+              );
+              const hands = sampled.hands;
+              const decls =
+                knownDecls ??
+                estimateImplicitDeclarationsFast(state, hands, unseenSorted, winProbTable);
+              if (!knownDecls) decls[botIdx] = declared;
+              const worldW = computeWorldLikelihood(
+                state,
+                botIdx,
+                hands,
+                unseenSorted,
+                winProbTable,
+                sampled.usedPureUniform
+              );
+              ply2Weight += worldW;
+
+              for (let fIdx = 0; fIdx < 2; fIdx++) {
+                const res = evaluateInfoSetTrick2Branches(
+                  state,
+                  botIdx,
+                  hands,
+                  decls,
+                  candidates[fPair[fIdx]],
+                  true,
+                  simBaseCtx
+                );
+                const bucket = res.wonTrick1 ? wonBuckets[fIdx] : lostBuckets[fIdx];
+                for (const br of res.branches) {
+                  bucket.set(br.key, (bucket.get(br.key) ?? 0) + br.outcomeScore * worldW);
+                }
+              }
+            }
+
+            if (ply2Weight > 1e-6) {
+              for (let fIdx = 0; fIdx < 2; fIdx++) {
+                const k = topOrder[fIdx];
+                let bestWon = 0;
+                if (wonBuckets[fIdx].size > 0) {
+                  bestWon = -Infinity;
+                  for (const v of wonBuckets[fIdx].values()) {
+                    if (v > bestWon) bestWon = v;
+                  }
+                }
+                let bestLost = 0;
+                if (lostBuckets[fIdx].size > 0) {
+                  bestLost = -Infinity;
+                  for (const v of lostBuckets[fIdx].values()) {
+                    if (v > bestLost) bestLost = v;
+                  }
+                }
+                const avg2Ply = (bestWon + bestLost) / ply2Weight;
+                pimcAvgs[k] = play2PlyBlend * avg2Ply + (1 - play2PlyBlend) * pimcAvgs[k];
+              }
+            }
+          }
+        }
+
+        const activeBlend = legal.length <= 3 ? blendEnd : blendMid;
+        for (let k = 0; k < evalCands.length; k++) {
+          const cIdx = evalCands[k];
+          baseValues[cIdx] = (1 - activeBlend) * maestroQValues[cIdx] + activeBlend * pimcAvgs[k];
+        }
+      }
+    }
+  }
+
+  let maxBase = -Infinity;
+  for (let i = 0; i < baseValues.length; i++) {
+    if (baseValues[i] > maxBase) maxBase = baseValues[i];
   }
 
   // Exact safety-gated Ace sabotage + Attonnato/Piccionato + clean card tie-break
@@ -314,7 +837,7 @@ export function chooseBiscaMaestroPlay(
   for (let i = 0; i < candidates.length; i++) {
     const cand = candidates[i];
     const score = cardScore(cand.card, cand.aceChoice ?? 'max');
-    const qGap = maxQ - maestroQValues[i];
+    const qGap = maxBase - baseValues[i];
     let tie = 0;
     let trapBonus = 0;
 
@@ -322,7 +845,7 @@ export function chooseBiscaMaestroPlay(
     let aceSabBonus = 0;
     if (isAceDenari(cand.card)) {
       const safeForAce =
-        maxQ < 0
+        maxBase < 0
           ? qGap <= 1.8
           : qGap <= (aceSab.sabotageCount >= 2 ? 1.55 : 1.15);
       if (aceSab.sabotageCount > 0 && safeForAce) aceSabBonus = aceSab.immediateBonus;
@@ -331,7 +854,7 @@ export function chooseBiscaMaestroPlay(
 
     const trapEval = evaluateDifficileTrapOpportunity(state, botIdx, cand, unseenSorted);
     const maxSafeGap = trapEval.causesPiccionato ? 1.35 : 1.15;
-    const isSimpleAndSafe = maxQ < 0 ? qGap <= 1.65 : qGap <= maxSafeGap;
+    const isSimpleAndSafe = maxBase < 0 ? qGap <= 1.65 : qGap <= maxSafeGap;
     const diffTrapBonus = isSimpleAndSafe ? trapEval.immediateBonus : 0;
     trapBonus += Math.max(aceSabBonus, diffTrapBonus);
     tie += trapEval.aceHoldAdjustment;
@@ -350,7 +873,7 @@ export function chooseBiscaMaestroPlay(
       }
     }
 
-    const total = maestroQValues[i] + trapBonus + tie;
+    const total = baseValues[i] + trapBonus + tie;
     if (total > bestTotal) {
       bestTotal = total;
       bestIdx = i;

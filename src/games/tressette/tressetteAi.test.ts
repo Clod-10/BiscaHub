@@ -623,43 +623,46 @@ test('3-tier strength ladder holds cleanly (Avanzato > Intermedio > Principiante
 });
 
 test('Tressette bot personalities diverge cleanly across Principiante, Intermedio, and Difficile when enabled', () => {
-  const base = createTressetteMatch(
-    makePlayers(4, ['Will Turner', 'Davy Jones', 'Barbossa', 'Pintel']),
-    { targetScore: 71, botDifficulty: 'principiante', botPersonalities: false },
-    makeSeededRng(909)
-  );
-  const setupState: TressetteMatchState = {
-    ...base,
-    trickIndex: 2,
-    turnIndex: 0,
-    leadPlayerIndex: 0,
-    phase: 'PLAYING',
-    tableTrick: [],
-    players: [
-      { ...base.players[0], hand: [c('denari', 4), c('denari', 5), c('denari', 10), c('coppe', 7)] },
-      { ...base.players[1], score: 62 },
-      { ...base.players[2], score: 10 },
-      { ...base.players[3], score: 15 },
-    ],
-  };
-
   for (const diff of ['principiante', 'intermedio', 'difficile'] as BotDifficulty[]) {
     let anyDiff = false;
-    for (let s = 0; s < 25; s++) {
+    for (let s = 0; s < 20 && !anyDiff; s++) {
+      let setupState = createTressetteMatch(
+        makePlayers(4, ['Will Turner', 'Davy Jones', 'Barbossa', 'Pintel']),
+        { targetScore: 71, botDifficulty: diff, botPersonalities: true },
+        makeSeededRng(1200 + s * 37)
+      );
+      const advanceRng = makeSeededRng(2200 + s * 19);
+      let tricks = 0;
+      while (tricks < 2 && setupState.phase === 'PLAYING') {
+        const actor = setupState.players[setupState.turnIndex];
+        const chosen = chooseTressetteBotPlay(setupState, actor.id, 'difficile', advanceRng);
+        setupState = playTressetteCard(setupState, actor.id, chosen.id);
+        if (setupState.phase === 'TRICK_COMPLETE') {
+          setupState = advanceAfterTressetteTrick(setupState);
+          tricks++;
+        }
+      }
+      if (setupState.phase !== 'PLAYING') continue;
+
+      const activeIdx = setupState.turnIndex;
+      const activeId = setupState.players[activeIdx].id;
       const willState: TressetteMatchState = {
         ...setupState,
         rules: { ...setupState.rules, botDifficulty: diff, botPersonalities: true },
-        players: setupState.players.map((p, idx) => (idx === 0 ? { ...p, name: 'Will Turner' } : p)),
+        players: setupState.players.map((p, idx) =>
+          idx === activeIdx ? { ...p, name: 'Will Turner' } : p
+        ),
       };
       const pintelState: TressetteMatchState = {
         ...willState,
-        players: willState.players.map((p, idx) => (idx === 0 ? { ...p, name: 'Pintel' } : p)),
+        players: willState.players.map((p, idx) =>
+          idx === activeIdx ? { ...p, name: 'Pintel' } : p
+        ),
       };
-      const willCard = chooseTressetteBotPlay(willState, 'p1', diff, makeSeededRng(100 + s));
-      const pintelCard = chooseTressetteBotPlay(pintelState, 'p1', diff, makeSeededRng(100 + s));
+      const willCard = chooseTressetteBotPlay(willState, activeId, diff, makeSeededRng(100 + s));
+      const pintelCard = chooseTressetteBotPlay(pintelState, activeId, diff, makeSeededRng(100 + s));
       if (willCard.id !== pintelCard.id) {
         anyDiff = true;
-        break;
       }
     }
     assert.ok(anyDiff, `Expected Will Turner vs Pintel personality divergence at ${diff}`);

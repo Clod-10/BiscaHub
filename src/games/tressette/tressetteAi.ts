@@ -126,18 +126,18 @@ const TRESSETTE_PERSONALITY_MAP: Readonly<Record<BotPersonalityId, TressettePers
     worstOpponentTargetWeight: 1.1,
     proactiveShedBias: 0.25,
     defensiveGuardBias: 0.85,
-    cappottoThresholdShift: -0.11,
+    cappottoThresholdShift: -0.08,
     voidCreationBonus: 1.55,
     endgameOpportunismWeight: 1.0,
-    closeCallVariance: 0.95,
+    closeCallVariance: 0.32,
   },
   // Davy Jones: relentless Asso di Bastoni hunter & aggressive point dumper
   aggressivo: {
     personalityId: 'aggressivo',
-    bastoniHuntBonus: 1.75,
+    bastoniHuntBonus: 1.45,
     worstOpponentTargetWeight: 1.18,
-    proactiveShedBias: 0.65,
-    defensiveGuardBias: 0.72,
+    proactiveShedBias: 0.45,
+    defensiveGuardBias: 0.85,
     cappottoThresholdShift: -0.06,
     voidCreationBonus: 1.2,
     endgameOpportunismWeight: 1.0,
@@ -146,13 +146,13 @@ const TRESSETTE_PERSONALITY_MAP: Readonly<Record<BotPersonalityId, TressettePers
   // Barbossa: ruthless leader/loser targeting & Cappotto breaking
   spietato: {
     personalityId: 'spietato',
-    bastoniHuntBonus: 1.45,
-    worstOpponentTargetWeight: 3.2,
+    bastoniHuntBonus: 1.28,
+    worstOpponentTargetWeight: 2.1,
     proactiveShedBias: 0.15,
     defensiveGuardBias: 1.0,
     cappottoThresholdShift: 0.0,
     voidCreationBonus: 1.15,
-    endgameOpportunismWeight: 1.45,
+    endgameOpportunismWeight: 1.25,
     closeCallVariance: 0.0,
   },
   // Will Turner: impulsive early shedding of mid-high cards over passive guard-holding
@@ -160,21 +160,21 @@ const TRESSETTE_PERSONALITY_MAP: Readonly<Record<BotPersonalityId, TressettePers
     personalityId: 'impulsivo',
     bastoniHuntBonus: 1.18,
     worstOpponentTargetWeight: 0.9,
-    proactiveShedBias: 1.35,
-    defensiveGuardBias: 0.58,
+    proactiveShedBias: 0.85,
+    defensiveGuardBias: 0.78,
     cappottoThresholdShift: -0.05,
     voidCreationBonus: 1.28,
     endgameOpportunismWeight: 0.9,
-    closeCallVariance: 0.4,
+    closeCallVariance: 0.25,
   },
   // Pintel & Ragetti: extra cautious, guards high cards, avoids taking leads/Cappotto risks
   guardingo: {
     personalityId: 'guardingo',
-    bastoniHuntBonus: 0.55,
+    bastoniHuntBonus: 0.78,
     worstOpponentTargetWeight: 0.9,
-    proactiveShedBias: -0.75,
-    defensiveGuardBias: 1.85,
-    cappottoThresholdShift: 0.14,
+    proactiveShedBias: -0.35,
+    defensiveGuardBias: 1.32,
+    cappottoThresholdShift: 0.10,
     voidCreationBonus: 0.8,
     endgameOpportunismWeight: 1.15,
     closeCallVariance: 0.0,
@@ -183,12 +183,12 @@ const TRESSETTE_PERSONALITY_MAP: Readonly<Record<BotPersonalityId, TressettePers
   opportunista: {
     personalityId: 'opportunista',
     bastoniHuntBonus: 1.15,
-    worstOpponentTargetWeight: 1.85,
+    worstOpponentTargetWeight: 1.45,
     proactiveShedBias: 0.0,
-    defensiveGuardBias: 1.25,
+    defensiveGuardBias: 1.12,
     cappottoThresholdShift: 0.0,
     voidCreationBonus: 1.15,
-    endgameOpportunismWeight: 2.1,
+    endgameOpportunismWeight: 1.45,
     closeCallVariance: 0.0,
   },
 };
@@ -1727,13 +1727,13 @@ function choosePrincipiantePlay(
   let bestScore = Infinity;
 
   for (const fc of legalFast) {
-    let penalty = rng() * 17.5; // casual beginner noise calibrated to ~1000 ELO
+    let penalty = rng() * 17.0; // casual beginner noise calibrated to ~1000 ELO
 
     if (!trick) {
       // Casual lead: mildly prefers lower cards, unaware of advanced hunting/Sciacquone
       penalty += fc.power * 0.4 + (fc.isAssoBastoni ? 6.8 : 0);
       if (hasPersonalities) {
-        penalty -= fc.power * traits.proactiveShedBias * 0.45;
+        penalty -= fc.power * traits.proactiveShedBias * 0.18;
         if (fc.power >= 6) {
           penalty += (traits.defensiveGuardBias - 1) * 1.5;
         }
@@ -1751,7 +1751,7 @@ function choosePrincipiantePlay(
       // Discard: notices Asso di Bastoni most of the time, otherwise loosely sheds higher cards
       penalty -= fc.isAssoBastoni ? 10.2 : fc.power * 0.35 + fc.thirds * 0.25;
       if (hasPersonalities) {
-        penalty -= fc.power * traits.proactiveShedBias * 0.35;
+        penalty -= fc.power * traits.proactiveShedBias * 0.15;
         if (trick.winningPlayerIdx === worstOpponentIdx && fc.thirds > 0) {
           penalty -= (traits.worstOpponentTargetWeight - 1) * 1.6;
         }
@@ -1845,28 +1845,30 @@ export function chooseTressetteBotPlay(
 
   // 2. Intermedio (~1500 ELO)
   if (difficulty === 'intermedio') {
-    let best = legalFast[0];
-    let bestPenalty = Infinity;
-    for (const fc of legalFast) {
-      const base = scoreCandidatePenalty({
-        card: fc,
-        legalFast,
-        myHandFast,
-        state,
-        info,
-        trick,
-        tier: 'intermedio',
-        traits,
-      });
-      // Moderate tactical noise centers Intermedio right around ~1500 ELO (midway between 1000 and 2000)
-      const jitter = (rng() - 0.5) * 1.95;
-      const total = base + jitter;
-      if (total < bestPenalty) {
-        bestPenalty = total;
-        best = fc;
-      }
-    }
-    return legalCards.find((c) => c.id === best.id) ?? legalCards[0];
+    const ranked = legalFast
+      .map((fc) => {
+        const base = scoreCandidatePenalty({
+          card: fc,
+          legalFast,
+          myHandFast,
+          state,
+          info,
+          trick,
+          tier: 'intermedio',
+          traits,
+        });
+        // Moderate tactical noise centers Intermedio right around ~1500 ELO (midway between 1000 and 2000)
+        const jitter = (rng() - 0.5) * 3.0;
+        return { fc, total: base + jitter };
+      })
+      .sort((a, b) => a.total - b.total);
+
+    // Realistic club-player 2nd-best choice on non-blunder gaps (never blunders Asso di Bastoni or Cappotto)
+    const pick =
+      ranked.length >= 2 && ranked[1].total - ranked[0].total < 16 && rng() < 0.22
+        ? ranked[1].fc
+        : ranked[0].fc;
+    return legalCards.find((c) => c.id === pick.id) ?? legalCards[0];
   }
 
   // 3. Avanzato (`difficile`, ~2000 ELO): Stage 1 tactical filter + Stage 2 PIMC / Exact Endgame
@@ -1881,7 +1883,7 @@ export function chooseTressetteBotPlay(
         info,
         trick,
         tier: 'difficile',
-        traits,
+        traits: NEUTRAL_PERSONALITY_TRAITS,
       }),
     }))
     .sort((a, b) => a.heuristic - b.heuristic);
@@ -1946,8 +1948,7 @@ export function chooseTressetteBotPlay(
     : info.playerCount >= 6
       ? 0.22
       : 0.13;
-  const heuristicWeight =
-    baseHeuristicWeight + (traits.personalityId !== 'neutral' ? 0.09 : 0);
+  const heuristicWeight = baseHeuristicWeight;
   const combinedScores = new Float64Array(candidates.length);
   let bestCombined = Infinity;
   let bestIdx = 0;
@@ -1962,19 +1963,34 @@ export function chooseTressetteBotPlay(
     }
   }
 
-  // Controlled close-call personality variance (Jack Sparrow / Will Turner) ONLY among near-tied best moves
-  if (traits.closeCallVariance > 0 && candidates.length > 1) {
-    let jitterBestIdx = bestIdx;
-    let jitterBestScore = Infinity;
+  // Bounded close-call personality style selector across ALL active pirate personalities
+  // (never overrides a move > styleWindow pts worse in PIMC, keeping Avanzato near 2000 ELO)
+  if (traits.personalityId !== 'neutral' && candidates.length > 1) {
+    const styleWindow = Math.max(0.55, traits.closeCallVariance);
+    let styledBestIdx = bestIdx;
+    let styledBestScore = Infinity;
     for (let cIdx = 0; cIdx < candidates.length; cIdx++) {
-      if (combinedScores[cIdx] - bestCombined > traits.closeCallVariance) continue;
-      const perturbed = combinedScores[cIdx] + (rng() - 0.5) * traits.closeCallVariance;
-      if (perturbed < jitterBestScore) {
-        jitterBestScore = perturbed;
-        jitterBestIdx = cIdx;
+      if (combinedScores[cIdx] - bestCombined > styleWindow) continue;
+      const traitHeur = scoreCandidatePenalty({
+        card: candidates[cIdx].fc,
+        legalFast,
+        myHandFast,
+        state,
+        info,
+        trick,
+        tier: 'difficile',
+        traits,
+      });
+      const styleDelta = traitHeur - candidates[cIdx].heuristic;
+      const jitter =
+        traits.closeCallVariance > 0 ? (rng() - 0.5) * traits.closeCallVariance : 0;
+      const styled = combinedScores[cIdx] + 0.16 * styleDelta + jitter;
+      if (styled < styledBestScore) {
+        styledBestScore = styled;
+        styledBestIdx = cIdx;
       }
     }
-    bestIdx = jitterBestIdx;
+    bestIdx = styledBestIdx;
   }
 
   const bestCard = candidates[bestIdx].fc;

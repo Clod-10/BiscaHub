@@ -361,7 +361,7 @@ function runBiscaChild(params: {
             let play;
             if (pIdx === heroSeat) {
               const t0 = performance.now();
-              play = chooseBiscaMaestroPlay(state, p.id, candNets);
+              play = chooseBiscaMaestroPlay(state, p.id, candNets, aiRng);
               latencies.push(roundMs(performance.now() - t0));
             } else {
               play = chooseSmartBotPlay(state, p.id);
@@ -422,7 +422,7 @@ function runBiscaChild(params: {
             const p = state.players[pIdx];
             const isA = pIdx % 2 === swap;
             const t0 = performance.now();
-            const play = chooseBiscaMaestroPlay(state, p.id, isA ? candNets : undefined);
+            const play = chooseBiscaMaestroPlay(state, p.id, isA ? candNets : undefined, aiRng);
             if (isA) latencies.push(roundMs(performance.now() - t0));
             state = playCard(state, p.id, play.cardId, play.aceChoice);
             if (state.phase === 'TRICK_COMPLETE') state = advanceAfterTrick(state);
