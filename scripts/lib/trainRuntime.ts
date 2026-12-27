@@ -298,3 +298,62 @@ export function sampleReplayGroups(
   }
   return out;
 }
+
+export function floatMlpFromQuantized(q: QuantizedMlpWeights): FloatMlp {
+  const dec = decodeQuantizedMlp(q);
+  return {
+    inputDim: dec.inputDim,
+    hidden1: dec.hidden1,
+    hidden2: dec.hidden2,
+    outputDim: dec.outputDim,
+    w1: new Float32Array(dec.w1),
+    b1: new Float32Array(dec.b1),
+    w2: new Float32Array(dec.w2),
+    b2: new Float32Array(dec.b2),
+    w3: new Float32Array(dec.w3),
+    b3: new Float32Array(dec.b3),
+  };
+}
+
+export function averageFloatMlps(mlps: readonly FloatMlp[]): FloatMlp {
+  if (mlps.length === 0) {
+    throw new Error('averageFloatMlps requires at least one MLP');
+  }
+  const ref = mlps[0];
+  for (let m = 1; m < mlps.length; m++) {
+    const cur = mlps[m];
+    if (
+      cur.inputDim !== ref.inputDim ||
+      cur.hidden1 !== ref.hidden1 ||
+      cur.hidden2 !== ref.hidden2 ||
+      cur.outputDim !== ref.outputDim
+    ) {
+      throw new Error('averageFloatMlps: mismatched MLP architecture dimensions');
+    }
+  }
+  const inv = 1 / mlps.length;
+  const avgArr = (pick: (x: FloatMlp) => Float32Array): Float32Array => {
+    const len = pick(ref).length;
+    const out = new Float32Array(len);
+    for (let m = 0; m < mlps.length; m++) {
+      const src = pick(mlps[m]);
+      for (let i = 0; i < len; i++) {
+        out[i] += src[i];
+      }
+    }
+    for (let i = 0; i < len; i++) out[i] *= inv;
+    return out;
+  };
+  return {
+    inputDim: ref.inputDim,
+    hidden1: ref.hidden1,
+    hidden2: ref.hidden2,
+    outputDim: ref.outputDim,
+    w1: avgArr((x) => x.w1),
+    b1: avgArr((x) => x.b1),
+    w2: avgArr((x) => x.w2),
+    b2: avgArr((x) => x.b2),
+    w3: avgArr((x) => x.w3),
+    b3: avgArr((x) => x.b3),
+  };
+}

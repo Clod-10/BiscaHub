@@ -3,7 +3,13 @@ set -euo pipefail
 
 PROJECT_ID="biscahub-training"
 REGION="us-central1"
+RUN_ID="${RUN_ID:-r2}"
 SRC_BUCKET="${PROJECT_ID}-maestro"
+if [[ -n "$RUN_ID" ]]; then
+  GCS_BASE="gs://${SRC_BUCKET}/runs/${RUN_ID}"
+else
+  GCS_BASE="gs://${SRC_BUCKET}"
+fi
 PUB_BUCKET="${PROJECT_ID}-maestro-pub"
 
 if ! gcloud storage buckets describe "gs://${PUB_BUCKET}" >/dev/null 2>&1; then
@@ -14,18 +20,22 @@ if ! gcloud storage buckets describe "gs://${PUB_BUCKET}" >/dev/null 2>&1; then
     --uniform-bucket-level-access
 fi
 
-echo "Copia candidates e eval in gs://${PUB_BUCKET}..."
+echo "Copia candidates, eval, tuning e calibration da ${GCS_BASE} in gs://${PUB_BUCKET}..."
 for g in tressette bisca; do
-  if gcloud storage ls "gs://${SRC_BUCKET}/checkpoints/${g}/candidates/" >/dev/null 2>&1; then
-    gcloud storage cp -r "gs://${SRC_BUCKET}/checkpoints/${g}/candidates" "gs://${PUB_BUCKET}/${g}/"
+  if gcloud storage ls "${GCS_BASE}/checkpoints/${g}/candidates/" >/dev/null 2>&1; then
+    gcloud storage cp -r "${GCS_BASE}/checkpoints/${g}/candidates" "gs://${PUB_BUCKET}/${g}/"
   fi
-  if gcloud storage ls "gs://${SRC_BUCKET}/checkpoints/${g}/eval/" >/dev/null 2>&1; then
-    gcloud storage cp -r "gs://${SRC_BUCKET}/checkpoints/${g}/eval" "gs://${PUB_BUCKET}/${g}/"
+  if gcloud storage ls "${GCS_BASE}/checkpoints/${g}/eval/" >/dev/null 2>&1; then
+    gcloud storage cp -r "${GCS_BASE}/checkpoints/${g}/eval" "gs://${PUB_BUCKET}/${g}/"
   fi
 done
 
-if gcloud storage ls "gs://${SRC_BUCKET}/checkpoints/calibration/" >/dev/null 2>&1; then
-  gcloud storage cp -r "gs://${SRC_BUCKET}/checkpoints/calibration" "gs://${PUB_BUCKET}/"
+if gcloud storage ls "${GCS_BASE}/checkpoints/tuning/" >/dev/null 2>&1; then
+  gcloud storage cp -r "${GCS_BASE}/checkpoints/tuning" "gs://${PUB_BUCKET}/"
+fi
+
+if gcloud storage ls "${GCS_BASE}/checkpoints/calibration/" >/dev/null 2>&1; then
+  gcloud storage cp -r "${GCS_BASE}/checkpoints/calibration" "gs://${PUB_BUCKET}/"
 fi
 
 gcloud storage buckets add-iam-policy-binding "gs://${PUB_BUCKET}" \

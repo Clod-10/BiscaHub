@@ -17,6 +17,12 @@ COMMIT="$(get_meta attributes/commit)"
 GAMES="$(get_meta attributes/games)"
 PROFILE="$(get_meta attributes/profile)"
 TRAIN_ARGS="$(get_meta attributes/trainargs || true)"
+RUN_ID="$(get_meta attributes/runid || true)"
+if [[ -n "$RUN_ID" ]]; then
+  GCS_BASE="gs://${BUCKET}/runs/${RUN_ID}"
+else
+  GCS_BASE="gs://${BUCKET}"
+fi
 NAME="$(get_meta name)"
 ZONE_FULL="$(get_meta zone)"
 ZONE="${ZONE_FULL##*/}"
@@ -34,15 +40,15 @@ self_delete() {
 die() {
   local code=$?
   trap - ERR
-  echo "[$(date -Is)] ERRORE FATALE (exit=${code}). Carico log su gs://${BUCKET}/logs/..."
-  gcloud storage cp "$LOG_FILE" "gs://${BUCKET}/logs/maestro.log" || true
+  echo "[$(date -Is)] ERRORE FATALE (exit=${code}). Carico log su ${GCS_BASE}/logs/..."
+  gcloud storage cp "$LOG_FILE" "${GCS_BASE}/logs/maestro.log" || true
   self_delete
   exit "$code"
 }
 trap die ERR
 
 echo "=== [$(date -Is)] Avvio Maestro VM ${NAME} (${ZONE}) ==="
-echo "bucket=${BUCKET} branch=${BRANCH} commit=${COMMIT} games=${GAMES} profile=${PROFILE} trainargs=${TRAIN_ARGS}"
+echo "bucket=${BUCKET} runid=${RUN_ID:-legacy} gcs=${GCS_BASE} branch=${BRANCH} commit=${COMMIT} games=${GAMES} profile=${PROFILE} trainargs=${TRAIN_ARGS}"
 
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -y
@@ -66,9 +72,9 @@ git checkout "$COMMIT"
 npm install --no-audit --no-fund
 
 mkdir -p /opt/ck
-if gcloud storage ls "gs://${BUCKET}/checkpoints/" >/dev/null 2>&1; then
-  echo "[$(date -Is)] Ripristino checkpoint esistenti da gs://${BUCKET}/checkpoints/..."
-  gcloud storage rsync -r "gs://${BUCKET}/checkpoints" /opt/ck
+if gcloud storage ls "${GCS_BASE}/checkpoints/" >/dev/null 2>&1; then
+  echo "[$(date -Is)] Ripristino checkpoint esistenti da ${GCS_BASE}/checkpoints/..."
+  gcloud storage rsync -r "${GCS_BASE}/checkpoints" /opt/ck
 else
   echo "[$(date -Is)] Nessun checkpoint precedente trovato: avvio da zero."
 fi
@@ -77,8 +83,8 @@ fi
 (
   while true; do
     sleep 300
-    gcloud storage rsync -r --delete-unmatched-destination-objects /opt/ck "gs://${BUCKET}/checkpoints" || true
-    gcloud storage cp "$LOG_FILE" "gs://${BUCKET}/logs/maestro.log" || true
+    gcloud storage rsync -r --delete-unmatched-destination-objects /opt/ck "${GCS_BASE}/checkpoints" || true
+    gcloud storage cp "$LOG_FILE" "${GCS_BASE}/logs/maestro.log" || true
   done
 ) &
 SYNC_PID=$!
@@ -139,6 +145,19 @@ for g in "${GAME_ARR[@]}"; do
   echo "[$(date -Is)] Evaluation ${g} completata."
 done
 
+# Auto-tuning iperparametri Maestro v3 (+ oracolo diagnostico offline per Tressette)
+mkdir -p /opt/ck/tuning
+for g in "${GAME_ARR[@]}"; do
+  echo "[$(date -Is)] Avvio tuning ${g} (workers=${NPROC}, profile=${PROFILE})..."
+  node node_modules/tsx/dist/cli.mjs scripts/tuneMaestroParams.ts \
+    --game="$g" \
+    --checkpointDir="/opt/ck/${g}" \
+    --outDir="/opt/ck/tuning" \
+    --workers="$NPROC" \
+    --profile="$PROFILE" >> "/opt/ck/tuning/${g}.log" 2>&1
+  echo "[$(date -Is)] Tuning ${g} completato."
+done
+
 # Calibrazione diagnostica ELO & personalità (sequenziale)
 mkdir -p /opt/ck/calibration
 for g in "${GAME_ARR[@]}"; do
@@ -146,6 +165,7 @@ for g in "${GAME_ARR[@]}"; do
   node node_modules/tsx/dist/cli.mjs scripts/calibrateEloPersonalities.ts \
     --game="$g" \
     --checkpointDir="/opt/ck/${g}" \
+    --tuneFile="/opt/ck/tuning/${g}_tune.json" \
     --outDir="/opt/ck/calibration" \
     --workers="$NPROC" \
     --profile="$PROFILE" >> "/opt/ck/calibration/${g}.log" 2>&1
@@ -153,9 +173,9 @@ for g in "${GAME_ARR[@]}"; do
 done
 
 echo "[$(date -Is)] Sincronizzazione finale checkpoint e log..."
-gcloud storage rsync -r --delete-unmatched-destination-objects /opt/ck "gs://${BUCKET}/checkpoints"
-gcloud storage cp "$LOG_FILE" "gs://${BUCKET}/logs/maestro.log"
-printf '%s\n' "$(date -Is)" | gcloud storage cp - "gs://${BUCKET}/PIPELINE_DONE"
+gcloud storage rsync -r --delete-unmatched-destination-objects /opt/ck "${GCS_BASE}/checkpoints"
+gcloud storage cp "$LOG_FILE" "${GCS_BASE}/logs/maestro.log"
+printf '%s\n' "$(date -Is)" | gcloud storage cp - "${GCS_BASE}/PIPELINE_DONE"
 
 echo "=== [$(date -Is)] PIPELINE COMPLETATA ==="
 trap - ERR

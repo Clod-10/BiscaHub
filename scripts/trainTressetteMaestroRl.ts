@@ -24,6 +24,7 @@ import {
 } from '../src/games/tressette/tressetteAi';
 import {
   buildTressetteBayesianProfile,
+  chooseTressetteMaestroPlay,
   computeWorldBayesianWeight,
   scoreMaestroTerminalHand,
 } from '../src/games/tressette/tressetteMaestroAi';
@@ -35,9 +36,12 @@ import {
   scoreTressetteCandidatesWithQNet,
   type DecodedMlp,
 } from '../src/games/tressette/tressetteRlFeatures';
+import { TRESSETTE_Q_WEIGHTS } from '../src/games/tressette/tressetteRlWeights';
 import {
   assertMlpFinite,
+  averageFloatMlps,
   defaultWorkers,
+  floatMlpFromQuantized,
   isShardValid,
   loadFloatMlpJson,
   parseArgs,
@@ -73,7 +77,7 @@ function createSeededRng(seed: number): () => number {
 function createRandomTressetteHandState(rng: () => number): TressetteMatchState {
   const rCount = rng();
   const playerCount =
-    rCount < 0.60 ? 4 : rCount < 0.74 ? 5 : rCount < 0.88 ? 6 : rCount < 0.96 ? 7 : 8;
+    rCount < 0.46 ? 4 : rCount < 0.60 ? 5 : rCount < 0.88 ? 6 : rCount < 0.95 ? 7 : 8;
   const rTarget = rng();
   const targetScore = rTarget < 0.70 ? 71 : rTarget < 0.85 ? 51 : 101;
   const leggeIvanEnabled = rng() < 0.35;
@@ -365,7 +369,8 @@ function runWorkerShard(args: Record<string, string>): void {
     const modeRoll = rng();
     const useLeague = leagueNets.length > 0 && modeRoll < 0.20;
     const leagueNet = useLeague ? leagueNets[Math.floor(rng() * leagueNets.length)] : null;
-    const vsAvanzato = !useLeague && prevNet !== null && modeRoll >= 0.84;
+    const useMaestroSearch = !useLeague && prevNet !== null && modeRoll >= 0.69 && modeRoll < 0.84;
+    const vsAvanzato = !useLeague && !useMaestroSearch && prevNet !== null && modeRoll >= 0.84;
     const heroIdx = Math.floor(rng() * n);
     const sampleModulo = 4;
     const sampleOffset = Math.floor(rng() * sampleModulo);
@@ -457,7 +462,8 @@ function runWorkerShard(args: Record<string, string>): void {
               wSum += dw.weight;
             }
             const detMean = pSum / Math.max(1e-6, wSum);
-            combinedPen = 0.5 * truePen + 0.5 * detMean;
+            void detMean;
+            combinedPen = (truePen + pSum) / (1.0 + wSum);
           }
           const scaled = combinedPen / TRESSETTE_Q_TARGET_SCALE;
           targets[k] = scaled;
@@ -469,7 +475,14 @@ function runWorkerShard(args: Record<string, string>): void {
         groups.push({ m, features: flatFeats, targets });
 
         if (!prevNet || (!vsAvanzato && !useLeague) || pIdx === heroIdx) {
-          if (rng() < eps) {
+          if (useMaestroSearch && pIdx === heroIdx && prevNet) {
+            trajectoryChosenId = chooseTressetteMaestroPlay(state, p.id, rng, {
+              qNet: prevNet,
+              workerBudgetMs: 6,
+              workerStage1Scale: 0.55,
+              workerPly2Target: 20,
+            }).id;
+          } else if (rng() < eps) {
             trajectoryChosenId = legalFast[Math.floor(rng() * m)].id;
           } else if (prevNet) {
             const qScores = scoreTressetteCandidatesWithQNet(prevNet, ctx);
@@ -861,22 +874,22 @@ function getGenSchedule(params: {
 } {
   const { profile, generationsOverride, epochsOverride, worldsOverride, scale } = params;
   const isSmoke = profile === 'smoke';
-  const totalGens = generationsOverride ?? (isSmoke ? 2 : 12);
-  const worlds = worldsOverride ?? (isSmoke ? 2 : 12);
+  const totalGens = generationsOverride ?? (isSmoke ? 2 : 10);
+  const worlds = worldsOverride ?? (isSmoke ? 2 : 20);
 
   const generations = [];
   for (let g = 1; g <= totalGens; g++) {
     let baseHands: number;
     let baseEpochs: number;
     if (isSmoke) {
-      baseHands = g === 1 ? 300 : 200;
+      baseHands = 120;
       baseEpochs = 2;
     } else {
-      baseHands = g === 1 ? 90000 : 55000;
-      baseEpochs = g === 1 ? 10 : 8;
+      baseHands = 55000;
+      baseEpochs = 8;
     }
-    const lrStart = 2.6e-3;
-    const lrEnd = 4.5e-4;
+    const lrStart = 9.0e-4;
+    const lrEnd = 1.8e-4;
     const frac = totalGens <= 1 ? 0 : Math.min(1, (g - 1) / Math.max(1, totalGens - 1));
     const lrMax = lrStart * Math.pow(lrEnd / lrStart, frac);
     generations.push({
@@ -936,8 +949,21 @@ async function runMaster(args: Record<string, string>): Promise<void> {
   const existingState = loadTrainState(checkpointDir);
   let completedGen = 0;
   let currentMlp = initMlp(TRESSETTE_Q_FEATURE_DIM, hidden1, hidden2, createSeededRng(4242));
+  const gen0Path = path.join(weightsDir, 'gen0.float.json');
 
-  if (existingState) {
+  if (!existingState) {
+    if (
+      TRESSETTE_Q_WEIGHTS.inputDim === TRESSETTE_Q_FEATURE_DIM &&
+      TRESSETTE_Q_WEIGHTS.hidden1 === hidden1 &&
+      TRESSETTE_Q_WEIGHTS.hidden2 === hidden2
+    ) {
+      currentMlp = floatMlpFromQuantized(TRESSETTE_Q_WEIGHTS);
+      saveFloatMlpJson(gen0Path, currentMlp);
+      console.log(
+        `[Tressette v3] Warm-started from installed Round 1 weights -> ${gen0Path}`
+      );
+    }
+  } else {
     if (existingState.hidden1 !== hidden1 || existingState.hidden2 !== hidden2) {
       throw new Error(
         `Checkpoint architecture mismatch: saved ${existingState.hidden1}->${existingState.hidden2}, requested ${hidden1}->${hidden2}`
@@ -987,10 +1013,17 @@ async function runMaster(args: Record<string, string>): Promise<void> {
     fs.mkdirSync(genShardDir, { recursive: true });
 
     const prevWeightPath =
-      cfg.gen > 1 ? path.join(weightsDir, `gen${cfg.gen - 1}.float.json`) : undefined;
+      cfg.gen > 1
+        ? path.join(weightsDir, `gen${cfg.gen - 1}.float.json`)
+        : fs.existsSync(gen0Path)
+          ? gen0Path
+          : undefined;
     const leaguePaths: string[] = [];
+    if (cfg.gen >= 2 && fs.existsSync(gen0Path)) {
+      leaguePaths.push(gen0Path);
+    }
     const maxLeagueGen = cfg.gen - 2; // exclude current net (gen - 1)
-    for (let j = Math.max(1, maxLeagueGen - 3); j <= maxLeagueGen; j++) {
+    for (let j = Math.max(1, maxLeagueGen - 2); j <= maxLeagueGen; j++) {
       const lp = path.join(weightsDir, `gen${j}.float.json`);
       if (fs.existsSync(lp)) leaguePaths.push(lp);
     }
@@ -1040,12 +1073,17 @@ async function runMaster(args: Record<string, string>): Promise<void> {
 
     let replayGroupCount = 0;
     if (cfg.gen > 1) {
-      const prevShardDir = path.join(shardsRoot, `g${cfg.gen - 1}`);
-      const prevGroups = readShardDir(prevShardDir, TRESSETTE_Q_FEATURE_DIM);
-      const replay = sampleReplayGroups(prevGroups, 0.5, 50000 + cfg.gen);
-      replayGroupCount = replay.length;
-      if (replay.length > 0) {
-        allGroups = allGroups.concat(replay);
+      const replayFracs = [0.32, 0.20, 0.14, 0.10];
+      for (let off = 1; off <= replayFracs.length; off++) {
+        const rg = cfg.gen - off;
+        if (rg < 1) break;
+        const prevShardDir = path.join(shardsRoot, `g${rg}`);
+        const prevGroups = readShardDir(prevShardDir, TRESSETTE_Q_FEATURE_DIM);
+        const replay = sampleReplayGroups(prevGroups, replayFracs[off - 1], 50000 + cfg.gen * 17 + off);
+        replayGroupCount += replay.length;
+        if (replay.length > 0) {
+          allGroups = allGroups.concat(replay);
+        }
       }
     }
 
@@ -1084,9 +1122,9 @@ async function runMaster(args: Record<string, string>): Promise<void> {
       completedGen,
     });
 
-    // Clean shards from g-2, keep g-1 for replay
-    if (cfg.gen >= 3) {
-      const oldDir = path.join(shardsRoot, `g${cfg.gen - 2}`);
+    // Clean shards from g-5, keep last 4 gens for multi-gen replay
+    if (cfg.gen >= 6) {
+      const oldDir = path.join(shardsRoot, `g${cfg.gen - 5}`);
       try {
         fs.rmSync(oldDir, { recursive: true, force: true });
       } catch {
@@ -1095,7 +1133,32 @@ async function runMaster(args: Record<string, string>): Promise<void> {
     }
   }
 
-  fs.writeFileSync(donePath, `${completedGen}\n`, 'utf8');
+  // SWA checkpoint: average last min(4, totalGens) generations
+  const swaSources: FloatMlp[] = [];
+  const swaStart = Math.max(1, totalGens - 3);
+  for (let g = swaStart; g <= totalGens; g++) {
+    const wp = loadFloatMlpJson(path.join(weightsDir, `gen${g}.float.json`));
+    if (wp) swaSources.push(wp);
+  }
+  let finalGenCount = completedGen;
+  if (swaSources.length >= 2) {
+    const swaGen = totalGens + 1;
+    const swaMlp = averageFloatMlps(swaSources);
+    assertMlpFinite(swaMlp, `Tressette SWA gen${swaGen}`);
+    saveFloatMlpJson(path.join(weightsDir, `gen${swaGen}.float.json`), swaMlp);
+    saveJsonAtomic(path.join(candidatesDir, `gen${swaGen}.json`), {
+      game: 'tressette',
+      gen: swaGen,
+      swa: true,
+      q: quantizeMlp(swaMlp),
+    });
+    finalGenCount = swaGen;
+    console.log(
+      `[Tressette v3] Saved SWA candidate gen${swaGen} (avg of last ${swaSources.length} gens)`
+    );
+  }
+
+  fs.writeFileSync(donePath, `${finalGenCount}\n`, 'utf8');
   console.log(`\n[Tressette v2] Completed ${completedGen}/${totalGens} generations -> ${candidatesDir}`);
 }
 

@@ -21,6 +21,7 @@ import {
   chooseBiscaMaestroDeclaration,
   chooseBiscaMaestroPlay,
   type BiscaMaestroNets,
+  type BiscaMaestroTuneParams,
 } from '../src/games/bisca/biscaMaestroAi';
 import {
   advanceAfterTressetteTrick,
@@ -33,7 +34,10 @@ import {
   chooseTressetteBotPlay,
   toFastCard,
 } from '../src/games/tressette/tressetteAi';
-import { chooseTressetteMaestroPlay } from '../src/games/tressette/tressetteMaestroAi';
+import {
+  chooseTressetteMaestroPlay,
+  type TressetteMaestroTuneParams,
+} from '../src/games/tressette/tressetteMaestroAi';
 import {
   decodeQuantizedMlp,
   type DecodedMlp,
@@ -206,13 +210,21 @@ function runBiscaChild(params: {
   boardEnd: number;
   seed: number;
   candidate?: string;
+  tuneJson?: string;
   heroName?: string;
   heroPersonalities: boolean;
   trackMetrics: boolean;
 }): ChildResult {
   setWorkerNavigator();
   const { heroTier, oppTier, players: playerCount, boardStart, boardEnd, seed, heroPersonalities, trackMetrics } = params;
-  const candNets = loadBiscaCand(params.candidate);
+  const baseCandNets = loadBiscaCand(params.candidate);
+  const tuneParams = params.tuneJson
+    ? (JSON.parse(params.tuneJson) as BiscaMaestroTuneParams)
+    : undefined;
+  const candNets: BiscaMaestroNets | undefined =
+    baseCandNets || tuneParams
+      ? { ...(baseCandNets ?? {}), ...(tuneParams ? { tune: tuneParams } : {}) }
+      : undefined;
   const heroLabel = params.heroName ?? 'Hero';
 
   const boardScores: number[] = [];
@@ -362,6 +374,7 @@ function runTressetteChild(params: {
   boardEnd: number;
   seed: number;
   candidate?: string;
+  tuneJson?: string;
   heroName?: string;
   heroPersonalities: boolean;
   trackMetrics: boolean;
@@ -369,6 +382,13 @@ function runTressetteChild(params: {
   setWorkerNavigator();
   const { heroTier, oppTier, players: playerCount, boardStart, boardEnd, seed, heroPersonalities, trackMetrics } = params;
   const candNet = loadTressetteCand(params.candidate);
+  const tuneParams = params.tuneJson
+    ? (JSON.parse(params.tuneJson) as TressetteMaestroTuneParams)
+    : undefined;
+  const maestroTune =
+    candNet || tuneParams
+      ? { ...(tuneParams ?? {}), ...(candNet ? { qNet: candNet } : {}) }
+      : undefined;
   const heroLabel = params.heroName ?? 'Hero';
 
   const boardScores: number[] = [];
@@ -413,7 +433,7 @@ function runTressetteChild(params: {
           };
           const chosen =
             isHero && heroTier === 'maestro'
-              ? chooseTressetteMaestroPlay(viewState, p.id, aiRng, candNet ? { qNet: candNet } : undefined)
+              ? chooseTressetteMaestroPlay(viewState, p.id, aiRng, maestroTune)
               : chooseTressetteBotPlay(viewState, p.id, isHero ? heroTier : oppTier, aiRng);
           if (trackMetrics && isHero && isLead) {
             const fc = toFastCard(chosen);
@@ -515,6 +535,7 @@ async function runSeries(params: {
   seed: number;
   workers: number;
   candidate?: string;
+  tuneJson?: string;
   heroName?: string;
   heroPersonalities?: boolean;
   trackMetrics?: boolean;
@@ -545,6 +566,7 @@ async function runSeries(params: {
       `--trackMetrics=${params.trackMetrics ? 'true' : 'false'}`,
     ];
     if (params.candidate) childArgs.push(`--candidate=${params.candidate}`);
+    if (params.tuneJson) childArgs.push(`--tuneJson=${params.tuneJson}`);
     if (params.heroName) childArgs.push(`--heroName=${params.heroName}`);
     tasks.push(() => spawnCalibChild(childArgs));
   }
@@ -623,6 +645,24 @@ async function main(): Promise<void> {
   const checkpointDir = args.checkpointDir ? path.resolve(args.checkpointDir) : undefined;
   const outDir = path.resolve(args.outDir ?? '.train-runs/calibration');
   const force = args.force === 'true';
+
+  let tuneJson: string | undefined;
+  if (args.tuneFile) {
+    const tunePath = path.resolve(args.tuneFile);
+    if (fs.existsSync(tunePath)) {
+      try {
+        const parsed = JSON.parse(fs.readFileSync(tunePath, 'utf8')) as {
+          bestParams?: Record<string, unknown>;
+        };
+        if (parsed.bestParams && Object.keys(parsed.bestParams).length > 0) {
+          tuneJson = JSON.stringify(parsed.bestParams);
+          console.log(`[calib:${game}] Loaded tuned params from ${tunePath}: ${tuneJson}`);
+        }
+      } catch {
+        console.warn(`[calib:${game}] Could not parse tuneFile ${tunePath}, using defaults.`);
+      }
+    }
+  }
 
   const bestCand = findBestCandidateFromEval(checkpointDir);
   const candTag = bestCand ? `gen${bestCand.gen}` : 'none';
@@ -789,6 +829,7 @@ async function main(): Promise<void> {
       seed: baseSeed + 400,
       workers,
       candidate: bestCand.file,
+      tuneJson,
     });
     ladder.push({
       label: `maestro_v2_${candTag}_vs_difficile_4p`,
@@ -815,6 +856,7 @@ async function main(): Promise<void> {
         seed: baseSeed + 500,
         workers,
         candidate: bestCand.file,
+        tuneJson,
       });
       ladder.push({
         label: `maestro_v2_${candTag}_vs_difficile_6p`,
@@ -961,6 +1003,7 @@ if (isMainModule()) {
       boardEnd: Number(args.boardEnd ?? '1'),
       seed: Number(args.seed ?? '510000'),
       candidate: args.candidate,
+      tuneJson: args.tuneJson,
       heroName: args.heroName,
       heroPersonalities: args.heroPersonalities === 'true',
       trackMetrics: args.trackMetrics === 'true',

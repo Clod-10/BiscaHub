@@ -48,6 +48,10 @@ DEFAULT_EVAL_SEC = {
     "cloud": {"tressette": 1200.0, "bisca": 480.0},
     "smoke": {"tressette": 30.0, "bisca": 20.0},
 }
+DEFAULT_TUNING_SEC = {
+    "cloud": {"tressette": 900.0, "bisca": 600.0},
+    "smoke": {"tressette": 20.0, "bisca": 15.0},
+}
 DEFAULT_CALIB_SEC = {
     "cloud": {"tressette": 600.0, "bisca": 480.0},
     "smoke": {"tressette": 20.0, "bisca": 15.0},
@@ -610,6 +614,8 @@ def parse_maestro_log(log_path: Path) -> Dict[str, Any]:
                     start_ts[f"train_{g}"] = dt
                 elif f"Avvio evaluation {g}" in stripped:
                     start_ts[f"eval_{g}"] = dt
+                elif f"Avvio tuning {g}" in stripped:
+                    start_ts[f"tuning_{g}"] = dt
                 elif f"Avvio calibrazione ELO/personalità {g}" in stripped:
                     start_ts[f"calib_{g}"] = dt
 
@@ -1680,6 +1686,78 @@ def analyze_eval(
     }
 
 
+def analyze_tuning(
+    game: str,
+    log_path: Path,
+    report_path: Path,
+    start_ts: Optional[datetime],
+    now_utc: datetime,
+    profile: str,
+) -> Dict[str, Any]:
+    default_sec = DEFAULT_TUNING_SEC.get(profile, DEFAULT_TUNING_SEC["cloud"]).get(game, 600.0)
+    report = read_json(report_path)
+    if isinstance(report, dict) and report.get("bestPreset"):
+        r4 = report.get("bestResult4p") or {}
+        r6 = report.get("bestResult6p") or {}
+        summary = f"best {report['bestPreset']}: 4p ELO {r4.get('elo', '?')} | 6p ELO {r6.get('elo', '?')}"
+        return {
+            "game": game,
+            "state": "done",
+            "pct": 100.0,
+            "eta_sec": 0.0,
+            "total_est_sec": default_sec,
+            "summary": summary,
+        }
+
+    text = read_text(log_path)
+    if not text.strip():
+        return {
+            "game": game,
+            "state": "pending",
+            "pct": 0.0,
+            "eta_sec": default_sec,
+            "total_est_sec": default_sec,
+            "summary": "in attesa",
+        }
+
+    n_screen = 0
+    n_final = 0
+    oracle_running = False
+    for line in text.splitlines():
+        if "[screen]" in line:
+            n_screen += 1
+        elif "[final]" in line:
+            n_final += 1
+        elif "Running offline oracle" in line:
+            oracle_running = True
+    exp_screen = 2 if profile == "smoke" else 10
+    exp_final = 2 if profile == "smoke" else 4
+    w_total = exp_screen + exp_final * 2 + (2 if game == "tressette" else 0)
+    w_done = n_screen + n_final * 2 + (1 if oracle_running else 0)
+    frac = max(0.05, min(0.99, w_done / max(1, w_total)))
+    eta_sec = default_sec * (1.0 - frac)
+    total_est = default_sec
+    if start_ts is not None and w_done >= 2:
+        elapsed = max(1.0, (now_utc - start_ts).total_seconds())
+        total_est = elapsed / frac
+        eta_sec = max(0.0, total_est - elapsed)
+    summary = (
+        "oracolo offline"
+        if oracle_running
+        else f"finalisti {n_final}/{exp_final}"
+        if n_final > 0
+        else f"screening {n_screen}/{exp_screen}"
+    )
+    return {
+        "game": game,
+        "state": "running",
+        "pct": frac * 100.0,
+        "eta_sec": eta_sec,
+        "total_est_sec": total_est,
+        "summary": summary,
+    }
+
+
 def analyze_calib(
     game: str,
     log_path: Path,
@@ -1793,6 +1871,7 @@ def render_dashboard(
 
     games_info: Dict[str, Dict[str, Any]] = {}
     eval_info: Dict[str, Dict[str, Any]] = {}
+    tuning_info: Dict[str, Dict[str, Any]] = {}
     calib_info: Dict[str, Dict[str, Any]] = {}
     vs_prod_info: Dict[str, Tuple[List[Dict[str, Any]], Optional[Dict[str, Any]]]] = {}
     vs_prod_6p_info: Dict[str, List[Dict[str, Any]]] = {}
@@ -1826,6 +1905,14 @@ def render_dashboard(
             ref_now,
             prof,
         )
+        tuning_info[g] = analyze_tuning(
+            g,
+            data_dir / f"{g}_tune.log",
+            data_dir / f"{g}_tune.json",
+            mlog["start_ts"].get(f"tuning_{g}"),
+            ref_now,
+            prof,
+        )
         calib_info[g] = analyze_calib(
             g,
             data_dir / f"{g}_calib.log",
@@ -1855,12 +1942,15 @@ def render_dashboard(
     gb = games_info["bisca"]
     train_both_done = gt["done"] and gb["done"]
     eval_both_done = eval_info["tressette"]["state"] == "done" and eval_info["bisca"]["state"] == "done"
+    tuning_both_done = tuning_info["tressette"]["state"] == "done" and tuning_info["bisca"]["state"] == "done"
     calib_both_done = calib_info["tressette"]["state"] == "done" and calib_info["bisca"]["state"] == "done"
 
     if pipeline_done:
         current_phase_label = "Completata"
-    elif any(c["state"] == "running" for c in calib_info.values()) or eval_both_done:
+    elif any(c["state"] == "running" for c in calib_info.values()) or tuning_both_done:
         current_phase_label = "Calibrazione ELO e personalità"
+    elif any(t["state"] == "running" for t in tuning_info.values()) or eval_both_done:
+        current_phase_label = "Auto-tuning parametri"
     elif any(e["state"] == "running" for e in eval_info.values()) or train_both_done:
         current_phase_label = "Evaluation candidati"
     elif gt["started"] or gb["started"]:
@@ -1869,8 +1959,10 @@ def render_dashboard(
         current_phase_label = "Avvio VM / setup"
 
     eval_rem = sum(e["eta_sec"] for e in eval_info.values())
+    tuning_rem = sum(t["eta_sec"] for t in tuning_info.values())
     calib_rem = sum(c["eta_sec"] for c in calib_info.values())
     eval_pct = (eval_info["tressette"]["pct"] + eval_info["bisca"]["pct"]) / 2.0
+    tuning_pct = (tuning_info["tressette"]["pct"] + tuning_info["bisca"]["pct"]) / 2.0
     calib_pct = (calib_info["tressette"]["pct"] + calib_info["bisca"]["pct"]) / 2.0
     train_pct_avg = (gt["pct"] + gb["pct"]) / 2.0
 
@@ -1891,8 +1983,9 @@ def render_dashboard(
         global_pct = 100.0
         total_rem: Optional[float] = 0.0
     elif train_rem is not None and not train_rem_lower_bound:
-        total_rem = train_rem + eval_rem + calib_rem
+        total_rem = train_rem + eval_rem + tuning_rem + calib_rem
         eval_tot = sum(e["total_est_sec"] for e in eval_info.values())
+        tuning_tot = sum(t["total_est_sec"] for t in tuning_info.values())
         calib_tot = sum(c["total_est_sec"] for c in calib_info.values())
         has_real_train_tot = (
             gt["total_est_sec"] is not None
@@ -1905,17 +1998,18 @@ def render_dashboard(
             train_wall_rem = 0.0 if train_both_done else max(gt["eta_sec"], gb["eta_sec"])
             train_wall_done = max(0.0, train_wall_total - train_wall_rem)
             eval_done = sum((e["pct"] / 100.0) * e["total_est_sec"] for e in eval_info.values())
+            tuning_done = sum((t["pct"] / 100.0) * t["total_est_sec"] for t in tuning_info.values())
             calib_done = sum((c["pct"] / 100.0) * c["total_est_sec"] for c in calib_info.values())
-            grand_tot = train_wall_total + eval_tot + calib_tot
-            global_pct = (train_wall_done + eval_done + calib_done) / grand_tot * 100.0
+            grand_tot = train_wall_total + eval_tot + tuning_tot + calib_tot
+            global_pct = (train_wall_done + eval_done + tuning_done + calib_done) / grand_tot * 100.0
         else:
-            global_pct = 0.88 * train_pct_avg + 0.07 * eval_pct + 0.05 * calib_pct
+            global_pct = 0.85 * train_pct_avg + 0.06 * eval_pct + 0.05 * tuning_pct + 0.04 * calib_pct
         global_pct = max(0.0, min(99.5, global_pct))
     else:
-        total_rem = (train_rem + eval_rem + calib_rem) if train_rem is not None else None
+        total_rem = (train_rem + eval_rem + tuning_rem + calib_rem) if train_rem is not None else None
         global_pct = max(
             0.0,
-            min(99.0, 0.88 * train_pct_avg + 0.07 * eval_pct + 0.05 * calib_pct),
+            min(99.0, 0.85 * train_pct_avg + 0.06 * eval_pct + 0.05 * tuning_pct + 0.04 * calib_pct),
         )
 
     tz = italy_tz()
@@ -2127,8 +2221,9 @@ def render_dashboard(
 
     # 4. Evaluation & Calibration (mostrate solo quando avviate o completate)
     any_eval_active = any(eval_info[g]["state"] != "pending" for g in ("tressette", "bisca"))
+    any_tuning_active = any(tuning_info[g]["state"] != "pending" for g in ("tressette", "bisca"))
     any_calib_active = any(calib_info[g]["state"] != "pending" for g in ("tressette", "bisca"))
-    if any_eval_active or any_calib_active:
+    if any_eval_active or any_tuning_active or any_calib_active:
         lines.append("")
         lines.append(pal.bold("FASI SUCCESSIVE"))
         if any_eval_active:
@@ -2144,6 +2239,19 @@ def render_dashboard(
                 else:
                     eval_parts.append(f"{GAME_LABELS[g]} in attesa (~{fmt_dur(e['eta_sec'])})")
             lines.append(f"  Evaluation:   {' | '.join(eval_parts)}")
+        if any_tuning_active:
+            tune_parts = []
+            for g in ("tressette", "bisca"):
+                t = tuning_info[g]
+                if t["state"] == "done":
+                    tune_parts.append(f"{GAME_LABELS[g]} OK ({t['summary']})")
+                elif t["state"] == "running":
+                    tune_parts.append(
+                        f"{GAME_LABELS[g]} {t['pct']:.0f}% · {t['summary']} (ETA ~{fmt_dur(t['eta_sec'])})"
+                    )
+                else:
+                    tune_parts.append(f"{GAME_LABELS[g]} in attesa (~{fmt_dur(t['eta_sec'])})")
+            lines.append(f"  Tuning:       {' | '.join(tune_parts)}")
         if any_calib_active:
             calib_parts = []
             for g in ("tressette", "bisca"):
@@ -2209,6 +2317,20 @@ def render_dashboard(
             f"  {GAME_LABELS[g].ljust(10)} {badge} · Gen {best_fin.get('gen')} "
             f"(4p {s4 * 100:.1f}% ±{c4 * 100:.1f}%, 6p {s6 * 100:.1f}%){elo_part}{lat_part}"
         )
+
+        trep = read_json(data_dir / f"{g}_tune.json")
+        if isinstance(trep, dict) and trep.get("bestPreset"):
+            r4t = trep.get("bestResult4p") or {}
+            r6t = trep.get("bestResult6p") or {}
+            tline = (
+                f"             Tuning ({trep['bestPreset']}): "
+                f"4p {r4t.get('elo', '?')} ELO | 6p {r6t.get('elo', '?')} ELO"
+            )
+            if g == "tressette":
+                orep = read_json(data_dir / "tressette_oracle.json")
+                if isinstance(orep, dict) and orep.get("elo") is not None:
+                    tline += f" | Oracolo teorico: {orep['elo']} ELO"
+            verdict_lines.append(tline)
 
         crep = read_json(data_dir / f"{g}_calib_report.json")
         if isinstance(crep, dict) and isinstance(crep.get("chainedEloEstimate"), dict):

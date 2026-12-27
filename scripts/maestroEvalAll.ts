@@ -43,9 +43,9 @@ async function main(): Promise<void> {
 
   const candidatesDir = path.join(checkpointDir, 'candidates');
   const allCands = listCandidates(candidatesDir);
-  const screenCands = allCands.filter((c) => c.gen >= 2);
+  const screenCands = allCands.filter((c) => c.gen >= 1);
   if (screenCands.length === 0) {
-    throw new Error(`No candidate gen >= 2 found in ${candidatesDir}`);
+    throw new Error(`No candidate gen >= 1 found in ${candidatesDir}`);
   }
   const latestCandidateGen = screenCands[screenCands.length - 1].gen;
 

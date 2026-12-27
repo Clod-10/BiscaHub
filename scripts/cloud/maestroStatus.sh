@@ -3,6 +3,7 @@ set -euo pipefail
 
 PROJECT_ID="biscahub-training"
 BUCKET="${PROJECT_ID}-maestro"
+RUN_ID="${RUN_ID:-r2}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_DIR="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 CACHE_DIR="${HOME}/.cache/biscahub-maestro-vsprod"
@@ -65,6 +66,19 @@ while [[ $# -gt 0 ]]; do
       fi
       shift
       ;;
+    --run)
+      if [[ $# -ge 2 ]]; then
+        RUN_ID="$2"
+        shift 2
+      else
+        echo "Errore: --run richiede un identificatore (es. r2 o '' per Round 1)." >&2
+        exit 2
+      fi
+      ;;
+    --run=*)
+      RUN_ID="${1#--run=}"
+      shift
+      ;;
     --color)
       COLOR_FLAG="--color"
       shift
@@ -121,6 +135,7 @@ Opzioni:
   --6p            Testa/accumula sfide contro il Maestro pre-VM su tavoli da 6 giocatori
                   (combinabile con --prod, --prodsum, --prodall, --game)
   --game=GIOCO    Filtra i test live solo su 'tressette' oppure 'bisca'
+  --run=ID        Seleziona il run GCS (default: r2; passa --run= per Round 1)
   --boards=N      Forza il numero di board per i test live
                   (default 4p: 24 tressette, 80 bisca | default 6p: 16 tressette, 40 bisca)
   --watch [sec]   Aggiorna automaticamente ogni N secondi (default: 120, min: 15)
@@ -140,6 +155,14 @@ done
 
 if ! [[ "$WATCH_SEC" =~ ^[0-9]+$ ]] || [[ "$WATCH_SEC" -lt 15 ]]; then
   WATCH_SEC=15
+fi
+
+if [[ -n "$RUN_ID" ]]; then
+  GCS_BASE="gs://${BUCKET}/runs/${RUN_ID}"
+  CACHE_DIR="${HOME}/.cache/biscahub-maestro-vsprod-${RUN_ID}"
+else
+  GCS_BASE="gs://${BUCKET}"
+  CACHE_DIR="${HOME}/.cache/biscahub-maestro-vsprod"
 fi
 
 if command -v python3 >/dev/null 2>&1; then
@@ -285,7 +308,7 @@ PY
     fi
 
     local ls_file="${tmp_cand_dir}/${g}_cands.txt"
-    if ! gcloud storage ls -l "gs://${BUCKET}/checkpoints/${g}/candidates/" >"$ls_file" 2>/dev/null; then
+    if ! gcloud storage ls -l "${GCS_BASE}/checkpoints/${g}/candidates/" >"$ls_file" 2>/dev/null; then
       echo "Nessun candidato ancora presente su GCS per ${g}."
       continue
     fi
@@ -487,40 +510,46 @@ run_raw() {
   gcloud compute instances list --project="$PROJECT_ID"
 
   echo ""
-  echo "=== Ultimo stato pipeline ==="
-  if gcloud storage ls "gs://${BUCKET}/PIPELINE_DONE" >/dev/null 2>&1; then
-    echo "PIPELINE_DONE: $(gcloud storage cat "gs://${BUCKET}/PIPELINE_DONE")"
+  echo "=== Ultimo stato pipeline (${RUN_ID:-legacy}) ==="
+  if gcloud storage ls "${GCS_BASE}/PIPELINE_DONE" >/dev/null 2>&1; then
+    echo "PIPELINE_DONE: $(gcloud storage cat "${GCS_BASE}/PIPELINE_DONE")"
   else
     echo "PIPELINE_DONE: non ancora presente"
   fi
 
   echo ""
   echo "=== Ultime 40 righe maestro.log ==="
-  gcloud storage cat "gs://${BUCKET}/logs/maestro.log" 2>/dev/null | tail -n 40 || echo "(log non ancora disponibile)"
+  gcloud storage cat "${GCS_BASE}/logs/maestro.log" 2>/dev/null | tail -n 40 || echo "(log non ancora disponibile)"
 
   echo ""
   echo "=== Stato checkpoint giochi ==="
   for g in tressette bisca; do
-    if gcloud storage ls "gs://${BUCKET}/checkpoints/${g}/state.json" >/dev/null 2>&1; then
+    if gcloud storage ls "${GCS_BASE}/checkpoints/${g}/state.json" >/dev/null 2>&1; then
       echo "--- ${g}/state.json ---"
-      gcloud storage cat "gs://${BUCKET}/checkpoints/${g}/state.json"
+      gcloud storage cat "${GCS_BASE}/checkpoints/${g}/state.json"
       echo ""
     fi
-    if gcloud storage ls "gs://${BUCKET}/checkpoints/${g}/train.log" >/dev/null 2>&1; then
+    if gcloud storage ls "${GCS_BASE}/checkpoints/${g}/train.log" >/dev/null 2>&1; then
       echo "--- ${g}/train.log (ultime 20 righe) ---"
-      gcloud storage cat "gs://${BUCKET}/checkpoints/${g}/train.log" | tail -n 20
+      gcloud storage cat "${GCS_BASE}/checkpoints/${g}/train.log" | tail -n 20
       echo ""
     fi
-    if gcloud storage ls "gs://${BUCKET}/checkpoints/${g}/eval.log" >/dev/null 2>&1; then
+    if gcloud storage ls "${GCS_BASE}/checkpoints/${g}/eval.log" >/dev/null 2>&1; then
       echo "--- ${g}/eval.log (ultime 15 righe) ---"
-      gcloud storage cat "gs://${BUCKET}/checkpoints/${g}/eval.log" | tail -n 15
+      gcloud storage cat "${GCS_BASE}/checkpoints/${g}/eval.log" | tail -n 15
       echo ""
     fi
   done
 
-  if gcloud storage ls "gs://${BUCKET}/checkpoints/calibration/" >/dev/null 2>&1; then
+  if gcloud storage ls "${GCS_BASE}/checkpoints/tuning/" >/dev/null 2>&1; then
+    echo "--- checkpoints/tuning/ ---"
+    gcloud storage ls "${GCS_BASE}/checkpoints/tuning/"
+    echo ""
+  fi
+
+  if gcloud storage ls "${GCS_BASE}/checkpoints/calibration/" >/dev/null 2>&1; then
     echo "--- checkpoints/calibration/ ---"
-    gcloud storage ls "gs://${BUCKET}/checkpoints/calibration/"
+    gcloud storage ls "${GCS_BASE}/checkpoints/calibration/"
     echo ""
   fi
 }
@@ -543,20 +572,23 @@ run_dashboard() {
 
   # Fetch read-only in parallelo
   gcloud compute instances list --project="$PROJECT_ID" --format=json >"${tmp_dir}/vms.json" 2>/dev/null &
-  gcloud storage cat "gs://${BUCKET}/PIPELINE_DONE" >"${tmp_dir}/pipeline_done.txt" 2>/dev/null &
-  gcloud storage cat "gs://${BUCKET}/logs/maestro.log" >"${tmp_dir}/maestro.log" 2>/dev/null &
-  gcloud storage ls --json "gs://${BUCKET}/logs/maestro.log" >"${tmp_dir}/maestro_log_meta.json" 2>/dev/null &
+  gcloud storage cat "${GCS_BASE}/PIPELINE_DONE" >"${tmp_dir}/pipeline_done.txt" 2>/dev/null &
+  gcloud storage cat "${GCS_BASE}/logs/maestro.log" >"${tmp_dir}/maestro.log" 2>/dev/null &
+  gcloud storage ls --json "${GCS_BASE}/logs/maestro.log" >"${tmp_dir}/maestro_log_meta.json" 2>/dev/null &
 
   for g in tressette bisca; do
-    gcloud storage cat "gs://${BUCKET}/checkpoints/${g}/state.json" >"${tmp_dir}/${g}_state.json" 2>/dev/null &
-    gcloud storage cat "gs://${BUCKET}/checkpoints/${g}/train.log" >"${tmp_dir}/${g}_train.log" 2>/dev/null &
-    gcloud storage ls --json "gs://${BUCKET}/checkpoints/${g}/train.log" >"${tmp_dir}/${g}_train_meta.json" 2>/dev/null &
-    gcloud storage ls "gs://${BUCKET}/checkpoints/${g}/shards/**" >"${tmp_dir}/${g}_shards.txt" 2>/dev/null &
-    gcloud storage cat "gs://${BUCKET}/checkpoints/${g}/eval.log" >"${tmp_dir}/${g}_eval.log" 2>/dev/null &
-    gcloud storage cat "gs://${BUCKET}/checkpoints/${g}/eval/report.json" >"${tmp_dir}/${g}_eval_report.json" 2>/dev/null &
-    gcloud storage cat "gs://${BUCKET}/checkpoints/calibration/${g}.log" >"${tmp_dir}/${g}_calib.log" 2>/dev/null &
-    gcloud storage cat "gs://${BUCKET}/checkpoints/calibration/${g}_report.json" >"${tmp_dir}/${g}_calib_report.json" 2>/dev/null &
+    gcloud storage cat "${GCS_BASE}/checkpoints/${g}/state.json" >"${tmp_dir}/${g}_state.json" 2>/dev/null &
+    gcloud storage cat "${GCS_BASE}/checkpoints/${g}/train.log" >"${tmp_dir}/${g}_train.log" 2>/dev/null &
+    gcloud storage ls --json "${GCS_BASE}/checkpoints/${g}/train.log" >"${tmp_dir}/${g}_train_meta.json" 2>/dev/null &
+    gcloud storage ls "${GCS_BASE}/checkpoints/${g}/shards/**" >"${tmp_dir}/${g}_shards.txt" 2>/dev/null &
+    gcloud storage cat "${GCS_BASE}/checkpoints/${g}/eval.log" >"${tmp_dir}/${g}_eval.log" 2>/dev/null &
+    gcloud storage cat "${GCS_BASE}/checkpoints/${g}/eval/report.json" >"${tmp_dir}/${g}_eval_report.json" 2>/dev/null &
+    gcloud storage cat "${GCS_BASE}/checkpoints/tuning/${g}.log" >"${tmp_dir}/${g}_tune.log" 2>/dev/null &
+    gcloud storage cat "${GCS_BASE}/checkpoints/tuning/${g}_tune.json" >"${tmp_dir}/${g}_tune.json" 2>/dev/null &
+    gcloud storage cat "${GCS_BASE}/checkpoints/calibration/${g}.log" >"${tmp_dir}/${g}_calib.log" 2>/dev/null &
+    gcloud storage cat "${GCS_BASE}/checkpoints/calibration/${g}_report.json" >"${tmp_dir}/${g}_calib_report.json" 2>/dev/null &
   done
+  gcloud storage cat "${GCS_BASE}/checkpoints/tuning/tressette_oracle.json" >"${tmp_dir}/tressette_oracle.json" 2>/dev/null &
 
   wait || true
 

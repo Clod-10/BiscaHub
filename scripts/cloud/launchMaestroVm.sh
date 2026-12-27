@@ -11,6 +11,7 @@ PROFILE="${PROFILE:-cloud}"
 MACHINE="${MACHINE:-c2d-highcpu-32}"
 MAX_HOURS="${MAX_HOURS:-36}"
 TRAIN_ARGS="${TRAIN_ARGS:-}"
+RUN_ID="${RUN_ID:-r2}"
 BRANCH="${BRANCH:-$(git rev-parse --abbrev-ref HEAD)}"
 
 gcloud config set project "$PROJECT_ID" >/dev/null
@@ -61,7 +62,7 @@ for Z in us-central1-a us-central1-b us-central1-c us-central1-f; do
     --boot-disk-type=pd-balanced \
     --scopes=cloud-platform \
     --service-account="$COMPUTE_SA" \
-    --metadata="bucket=${BUCKET},branch=${BRANCH},commit=${COMMIT},games=${GAMES},profile=${PROFILE},trainargs=${TRAIN_ARGS}" \
+    --metadata="bucket=${BUCKET},branch=${BRANCH},commit=${COMMIT},games=${GAMES},profile=${PROFILE},trainargs=${TRAIN_ARGS},runid=${RUN_ID}" \
     --metadata-from-file="startup-script=scripts/cloud/maestroVmStartup.sh"; then
     CREATED_ZONE="$Z"
     break
@@ -81,6 +82,7 @@ echo "Nome:          ${VM_NAME}"
 echo "Zona:          ${CREATED_ZONE}"
 echo "Giochi:        ${GAMES}"
 echo "Profilo:       ${PROFILE}"
+echo "Run ID:        ${RUN_ID:-legacy}"
 echo "Branch:        ${BRANCH}"
 echo "Commit:        ${COMMIT}"
 echo "Costo massimo: ~${MAX_COST} € (auto-eliminazione dopo ${MAX_HOURS}h o a fine lavoro)"

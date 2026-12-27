@@ -5,11 +5,28 @@ import {
   advanceAfterTressetteTrick,
   computeTressetteStandings,
   createTressetteMatch,
+  getLegalCardsForTressettePlay,
+  getNextTressettePlayerIndex,
   playTressetteCard,
   startNextTressetteHand,
+  type TressetteMatchState,
 } from '../src/games/tressette/tressetteEngine';
-import { chooseTressetteBotPlay } from '../src/games/tressette/tressetteAi';
-import { chooseTressetteMaestroPlay } from '../src/games/tressette/tressetteMaestroAi';
+import {
+  buildPublicKnowledge,
+  canonicalizeBotHand,
+  chooseTressetteBotPlay,
+  getFastLegalIndices,
+  pickExactPenultimateLastOpponentCard,
+  pickFastRolloutCard,
+  toFastCard,
+  type FastCard,
+  type PublicTableKnowledge,
+} from '../src/games/tressette/tressetteAi';
+import {
+  chooseTressetteMaestroPlay,
+  scoreMaestroTerminalHand,
+  type TressetteMaestroTuneParams,
+} from '../src/games/tressette/tressetteMaestroAi';
 import {
   advanceAfterTrick,
   computeMatchStandings,
@@ -28,6 +45,7 @@ import {
   chooseBiscaMaestroDeclaration,
   chooseBiscaMaestroPlay,
   type BiscaMaestroNets,
+  type BiscaMaestroTuneParams,
 } from '../src/games/bisca/biscaMaestroAi';
 import {
   decodeQuantizedMlp,
@@ -42,7 +60,7 @@ import {
 } from './lib/trainRuntime';
 
 export type BenchGame = 'bisca' | 'tressette';
-export type BenchMode = 'h2h' | 'vsAvanzato';
+export type BenchMode = 'h2h' | 'vsAvanzato' | 'oracle';
 export type BenchEnv = 'worker' | 'browser';
 
 export interface BenchOptions {
@@ -54,6 +72,7 @@ export interface BenchOptions {
   seed: number;
   env: BenchEnv;
   workers: number;
+  tune?: Record<string, unknown>;
 }
 
 export interface BenchResult {
@@ -155,6 +174,223 @@ function loadBiscaCandidate(filePath: string): BiscaMaestroNets {
   };
 }
 
+function simulateTressetteOracleFromMidTrick(
+  state: TressetteMatchState,
+  info: PublicTableKnowledge,
+  hands: FastCard[][],
+  handThirds: Int32Array,
+  trickIndex: number,
+  trickLen: number,
+  leadSuitIdx: number,
+  winningPower: number,
+  winningIdx: number,
+  currentTrickThirds: number,
+  turnIdx: number,
+  assoBastoniOut: boolean,
+  exactHeroRemaining: number
+): number {
+  const n = info.playerCount;
+  const heroIdx = info.botIdx;
+  let lastTrickWinnerIdx = winningIdx;
+
+  while (true) {
+    while (trickLen < n) {
+      const hand = hands[turnIdx];
+      const remAfter = n - 1 - trickLen;
+
+      if (exactHeroRemaining > 0 && turnIdx === heroIdx && hand.length >= 2) {
+        const legal = getFastLegalIndices(hand, leadSuitIdx, trickIndex);
+        if (legal.length > 1) {
+          let bestVal = Infinity;
+          for (let k = 0; k < legal.length; k++) {
+            const pos = legal[k];
+            const played = hand[pos];
+            const cHands = hands.map((h) => [...h]);
+            const cThirds = new Int32Array(handThirds);
+            cHands[heroIdx].splice(pos, 1);
+
+            let nextLead = leadSuitIdx;
+            let nextWinPwr = winningPower;
+            let nextWinIdx = winningIdx;
+            if (trickLen === 0) {
+              nextLead = played.suitIdx;
+              nextWinPwr = played.power;
+              nextWinIdx = heroIdx;
+            } else if (played.suitIdx === leadSuitIdx && played.power > winningPower) {
+              nextWinPwr = played.power;
+              nextWinIdx = heroIdx;
+            }
+            const val = simulateTressetteOracleFromMidTrick(
+              state,
+              info,
+              cHands,
+              cThirds,
+              trickIndex,
+              trickLen + 1,
+              nextLead,
+              nextWinPwr,
+              nextWinIdx,
+              currentTrickThirds + played.thirds,
+              getNextTressettePlayerIndex(n, heroIdx),
+              assoBastoniOut && !played.isAssoBastoni,
+              exactHeroRemaining - 1
+            );
+            if (val < bestVal) bestVal = val;
+          }
+          return bestVal;
+        }
+      }
+
+      let pickPos: number;
+      if (hand.length <= 1) {
+        pickPos = 0;
+      } else if (hand.length === 2 && remAfter === 0 && turnIdx !== heroIdx) {
+        pickPos = pickExactPenultimateLastOpponentCard(
+          hands,
+          handThirds,
+          turnIdx,
+          leadSuitIdx,
+          winningPower,
+          winningIdx,
+          currentTrickThirds,
+          trickIndex,
+          n
+        );
+      } else {
+        pickPos = pickFastRolloutCard(
+          hand,
+          turnIdx,
+          leadSuitIdx,
+          winningPower,
+          trickIndex,
+          remAfter,
+          currentTrickThirds,
+          assoBastoniOut,
+          handThirds,
+          n
+        );
+      }
+
+      const played = hand[pickPos];
+      hand.splice(pickPos, 1);
+      if (trickLen === 0) {
+        leadSuitIdx = played.suitIdx;
+        winningPower = played.power;
+        winningIdx = turnIdx;
+      } else if (played.suitIdx === leadSuitIdx && played.power > winningPower) {
+        winningPower = played.power;
+        winningIdx = turnIdx;
+      }
+      currentTrickThirds += played.thirds;
+      if (played.isAssoBastoni) assoBastoniOut = false;
+      trickLen++;
+      turnIdx = getNextTressettePlayerIndex(n, turnIdx);
+    }
+
+    handThirds[winningIdx] += currentTrickThirds;
+    lastTrickWinnerIdx = winningIdx;
+    if (hands[heroIdx].length === 0) break;
+
+    trickIndex++;
+    trickLen = 0;
+    leadSuitIdx = -1;
+    winningPower = -1;
+    currentTrickThirds = 0;
+    turnIdx = winningIdx;
+  }
+
+  return scoreMaestroTerminalHand(state, info, handThirds, lastTrickWinnerIdx);
+}
+
+/**
+ * STRICTLY OFFLINE DIAGNOSTIC ORACLE (never used in gameplay / src/):
+ * Sees true full hands of all players to estimate the theoretical ceiling of Tressette a perdere.
+ */
+function chooseTressetteOraclePlay(state: TressetteMatchState, heroIdx: number): { id: string } {
+  const hero = state.players[heroIdx];
+  const ordered = canonicalizeBotHand(hero.hand);
+  const legal = getLegalCardsForTressettePlay({
+    hand: ordered,
+    tableTrick: state.tableTrick,
+    trickIndex: state.trickIndex,
+  });
+  if (legal.length <= 1) return legal[0] ?? hero.hand[0];
+
+  const n = state.players.length;
+  const info = buildPublicKnowledge(state, heroIdx);
+  const trueHands = state.players.map((p) => canonicalizeBotHand(p.hand).map(toFastCard));
+  const baseThirds = new Int32Array(n);
+  for (let i = 0; i < n; i++) baseThirds[i] = state.players[i].handThirds;
+
+  const exactDepth = ordered.length <= 3 ? ordered.length - 1 : ordered.length <= 5 ? 1 : 0;
+
+  let baseAssoOut = info.assoBastoniUnseen || info.assoBastoniInMyHand;
+  let baseTrickLen = state.tableTrick.length;
+  let baseLeadSuit = -1;
+  let baseWinPwr = -1;
+  let baseWinIdx = -1;
+  let baseTrickThirds = 0;
+  if (baseTrickLen > 0) {
+    const first = toFastCard(state.tableTrick[0].card);
+    baseLeadSuit = first.suitIdx;
+    baseWinPwr = first.power;
+    baseWinIdx = state.players.findIndex((p) => p.id === state.tableTrick[0].playerId);
+    baseTrickThirds = first.thirds;
+    if (first.isAssoBastoni) baseAssoOut = false;
+    for (let k = 1; k < baseTrickLen; k++) {
+      const fc = toFastCard(state.tableTrick[k].card);
+      baseTrickThirds += fc.thirds;
+      if (fc.isAssoBastoni) baseAssoOut = false;
+      if (fc.suitIdx === baseLeadSuit && fc.power > baseWinPwr) {
+        baseWinPwr = fc.power;
+        baseWinIdx = state.players.findIndex((p) => p.id === state.tableTrick[k].playerId);
+      }
+    }
+  }
+
+  let bestCard = legal[0];
+  let bestPen = Infinity;
+  for (let k = 0; k < legal.length; k++) {
+    const fc = toFastCard(legal[k]);
+    const hands = trueHands.map((h) => [...h]);
+    const thirds = new Int32Array(baseThirds);
+    const pos = hands[heroIdx].findIndex((c) => c.deckIdx === fc.deckIdx);
+    if (pos !== -1) hands[heroIdx].splice(pos, 1);
+
+    let leadSuit = baseLeadSuit;
+    let winPwr = baseWinPwr;
+    let winIdx = baseWinIdx;
+    if (baseTrickLen === 0) {
+      leadSuit = fc.suitIdx;
+      winPwr = fc.power;
+      winIdx = heroIdx;
+    } else if (fc.suitIdx === leadSuit && fc.power > winPwr) {
+      winPwr = fc.power;
+      winIdx = heroIdx;
+    }
+    const pen = simulateTressetteOracleFromMidTrick(
+      state,
+      info,
+      hands,
+      thirds,
+      state.trickIndex,
+      baseTrickLen + 1,
+      leadSuit,
+      winPwr,
+      winIdx,
+      baseTrickThirds + fc.thirds,
+      getNextTressettePlayerIndex(n, heroIdx),
+      baseAssoOut && !fc.isAssoBastoni,
+      exactDepth
+    );
+    if (pen < bestPen) {
+      bestPen = pen;
+      bestCard = legal[k];
+    }
+  }
+  return bestCard;
+}
+
 function runTressetteChild(params: {
   mode: BenchMode;
   candidate?: string;
@@ -163,10 +399,18 @@ function runTressetteChild(params: {
   boardEnd: number;
   seed: number;
   env: BenchEnv;
+  tuneJson?: string;
 }): ChildResult {
   applyNavigatorEnv(params.env);
   const { mode, players: playerCount, boardStart, boardEnd, seed } = params;
   const candNet = params.candidate ? loadTressetteCandidate(params.candidate) : undefined;
+  const tuneParams = params.tuneJson
+    ? (JSON.parse(params.tuneJson) as TressetteMaestroTuneParams)
+    : undefined;
+  const maestroTune =
+    candNet || tuneParams
+      ? { ...(tuneParams ?? {}), ...(candNet ? { qNet: candNet } : {}) }
+      : undefined;
   if (mode === 'h2h' && !candNet) {
     throw new Error('h2h mode requires --candidate=<file>');
   }
@@ -179,12 +423,12 @@ function runTressetteChild(params: {
   for (let b = boardStart; b < boardEnd; b++) {
     const dealSeed = seed + b * 104729;
 
-    if (mode === 'vsAvanzato') {
+    if (mode === 'vsAvanzato' || mode === 'oracle') {
       let boardPwSum = 0;
       for (let heroSeat = 0; heroSeat < playerCount; heroSeat++) {
         const players = Array.from({ length: playerCount }, (_, idx) => ({
           id: `p${idx + 1}`,
-          name: idx === heroSeat ? 'Maestro' : `Adv${idx + 1}`,
+          name: idx === heroSeat ? (mode === 'oracle' ? 'Oracle' : 'Maestro') : `Adv${idx + 1}`,
           isBot: true,
         }));
         let state = createTressetteMatch(
@@ -202,12 +446,10 @@ function runTressetteChild(params: {
             let chosen;
             if (actorIdx === heroSeat) {
               const t0 = performance.now();
-              chosen = chooseTressetteMaestroPlay(
-                state,
-                actor.id,
-                aiRng,
-                candNet ? { qNet: candNet } : undefined
-              );
+              chosen =
+                mode === 'oracle'
+                  ? chooseTressetteOraclePlay(state, actorIdx)
+                  : chooseTressetteMaestroPlay(state, actor.id, aiRng, maestroTune);
               latencies.push(roundMs(performance.now() - t0));
             } else {
               chosen = chooseTressetteBotPlay(state, actor.id, 'difficile', aiRng);
@@ -259,7 +501,7 @@ function runTressetteChild(params: {
               state,
               actor.id,
               aiRng,
-              isA ? { qNet: candNet } : undefined
+              isA ? maestroTune : undefined
             );
             if (isA) latencies.push(roundMs(performance.now() - t0));
             state = playTressetteCard(state, actor.id, chosen.id);
@@ -304,11 +546,19 @@ function runBiscaChild(params: {
   boardEnd: number;
   seed: number;
   env: BenchEnv;
+  tuneJson?: string;
 }): ChildResult {
   applyNavigatorEnv(params.env);
   const { mode, players: playerCount, boardStart, boardEnd, seed } = params;
-  const candNets = params.candidate ? loadBiscaCandidate(params.candidate) : undefined;
-  if (mode === 'h2h' && !candNets) {
+  const baseCand = params.candidate ? loadBiscaCandidate(params.candidate) : undefined;
+  const tuneParams = params.tuneJson
+    ? (JSON.parse(params.tuneJson) as BiscaMaestroTuneParams)
+    : undefined;
+  const candNets: BiscaMaestroNets | undefined =
+    baseCand || tuneParams
+      ? { ...(baseCand ?? {}), ...(tuneParams ? { tune: tuneParams } : {}) }
+      : undefined;
+  if (mode === 'h2h' && !baseCand) {
     throw new Error('h2h mode requires --candidate=<file>');
   }
 
@@ -505,6 +755,7 @@ export async function runBenchmark(opts: BenchOptions): Promise<BenchResult> {
       `--env=${opts.env}`,
     ];
     if (opts.candidate) childArgs.push(`--candidate=${opts.candidate}`);
+    if (opts.tune) childArgs.push(`--tuneJson=${JSON.stringify(opts.tune)}`);
     tasks.push(() => spawnBenchChild(childArgs));
   }
 
@@ -528,7 +779,7 @@ export async function runBenchmark(opts: BenchOptions): Promise<BenchResult> {
   const score = allBoardScores.reduce((a, b) => a + b, 0) / Math.max(1, allBoardScores.length);
   const ci95 = computeCi95(allBoardScores);
   const firstPct =
-    opts.mode === 'vsAvanzato'
+    opts.mode === 'vsAvanzato' || opts.mode === 'oracle'
       ? (firstCount / Math.max(1, games)) * 100
       : (firstCount / Math.max(1, games * (opts.players / 2))) * 100;
 
@@ -541,7 +792,9 @@ export async function runBenchmark(opts: BenchOptions): Promise<BenchResult> {
     games,
     score: Number(score.toFixed(5)),
     ci95: Number(ci95.toFixed(5)),
-    ...(opts.mode === 'vsAvanzato' ? { elo: Math.round(pwToElo(score, 2000)) } : {}),
+    ...(opts.mode === 'vsAvanzato' || opts.mode === 'oracle'
+      ? { elo: Math.round(pwToElo(score, 2000)) }
+      : {}),
     firstPct: Number(firstPct.toFixed(2)),
     latency: {
       avg: roundMs(avgLat),
@@ -570,6 +823,7 @@ if (isMainModule()) {
       boardEnd: Number(args.boardEnd ?? '1'),
       seed: Number(args.seed ?? '90000'),
       env: (args.env === 'browser' ? 'browser' : 'worker') as BenchEnv,
+      tuneJson: args.tuneJson,
     };
     const res = game === 'bisca' ? runBiscaChild(params) : runTressetteChild(params);
     process.stdout.write(`@@RESULT ${JSON.stringify(res)}\n`);
@@ -585,6 +839,7 @@ if (isMainModule()) {
       seed: Number(args.seed ?? (game === 'bisca' ? '95000' : '90000')),
       env: (args.env === 'browser' ? 'browser' : 'worker') as BenchEnv,
       workers: Math.max(1, Number(args.workers ?? defaultWorkers())),
+      tune: args.tuneJson ? (JSON.parse(args.tuneJson) as Record<string, unknown>) : undefined,
     };
     runBenchmark(opts)
       .then((res) => {
