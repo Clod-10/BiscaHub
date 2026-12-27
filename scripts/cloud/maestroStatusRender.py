@@ -485,6 +485,14 @@ def pw_to_elo_delta(pw: float) -> int:
     return int(round(800.0 * math.log10(p_adj / (1.0 - p_adj))))
 
 
+def pw_ci_to_elo_ci(pw: float, ci95: Optional[float]) -> Optional[int]:
+    if ci95 is None or ci95 <= 0.0:
+        return None
+    lo = pw_to_elo_delta(pw - ci95)
+    hi = pw_to_elo_delta(pw + ci95)
+    return max(1, int(round((hi - lo) / 2.0)))
+
+
 def gen_scale_factor(gen: int) -> float:
     if gen <= 1:
         return 1.0
@@ -1373,6 +1381,7 @@ def collect_vs_prod_rows(
             "score": float(score),
             "ci95": float(ci95),
             "elo_delta": pw_to_elo_delta(float(score)),
+            "h2h_elo_ci": pw_ci_to_elo_ci(float(score), float(ci95)),
             "source": source,
         }
         row.update(extra)
@@ -1384,8 +1393,14 @@ def collect_vs_prod_rows(
         if prod_file.is_file():
             pobj = read_json(prod_file)
             if isinstance(pobj, dict) and pobj.get("elo") is not None:
+                p_elo_ci = (
+                    pw_ci_to_elo_ci(float(pobj["score"]), float(pobj["ci95"]))
+                    if (pobj.get("score") is not None and pobj.get("ci95") is not None)
+                    else None
+                )
                 prod_elo_info = {
                     "elo": int(pobj["elo"]),
+                    "elo_ci": p_elo_ci,
                     "source": "live",
                     "boards": int(pobj.get("boards") or 0),
                 }
@@ -1416,7 +1431,12 @@ def collect_vs_prod_rows(
                 continue
             mp = EVAL_PROD_ROW_RE.search(line)
             if mp:
-                prod_elo_info = {"elo": int(mp.group(3)), "source": "eval", "boards": 0}
+                prod_elo_info = {
+                    "elo": int(mp.group(3)),
+                    "elo_ci": pw_ci_to_elo_ci(float(mp.group(1)), float(mp.group(2))),
+                    "source": "eval",
+                    "boards": 0,
+                }
                 continue
             mf = EVAL_FULL_ROW_RE.search(line)
             if mf:
@@ -1434,8 +1454,14 @@ def collect_vs_prod_rows(
     if isinstance(report, dict):
         prod = report.get("productionVsAvanzato4p")
         if isinstance(prod, dict) and prod.get("elo") is not None:
+            p_elo_ci = (
+                pw_ci_to_elo_ci(float(prod["score"]), float(prod["ci95"]))
+                if (prod.get("score") is not None and prod.get("ci95") is not None)
+                else None
+            )
             prod_elo_info = {
                 "elo": int(prod["elo"]),
+                "elo_ci": p_elo_ci,
                 "source": "eval",
                 "boards": int(prod.get("boards") or 0),
             }
@@ -1455,6 +1481,8 @@ def collect_vs_prod_rows(
                 extra["h2h6p"] = float(h6["score"])
             if va.get("elo") is not None:
                 extra["elo"] = int(va["elo"])
+            if va.get("score") is not None and va.get("ci95") is not None:
+                extra["elo_ci"] = pw_ci_to_elo_ci(float(va["score"]), float(va["ci95"]))
             upsert(int(f["gen"]), float(h4["score"]), float(h4.get("ci95") or 0.0), "final", **extra)
 
     rows = [by_gen[g] for g in sorted(by_gen.keys())]
@@ -1487,6 +1515,7 @@ def collect_vs_prod_6p_rows(
             "score": float(score),
             "ci95": float(ci95),
             "elo_delta": pw_to_elo_delta(float(score)),
+            "h2h_elo_ci": pw_ci_to_elo_ci(float(score), float(ci95)),
             "source": source,
             "boards": boards,
         }
@@ -1982,16 +2011,28 @@ def render_dashboard(
         vp6_rows = vs_prod_6p_info[g]
         lat_verdict = lat_info[g]
         if vp_rows or prod_elo_info or vp6_rows:
+            prod_ci_txt = f" ±{prod_elo_info['elo_ci']}" if (prod_elo_info and prod_elo_info.get("elo_ci")) else ""
             if prod_elo_info and prod_elo_info["source"] == "eval":
-                hdr_txt = f"vs Maestro pre-VM ({prod_elo_info['elo']} ELO ufficiale, Avanzato=2000):"
+                hdr_txt = f"vs Maestro pre-VM ({prod_elo_info['elo']}{prod_ci_txt} ELO ufficiale, Avanzato=2000):"
             elif prod_elo_info:
                 b_txt = f" {prod_elo_info['boards']}b" if prod_elo_info.get("boards") else ""
-                hdr_txt = f"vs Maestro pre-VM (~{prod_elo_info['elo']} ELO, stima live{b_txt}, Avanzato=2000):"
+                hdr_txt = f"vs Maestro pre-VM (~{prod_elo_info['elo']}{prod_ci_txt} ELO, stima live{b_txt}, Avanzato=2000):"
             else:
                 hdr_txt = "vs Maestro pre-VM (4p testa-a-testa, parità = 50.0% / +0 ELO):"
             lines.append(f"           {pal.bold(hdr_txt)}")
 
             if vp_rows:
+                def _row_abs_elo_ci(row: Dict[str, Any]) -> Optional[int]:
+                    if row.get("elo") is not None:
+                        return row.get("elo_ci")
+                    if prod_elo_info:
+                        h2h_ci = row.get("h2h_elo_ci")
+                        prod_ci = prod_elo_info.get("elo_ci")
+                        if prod_ci and h2h_ci:
+                            return int(round(math.hypot(prod_ci, h2h_ci)))
+                        return h2h_ci or prod_ci
+                    return row.get("h2h_elo_ci")
+
                 best_row = max(
                     vp_rows,
                     key=lambda r: (
@@ -2000,6 +2041,7 @@ def render_dashboard(
                         else ((prod_elo_info["elo"] + r["elo_delta"]) if prod_elo_info else r["elo_delta"])
                     ),
                 )
+                formatted_rows: List[Tuple[Dict[str, Any], str, str, str]] = []
                 for r in vp_rows:
                     if r["source"] == "live":
                         b = r.get("boards")
@@ -2010,12 +2052,14 @@ def render_dashboard(
                         tag = "eval finale"
 
                     score_pct_raw = f"{r['score'] * 100:4.1f}%"
+                    abs_ci = _row_abs_elo_ci(r)
+                    ci_s = f" ±{abs_ci}" if abs_ci is not None else ""
                     if r.get("elo") is not None:
-                        elo_raw = f"{r['elo']} ELO"
+                        elo_raw = f"{r['elo']}{ci_s} ELO"
                     elif prod_elo_info:
-                        elo_raw = f"~{prod_elo_info['elo'] + r['elo_delta']} ELO"
+                        elo_raw = f"~{prod_elo_info['elo'] + r['elo_delta']}{ci_s} ELO"
                     else:
-                        elo_raw = f"{r['elo_delta']:+d} ELO"
+                        elo_raw = f"{r['elo_delta']:+d}{ci_s} ELO"
 
                     if prod_elo_info:
                         deltas = [f"{r['elo_delta']:+d} vs pre-VM"]
@@ -2027,30 +2071,38 @@ def render_dashboard(
                     else:
                         delta_raw = ""
 
+                    elo_delta_col = f"{elo_raw}{delta_raw}"
+                    formatted_rows.append((r, tag, score_pct_raw, elo_delta_col))
+
+                col_w = max(28, max(len(item[3]) for item in formatted_rows))
+                for r, tag, score_pct_raw, elo_delta_col in formatted_rows:
                     bar_s = diverging_bar(r["score"], pal)
                     is_best = r["gen"] == best_row["gen"]
                     gen_lbl = f"Gen {r['gen']:2d}:"
                     rest_txt = (
                         f"{score_pct_raw} (±{r['ci95'] * 100:.1f}%)  "
-                        f"{elo_raw}{delta_raw:<26} [{tag}]"
+                        f"{elo_delta_col:<{col_w}} [{tag}]"
                     )
                     if is_best:
                         gen_lbl = pal.bold(gen_lbl)
                         rest_txt = pal.bold(rest_txt)
                     lines.append(f"             {gen_lbl} {bar_s} {rest_txt}")
 
+                best_abs_ci = _row_abs_elo_ci(best_row)
+                best_ci_s = f" ±{best_abs_ci}" if best_abs_ci is not None else ""
                 if best_row.get("elo") is not None:
-                    best_elo_str = f"{best_row['elo']} ELO"
+                    best_elo_str = f"{best_row['elo']}{best_ci_s} ELO"
                 elif prod_elo_info:
-                    best_elo_str = f"~{prod_elo_info['elo'] + best_row['elo_delta']} ELO"
+                    best_elo_str = f"~{prod_elo_info['elo'] + best_row['elo_delta']}{best_ci_s} ELO"
                 else:
-                    best_elo_str = f"{best_row['elo_delta']:+d} ELO"
+                    best_elo_str = f"{best_row['elo_delta']:+d}{best_ci_s} ELO"
 
                 if prod_elo_info:
                     pre_prefix = "" if prod_elo_info["source"] == "eval" else "~"
+                    h2h_ci_s = f" ±{best_row['h2h_elo_ci']}" if best_row.get("h2h_elo_ci") else ""
                     best_summary = (
                         f"Gen {best_row['gen']} ({best_elo_str}, "
-                        f"{best_row['elo_delta']:+d} vs pre-VM {pre_prefix}{prod_elo_info['elo']})"
+                        f"{best_row['elo_delta']:+d}{h2h_ci_s} vs pre-VM {pre_prefix}{prod_elo_info['elo']})"
                     )
                 else:
                     best_summary = (
@@ -2069,7 +2121,8 @@ def render_dashboard(
                     b6 = f" {r6['boards']}b" if r6.get("boards") else ""
                     tag6 = f"live{b6}" if r6["source"] == "live" else "eval"
                     sc6 = f"{r6['score'] * 100:.1f}%"
-                    parts6.append(f"G{r6['gen']} {sc6} (±{r6['ci95'] * 100:.1f}%, {r6['elo_delta']:+d} ELO) [{tag6}]")
+                    ci6 = f" ±{r6['h2h_elo_ci']}" if r6.get("h2h_elo_ci") else ""
+                    parts6.append(f"G{r6['gen']} {sc6} (±{r6['ci95'] * 100:.1f}%, {r6['elo_delta']:+d}{ci6} ELO) [{tag6}]")
                 lines.append(f"             6p vs pre-VM: {' | '.join(parts6)}")
 
     # 4. Evaluation & Calibration (mostrate solo quando avviate o completate)
@@ -2144,7 +2197,13 @@ def render_dashboard(
 
         elo_part = ""
         if prod.get("elo") is not None and va.get("elo") is not None:
-            elo_part = f" | ELO {prod['elo']} → {va['elo']}"
+            va_ci = (
+                pw_ci_to_elo_ci(float(va["score"]), float(va["ci95"]))
+                if (va.get("score") is not None and va.get("ci95") is not None)
+                else None
+            )
+            va_ci_s = f" ±{va_ci}" if va_ci is not None else ""
+            elo_part = f" | ELO {prod['elo']} → {va['elo']}{va_ci_s}"
         lat_part = f" | tempi server: {format_server_latency(lat_v, pal)}" if lat_v is not None else ""
         verdict_lines.append(
             f"  {GAME_LABELS[g].ljust(10)} {badge} · Gen {best_fin.get('gen')} "
