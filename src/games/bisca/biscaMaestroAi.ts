@@ -296,12 +296,17 @@ export function chooseBiscaMaestroDeclaration(
 
   const tune = nets?.tune;
   const bidGapThreshold = tune?.bidGapThreshold ?? 3.8;
-  if (ranked.length < 2 || ranked[0].netScore - ranked[1].netScore >= bidGapThreshold) {
+  const bidPimcBlend = tune?.bidPimcBlend ?? 0.48;
+  if (
+    ranked.length < 2 ||
+    bidGapThreshold <= 0 ||
+    bidPimcBlend <= 0 ||
+    ranked[0].netScore - ranked[1].netScore >= bidGapThreshold
+  ) {
     return ranked[0].bid;
   }
 
   const isWorker = isCloudflareWorkerRuntime();
-  const bidPimcBlend = tune?.bidPimcBlend ?? 0.48;
   const scale = tune?.bidRolloutScale ?? 1.0;
   const workerBudgetMs = tune?.workerBudgetMs ?? 8;
   const maxContenders = isWorker ? 2 : 3;
@@ -568,18 +573,57 @@ export function chooseBiscaMaestroPlay(
   const topQGap = maxQ - secondQ;
 
   const tune = nets?.tune;
-  const playGapThreshold = tune?.playGapThreshold ?? 3.8;
+  const playGapThreshold = tune?.playGapThreshold ?? 0;
+  const blendEnd = tune?.playPimcBlendEnd ?? 0.30;
+  const blendMid = tune?.playPimcBlendMid ?? 0.0;
+  const isEndgame3 = legal.length <= 3;
+  const activePlayBlend = isEndgame3 ? blendEnd : blendMid;
+
   const baseValues = new Float64Array(candidates.length);
   for (let i = 0; i < candidates.length; i++) {
     baseValues[i] = maestroQValues[i];
   }
 
-  if (candidates.length >= 2 && topQGap < playGapThreshold) {
+  const applyZeroShiftBlend = (
+    evalCands: number[],
+    pimcAvgs: number[],
+    activeBlend: number
+  ): void => {
+    const kLen = evalCands.length;
+    if (kLen === 0 || activeBlend <= 0) return;
+    let qSum = 0;
+    let pSum = 0;
+    for (let k = 0; k < kLen; k++) {
+      qSum += maestroQValues[evalCands[k]];
+      pSum += pimcAvgs[k];
+    }
+    const qMean = qSum / kLen;
+    const pMean = pSum / kLen;
+    const pRelClipped = new Float64Array(kLen);
+    let pRelSum = 0;
+    for (let k = 0; k < kLen; k++) {
+      const clipped = Math.max(-8, Math.min(8, pimcAvgs[k] - pMean));
+      pRelClipped[k] = clipped;
+      pRelSum += clipped;
+    }
+    const pRelMean = pRelSum / kLen;
+    for (let k = 0; k < kLen; k++) {
+      const cIdx = evalCands[k];
+      const qRel = maestroQValues[cIdx] - qMean;
+      const pRel = pRelClipped[k] - pRelMean;
+      baseValues[cIdx] = qMean + (1 - activeBlend) * qRel + activeBlend * pRel;
+    }
+  };
+
+  if (
+    candidates.length >= 2 &&
+    playGapThreshold > 0 &&
+    activePlayBlend > 0 &&
+    topQGap < playGapThreshold
+  ) {
     const isWorker = isCloudflareWorkerRuntime();
     const scale = tune?.playRolloutScale ?? 1.0;
     const workerBudgetMs = tune?.workerBudgetMs ?? 8;
-    const blendEnd = tune?.playPimcBlendEnd ?? 0.62;
-    const blendMid = tune?.playPimcBlendMid ?? 0.45;
     const play2PlyBlend = tune?.play2PlyBlend ?? 0.70;
     const ivanUnavailable = state.leggeIvanUsed || state.rules.initialLives <= 1;
 
@@ -598,7 +642,7 @@ export function chooseBiscaMaestroPlay(
     const t0 = isWorker ? Date.now() : 0;
     const minWorlds = 10;
 
-    if (legal.length <= 3 && (!isWorker || activeAliveCount <= 6)) {
+    if (isEndgame3 && (!isWorker || activeAliveCount <= 6)) {
       const evalCands = rankedIndices.slice(0, Math.min(3, candidates.length));
       const rollouts = isWorker
         ? Math.max(
@@ -653,8 +697,7 @@ export function chooseBiscaMaestroPlay(
       }
 
       if (totalWorldWeight > 1e-6) {
-        for (let k = 0; k < evalCands.length; k++) {
-          const cIdx = evalCands[k];
+        const pimcAvgs = evalCands.map((_, k) => {
           let bestWon = 0;
           if (wonBuckets[k].size > 0) {
             bestWon = -Infinity;
@@ -669,9 +712,9 @@ export function chooseBiscaMaestroPlay(
               if (v > bestLost) bestLost = v;
             }
           }
-          const pimcAvg = (bestWon + bestLost) / totalWorldWeight;
-          baseValues[cIdx] = (1 - blendEnd) * maestroQValues[cIdx] + blendEnd * pimcAvg;
-        }
+          return (bestWon + bestLost) / totalWorldWeight;
+        });
+        applyZeroShiftBlend(evalCands, pimcAvgs, blendEnd);
       }
     } else {
       const evalCands = rankedIndices.slice(0, Math.min(isWorker ? 2 : 3, candidates.length));
@@ -816,11 +859,7 @@ export function chooseBiscaMaestroPlay(
           }
         }
 
-        const activeBlend = legal.length <= 3 ? blendEnd : blendMid;
-        for (let k = 0; k < evalCands.length; k++) {
-          const cIdx = evalCands[k];
-          baseValues[cIdx] = (1 - activeBlend) * maestroQValues[cIdx] + activeBlend * pimcAvgs[k];
-        }
+        applyZeroShiftBlend(evalCands, pimcAvgs, activePlayBlend);
       }
     }
   }

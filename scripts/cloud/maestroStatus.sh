@@ -358,9 +358,10 @@ PY
     local list_out=""
     local ls_file="${tmp_cand_dir}/${g}_cands.txt"
     if gcloud storage ls -l "${GCS_BASE}/checkpoints/${g}/candidates/" >"$ls_file" 2>/dev/null; then
-      list_out="$("$PY_BIN" - "$ls_file" <<'PY'
+      list_out="$("$PY_BIN" - "$ls_file" "$v3_ver" <<'PY'
 import re, sys
 p = sys.argv[1]
+v3_ver = sys.argv[2].strip() if len(sys.argv) > 2 else ""
 full_re = re.compile(r"^\s*(\d+)\s+(\S+)\s+(gs://\S+/gen(\d+)\.json)\s*$")
 fallback_re = re.compile(r"(gs://\S+/gen(\d+)\.json)")
 rows = []
@@ -372,12 +373,14 @@ with open(p, encoding="utf-8", errors="replace") as f:
         m = full_re.match(s)
         if m:
             size, updated, url, gen = m.group(1), m.group(2), m.group(3), int(m.group(4))
-            rows.append((gen, url, f"{size}:{updated}"))
+            ver = f"{size}:{updated}:{v3_ver}" if v3_ver else f"{size}:{updated}"
+            rows.append((gen, url, ver))
             continue
         mf = fallback_re.search(s)
         if mf:
             url, gen = mf.group(1), int(mf.group(2))
-            rows.append((gen, url, "0"))
+            ver = f"0:{v3_ver}" if v3_ver else "0"
+            rows.append((gen, url, ver))
 for gen, url, ver in sorted(rows):
     print(f"{gen}\t{url}\t{ver}")
 PY

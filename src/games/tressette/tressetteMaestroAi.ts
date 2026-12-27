@@ -128,15 +128,15 @@ export function buildTressetteBayesianProfile(
           if (leadSuit === BASTONI_IDX && currentHighPower >= 8 && !fc.isAssoBastoni && !oppCappotto) {
             noAssoBastoniLikely[pIdx] = true;
           }
-          if (fc.power > currentHighPower && trickThirds >= 1 && !oppCappotto) {
-            const isLastSeat = pos === n - 1;
+          if (fc.power > currentHighPower && pos === n - 1 && trickThirds >= 1 && !oppCappotto) {
             overtakeLowCeiling[pIdx].push({
               suitIdx: leadSuit,
               maxLowPower: currentHighPower,
-              weightFactor: isLastSeat ? 0.30 : 0.50,
+              weightFactor: 0.30,
             });
           } else if (
             fc.power < currentHighPower &&
+            pos === n - 1 &&
             currentHighPower - fc.power >= 2 &&
             !oppCappotto
           ) {
@@ -230,7 +230,7 @@ export function computeWorldBayesianWeight(
         for (let k = 0; k < h.length; k++) {
           const fc = h[k];
           if (fc.suitIdx === suitIdx && fc.power > playedPower && fc.power < winningPower) {
-            w *= 0.45;
+            w *= 0.55;
             break;
           }
         }
@@ -238,29 +238,6 @@ export function computeWorldBayesianWeight(
     }
   }
   return Math.max(0.05, w);
-}
-
-/**
- * Unbiased 2-candidate Sampling-Importance-Resampling (SIR) determinizer:
- * Draws 2 valid worlds, picks proportionally to their Bayesian likelihood,
- * and returns the average weight `0.5 * (w1 + w2)` for lower variance with zero bias.
- */
-function sampleBayesianDeterminizedHands(
-  state: TressetteMatchState,
-  info: PublicTableKnowledge,
-  profile: TressetteBayesianProfile,
-  rng: () => number
-): { hands: FastCard[][]; weight: number } {
-  const h1 = sampleDeterminizedHands(state, info, rng);
-  const w1 = computeWorldBayesianWeight(h1, profile);
-  const h2 = sampleDeterminizedHands(state, info, rng);
-  const w2 = computeWorldBayesianWeight(h2, profile);
-  const sumW = w1 + w2;
-  const pickFirst = rng() * sumW < w1;
-  return {
-    hands: pickFirst ? h1 : h2,
-    weight: 0.5 * sumW,
-  };
 }
 
 /**
@@ -358,14 +335,12 @@ export function scoreMaestroTerminalHand(
 }
 
 /**
- * Void-aware & public-card-count-aware rollout move selector wrapping `pickFastRolloutCard`:
- * - Avoids leading suits where opponents are publicly void (with Asso di Bastoni out) or where no opponent holds cards
- * - Exposure-aware void discards (prioritizes shedding unguarded 3/2/A over guarded cards)
- * - Guaranteed-win middle-seat burn (burns high safe card when no higher card remains unplayed in suit)
+ * Void-aware & fractional-third-aware rollout move selector wrapping `pickFastRolloutCard`:
+ * - When leading with Asso di Bastoni still out, avoids leading suits where opponents are publicly void
+ * - Accounts for 2/3-third remainder risk on close trick-taking decisions
  */
 function pickMaestroRolloutCard(
   hand: FastCard[],
-  hands: readonly (readonly FastCard[])[],
   playerIdx: number,
   leadSuitIdx: number,
   winningPower: number,
@@ -392,31 +367,18 @@ function pickMaestroRolloutCard(
     info.playerCount
   );
 
-  const oppCappotto = findRolloutCappottoThreat(handThirds, info.playerCount) !== -1;
-
-  // 1. Lead filters: void-aware & 0-opponent-suit-aware
-  if (leadSuitIdx === -1 && len >= 2 && !oppCappotto) {
-    const suitOppCount = [0, 0, 0, 0];
-    for (let p = 0; p < info.playerCount; p++) {
-      if (p === playerIdx) continue;
-      const oh = hands[p];
-      for (let k = 0; k < oh.length; k++) {
-        suitOppCount[oh[k].suitIdx]++;
-      }
-    }
+  // Void-aware lead filter when Asso di Bastoni is still unseen & dangerous
+  if (leadSuitIdx === -1 && assoBastoniStillOut && len >= 3) {
     const baseCard = hand[baseIdx];
     const baseBit = 1 << baseCard.suitIdx;
-    const baseZeroOpps = suitOppCount[baseCard.suitIdx] === 0;
     let baseHasVoidOpp = false;
-    if (assoBastoniStillOut && len >= 3) {
-      for (let p = 0; p < info.playerCount; p++) {
-        if (p !== playerIdx && (info.knownVoidMask[p] & baseBit) !== 0) {
-          baseHasVoidOpp = true;
-          break;
-        }
+    for (let p = 0; p < info.playerCount; p++) {
+      if (p !== playerIdx && (info.knownVoidMask[p] & baseBit) !== 0) {
+        baseHasVoidOpp = true;
+        break;
       }
     }
-    if (baseZeroOpps || baseHasVoidOpp) {
+    if (baseHasVoidOpp) {
       let safeAltIdx = -1;
       let safeAltPower = Infinity;
       const legal = getFastLegalIndices(hand, -1, trickIndex);
@@ -424,94 +386,20 @@ function pickMaestroRolloutCard(
         const idx = legal[k];
         const fc = hand[idx];
         if (fc.isAssoBastoni) continue;
-        if (suitOppCount[fc.suitIdx] === 0) continue;
         const bit = 1 << fc.suitIdx;
         let oppVoid = false;
-        if (assoBastoniStillOut && len >= 3) {
-          for (let p = 0; p < info.playerCount; p++) {
-            if (p !== playerIdx && (info.knownVoidMask[p] & bit) !== 0) {
-              oppVoid = true;
-              break;
-            }
+        for (let p = 0; p < info.playerCount; p++) {
+          if (p !== playerIdx && (info.knownVoidMask[p] & bit) !== 0) {
+            oppVoid = true;
+            break;
           }
         }
-        if (!oppVoid && fc.power <= safeAltPower && (baseZeroOpps || fc.power <= baseCard.power + 2)) {
+        if (!oppVoid && fc.power <= safeAltPower && fc.power <= baseCard.power + 2) {
           safeAltPower = fc.power;
           safeAltIdx = idx;
         }
       }
       if (safeAltIdx !== -1) return safeAltIdx;
-    }
-    return baseIdx;
-  }
-
-  // 2. Exposure-aware void discard: prioritize shedding unguarded 3/2/A over guarded cards
-  const legal = getFastLegalIndices(hand, leadSuitIdx, trickIndex);
-  const baseCard = hand[baseIdx];
-  if (leadSuitIdx !== -1 && baseCard.suitIdx !== leadSuitIdx && !baseCard.isAssoBastoni && !oppCappotto) {
-    if (baseCard.suitIdx === BASTONI_IDX && assoBastoniStillOut && baseCard.power > 7) {
-      return baseIdx;
-    }
-    const suitCounts = [0, 0, 0, 0];
-    const suitLowGuards = [0, 0, 0, 0];
-    for (let i = 0; i < len; i++) {
-      const c = hand[i];
-      suitCounts[c.suitIdx]++;
-      if (c.power <= 3) suitLowGuards[c.suitIdx]++;
-    }
-    let bestDiscardIdx = baseIdx;
-    let bestDiscardScore = -Infinity;
-    for (let k = 0; k < legal.length; k++) {
-      const idx = legal[k];
-      const fc = hand[idx];
-      if (fc.isAssoBastoni) return idx;
-      let sc = fc.power * 1.4 + fc.thirds * 0.85;
-      if (fc.suitIdx === BASTONI_IDX && assoBastoniStillOut && fc.power > 7) {
-        sc += suitLowGuards[BASTONI_IDX] === 0 ? 34 : 21;
-      } else if (fc.power >= 7 && suitLowGuards[fc.suitIdx] === 0) {
-        sc += 4.2;
-      } else if (fc.power >= 7 && suitLowGuards[fc.suitIdx] === 1 && suitCounts[fc.suitIdx] <= 2) {
-        sc += 1.6;
-      }
-      if (sc > bestDiscardScore) {
-        bestDiscardScore = sc;
-        bestDiscardIdx = idx;
-      }
-    }
-    return bestDiscardIdx;
-  }
-
-  // 3. Guaranteed-win middle-seat burn: if forced to overtake and no higher card exists outside our hand, burn highest safe
-  if (
-    leadSuitIdx !== -1 &&
-    remainingAfter > 0 &&
-    baseCard.suitIdx === leadSuitIdx &&
-    !baseCard.isAssoBastoni &&
-    baseCard.power > winningPower &&
-    !oppCappotto
-  ) {
-    let maxOppSuitPower = -1;
-    for (let p = 0; p < info.playerCount; p++) {
-      if (p === playerIdx) continue;
-      const oh = hands[p];
-      for (let k = 0; k < oh.length; k++) {
-        if (oh[k].suitIdx === leadSuitIdx && oh[k].power > maxOppSuitPower) {
-          maxOppSuitPower = oh[k].power;
-        }
-      }
-    }
-    if (baseCard.power > maxOppSuitPower) {
-      let highWinIdx = baseIdx;
-      let highWinPwr = baseCard.power;
-      for (let k = 0; k < legal.length; k++) {
-        const idx = legal[k];
-        const fc = hand[idx];
-        if (!fc.isAssoBastoni && fc.suitIdx === leadSuitIdx && fc.power > highWinPwr) {
-          highWinPwr = fc.power;
-          highWinIdx = idx;
-        }
-      }
-      return highWinIdx;
     }
   }
 
@@ -608,7 +496,6 @@ function simulateMaestroFromMidTrick(
       } else {
         pickPos = pickMaestroRolloutCard(
           hand,
-          hands,
           turnIdx,
           leadSuitIdx,
           winningPower,
@@ -789,7 +676,6 @@ function evaluateTressetteInfoSet2PlyBranches(
     const remAfter = n - 1 - trickLen;
     const pickPos = pickMaestroRolloutCard(
       hand,
-      hands,
       turnIdx,
       leadSuitIdx,
       winningPower,
@@ -844,7 +730,6 @@ function evaluateTressetteInfoSet2PlyBranches(
             )
           : pickMaestroRolloutCard(
               hand,
-              hands,
               turnIdx,
               t2LeadSuit,
               t2WinPwr,
@@ -927,6 +812,8 @@ export interface TressetteMaestroTuneParams {
   qEndgameTieWeight?: number;
   ply2Blend?: number;
   ply2GapThreshold?: number;
+  use3Card2Ply?: boolean;
+  endgame3GapThreshold?: number;
   endgame3Ply2Blend?: number;
   workerBudgetMs?: number;
   workerStage1Scale?: number;
@@ -1021,10 +908,10 @@ export function chooseTressetteMaestroPlay(
   const isWorker = isCloudflareWorkerRuntime();
   const startTime = isWorker ? Date.now() : 0;
 
-  // Avoid strategy fusion on 3-card endgames: direct exact solver ONLY on <= 2 cards;
-  // 3-card endgames use bias-free Information-Set 2-Ply Expectimax with exact <=2 subtrees!
-  const useExactEndgame = info.cardsLeftInHand <= 2;
-  const is3CardEndgame = info.cardsLeftInHand === 3;
+  // Avoid strategy fusion on 3-card endgames when enabled via tuner; default uses fast exact <=3 solver
+  const want3Card2Ply = tune?.use3Card2Ply === true;
+  const useExactEndgame = want3Card2Ply ? info.cardsLeftInHand <= 2 : info.cardsLeftInHand <= 3;
+  const is3CardEndgame = want3Card2Ply && info.cardsLeftInHand === 3;
   const maxCandidates =
     useExactEndgame || is3CardEndgame
       ? Math.min(scored.length, is3CardEndgame ? 4 : scored.length)
@@ -1062,8 +949,8 @@ export function chooseTressetteMaestroPlay(
   const workerStage1Scale = tune?.workerStage1Scale ?? 1.25;
   const stage1Rollouts = is3CardEndgame
     ? isWorker
-      ? Math.round(44 * workerStage1Scale)
-      : 72
+      ? Math.round(36 * workerStage1Scale)
+      : 60
     : useExactEndgame
       ? isWorker
         ? Math.round(72 * workerStage1Scale)
@@ -1074,14 +961,13 @@ export function chooseTressetteMaestroPlay(
 
   const rolloutWeightedSums = new Float64Array(candidates.length);
   let totalWorldWeight = 0;
-  const msBudget = tune?.workerBudgetMs ?? 15;
-  const minWorlds = useExactEndgame ? 30 : is3CardEndgame ? 28 : 36;
+  const msBudget = isWorker ? (tune?.workerBudgetMs ?? 14) : 26;
+  const minWorlds = useExactEndgame ? 30 : is3CardEndgame ? 24 : 36;
 
   for (let w = 0; w < stage1Rollouts; w++) {
     if (isWorker && w >= minWorlds && Date.now() - startTime >= msBudget) break;
-    const sampled = sampleBayesianDeterminizedHands(state, info, profile, rng);
-    const detHands = sampled.hands;
-    const worldW = sampled.weight;
+    const detHands = sampleDeterminizedHands(state, info, rng);
+    const worldW = computeWorldBayesianWeight(detHands, profile);
     totalWorldWeight += worldW;
 
     for (let cIdx = 0; cIdx < candidates.length; cIdx++) {
@@ -1128,19 +1014,23 @@ export function chooseTressetteMaestroPlay(
   const rankedIndices = candidates.map((_, i) => i).sort((a, b) => stage1Avg[a] - stage1Avg[b]);
   let bestCard = candidates[rankedIndices[0]].fc;
 
-  // Unconditional bias-free Information-Set 2-Ply Expectimax on 3-card endgames (exact <=2 subtrees!)
-  if (is3CardEndgame && rankedIndices.length >= 2) {
-    const finalists = rankedIndices.slice(0, Math.min(4, rankedIndices.length));
-    const ply2Target = isWorker ? Math.round(52 * workerStage1Scale) : 84;
+  // Fast gap-gated Information-Set 2-Ply Expectimax on 3-card endgames (exact <=2 subtrees!)
+  if (
+    is3CardEndgame &&
+    rankedIndices.length >= 2 &&
+    (!isWorker || Date.now() - startTime < msBudget) &&
+    stage1Avg[rankedIndices[1]] - stage1Avg[rankedIndices[0]] < (tune?.endgame3GapThreshold ?? 2.2)
+  ) {
+    const finalists = rankedIndices.slice(0, Math.min(3, rankedIndices.length));
+    const ply2Target = isWorker ? 36 : 64;
     const buckets = finalists.map(() => new Map<string, number>());
     let ply2Weight = 0;
-    const ply2Min = 24;
+    const ply2Min = 12;
 
     for (let w = 0; w < ply2Target; w++) {
       if (isWorker && w >= ply2Min && Date.now() - startTime >= msBudget) break;
-      const sampled = sampleBayesianDeterminizedHands(state, info, profile, rng);
-      const detHands = sampled.hands;
-      const worldW = sampled.weight;
+      const detHands = sampleDeterminizedHands(state, info, rng);
+      const worldW = computeWorldBayesianWeight(detHands, profile);
       ply2Weight += worldW;
 
       for (let fIdx = 0; fIdx < finalists.length; fIdx++) {
@@ -1192,9 +1082,8 @@ export function chooseTressetteMaestroPlay(
 
       for (let w = 0; w < ply2Target; w++) {
         if (isWorker && w >= ply2Min && Date.now() - startTime >= msBudget) break;
-        const sampled = sampleBayesianDeterminizedHands(state, info, profile, rng);
-        const detHands = sampled.hands;
-        const worldW = sampled.weight;
+        const detHands = sampleDeterminizedHands(state, info, rng);
+        const worldW = computeWorldBayesianWeight(detHands, profile);
         ply2Weight += worldW;
 
         for (let fIdx = 0; fIdx < finalists.length; fIdx++) {

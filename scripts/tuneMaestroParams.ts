@@ -5,12 +5,12 @@ import { atomicWriteFile, defaultWorkers, parseArgs, saveJsonAtomic } from './li
 
 interface TunePreset {
   name: string;
-  params: Record<string, number>;
+  params: Record<string, number | boolean>;
 }
 
 interface PresetEvalRow {
   name: string;
-  params: Record<string, number>;
+  params: Record<string, number | boolean>;
   res4p: BenchResult;
   res6p: BenchResult;
   combinedScore: number;
@@ -20,89 +20,86 @@ interface PresetEvalRow {
 const BISCA_PRESETS: readonly TunePreset[] = [
   { name: 'default', params: {} },
   {
-    name: 'deep_search',
-    params: { bidRolloutScale: 1.5, playRolloutScale: 1.5, workerBudgetMs: 10 },
+    name: 'pure_rl',
+    params: { bidGapThreshold: 0, playGapThreshold: 0 },
   },
   {
-    name: 'wide_gap',
-    params: { bidGapThreshold: 5.5, playGapThreshold: 5.5, playRolloutScale: 1.25 },
+    name: 'bid_only_pimc',
+    params: { bidGapThreshold: 3.8, bidPimcBlend: 0.48, playGapThreshold: 0 },
   },
   {
-    name: 'heavy_pimc',
+    name: 'bid_deep_only',
+    params: { bidGapThreshold: 5.5, bidPimcBlend: 0.62, bidRolloutScale: 1.6, playGapThreshold: 0 },
+  },
+  {
+    name: 'bid_endgame_light',
     params: {
-      bidPimcBlend: 0.65,
-      playPimcBlendEnd: 0.78,
-      playPimcBlendMid: 0.62,
-      playRolloutScale: 1.35,
-      bidRolloutScale: 1.35,
+      bidGapThreshold: 4.0,
+      bidPimcBlend: 0.50,
+      playGapThreshold: 2.2,
+      playPimcBlendEnd: 0.25,
+      playPimcBlendMid: 0,
     },
   },
   {
-    name: 'balanced_aggressive',
+    name: 'bid_endgame_med',
+    params: {
+      bidGapThreshold: 4.2,
+      bidPimcBlend: 0.55,
+      playGapThreshold: 3.2,
+      playPimcBlendEnd: 0.45,
+      playPimcBlendMid: 0,
+      playRolloutScale: 1.35,
+    },
+  },
+  {
+    name: 'light_all',
+    params: {
+      bidGapThreshold: 3.8,
+      bidPimcBlend: 0.48,
+      playGapThreshold: 2.2,
+      playPimcBlendEnd: 0.30,
+      playPimcBlendMid: 0.15,
+    },
+  },
+  {
+    name: 'balanced_fixed',
+    params: {
+      bidGapThreshold: 4.5,
+      bidPimcBlend: 0.55,
+      playGapThreshold: 3.4,
+      playPimcBlendEnd: 0.45,
+      playPimcBlendMid: 0.25,
+      play2PlyBlend: 0.70,
+      bidRolloutScale: 1.3,
+      playRolloutScale: 1.3,
+      workerBudgetMs: 9,
+    },
+  },
+  {
+    name: 'deep_endgame_2ply',
     params: {
       bidGapThreshold: 4.8,
-      playGapThreshold: 4.8,
       bidPimcBlend: 0.58,
-      playPimcBlendEnd: 0.72,
-      playPimcBlendMid: 0.55,
+      playGapThreshold: 4.0,
+      playPimcBlendEnd: 0.60,
+      playPimcBlendMid: 0.20,
       play2PlyBlend: 0.80,
-      bidRolloutScale: 1.4,
-      playRolloutScale: 1.4,
+      bidRolloutScale: 1.45,
+      playRolloutScale: 1.5,
       workerBudgetMs: 9,
     },
   },
   {
-    name: 'fast_deep',
+    name: 'max_bid_endgame',
     params: {
-      bidGapThreshold: 3.2,
-      playGapThreshold: 3.2,
-      bidRolloutScale: 1.7,
-      playRolloutScale: 1.7,
-      workerBudgetMs: 8,
-    },
-  },
-  {
-    name: 'endgame_heavy',
-    params: {
-      playPimcBlendEnd: 0.82,
-      playPimcBlendMid: 0.40,
-      play2PlyBlend: 0.85,
-      playRolloutScale: 1.4,
-      workerBudgetMs: 9,
-    },
-  },
-  {
-    name: 'bid_focused',
-    params: {
-      bidGapThreshold: 6.2,
-      bidPimcBlend: 0.70,
-      bidRolloutScale: 1.65,
-      playRolloutScale: 1.15,
-      workerBudgetMs: 9,
-    },
-  },
-  {
-    name: 'play_focused',
-    params: {
-      bidGapThreshold: 3.0,
-      playGapThreshold: 6.0,
-      playPimcBlendEnd: 0.75,
-      playPimcBlendMid: 0.58,
-      playRolloutScale: 1.65,
-      workerBudgetMs: 10,
-    },
-  },
-  {
-    name: 'max_budget',
-    params: {
-      bidGapThreshold: 6.5,
-      playGapThreshold: 6.5,
-      bidPimcBlend: 0.62,
-      playPimcBlendEnd: 0.78,
-      playPimcBlendMid: 0.60,
-      play2PlyBlend: 0.80,
-      bidRolloutScale: 1.9,
-      playRolloutScale: 1.9,
+      bidGapThreshold: 6.0,
+      bidPimcBlend: 0.65,
+      playGapThreshold: 3.5,
+      playPimcBlendEnd: 0.55,
+      playPimcBlendMid: 0.0,
+      bidRolloutScale: 1.8,
+      playRolloutScale: 1.6,
       workerBudgetMs: 10,
     },
   },
@@ -110,6 +107,21 @@ const BISCA_PRESETS: readonly TunePreset[] = [
 
 const TRESSETTE_PRESETS: readonly TunePreset[] = [
   { name: 'default', params: {} },
+  {
+    name: 'endgame3_2ply',
+    params: { use3Card2Ply: true },
+  },
+  {
+    name: 'classic_q_deep',
+    params: {
+      qWeightEarly: 0.38,
+      qWeightMid: 0.24,
+      qWeight6pEarly: 0.44,
+      qWeight6pMid: 0.30,
+      workerBudgetMs: 15,
+      workerStage1Scale: 1.35,
+    },
+  },
   {
     name: 'q_boost',
     params: { qWeightEarly: 0.42, qWeightMid: 0.28, qWeight6pEarly: 0.44, qWeight6pMid: 0.32 },
@@ -126,7 +138,7 @@ const TRESSETTE_PRESETS: readonly TunePreset[] = [
   },
   {
     name: 'deep_2ply',
-    params: { ply2Blend: 0.82, workerPly2Target: 96, workerBudgetMs: 16, workerStage1Scale: 1.3 },
+    params: { ply2Blend: 0.82, workerPly2Target: 96, workerBudgetMs: 15, workerStage1Scale: 1.3 },
   },
   {
     name: 'wide_2ply',
@@ -156,15 +168,6 @@ const TRESSETTE_PRESETS: readonly TunePreset[] = [
     },
   },
   {
-    name: 'endgame_2ply',
-    params: {
-      endgame3Ply2Blend: 0.92,
-      qEndgameTieWeight: 0.08,
-      ply2Blend: 0.78,
-      workerBudgetMs: 15,
-    },
-  },
-  {
     name: 'fast_sharp',
     params: {
       qWeightEarly: 0.40,
@@ -174,21 +177,6 @@ const TRESSETTE_PRESETS: readonly TunePreset[] = [
       workerBudgetMs: 12,
       workerStage1Scale: 1.0,
       workerPly2Target: 56,
-    },
-  },
-  {
-    name: 'max_budget',
-    params: {
-      qWeightEarly: 0.38,
-      qWeightMid: 0.25,
-      qWeight6pEarly: 0.44,
-      qWeight6pMid: 0.32,
-      ply2GapThreshold: 1.8,
-      ply2Blend: 0.80,
-      endgame3Ply2Blend: 0.90,
-      workerBudgetMs: 16,
-      workerStage1Scale: 1.45,
-      workerPly2Target: 96,
     },
   },
 ];
