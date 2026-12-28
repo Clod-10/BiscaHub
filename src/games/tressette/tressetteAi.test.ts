@@ -20,6 +20,7 @@ import {
 } from './tressetteAi';
 import {
   buildTressetteBayesianProfile,
+  chooseTressetteMaestroPlay,
   sampleGuidedDeterminizedHands,
 } from './tressetteMaestroAi';
 import {
@@ -908,4 +909,43 @@ test('Tressette Maestro v4 features are strictly non-clairvoyant, exact-sized, a
     assert.equal(wv.length, TRESSETTE_WORLD_VALUE_V4_DIM);
     for (let i = 0; i < wv.length; i++) assert.ok(Number.isFinite(wv[i]));
   }
+});
+
+test('chooseTressetteMaestroPlay obeys Trick-0 Bastoni ban when leader held only Bastoni', () => {
+  const base = createTressetteMatch(
+    makePlayers(8, ['Leader', 'P2', 'P3', 'P4', 'P5', 'P6', 'P7', 'Follower']),
+    { targetScore: 71, botDifficulty: 'maestro', botPersonalities: false },
+    makeSeededRng(2026)
+  );
+  // Tressette turns proceed counterclockwise: after p1 (idx 0) leads, p8 (idx 7) acts next
+  const p1Hand = [c('bastoni', 1), c('bastoni', 2), c('bastoni', 4), c('bastoni', 5)];
+  const p8Hand = [c('bastoni', 3), c('denari', 1), c('denari', 2), c('denari', 3), c('denari', 4)];
+  const used = new Set(['bastoni-10', ...p1Hand.map((x) => x.id), ...p8Hand.map((x) => x.id)]);
+  const rest: CardInstance[] = [];
+  for (const s of ['denari', 'coppe', 'spade', 'bastoni'] as EngineSuit[]) {
+    for (const r of [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] as EngineRank[]) {
+      const id = `${s}-${r}`;
+      if (!used.has(id)) rest.push(c(s, r));
+    }
+  }
+  assert.equal(rest.length, 30);
+
+  const trick0BastoniLead: TressetteMatchState = {
+    ...base,
+    trickIndex: 0,
+    turnIndex: 7,
+    phase: 'PLAYING',
+    tableTrick: [{ playerId: 'p1', card: c('bastoni', 10) }],
+    playedInRound: [c('bastoni', 10)],
+    players: base.players.map((pl, idx) => {
+      if (idx === 0) return { ...pl, hand: p1Hand };
+      if (idx === 7) return { ...pl, hand: p8Hand };
+      const start = (idx - 1) * 5;
+      return { ...pl, hand: rest.slice(start, start + 5) };
+    }),
+  };
+
+  const chosen = chooseTressetteMaestroPlay(trick0BastoniLead, 'p8', makeSeededRng(99));
+  assert.notEqual(chosen.suit, 'bastoni');
+  assert.doesNotThrow(() => playTressetteCard(trick0BastoniLead, 'p8', chosen.id));
 });

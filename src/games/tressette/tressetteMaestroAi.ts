@@ -1,5 +1,6 @@
 import type { CardInstance } from '../bisca/biscaEngine';
 import {
+  getLegalCardsForTressettePlay,
   getNextTressettePlayerIndex,
   getTressetteLeggeIvanReviveScore,
   TRESSETTE_HAND_TOTAL_POINTS,
@@ -1099,15 +1100,10 @@ export function chooseTressetteMaestroPlay(
   const bot = state.players[botIdx];
   const orderedHand = canonicalizeBotHand(bot.hand);
   const legalCards = canonicalizeBotHand(
-    orderedHand.filter((c) => {
-      if (state.tableTrick.length > 0) {
-        const leadSuit = state.tableTrick[0].card.suit;
-        if (orderedHand.some((h) => h.suit === leadSuit)) return c.suit === leadSuit;
-      }
-      if (state.trickIndex === 0 && orderedHand.some((h) => h.suit !== 'bastoni')) {
-        return c.suit !== 'bastoni';
-      }
-      return true;
+    getLegalCardsForTressettePlay({
+      hand: orderedHand,
+      tableTrick: state.tableTrick,
+      trickIndex: state.trickIndex,
     })
   );
   if (legalCards.length <= 1) {
