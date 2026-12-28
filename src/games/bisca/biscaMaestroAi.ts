@@ -16,6 +16,7 @@ import {
 } from './biscaMaestroRlWeights';
 import {
   CARD_ID_TO_DECK_IDX,
+  DECK_SCORES,
   buildSimBaseContext,
   buildUnseenWinProbTable,
   cardScore,
@@ -700,7 +701,7 @@ export function finishCurrentTrickAvanzato(
     }
     for (let i = 39; i >= 0; i--) {
       if (seenMask[i] === 0) {
-        maxUnseen = i === 39 ? 10000 : ((i >= 30 ? 4 : i >= 20 ? 3 : i >= 10 ? 2 : 1) * 100 + ((i % 10) + 1));
+        maxUnseen = DECK_SCORES[i];
         break;
       }
     }
@@ -829,10 +830,7 @@ export function simulateRestOfRoundExact2(
       }
       for (let i = 39; i >= 0; i--) {
         if (seenMask[i] === 0) {
-          maxUnseen =
-            i === 39
-              ? 10000
-              : (i >= 30 ? 4 : i >= 20 ? 3 : i >= 10 ? 2 : 1) * 100 + ((i % 10) + 1);
+          maxUnseen = DECK_SCORES[i];
           break;
         }
       }
@@ -930,6 +928,7 @@ export interface BiscaMaestroTuneParams {
   playRolloutScale?: number;
   playWorldValueBlend?: number;
   useExact2Card?: boolean;
+  use3CardExact2?: boolean;
   workerBudgetMs?: number;
   forceBudgetMs?: number;
   maxRollouts?: number;
@@ -1008,8 +1007,8 @@ export function chooseBiscaMaestroDeclaration(
   const isV4 =
     activeBidNet.inputDim === MAESTRO_BID_V4_DIM ||
     nets?.play?.inputDim === MAESTRO_PLAY_Q_V4_DIM;
-  const bidGapThreshold = tune?.bidGapThreshold ?? (isV4 ? 5.5 : 3.8);
-  const bidPimcBlend = tune?.bidPimcBlend ?? (isV4 ? 0.50 : 0.48);
+  const bidGapThreshold = tune?.bidGapThreshold ?? (isV4 ? 3.8 : 3.8);
+  const bidPimcBlend = tune?.bidPimcBlend ?? (isV4 ? 0.45 : 0.48);
   if (
     ranked.length < 2 ||
     bidGapThreshold <= 0 ||
@@ -1356,11 +1355,19 @@ export function chooseBiscaMaestroPlay(
   const tune = nets?.tune;
   const isV4 = activePlayNet.inputDim === MAESTRO_PLAY_Q_V4_DIM;
   const useExact2Card = tune?.useExact2Card ?? isV4;
-  const playGapThreshold = tune?.playGapThreshold ?? (isV4 ? 4.2 : 0);
+  const use3CardExact2 = tune?.use3CardExact2 ?? false;
+  const playGapThreshold = tune?.playGapThreshold ?? (isV4 ? 3.5 : 0);
   const blendEnd = tune?.playPimcBlendEnd ?? (isV4 ? 0.45 : 0.30);
-  const blendMid = tune?.playPimcBlendMid ?? (isV4 ? 0.30 : 0.0);
+  const blendMid = tune?.playPimcBlendMid ?? 0;
   const isEndgame3 = legal.length <= 3;
-  const activePlayBlend = isEndgame3 ? blendEnd : blendMid;
+  const activePlayBlend =
+    legal.length === 2
+      ? blendEnd
+      : legal.length === 3
+        ? use3CardExact2
+          ? blendEnd
+          : blendMid
+        : blendMid;
 
   const baseValues = new Float64Array(candidates.length);
   for (let i = 0; i < candidates.length; i++) {

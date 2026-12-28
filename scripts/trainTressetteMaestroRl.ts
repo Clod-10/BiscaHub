@@ -4,9 +4,13 @@ import {
   advanceAfterTressetteTrick,
   createTressetteMatch,
   getLegalCardsForTressettePlay,
+  getNextTressettePlayerIndex,
+  getTressetteCardThirds,
+  getTressetteRankPower,
   playTressetteCard,
   type TressetteMatchState,
 } from '../src/games/tressette/tressetteEngine';
+import type { EngineSuit } from '../src/games/bisca/biscaEngine';
 import {
   buildPublicKnowledge,
   canonicalizeBotHand,
@@ -18,9 +22,8 @@ import {
 } from '../src/games/tressette/tressetteAi';
 import {
   buildTressetteBayesianProfile,
-  chooseTressetteMaestroPlay,
-  evaluateTressetteInfoSet2PlyBranches,
   sampleGuidedDeterminizedHands,
+  scoreMaestroTerminalHand,
   simulateMaestroHandRollout,
 } from '../src/games/tressette/tressetteMaestroAi';
 import {
@@ -28,10 +31,11 @@ import {
   TRESSETTE_Q_V4_DIM,
   decodeQuantizedMlp,
   extractAllTressetteQFeatureVectorsV4,
-  scoreTressetteCandidatesWithQNetV4,
+  scoreTressetteCandidatesWithQNet,
   type DecodedMlp,
   type QuantizedMlpWeights,
 } from '../src/games/tressette/tressetteRlFeatures';
+import { TRESSETTE_Q_WEIGHTS } from '../src/games/tressette/tressetteRlWeights';
 import {
   createSmokeQuantizedResMlp,
   defaultWorkers,
@@ -132,13 +136,198 @@ function loadCandidate(filePath: string | undefined): LoadedTressetteV4 | null {
   };
 }
 
+const SUITS_BY_IDX: readonly EngineSuit[] = ['denari', 'coppe', 'spade', 'bastoni'];
+
+function createFastTressetteRolloutState(
+  baseState: TressetteMatchState,
+  actorIdx: number,
+  worldHands: readonly (readonly FastCard[])[]
+): TressetteMatchState {
+  const players = baseState.players.map((pl, i) => ({
+    ...pl,
+    hand:
+      i === actorIdx
+        ? [...pl.hand]
+        : worldHands[i].map((fc) => ({
+            id: fc.id,
+            suit: SUITS_BY_IDX[fc.suitIdx],
+            rank: fc.rank,
+          })),
+  }));
+  const knownVoidSuitsByPlayer: Record<string, EngineSuit[]> = {};
+  if (baseState.knownVoidSuitsByPlayer) {
+    for (const [k, v] of Object.entries(baseState.knownVoidSuitsByPlayer)) {
+      knownVoidSuitsByPlayer[k] = v.slice();
+    }
+  }
+  return {
+    ...baseState,
+    players,
+    tableTrick: baseState.tableTrick.slice(),
+    playedInRound: baseState.playedInRound.slice(),
+    trickHistory: (baseState.trickHistory ?? []).map((t) => t.slice()),
+    knownVoidSuitsByPlayer,
+    history: [],
+    awardEvents: [],
+    premoves: [],
+  };
+}
+
+function stepFastTressetteRollout(sim: TressetteMatchState, cardId: string): void {
+  const n = sim.players.length;
+  const pIdx = sim.turnIndex;
+  const active = sim.players[pIdx];
+  const rmIdx = active.hand.findIndex((c) => c.id === cardId);
+  if (rmIdx < 0) {
+    throw new Error(`Fast Tressette rollout: card ${cardId} not found in seat ${pIdx}`);
+  }
+  const [card] = active.hand.splice(rmIdx, 1);
+
+  const prevTrickLen = sim.tableTrick.length;
+  const leadSuitBefore = prevTrickLen > 0 ? sim.tableTrick[0].card.suit : null;
+
+  sim.tableTrick.push({ playerId: active.id, card });
+  sim.playedInRound.push(card);
+
+  // Maintain exact public void deductions identical to playTressetteCard
+  if (!sim.knownVoidSuitsByPlayer) sim.knownVoidSuitsByPlayer = {};
+  const newlyRevealed: EngineSuit[] = [];
+  if (sim.trickIndex === 0 && card.suit === 'bastoni') {
+    newlyRevealed.push('denari', 'coppe', 'spade');
+  }
+  if (prevTrickLen > 0 && leadSuitBefore !== null) {
+    if (card.suit !== leadSuitBefore && !(sim.trickIndex === 0 && leadSuitBefore === 'bastoni')) {
+      newlyRevealed.push(leadSuitBefore);
+    }
+  }
+  if (newlyRevealed.length > 0) {
+    const prev = sim.knownVoidSuitsByPlayer[active.id] ?? [];
+    for (let i = 0; i < newlyRevealed.length; i++) {
+      if (!prev.includes(newlyRevealed[i])) prev.push(newlyRevealed[i]);
+    }
+    sim.knownVoidSuitsByPlayer[active.id] = prev;
+  }
+
+  if (sim.tableTrick.length < n) {
+    sim.turnIndex = getNextTressettePlayerIndex(n, pIdx);
+    return;
+  }
+
+  const leadSuit = sim.tableTrick[0].card.suit;
+  let winPlay = sim.tableTrick[0];
+  let winPower = getTressetteRankPower(winPlay.card.rank);
+  let trickThirds = getTressetteCardThirds(winPlay.card);
+  for (let i = 1; i < n; i++) {
+    const tp = sim.tableTrick[i];
+    trickThirds += getTressetteCardThirds(tp.card);
+    if (tp.card.suit === leadSuit) {
+      const pwr = getTressetteRankPower(tp.card.rank);
+      if (pwr > winPower) {
+        winPower = pwr;
+        winPlay = tp;
+      }
+    }
+  }
+  const winnerIdx = sim.players.findIndex((p) => p.id === winPlay.playerId);
+  sim.players[winnerIdx].tricksWon += 1;
+  sim.players[winnerIdx].handThirds += trickThirds;
+  if (!sim.trickHistory) sim.trickHistory = [];
+  sim.trickHistory.push(sim.tableTrick.slice());
+  sim.lastTrick = sim.tableTrick.slice();
+  sim.tableTrick = [];
+  sim.lastTrickWinnerId = winPlay.playerId;
+  sim.trickIndex += 1;
+  sim.leadPlayerIndex = winnerIdx;
+  sim.turnIndex = winnerIdx;
+
+  let anyLeft = false;
+  for (let i = 0; i < n; i++) {
+    if (sim.players[i].hand.length > 0) {
+      anyLeft = true;
+      break;
+    }
+  }
+  if (!anyLeft) {
+    sim.phase = 'ROUND_SUMMARY';
+  }
+}
+
+function chooseFastTressetteQMove(
+  sim: TressetteMatchState,
+  pIdx: number,
+  qNet: DecodedMlp
+): string {
+  const ordered = canonicalizeBotHand(sim.players[pIdx].hand);
+  const legal = getLegalCardsForTressettePlay({
+    hand: ordered,
+    tableTrick: sim.tableTrick,
+    trickIndex: sim.trickIndex,
+  });
+  if (legal.length <= 1) return legal[0].id;
+  const rawInfo = buildPublicKnowledge(sim, pIdx);
+  const profile = buildTressetteBayesianProfile(sim, rawInfo);
+  const legalFast = legal.map(toFastCard);
+  const qs = scoreTressetteCandidatesWithQNet(qNet, {
+    state: sim,
+    info: profile.enrichedInfo,
+    profile,
+    myHandFast: ordered.map(toFastCard),
+    legalFast,
+    trick: getCurrentTrickState(sim),
+  });
+  let best = 0;
+  for (let k = 1; k < qs.length; k++) {
+    if (qs[k] < qs[best]) best = k;
+  }
+  return legalFast[best].id;
+}
+
 function evalTressetteCounterfactualWorld(
   state: TressetteMatchState,
   info: PublicTableKnowledge,
   worldHands: FastCard[][],
-  candidateFast: FastCard
+  candidateFast: FastCard,
+  activeQNet: DecodedMlp
 ): number {
-  return simulateMaestroHandRollout(state, info, worldHands, candidateFast, info.cardsLeftInHand <= 3);
+  if (info.cardsLeftInHand <= 3) {
+    return simulateMaestroHandRollout(state, info, worldHands, candidateFast, true);
+  }
+  const actorIdx = info.botIdx;
+  const sim = createFastTressetteRolloutState(state, actorIdx, worldHands);
+  stepFastTressetteRollout(sim, candidateFast.id);
+
+  let guard = 80;
+  while (guard-- > 0 && sim.phase === 'PLAYING') {
+    const pIdx = sim.turnIndex;
+    const pl = sim.players[pIdx];
+    if (sim.tableTrick.length === 0 && pIdx === actorIdx && pl.hand.length <= 3) {
+      const fHands = sim.players.map((x) => canonicalizeBotHand(x.hand).map(toFastCard));
+      const aInfo = buildPublicKnowledge(sim, actorIdx);
+      const leg = getLegalCardsForTressettePlay({
+        hand: canonicalizeBotHand(pl.hand),
+        tableTrick: [],
+        trickIndex: sim.trickIndex,
+      });
+      let best = Infinity;
+      for (let k = 0; k < leg.length; k++) {
+        const pen = simulateMaestroHandRollout(sim, aInfo, fHands, toFastCard(leg[k]), true);
+        if (pen < best) best = pen;
+      }
+      return best;
+    }
+    const cid = chooseFastTressetteQMove(sim, pIdx, activeQNet);
+    stepFastTressetteRollout(sim, cid);
+  }
+
+  const n = sim.players.length;
+  const termThirds = new Int32Array(n);
+  for (let i = 0; i < n; i++) termThirds[i] = sim.players[i].handThirds;
+  const lastId = sim.lastTrickWinnerId ?? sim.players[0].id;
+  const lastIdx = Math.max(
+    0,
+    sim.players.findIndex((p) => p.id === lastId)
+  );
+  return scoreMaestroTerminalHand(state, info, termThirds, lastIdx);
 }
 
 function runWorkerShard(args: Record<string, string>): void {
@@ -150,8 +339,11 @@ function runWorkerShard(args: Record<string, string>): void {
   const outPath = args.out;
   if (!outPath) throw new Error('--out is required for --worker');
 
+  const v3QNet = decodeQuantizedMlp(TRESSETTE_Q_WEIGHTS);
   const curCand = loadCandidate(args.curCandidate);
   const prevNet = curCand?.q ?? null;
+  const activeQNet = prevNet ?? v3QNet;
+
   const leagueList: LoadedTressetteV4[] = [];
   if (args.leagueFiles) {
     for (const fp of args.leagueFiles.split(',')) {
@@ -170,17 +362,21 @@ function runWorkerShard(args: Record<string, string>): void {
     let state = createRandomTressetteHandState(rng);
     const n = state.players.length;
     const modeRoll = rng();
-    const useSearchSelf = modeRoll < 0.45;
-    const useLeague = !useSearchSelf && modeRoll < 0.70 && leagueList.length > 0;
-    const vsAvanzato = !useSearchSelf && !useLeague;
-    const leagueCand = useLeague ? leagueList[Math.floor(rng() * leagueList.length)] : null;
+    // 55% self-play, 20% historical league (fallback v3 on Gen 1-2), 15% explicit v3, 10% Avanzato
+    const isSelfPlay = modeRoll < 0.55;
+    const useLeague = !isSelfPlay && modeRoll < 0.75;
+    const useV3Opp = !isSelfPlay && !useLeague && modeRoll < 0.90;
+    const vsAvanzato = !isSelfPlay && !useLeague && !useV3Opp;
+    const leagueNet =
+      useLeague && leagueList.length > 0
+        ? leagueList[Math.floor(rng() * leagueList.length)].q
+        : v3QNet;
     const heroIdx = Math.floor(rng() * n);
-    const sampleModulo = 3;
+    const sampleModulo = 4;
     const sampleOffset = Math.floor(rng() * sampleModulo);
 
     let guard = 120;
     while (guard-- > 0 && state.phase === 'PLAYING') {
-
       const pIdx = state.turnIndex;
       const p = state.players[pIdx];
       if (p.hand.length === 0) break;
@@ -206,8 +402,8 @@ function runWorkerShard(args: Record<string, string>): void {
       const myHandFast = orderedHand.map(toFastCard);
 
       const shouldSample =
-        state.trickIndex % sampleModulo === sampleOffset &&
-        (pIdx === heroIdx || (useSearchSelf && rng() < 0.25));
+        (state.trickIndex % sampleModulo === sampleOffset || info.cardsLeftInHand <= 3) &&
+        (pIdx === heroIdx || (isSelfPlay && rng() < 0.16));
 
       let trajectoryChosenId: string | null = null;
 
@@ -225,132 +421,63 @@ function runWorkerShard(args: Record<string, string>): void {
           detWorlds.push({ fastHands: guided.hands, weight: guided.weight });
         }
 
-        const use2PlyDistill =
-          info.cardsLeftInHand >= 4 &&
-          info.cardsLeftInHand <= 9 &&
-          gen >= 2 &&
-          rng() < 0.35;
-
         let bestIdx = 0;
         let bestTarget = Infinity;
-        if (use2PlyDistill) {
+        for (let k = 0; k < m; k++) {
+          flatFeats.set(featVecs[k], k * TRESSETTE_Q_V4_DIM);
+          const truePen = evalTressetteCounterfactualWorld(
+            state,
+            info,
+            trueHands,
+            legalFast[k],
+            activeQNet
+          );
           let wSum = 1.0;
-          for (let w = 0; w < detWorlds.length; w++) wSum += detWorlds[w].weight;
-          for (let k = 0; k < m; k++) {
-            flatFeats.set(featVecs[k], k * TRESSETTE_Q_V4_DIM);
-            const bucket = new Map<string, number>();
-            const resTrue = evaluateTressetteInfoSet2PlyBranches(state, info, trueHands, legalFast[k]);
-            for (const br of resTrue.branches) {
-              const key = `${resTrue.infoKey}|${br.id}`;
-              bucket.set(key, (bucket.get(key) ?? 0) + br.penalty);
-            }
-            for (let w = 0; w < detWorlds.length; w++) {
-              const dw = detWorlds[w];
-              const resW = evaluateTressetteInfoSet2PlyBranches(state, info, dw.fastHands, legalFast[k]);
-              for (const br of resW.branches) {
-                const key = `${resW.infoKey}|${br.id}`;
-                bucket.set(key, (bucket.get(key) ?? 0) + br.penalty * dw.weight);
-              }
-            }
-            const minByInfoKey = new Map<string, number>();
-            for (const [fullKey, val] of bucket.entries()) {
-              const ik = fullKey.slice(0, fullKey.indexOf('|'));
-              const prev = minByInfoKey.get(ik);
-              if (prev === undefined || val < prev) minByInfoKey.set(ik, val);
-            }
-            let sumMin = 0;
-            for (const v of minByInfoKey.values()) sumMin += v;
-            const scaled = sumMin / Math.max(1e-6, wSum) / TRESSETTE_Q_TARGET_SCALE;
-            targets[k] = scaled;
-            if (scaled < bestTarget) {
-              bestTarget = scaled;
-              bestIdx = k;
-            }
+          let pSum = truePen;
+          for (let w = 0; w < detWorlds.length; w++) {
+            const dw = detWorlds[w];
+            const pen = evalTressetteCounterfactualWorld(
+              state,
+              info,
+              dw.fastHands,
+              legalFast[k],
+              activeQNet
+            );
+            pSum += pen * dw.weight;
+            wSum += dw.weight;
           }
-        } else {
-          for (let k = 0; k < m; k++) {
-            flatFeats.set(featVecs[k], k * TRESSETTE_Q_V4_DIM);
-            const truePen = evalTressetteCounterfactualWorld(state, info, trueHands, legalFast[k]);
-            let wSum = 1.0;
-            let pSum = truePen;
-            for (let w = 0; w < detWorlds.length; w++) {
-              const dw = detWorlds[w];
-              const pen = evalTressetteCounterfactualWorld(state, info, dw.fastHands, legalFast[k]);
-              pSum += pen * dw.weight;
-              wSum += dw.weight;
-            }
-            const scaled = pSum / wSum / TRESSETTE_Q_TARGET_SCALE;
-            targets[k] = scaled;
-            if (scaled < bestTarget) {
-              bestTarget = scaled;
-              bestIdx = k;
-            }
+          const scaled = pSum / wSum / TRESSETTE_Q_TARGET_SCALE;
+          targets[k] = scaled;
+          if (scaled < bestTarget) {
+            bestTarget = scaled;
+            bestIdx = k;
           }
         }
         groups.push({ m, features: flatFeats, targets });
 
-        if (useSearchSelf && pIdx === heroIdx && rng() < 0.40) {
-          trajectoryChosenId = chooseTressetteMaestroPlay(
-            state,
-            p.id,
-            rng,
-            prevNet
-              ? {
-                  qNet: prevNet,
-                  forceBudgetMs: 6,
-                  maxRollouts: 32,
-                  workerBudgetMs: 6,
-                  workerStage1Scale: 0.45,
-                  workerPly2Target: 16,
-                  useGuidedSampling: true,
-                }
-              : { forceBudgetMs: 6, maxRollouts: 32, useGuidedSampling: true }
-          ).id;
-        } else if (rng() < eps && pIdx === heroIdx) {
-          trajectoryChosenId = legalFast[Math.floor(rng() * m)].id;
-        } else if (prevNet) {
-          const qScores = scoreTressetteCandidatesWithQNetV4(prevNet, ctx);
-          let b = 0;
-          for (let k = 1; k < m; k++) if (qScores[k] < qScores[b]) b = k;
-          trajectoryChosenId = legalFast[b].id;
-        } else {
-          trajectoryChosenId = legalFast[bestIdx].id;
+        if (isSelfPlay || pIdx === heroIdx) {
+          trajectoryChosenId =
+            rng() < eps ? legalFast[Math.floor(rng() * m)].id : legalFast[bestIdx].id;
         }
       }
 
       if (!trajectoryChosenId) {
-        if (useLeague && leagueCand && pIdx !== heroIdx) {
-          trajectoryChosenId = chooseTressetteMaestroPlay(state, p.id, rng, {
-            qNet: leagueCand.q,
-            forceBudgetMs: 6,
-            maxRollouts: 32,
-            workerBudgetMs: 6,
-            workerStage1Scale: 0.4,
-            useGuidedSampling: true,
-          }).id;
-        } else if (vsAvanzato && pIdx !== heroIdx) {
+        if (vsAvanzato && pIdx !== heroIdx) {
           trajectoryChosenId = chooseTressetteBotPlay(state, p.id, 'difficile', rng).id;
-        } else if (useSearchSelf && pIdx === heroIdx && rng() < 0.40) {
-          trajectoryChosenId = chooseTressetteMaestroPlay(
-            state,
-            p.id,
-            rng,
-            prevNet
-              ? {
-                  qNet: prevNet,
-                  forceBudgetMs: 6,
-                  maxRollouts: 32,
-                  workerBudgetMs: 6,
-                  workerStage1Scale: 0.45,
-                  workerPly2Target: 16,
-                  useGuidedSampling: true,
-                }
-              : { forceBudgetMs: 6, maxRollouts: 32, useGuidedSampling: true }
-          ).id;
+        } else if (useV3Opp && pIdx !== heroIdx) {
+          trajectoryChosenId =
+            rng() < 0.02
+              ? legalFast[Math.floor(rng() * legalFast.length)].id
+              : chooseFastTressetteQMove(state, pIdx, v3QNet);
+        } else if (useLeague && pIdx !== heroIdx) {
+          trajectoryChosenId =
+            rng() < 0.03
+              ? legalFast[Math.floor(rng() * legalFast.length)].id
+              : chooseFastTressetteQMove(state, pIdx, leagueNet);
         } else if (rng() < eps && pIdx === heroIdx) {
           trajectoryChosenId = legalFast[Math.floor(rng() * legalFast.length)].id;
-        } else if (prevNet && orderedHand.length >= 3) {
-          const qScores = scoreTressetteCandidatesWithQNetV4(prevNet, {
+        } else {
+          const qScores = scoreTressetteCandidatesWithQNet(activeQNet, {
             state,
             info,
             profile,
@@ -361,12 +488,6 @@ function runWorkerShard(args: Record<string, string>): void {
           let b = 0;
           for (let k = 1; k < legalFast.length; k++) if (qScores[k] < qScores[b]) b = k;
           trajectoryChosenId = legalFast[b].id;
-        } else {
-          trajectoryChosenId = chooseTressetteMaestroPlay(state, p.id, rng, {
-            forceBudgetMs: 6,
-            maxRollouts: 32,
-            useGuidedSampling: true,
-          }).id;
         }
       }
 
@@ -379,7 +500,7 @@ function runWorkerShard(args: Record<string, string>): void {
 }
 
 function buildReplayArg(shardsRoot: string, gen: number, prefix: string): string {
-  const replayFracs = [0.35, 0.22, 0.14, 0.10];
+  const replayFracs = [0.40, 0.25, 0.15, 0.10];
   const parts: string[] = [];
   for (let off = 1; off <= replayFracs.length; off++) {
     const rg = gen - off;
@@ -400,10 +521,10 @@ async function runMaster(args: Record<string, string>): Promise<void> {
   const trainer = (args.trainer === 'ts' ? 'ts' : 'torch') as 'torch' | 'ts';
   const isSmoke = profile === 'smoke';
   const workers = Math.max(1, Number(args.workers ?? defaultWorkers()));
-  const totalGens = args.generations ? Number(args.generations) : isSmoke ? 1 : 12;
-  const worlds = args.worlds ? Number(args.worlds) : isSmoke ? 2 : 18;
+  const totalGens = args.generations ? Number(args.generations) : isSmoke ? 1 : 10;
+  const worlds = args.worlds ? Number(args.worlds) : isSmoke ? 2 : 14;
   const epochs = args.epochs ? Number(args.epochs) : isSmoke ? 2 : 12;
-  const totalHands = args.hands ? Number(args.hands) : isSmoke ? 32 : 36000;
+  const totalHands = args.hands ? Number(args.hands) : isSmoke ? 20 : 14000;
   const checkpointDir = path.resolve(args.checkpointDir ?? '.train-runs/tressette');
 
   const weightsDir = path.join(checkpointDir, 'weights');

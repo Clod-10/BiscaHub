@@ -1,6 +1,7 @@
 import type { AceDenariChoice, BiscaMatchState, CardInstance } from './biscaEngine';
 import {
   CARD_ID_TO_DECK_IDX,
+  DECK_SCORES,
   buildUnseenWinProbTable,
   cardScore,
   evaluateAceDenariEndgameSabotage,
@@ -840,8 +841,7 @@ function fillBiscaPlayQV4Prefix(
       else {
         let bestIdx = 39;
         for (let k = 0; k < 40; k++) {
-          const sc = k === 39 ? 10000 : ((k >= 30 ? 4 : k >= 20 ? 3 : k >= 10 ? 2 : 1) * 100 + ((k % 10) + 1));
-          if (sc >= ub) {
+          if (DECK_SCORES[k] >= ub) {
             bestIdx = k;
             break;
           }

@@ -49,7 +49,7 @@ OFFICIAL_PREVM_BASELINE = {
     "bisca": {"elo": 2174, "score": 0.59317, "ci95": 0.01445, "boards": 500},
 }
 
-DEFAULT_GENS = 12
+DEFAULT_GENS = 10
 DEFAULT_EVAL_SEC = {
     "cloud": {"tressette": 1200.0, "bisca": 480.0},
     "smoke": {"tressette": 30.0, "bisca": 20.0},
@@ -62,8 +62,8 @@ DEFAULT_CALIB_SEC = {
     "cloud": {"tressette": 600.0, "bisca": 480.0},
     "smoke": {"tressette": 20.0, "bisca": 15.0},
 }
-DEFAULT_DATA_G1_SEC = {"tressette": 25.0, "bisca_play": 25.0, "bisca_bid": 25.0}
-DEFAULT_DATA_GN_SEC = {"tressette": 180.0, "bisca_play": 120.0, "bisca_bid": 120.0}
+DEFAULT_DATA_G1_SEC = {"tressette": 1120.0, "bisca_play": 500.0, "bisca_bid": 1360.0}
+DEFAULT_DATA_GN_SEC = {"tressette": 2120.0, "bisca_play": 3190.0, "bisca_bid": 2420.0}
 
 MILESTONE_PATTERNS = [
     r"Avvio Maestro VM",
@@ -85,10 +85,10 @@ MILESTONE_RE = re.compile("|".join(MILESTONE_PATTERNS))
 TS_BRACKET_RE = re.compile(r"\[(\d{4}-\d{2}-\d{2}T[0-9:.]+(?:Z|[+-]\d{2}:?\d{2})?)\]")
 
 HEADER_TRESSETTE_RE = re.compile(
-    r"\[Tressette v[24]\]\s+profile=(\S+)(?:\s+arch=(\S+)|\s+trainer=(\S+))\s+workers=(\d+)\s+shards=(\d+)\s+worlds=(\d+)\s+gens=(\d+)"
+    r"\[Tressette v[24]\]\s+profile=(\S+)(?:\s+arch=(\S+)|\s+trainer=(\S+))\s+workers=(\d+)\s+shards=(\d+)\s+worlds=(\d+)\s+gens=(\d+)(?:.*?epochs=(\d+))?"
 )
 HEADER_BISCA_RE = re.compile(
-    r"\[Bisca v[24]\]\s+profile=(\S+)(?:\s+arch=(\S+)|\s+trainer=(\S+))\s+workers=(\d+)\s+shards=(\d+)\s+worlds=(\d+)\s+gens=(\d+)"
+    r"\[Bisca v[24]\]\s+profile=(\S+)(?:\s+arch=(\S+)|\s+trainer=(\S+))\s+workers=(\d+)\s+shards=(\d+)\s+worlds=(\d+)\s+gens=(\d+)(?:.*?epochs=(\d+))?"
 )
 TRESSETTE_GEN_RE = re.compile(
     r"=== Tressette (?:RL|v4) Generation (\d+)/(\d+) \((\d+) hands,"
@@ -721,6 +721,7 @@ def parse_train_log(game: str, log_path: Path, state_path: Path) -> Dict[str, An
     shards_per_gen = 62
     worlds = 12
     total_gens = DEFAULT_GENS
+    header_epochs: Optional[int] = None
 
     # Map (gen, phase) -> dict; phase is "play" for tressette, "play"/"bid" for bisca
     phases: Dict[Tuple[int, str], Dict[str, Any]] = {}
@@ -743,6 +744,8 @@ def parse_train_log(game: str, log_path: Path, state_path: Path) -> Dict[str, An
                 workers, shards_per_gen, worlds, total_gens = (
                     int(hm.group(4)), int(hm.group(5)), int(hm.group(6)), int(hm.group(7))
                 )
+                if hm.group(8):
+                    header_epochs = int(hm.group(8))
                 continue
             gm = TRESSETTE_GEN_RE.search(line)
             if gm:
@@ -762,7 +765,7 @@ def parse_train_log(game: str, log_path: Path, state_path: Path) -> Dict[str, An
                     "init": None,
                     "epochs": [],
                     "last_epoch": 0,
-                    "total_epochs": default_epochs_for_gen(cur_gen, profile),
+                    "total_epochs": header_epochs or default_epochs_for_gen(cur_gen, profile),
                     "train_sec": None,
                     "completed": False,
                 }
@@ -793,6 +796,8 @@ def parse_train_log(game: str, log_path: Path, state_path: Path) -> Dict[str, An
                 workers, shards_per_gen, worlds, total_gens = (
                     int(hm.group(4)), int(hm.group(5)), int(hm.group(6)), int(hm.group(7))
                 )
+                if hm.group(8):
+                    header_epochs = int(hm.group(8))
                 continue
             gm = BISCA_GEN_RE.search(line)
             if gm:
@@ -812,7 +817,7 @@ def parse_train_log(game: str, log_path: Path, state_path: Path) -> Dict[str, An
                     "init": None,
                     "epochs": [],
                     "last_epoch": 0,
-                    "total_epochs": default_epochs_for_gen(cur_gen, profile),
+                    "total_epochs": header_epochs or default_epochs_for_gen(cur_gen, profile),
                     "train_sec": None,
                     "completed": False,
                 }
@@ -899,6 +904,7 @@ def parse_train_log(game: str, log_path: Path, state_path: Path) -> Dict[str, An
         "shards_per_gen": max(1, shards_per_gen),
         "worlds": worlds,
         "total_gens": max(1, total_gens),
+        "header_epochs": header_epochs,
         "state_completed": state_completed,
         "state_partial_gen": state_partial_gen,
         "state_partial_play_done": state_partial_play_done,
@@ -1000,14 +1006,32 @@ def _estimate_phase_train_sec(
         rate = fallback_rate_from_elapsed
         is_proxy = True
 
+    # Fallback for v4 logs without total_pairs: average completed train_sec of same phase (or play proxy)
     if rate is None:
-        return None, True
+        done_times = [
+            float(r["train_sec"])
+            for (_, ph), r in phases.items()
+            if ph == phase and r.get("completed") and r.get("train_sec") is not None
+        ]
+        if done_times:
+            return sum(done_times) / len(done_times), False
+        if game == "bisca" and phase == "bid":
+            play_times = [
+                float(r["train_sec"])
+                for (_, ph), r in phases.items()
+                if ph == "play" and r.get("completed") and r.get("train_sec") is not None
+            ]
+            if play_times:
+                return sum(play_times) / len(play_times), True
+        if parsed.get("profile") == "smoke":
+            return 5.0, True
+        return 90.0, True
 
     # If this phase already knows its exact pair count, use it directly
     if rec and rec.get("total_pairs") and rec.get("total_epochs"):
         return rate * float(rec["total_pairs"]) * float(rec["total_epochs"]), is_proxy
 
-    proj_epochs = default_epochs_for_gen(gen, parsed["profile"])
+    proj_epochs = parsed.get("header_epochs") or default_epochs_for_gen(gen, parsed["profile"])
 
     # For gen >= 3, prefer average measured total_pairs from previous gen >= 3 phases of same type
     if gen >= 3:
@@ -1100,7 +1124,7 @@ def build_phase_history_lines(
             if rec.get("data_sec") is None:
                 out.append(f"Gen {g:2d}  : generazione dati     [shard {shards_done}/{shards_per_gen}]")
             else:
-                tot_ep = rec.get("total_epochs", default_epochs_for_gen(g, profile))
+                tot_ep = rec.get("total_epochs", parsed.get("header_epochs") or default_epochs_for_gen(g, profile))
                 out.append(f"Gen {g:2d}  : dati pronti ({rec['data_sec']:.1f}s)  [Ep 0/{tot_ep}]")
 
     return out

@@ -1217,36 +1217,8 @@ export function chooseTressetteMaestroPlay(
     stage1Rollouts = Math.min(stage1Rollouts, tune.maxRollouts);
   }
 
-  const rolloutWeightedSums = new Float64Array(candidates.length);
-  let totalWorldWeight = 0;
   const msBudget = tune?.forceBudgetMs ?? (isWorker ? (tune?.workerBudgetMs ?? 12) : 26);
   const minWorlds = hasBudget ? (useExactEndgame ? 16 : 10) : 24;
-
-  for (let w = 0; w < stage1Rollouts; w++) {
-    if (hasBudget && w >= minWorlds && Date.now() - startTime >= msBudget) break;
-    let detHands: FastCard[][];
-    let worldW: number;
-    if (useGuided) {
-      const guided = sampleGuidedDeterminizedHands(state, info, profile, rng);
-      detHands = guided.hands;
-      worldW = guided.weight;
-    } else {
-      detHands = sampleDeterminizedHands(state, info, rng);
-      worldW = computeWorldBayesianWeight(detHands, profile);
-    }
-    totalWorldWeight += worldW;
-
-    for (let cIdx = 0; cIdx < candidates.length; cIdx++) {
-      const pen = simulateMaestroHandRollout(
-        state,
-        info,
-        detHands,
-        candidates[cIdx].fc,
-        useExactEndgame
-      );
-      rolloutWeightedSums[cIdx] += pen * worldW;
-    }
-  }
 
   const is6Plus = info.playerCount >= 6;
   const initialHandSize = Math.max(1, Math.floor(40 / info.playerCount));
@@ -1271,10 +1243,45 @@ export function chooseTressetteMaestroPlay(
         : (tune?.qWeightMid ?? 0.24);
 
   const stage1Avg = new Float64Array(candidates.length);
-  const denom = Math.max(1e-6, totalWorldWeight);
-  for (let cIdx = 0; cIdx < candidates.length; cIdx++) {
-    const pimcScore = rolloutWeightedSums[cIdx] / denom + candidates[cIdx].heuristic * heuristicWeight;
-    stage1Avg[cIdx] = qWeight * candidates[cIdx].qVal + (1 - qWeight) * pimcScore;
+  if (useExactEndgame || is3CardEndgame || qWeight < 0.999) {
+    const rolloutWeightedSums = new Float64Array(candidates.length);
+    let totalWorldWeight = 0;
+
+    for (let w = 0; w < stage1Rollouts; w++) {
+      if (hasBudget && w >= minWorlds && Date.now() - startTime >= msBudget) break;
+      let detHands: FastCard[][];
+      let worldW: number;
+      if (useGuided) {
+        const guided = sampleGuidedDeterminizedHands(state, info, profile, rng);
+        detHands = guided.hands;
+        worldW = guided.weight;
+      } else {
+        detHands = sampleDeterminizedHands(state, info, rng);
+        worldW = computeWorldBayesianWeight(detHands, profile);
+      }
+      totalWorldWeight += worldW;
+
+      for (let cIdx = 0; cIdx < candidates.length; cIdx++) {
+        const pen = simulateMaestroHandRollout(
+          state,
+          info,
+          detHands,
+          candidates[cIdx].fc,
+          useExactEndgame
+        );
+        rolloutWeightedSums[cIdx] += pen * worldW;
+      }
+    }
+
+    const denom = Math.max(1e-6, totalWorldWeight);
+    for (let cIdx = 0; cIdx < candidates.length; cIdx++) {
+      const pimcScore = rolloutWeightedSums[cIdx] / denom + candidates[cIdx].heuristic * heuristicWeight;
+      stage1Avg[cIdx] = qWeight * candidates[cIdx].qVal + (1 - qWeight) * pimcScore;
+    }
+  } else {
+    for (let cIdx = 0; cIdx < candidates.length; cIdx++) {
+      stage1Avg[cIdx] = candidates[cIdx].qVal + candidates[cIdx].heuristic * heuristicWeight;
+    }
   }
 
   const rankedIndices = candidates.map((_, i) => i).sort((a, b) => stage1Avg[a] - stage1Avg[b]);

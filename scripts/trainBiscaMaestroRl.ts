@@ -6,39 +6,32 @@ import {
   DEFAULT_BISCA_RULES,
   playCard,
   submitDeclaration,
+  type AceDenariChoice,
   type BiscaMatchState,
   type CardInstance,
 } from '../src/games/bisca/biscaEngine';
 import {
-  CARD_ID_TO_DECK_IDX,
   buildSimBaseContext,
   buildUnseenWinProbTable,
   cardScore,
   chooseSmartBotDeclaration,
   chooseSmartBotPlay,
-  estimateImplicitDeclarationsFast,
   getCardsForCurrentRound,
   getForbiddenBid,
   getNextAliveIdx,
   getSeatOffsetFromLeader,
   getUnseenCards,
+  inferTableTrickUpperBounds,
   isAceDenari,
   listCandidateActions,
-  maxUnseenOpponentScore,
-  pickPlayoutMoveAvanzato,
   sampleOpponentHandsAvanzato,
   scoreMatchAwareOutcome,
-  simulateRestOfRound,
   sortHandAscInPlace,
   type SimCandidate,
 } from '../src/games/bisca/biscaAi';
 import {
   buildBiscaBayesianProfile,
-  chooseBiscaMaestroDeclaration,
-  chooseBiscaMaestroPlay,
   computeBiscaBayesianWorldWeight,
-  finishCurrentTrickAvanzato,
-  simulateRestOfRoundExact2,
   solveBiscaExact2Card,
   type BiscaMaestroNets,
 } from '../src/games/bisca/biscaMaestroAi';
@@ -49,8 +42,13 @@ import {
   extractAllMaestroPlayQFeatureVectorsV4,
   extractMaestroBidFeaturesV4,
   scoreMaestroBidsWithNet,
+  scoreMaestroPlayCandidatesWithQNet,
   scoreMaestroPlayCandidatesWithQNetV4,
 } from '../src/games/bisca/biscaMaestroRlFeatures';
+import {
+  MAESTRO_BID_WEIGHTS,
+  MAESTRO_PLAY_Q_WEIGHTS,
+} from '../src/games/bisca/biscaMaestroRlWeights';
 import {
   decodeQuantizedMlp,
   type DecodedMlp,
@@ -186,25 +184,118 @@ function loadCandidateNets(filePath: string | undefined): BiscaMaestroNets | nul
   };
 }
 
-function chooseRolloutPlayMove(
-  state: BiscaMatchState,
+function createFastBiscaRolloutState(
+  baseState: BiscaMatchState,
+  botIdx: number,
+  worldHands: readonly (readonly CardInstance[])[],
+  overrideDecls?: readonly (number | null)[]
+): BiscaMatchState {
+  const players = baseState.players.map((pl, i) => ({
+    ...pl,
+    hand: i === botIdx ? [...pl.hand] : [...(worldHands[i] ?? pl.hand)],
+    declaration: overrideDecls ? overrideDecls[i] : pl.declaration,
+  }));
+  return {
+    ...baseState,
+    players,
+    tableTrick: baseState.tableTrick.slice(),
+    playedInRound: (baseState.playedInRound ?? []).slice(),
+    roundTrickHistory: (baseState.roundTrickHistory ?? []).map((t) => t.slice()),
+    history: [],
+    awardEvents: [],
+    premoves: [],
+  };
+}
+
+function stepFastBiscaRollout(
+  sim: BiscaMatchState,
+  card: CardInstance,
+  aceChoice?: AceDenariChoice
+): void {
+  const n = sim.players.length;
+  const pIdx = sim.turnIndex;
+  const pl = sim.players[pIdx];
+  const rmIdx = pl.hand.findIndex((c) => c.id === card.id);
+  if (rmIdx < 0) {
+    throw new Error(`Fast Bisca rollout: card ${card.id} not found in seat ${pIdx}`);
+  }
+  const [removed] = pl.hand.splice(rmIdx, 1);
+  const played = {
+    playerId: pl.id,
+    card: removed,
+    ...(aceChoice ? { aceChoice } : {}),
+  };
+  sim.tableTrick.push(played);
+  if (!sim.playedInRound) sim.playedInRound = [];
+  sim.playedInRound.push(removed);
+
+  let activeTotal = 0;
+  const eliminated: boolean[] = new Array(n);
+  for (let i = 0; i < n; i++) {
+    const el = sim.players[i].eliminated;
+    eliminated[i] = el;
+    if (!el) activeTotal++;
+  }
+
+  if (sim.tableTrick.length < activeTotal) {
+    sim.turnIndex = getNextAliveIdx(eliminated, pIdx);
+    return;
+  }
+
+  let best = sim.tableTrick[0];
+  let bestScore = cardScore(best.card, best.aceChoice ?? 'max');
+  for (let i = 1; i < sim.tableTrick.length; i++) {
+    const cand = sim.tableTrick[i];
+    const sc = cardScore(cand.card, cand.aceChoice ?? 'max');
+    if (sc > bestScore) {
+      bestScore = sc;
+      best = cand;
+    }
+  }
+  const winnerIdx = sim.players.findIndex((p) => p.id === best.playerId);
+  sim.players[winnerIdx].tricksWon += 1;
+  if (!sim.roundTrickHistory) sim.roundTrickHistory = [];
+  sim.roundTrickHistory.push(sim.tableTrick.slice());
+  sim.tableTrick = [];
+  sim.turnIndex = winnerIdx;
+  sim.lastTrickWinnerId = best.playerId;
+
+  let anyLeft = false;
+  for (let i = 0; i < n; i++) {
+    if (!eliminated[i] && sim.players[i].hand.length > 0) {
+      anyLeft = true;
+      break;
+    }
+  }
+  if (!anyLeft) {
+    sim.phase = 'ROUND_SUMMARY';
+  }
+}
+
+function allAliveHandsAtMost2(sim: BiscaMatchState): boolean {
+  for (let i = 0; i < sim.players.length; i++) {
+    if (!sim.players[i].eliminated && sim.players[i].hand.length > 2) return false;
+  }
+  return true;
+}
+
+function chooseFastPlayMoveWithNet(
+  sim: BiscaMatchState,
   pIdx: number,
-  playNet: DecodedMlp | null,
-  rng: () => number,
-  eps: number
+  playNet: DecodedMlp
 ): SimCandidate {
-  const bot = state.players[pIdx];
+  const bot = sim.players[pIdx];
   const candidates = listCandidateActions(bot.hand);
   if (candidates.length <= 1) return candidates[0];
-  if (rng() < eps) return candidates[Math.floor(rng() * candidates.length)];
-  if (playNet && playNet.inputDim === MAESTRO_PLAY_Q_V4_DIM) {
-    const unseenSorted = getUnseenCards(state, bot.hand);
-    const activeCount = Math.max(2, state.players.filter((p) => !p.eliminated).length);
-    const winProbTable = buildUnseenWinProbTable(unseenSorted, Math.max(1, activeCount - 1));
-    const profile = buildBiscaBayesianProfile(state, pIdx);
-    const qVals = scoreMaestroPlayCandidatesWithQNetV4(
+  const unseenSorted = getUnseenCards(sim, bot.hand);
+  const activeCount = Math.max(2, sim.players.filter((p) => !p.eliminated).length);
+  const winProbTable = buildUnseenWinProbTable(unseenSorted, Math.max(1, activeCount - 1));
+  let qVals: Float64Array;
+  if (playNet.inputDim === MAESTRO_PLAY_Q_V4_DIM) {
+    const profile = buildBiscaBayesianProfile(sim, pIdx);
+    qVals = scoreMaestroPlayCandidatesWithQNetV4(
       playNet,
-      state,
+      sim,
       pIdx,
       candidates,
       unseenSorted,
@@ -212,64 +303,111 @@ function chooseRolloutPlayMove(
       profile.upperBounds,
       profile
     );
-    let bestIdx = 0;
-    for (let k = 1; k < qVals.length; k++) if (qVals[k] > qVals[bestIdx]) bestIdx = k;
-    return candidates[bestIdx];
+  } else {
+    const upperBounds = inferTableTrickUpperBounds(sim, pIdx);
+    qVals = scoreMaestroPlayCandidatesWithQNet(
+      playNet,
+      sim,
+      pIdx,
+      candidates,
+      unseenSorted,
+      winProbTable,
+      upperBounds
+    );
   }
+  let bestIdx = 0;
+  for (let k = 1; k < qVals.length; k++) {
+    if (qVals[k] > qVals[bestIdx]) bestIdx = k;
+  }
+  return candidates[bestIdx];
+}
 
-  const eliminated = state.players.map((p) => p.eliminated);
-  const activeTotal = eliminated.filter((e) => !e).length;
-  const seenMask = new Uint8Array(40);
-  for (const c of state.playedInRound ?? []) {
-    const idx = CARD_ID_TO_DECK_IDX.get(c.id);
-    if (idx !== undefined) seenMask[idx] = 1;
-  }
-  const trickScores: { playerIdx: number; score: number }[] = [];
-  for (const t of state.tableTrick) {
-    const idx = CARD_ID_TO_DECK_IDX.get(t.card.id);
-    if (idx !== undefined) seenMask[idx] = 1;
-    trickScores.push({
-      playerIdx: state.players.findIndex((p) => p.id === t.playerId),
-      score: cardScore(t.card, t.aceChoice ?? 'max'),
-    });
-  }
-  const remOpps = activeTotal - trickScores.length - 1;
-  let behindNeeds = false;
-  let cursor = pIdx;
-  for (let step = 0; step < remOpps; step++) {
-    cursor = getNextAliveIdx(eliminated, cursor);
-    if (state.players[cursor].tricksWon < (state.players[cursor].declaration ?? 0)) behindNeeds = true;
-  }
-  let totalRemNeed = 0;
-  let anyOppNeeds = false;
-  for (let i = 0; i < state.players.length; i++) {
-    if (!eliminated[i]) {
-      const need = Math.max(0, (state.players[i].declaration ?? 0) - state.players[i].tricksWon);
-      totalRemNeed += need;
-      if (i !== pIdx && need > 0) anyOppNeeds = true;
+function scoreFastBiscaTerminal(
+  sim: BiscaMatchState,
+  evalBotIdx: number,
+  decls: readonly number[],
+  isBidding: boolean
+): number {
+  const ivanUnavailable = sim.leggeIvanUsed || sim.rules.initialLives <= 1;
+  let oppLossSum = 0;
+  let oppEliminations = 0;
+  let oppDroppedToOne = 0;
+  for (let i = 0; i < sim.players.length; i++) {
+    const pl = sim.players[i];
+    if (pl.eliminated || i === evalBotIdx) continue;
+    const loss = Math.abs((decls[i] ?? 0) - pl.tricksWon);
+    oppLossSum += loss;
+    if (loss > 0) {
+      const livesAfter = pl.lives - loss;
+      if (livesAfter <= 0) {
+        if (ivanUnavailable) oppEliminations += 1;
+        else oppDroppedToOne += 1;
+      } else if (livesAfter === 1 && pl.lives > 1) {
+        oppDroppedToOne += 1;
+      }
     }
   }
-  const maxUnseen = maxUnseenOpponentScore(seenMask, bot.hand);
-  return pickPlayoutMoveAvanzato(
-    bot.hand,
-    bot.declaration ?? 0,
-    bot.tricksWon,
-    trickScores,
-    maxUnseen,
-    behindNeeds,
-    anyOppNeeds,
-    remOpps,
-    Math.max(1, activeTotal - 1),
-    totalRemNeed
+  return scoreMatchAwareOutcome(
+    sim.players[evalBotIdx].tricksWon,
+    decls[evalBotIdx] ?? 0,
+    sim.players[evalBotIdx].lives,
+    ivanUnavailable,
+    oppLossSum,
+    oppEliminations,
+    oppDroppedToOne,
+    isBidding
   );
 }
 
-function chooseBidPolicy(
+function rolloutBiscaFromPlaying(
+  sim: BiscaMatchState,
+  evalBotIdx: number,
+  decls: readonly number[],
+  activeCount: number,
+  activePlayNet: DecodedMlp,
+  isBidding: boolean
+): number {
+  let guard = 80;
+  while (guard-- > 0 && sim.phase === 'PLAYING') {
+    if (activeCount <= 6 && allAliveHandsAtMost2(sim)) {
+      const tScores = sim.tableTrick.map((t) => ({
+        playerIdx: sim.players.findIndex((p) => p.id === t.playerId),
+        score: cardScore(t.card, t.aceChoice ?? 'max'),
+      }));
+      return solveBiscaExact2Card(
+        sim,
+        evalBotIdx,
+        sim.players.map((p) => p.hand),
+        decls,
+        sim.players.map((p) => p.tricksWon),
+        tScores,
+        sim.turnIndex,
+        isBidding
+      );
+    }
+    const mv = chooseFastPlayMoveWithNet(sim, sim.turnIndex, activePlayNet);
+    stepFastBiscaRollout(sim, mv.card, mv.aceChoice);
+  }
+  return scoreFastBiscaTerminal(sim, evalBotIdx, decls, isBidding);
+}
+
+function chooseRolloutPlayMove(
   state: BiscaMatchState,
   pIdx: number,
-  nets: BiscaMaestroNets | null,
-  useSearch: boolean,
-  vsAvanzato: boolean,
+  playNet: DecodedMlp,
+  rng: () => number,
+  eps: number
+): SimCandidate {
+  const candidates = listCandidateActions(state.players[pIdx].hand);
+  if (candidates.length <= 1) return candidates[0];
+  if (rng() < eps) return candidates[Math.floor(rng() * candidates.length)];
+  return chooseFastPlayMoveWithNet(state, pIdx, playNet);
+}
+
+function chooseBidPolicyWithNet(
+  state: BiscaMatchState,
+  pIdx: number,
+  bidNet: DecodedMlp,
   rng: () => number,
   eps: number
 ): number {
@@ -284,50 +422,33 @@ function chooseBidPolicy(
     legalBids.push(b);
   }
   if (legalBids.length <= 1) return legalBids[0] ?? 0;
-  if (vsAvanzato) return chooseSmartBotDeclaration(state, bot.id, rng);
-  if (useSearch) {
-    // At Gen 1 (nets === null), undefined uses installed R2 Maestro as strong teacher!
-    return chooseBiscaMaestroDeclaration(
+  if (eps > 0 && rng() < eps) return legalBids[Math.floor(rng() * legalBids.length)];
+
+  const eliminated = state.players.map((p) => p.eliminated);
+  const actualLeadIdx = eliminated[state.leadPlayerIndex]
+    ? getNextAliveIdx(eliminated, state.dealerIndex)
+    : state.leadPlayerIndex;
+  const seatOffsetFromLeader = getSeatOffsetFromLeader(state.players, actualLeadIdx, pIdx);
+  const activeCount = eliminated.filter((e) => !e).length;
+  const unseen = getUnseenCards(state, bot.hand);
+  const winProbTable = buildUnseenWinProbTable(unseen, Math.max(1, activeCount - 1));
+  const scores = scoreMaestroBidsWithNet(
+    bidNet,
+    {
       state,
-      bot.id,
-      rng,
-      nets
-        ? {
-            ...nets,
-            tune: { forceBudgetMs: 6, maxRollouts: 32, bidRolloutScale: 0.5, playRolloutScale: 0.5, useExact2Card: true },
-          }
-        : { tune: { forceBudgetMs: 6, maxRollouts: 32, bidRolloutScale: 0.5, playRolloutScale: 0.5, useExact2Card: true } }
-    );
-  }
-  if (rng() < eps) return legalBids[Math.floor(rng() * legalBids.length)];
-  if (nets?.bid && nets.bid.inputDim === MAESTRO_BID_V4_DIM) {
-    const eliminated = state.players.map((p) => p.eliminated);
-    const actualLeadIdx = eliminated[state.leadPlayerIndex]
-      ? getNextAliveIdx(eliminated, state.dealerIndex)
-      : state.leadPlayerIndex;
-    const seatOffsetFromLeader = getSeatOffsetFromLeader(state.players, actualLeadIdx, pIdx);
-    const activeCount = eliminated.filter((e) => !e).length;
-    const unseen = getUnseenCards(state, bot.hand);
-    const winProbTable = buildUnseenWinProbTable(unseen, Math.max(1, activeCount - 1));
-    const scores = scoreMaestroBidsWithNet(
-      nets.bid,
-      {
-        state,
-        botIdx: pIdx,
-        cardsCount,
-        seatOffsetFromLeader,
-        isDealer: pIdx === state.dealerIndex,
-        forbidden,
-        unseenPool: unseen,
-        winProbTable,
-      },
-      legalBids
-    );
-    let bestIdx = 0;
-    for (let i = 1; i < scores.length; i++) if (scores[i] > scores[bestIdx]) bestIdx = i;
-    return legalBids[bestIdx];
-  }
-  return chooseBiscaMaestroDeclaration(state, bot.id, rng);
+      botIdx: pIdx,
+      cardsCount,
+      seatOffsetFromLeader,
+      isDealer: pIdx === state.dealerIndex,
+      forbidden,
+      unseenPool: unseen,
+      winProbTable,
+    },
+    legalBids
+  );
+  let bestIdx = 0;
+  for (let i = 1; i < scores.length; i++) if (scores[i] > scores[bestIdx]) bestIdx = i;
+  return legalBids[bestIdx];
 }
 
 function evalBiscaPlayWorld(
@@ -337,13 +458,12 @@ function evalBiscaPlayWorld(
   decls: number[],
   baseWon: number[],
   simBaseCtx: ReturnType<typeof buildSimBaseContext>,
-  act: SimCandidate
+  act: SimCandidate,
+  activePlayNet: DecodedMlp
 ): number {
   const eliminatedFlags = simBaseCtx.eliminated;
   const activeCount = simBaseCtx.activeTotal;
   const cardsLeft = hands[botIdx].length;
-  const botLives = state.players[botIdx].lives;
-  const ivanUnavailable = state.leggeIvanUsed || state.rules.initialLives <= 1;
   const nextAfterBot = getNextAliveIdx(eliminatedFlags, botIdx);
 
   if (cardsLeft <= 2 && activeCount <= 6) {
@@ -355,178 +475,59 @@ function evalBiscaPlayWorld(
     return solveBiscaExact2Card(state, botIdx, cHands, decls, baseWon, tScores, nextAfterBot, false);
   }
 
-  if (cardsLeft === 3 && activeCount <= 6) {
-    const cHands = hands.map((h) => [...h]);
-    const rm = cHands[botIdx].findIndex((c) => c.id === act.card.id);
-    if (rm >= 0) cHands[botIdx].splice(rm, 1);
-    const tScores = simBaseCtx.baseTrickScores.slice();
-    tScores.push({ playerIdx: botIdx, score: cardScore(act.card, act.aceChoice ?? 'max') });
-    const afterT1 = finishCurrentTrickAvanzato(
-      state,
-      cHands,
-      decls,
-      baseWon,
-      tScores,
-      nextAfterBot,
-      simBaseCtx.baseSeenMask
-    );
-    return solveBiscaExact2Card(
-      state,
-      botIdx,
-      afterT1.hands,
-      decls,
-      afterT1.won,
-      [],
-      afterT1.winnerIdx,
-      false
-    );
-  }
-
-  if (activeCount <= 6) {
-    return simulateRestOfRoundExact2(
-      state,
-      botIdx,
-      botIdx,
-      hands,
-      decls,
-      act,
-      false,
-      simBaseCtx
-    );
-  }
-
-  const outcome = simulateRestOfRound(
-    state,
-    botIdx,
-    botIdx,
-    hands,
-    decls,
-    act,
-    false,
-    true,
-    simBaseCtx
-  );
-  return scoreMatchAwareOutcome(
-    outcome.botWon,
-    outcome.botDecl,
-    botLives,
-    ivanUnavailable,
-    outcome.oppLossSum,
-    outcome.oppEliminations,
-    outcome.oppDroppedToOne,
-    false
-  );
+  const sim = createFastBiscaRolloutState(state, botIdx, hands, decls);
+  stepFastBiscaRollout(sim, act.card, act.aceChoice);
+  return rolloutBiscaFromPlaying(sim, botIdx, decls, activeCount, activePlayNet, false);
 }
 
 function evalBiscaBidWorld(
   state: BiscaMatchState,
   botIdx: number,
-  actualLeadIdx: number,
   hands: CardInstance[][],
-  baseDecls: number[],
   candidateBid: number,
   cardsCount: number,
-  simBaseCtx: ReturnType<typeof buildSimBaseContext>,
-  dealerRawEst: number,
-  dealerNeedsForbiddenCheck: boolean
+  activeCount: number,
+  activeBidNet: DecodedMlp,
+  activePlayNet: DecodedMlp,
+  rng: () => number
 ): number {
-  const decls = [...baseDecls];
-  decls[botIdx] = candidateBid;
-  if (dealerNeedsForbiddenCheck) {
-    let sumWithoutDealer = 0;
-    for (let idx = 0; idx < decls.length; idx++) {
-      if (!state.players[idx].eliminated && idx !== state.dealerIndex) {
-        sumWithoutDealer += decls[idx];
-      }
-    }
-    const dealerForbidden = cardsCount - sumWithoutDealer;
-    if (decls[state.dealerIndex] === dealerForbidden) {
-      if (dealerForbidden <= 0) {
-        decls[state.dealerIndex] = 1;
-      } else if (dealerForbidden >= cardsCount) {
-        decls[state.dealerIndex] = Math.max(0, cardsCount - 1);
-      } else {
-        decls[state.dealerIndex] =
-          dealerRawEst >= dealerForbidden ? dealerForbidden + 1 : dealerForbidden - 1;
-      }
+  const sim = createFastBiscaRolloutState(state, botIdx, hands);
+  const eliminated = sim.players.map((p) => p.eliminated);
+  sim.players[botIdx].declaration = candidateBid;
+  let allDeclared = sim.players.every((p) => p.eliminated || p.declaration !== null);
+  let cursor = getNextAliveIdx(eliminated, botIdx);
+
+  let bidGuard = 16;
+  while (bidGuard-- > 0 && !allDeclared) {
+    sim.turnIndex = cursor;
+    const b = chooseBidPolicyWithNet(sim, cursor, activeBidNet, rng, 0);
+    sim.players[cursor].declaration = b;
+    allDeclared = sim.players.every((p) => p.eliminated || p.declaration !== null);
+    if (!allDeclared) {
+      cursor = getNextAliveIdx(eliminated, cursor);
     }
   }
 
-  const zeroWon = new Array<number>(state.players.length).fill(0);
-  if (cardsCount === 2 && simBaseCtx.activeTotal <= 6) {
-    return solveBiscaExact2Card(state, botIdx, hands, decls, zeroWon, [], actualLeadIdx, true);
-  }
+  const decls = sim.players.map((p) => (p.eliminated ? 0 : p.declaration ?? 0));
+  const firstPlayer = getNextAliveIdx(eliminated, sim.dealerIndex);
+  sim.phase = 'PLAYING';
+  sim.turnIndex = firstPlayer;
 
-  const leaderHand = hands[actualLeadIdx];
-  if (!leaderHand || leaderHand.length === 0) return 0;
-
-  let totalRemNeed = 0;
-  let anyOppNeeds = false;
-  for (let i = 0; i < state.players.length; i++) {
-    if (!simBaseCtx.eliminated[i]) {
-      const needI = Math.max(0, decls[i]);
-      totalRemNeed += needI;
-      if (i !== actualLeadIdx && needI > 0) anyOppNeeds = true;
-    }
-  }
-  let maxUnseen = -1;
-  for (let p = 0; p < hands.length; p++) {
-    if (p === actualLeadIdx || simBaseCtx.eliminated[p]) continue;
-    const oh = hands[p];
-    if (oh.length > 0) {
-      const sc = cardScore(oh[oh.length - 1], 'max');
-      if (sc > maxUnseen) maxUnseen = sc;
-    }
-  }
-  const leadMove = pickPlayoutMoveAvanzato(
-    leaderHand,
-    decls[actualLeadIdx] ?? 0,
-    0,
-    [],
-    maxUnseen,
-    true,
-    anyOppNeeds,
-    Math.max(0, simBaseCtx.activeTotal - 1),
-    Math.max(1, simBaseCtx.activeTotal - 1),
-    totalRemNeed,
-    true
-  );
-
-  if (simBaseCtx.activeTotal <= 6) {
-    return simulateRestOfRoundExact2(
-      state,
-      actualLeadIdx,
+  if (cardsCount === 2 && activeCount <= 6) {
+    const zeroWon = new Array<number>(sim.players.length).fill(0);
+    return solveBiscaExact2Card(
+      sim,
       botIdx,
-      hands,
+      sim.players.map((p) => p.hand),
       decls,
-      leadMove,
-      true,
-      simBaseCtx
+      zeroWon,
+      [],
+      firstPlayer,
+      true
     );
   }
 
-  const outcome = simulateRestOfRound(
-    state,
-    actualLeadIdx,
-    botIdx,
-    hands,
-    decls,
-    leadMove,
-    false,
-    true,
-    simBaseCtx
-  );
-  const ivanUnavailable = state.leggeIvanUsed || state.rules.initialLives <= 1;
-  return scoreMatchAwareOutcome(
-    outcome.botWon,
-    candidateBid,
-    state.players[botIdx].lives,
-    ivanUnavailable,
-    outcome.oppLossSum,
-    outcome.oppEliminations,
-    outcome.oppDroppedToOne,
-    true
-  );
+  return rolloutBiscaFromPlaying(sim, botIdx, decls, activeCount, activePlayNet, true);
 }
 
 function runWorkerShard(args: Record<string, string>): void {
@@ -539,6 +540,9 @@ function runWorkerShard(args: Record<string, string>): void {
   const outPath = args.out;
   if (!outPath) throw new Error('--out is required for --worker');
 
+  const v3BidNet = decodeQuantizedMlp(MAESTRO_BID_WEIGHTS);
+  const v3PlayNet = decodeQuantizedMlp(MAESTRO_PLAY_Q_WEIGHTS);
+
   const curNets: BiscaMaestroNets | null = loadCandidateNets(args.curCandidate) ?? (
     args.playJson ? {} : null
   );
@@ -546,13 +550,9 @@ function runWorkerShard(args: Record<string, string>): void {
     const pRaw = loadJson<QuantizedMlpWeights>(args.playJson);
     if (pRaw) curNets.play = decodeQuantizedMlp(pRaw);
   }
-  const searchTune = {
-    forceBudgetMs: 6,
-    maxRollouts: 32,
-    bidRolloutScale: 0.5,
-    playRolloutScale: 0.5,
-    useExact2Card: true,
-  };
+  const activeBidNet = curNets?.bid ?? v3BidNet;
+  const activePlayNet = curNets?.play ?? v3PlayNet;
+
   const leagueList: BiscaMaestroNets[] = [];
   if (args.leagueFiles) {
     for (const fp of args.leagueFiles.split(',')) {
@@ -571,12 +571,18 @@ function runWorkerShard(args: Record<string, string>): void {
     let state = createRandomBiscaRoundState(rng);
     const n = state.players.length;
     const modeRoll = rng();
-    const useSearchSelf = modeRoll < 0.45;
-    const useLeague = !useSearchSelf && modeRoll < 0.70 && leagueList.length > 0;
-    const vsAvanzato = !useSearchSelf && !useLeague;
-    const leagueNets = useLeague ? leagueList[Math.floor(rng() * leagueList.length)] : null;
+    // 55% self-play, 20% historical league (fallback v3 on Gen 1-2), 15% explicit v3, 10% Avanzato
+    const isSelfPlay = modeRoll < 0.55;
+    const useLeague = !isSelfPlay && modeRoll < 0.75;
+    const useV3Opp = !isSelfPlay && !useLeague && modeRoll < 0.90;
+    const vsAvanzato = !isSelfPlay && !useLeague && !useV3Opp;
+    const leagueNets =
+      useLeague && leagueList.length > 0
+        ? leagueList[Math.floor(rng() * leagueList.length)]
+        : { bid: v3BidNet, play: v3PlayNet };
     const heroIdx = Math.floor(rng() * n);
     const cardsCount = getCardsForCurrentRound(state);
+    const sampleOffset = Math.floor(rng() * 2);
 
     // 1. BIDDING phase
     let bidGuard = 24;
@@ -592,7 +598,13 @@ function runWorkerShard(args: Record<string, string>): void {
         legalBids.push(b);
       }
 
-      if (phase === 'bid' && pIdx === heroIdx && legalBids.length >= 2) {
+      const shouldSampleBid =
+        phase === 'bid' &&
+        legalBids.length >= 2 &&
+        (pIdx === heroIdx || (isSelfPlay && rng() < 0.15));
+
+      let chosenBid: number | null = null;
+      if (shouldSampleBid) {
         const eliminated = state.players.map((p) => p.eliminated);
         const actualLeadIdx = eliminated[state.leadPlayerIndex]
           ? getNextAliveIdx(eliminated, state.dealerIndex)
@@ -602,36 +614,11 @@ function runWorkerShard(args: Record<string, string>): void {
         const activeCount = eliminated.filter((e) => !e).length;
         const winProbTable = buildUnseenWinProbTable(unseenSorted, Math.max(1, activeCount - 1));
         const profile = buildBiscaBayesianProfile(state, pIdx);
-
-        const simBaseCtx = buildSimBaseContext(state);
         const trueHands = state.players.map((pl) => pl.hand);
-        const trueBaseDecls = estimateImplicitDeclarationsFast(state, trueHands, unseenSorted, winProbTable);
-        const dealerNeedsForbiddenCheck =
-          cardsCount > 1 &&
-          state.dealerIndex >= 0 &&
-          state.dealerIndex < state.players.length &&
-          !state.players[state.dealerIndex].eliminated &&
-          state.players[state.dealerIndex].declaration === null &&
-          state.dealerIndex !== pIdx;
-        const calcDealerRawEst = (handsArr: CardInstance[][]): number => {
-          if (!dealerNeedsForbiddenCheck) return 0;
-          const dHand = handsArr[state.dealerIndex];
-          let est = 0;
-          for (let d = 0; d < dHand.length; d++) {
-            const c = dHand[d];
-            if (isAceDenari(c)) est += dHand.length >= 2 ? 0.72 : 0.95;
-            else {
-              const dIdx = CARD_ID_TO_DECK_IDX.get(c.id);
-              if (dIdx !== undefined) est += winProbTable[dIdx];
-            }
-          }
-          return est;
-        };
-        const trueDealerRawEst = calcDealerRawEst(trueHands);
 
         const flatFeats = new Float32Array(legalBids.length * MAESTRO_BID_V4_DIM);
         const targets = new Float32Array(legalBids.length);
-        const worlds: { hands: CardInstance[][]; baseDecls: number[]; dealerRawEst: number; weight: number }[] = [];
+        const worlds: { hands: CardInstance[][]; weight: number }[] = [];
         for (let w = 0; w < worldsK - 1; w++) {
           const sampled = sampleOpponentHandsAvanzato(state, pIdx, unseenSorted, rng, profile.upperBounds);
           const ww = computeBiscaBayesianWorldWeight(
@@ -643,15 +630,11 @@ function runWorkerShard(args: Record<string, string>): void {
             sampled.usedPureUniform,
             profile
           );
-          const baseDecls = estimateImplicitDeclarationsFast(state, sampled.hands, unseenSorted, winProbTable);
-          worlds.push({
-            hands: sampled.hands,
-            baseDecls,
-            dealerRawEst: calcDealerRawEst(sampled.hands),
-            weight: ww,
-          });
+          worlds.push({ hands: sampled.hands, weight: ww });
         }
 
+        let bestIdx = 0;
+        let bestY = -Infinity;
         for (let k = 0; k < legalBids.length; k++) {
           const b = legalBids[k];
           const fVec = extractMaestroBidFeaturesV4({
@@ -670,14 +653,13 @@ function runWorkerShard(args: Record<string, string>): void {
           const trueVal = evalBiscaBidWorld(
             state,
             pIdx,
-            actualLeadIdx,
             trueHands,
-            trueBaseDecls,
             b,
             cardsCount,
-            simBaseCtx,
-            trueDealerRawEst,
-            dealerNeedsForbiddenCheck
+            activeCount,
+            activeBidNet,
+            activePlayNet,
+            rng
           );
           let wSum = 1.0;
           let vSum = trueVal;
@@ -686,40 +668,47 @@ function runWorkerShard(args: Record<string, string>): void {
               evalBiscaBidWorld(
                 state,
                 pIdx,
-                actualLeadIdx,
                 dw.hands,
-                dw.baseDecls,
                 b,
                 cardsCount,
-                simBaseCtx,
-                dw.dealerRawEst,
-                dealerNeedsForbiddenCheck
+                activeCount,
+                activeBidNet,
+                activePlayNet,
+                rng
               ) * dw.weight;
             wSum += dw.weight;
           }
-          targets[k] = vSum / wSum / MAESTRO_BISCA_TARGET_SCALE;
+          const y = vSum / wSum / MAESTRO_BISCA_TARGET_SCALE;
+          targets[k] = y;
+          if (y > bestY) {
+            bestY = y;
+            bestIdx = k;
+          }
         }
         groups.push({ m: legalBids.length, features: flatFeats, targets });
+
+        if (isSelfPlay || pIdx === heroIdx) {
+          chosenBid = rng() < eps ? legalBids[Math.floor(rng() * legalBids.length)] : legalBids[bestIdx];
+        }
       }
 
-      const oppUseAv = vsAvanzato && pIdx !== heroIdx;
-      const oppUseLeague = useLeague && pIdx !== heroIdx && leagueNets !== null;
-      const chosenBid = chooseBidPolicy(
-        state,
-        pIdx,
-        oppUseLeague ? { ...leagueNets, tune: searchTune } : curNets,
-        useSearchSelf && pIdx === heroIdx,
-        oppUseAv,
-        rng,
-        pIdx === heroIdx ? eps : 0
-      );
+      if (chosenBid === null) {
+        if (vsAvanzato && pIdx !== heroIdx) {
+          chosenBid = chooseSmartBotDeclaration(state, bot.id, rng);
+        } else if (useV3Opp && pIdx !== heroIdx) {
+          chosenBid = chooseBidPolicyWithNet(state, pIdx, v3BidNet, rng, 0.02);
+        } else if (useLeague && pIdx !== heroIdx) {
+          chosenBid = chooseBidPolicyWithNet(state, pIdx, leagueNets.bid ?? v3BidNet, rng, 0.03);
+        } else {
+          chosenBid = chooseBidPolicyWithNet(state, pIdx, activeBidNet, rng, pIdx === heroIdx ? eps : 0);
+        }
+      }
       state = submitDeclaration(state, bot.id, chosenBid);
     }
 
     // 2. PLAYING phase
     let playGuard = 80;
     while (playGuard-- > 0 && state.phase === 'PLAYING') {
-
       const pIdx = state.turnIndex;
       const bot = state.players[pIdx];
       const candidates = listCandidateActions(bot.hand);
@@ -730,9 +719,13 @@ function runWorkerShard(args: Record<string, string>): void {
         continue;
       }
 
+      const cardsLeft = bot.hand.length;
       const shouldSamplePlay =
-        phase === 'play' && (pIdx === heroIdx || (useSearchSelf && rng() < 0.25));
+        phase === 'play' &&
+        (cardsLeft % 2 === sampleOffset || cardsLeft <= 2) &&
+        (pIdx === heroIdx || (isSelfPlay && rng() < 0.16));
 
+      let chosen: { cardId: string; aceChoice?: 'max' | 'min' } | null = null;
       if (shouldSamplePlay) {
         const unseenSorted = getUnseenCards(state, bot.hand);
         const activeCount = Math.max(2, state.players.filter((p) => !p.eliminated).length);
@@ -770,6 +763,8 @@ function runWorkerShard(args: Record<string, string>): void {
           worlds.push({ hands: sampled.hands, weight: ww });
         }
 
+        let bestIdx = 0;
+        let bestY = -Infinity;
         for (let k = 0; k < candidates.length; k++) {
           flatFeats.set(featVecs[k], k * MAESTRO_PLAY_Q_V4_DIM);
           const cand = candidates[k];
@@ -780,7 +775,8 @@ function runWorkerShard(args: Record<string, string>): void {
             knownDecls,
             baseWon,
             simBaseCtx,
-            cand
+            cand,
+            activePlayNet
           );
           let wSum = 1.0;
           let vSum = trueVal;
@@ -793,35 +789,39 @@ function runWorkerShard(args: Record<string, string>): void {
                 knownDecls,
                 baseWon,
                 simBaseCtx,
-                cand
+                cand,
+                activePlayNet
               ) * dw.weight;
             wSum += dw.weight;
           }
-          targets[k] = vSum / wSum / MAESTRO_BISCA_TARGET_SCALE;
+          const y = vSum / wSum / MAESTRO_BISCA_TARGET_SCALE;
+          targets[k] = y;
+          if (y > bestY) {
+            bestY = y;
+            bestIdx = k;
+          }
         }
         groups.push({ m: candidates.length, features: flatFeats, targets });
+
+        if (isSelfPlay || pIdx === heroIdx) {
+          const pick = rng() < eps ? candidates[Math.floor(rng() * candidates.length)] : candidates[bestIdx];
+          chosen = { cardId: pick.card.id, aceChoice: pick.aceChoice };
+        }
       }
 
-      let chosen: { cardId: string; aceChoice?: 'max' | 'min' };
-      if (vsAvanzato && pIdx !== heroIdx) {
-        chosen = chooseSmartBotPlay(state, bot.id);
-      } else if (useLeague && pIdx !== heroIdx && leagueNets) {
-        chosen = chooseBiscaMaestroPlay(state, bot.id, { ...leagueNets, tune: searchTune }, rng);
-      } else if (useSearchSelf && pIdx === heroIdx) {
-        chosen = chooseBiscaMaestroPlay(
-          state,
-          bot.id,
-          curNets
-            ? {
-                ...curNets,
-                tune: searchTune,
-              }
-            : { tune: searchTune },
-          rng
-        );
-      } else {
-        const mv = chooseRolloutPlayMove(state, pIdx, curNets?.play ?? null, rng, pIdx === heroIdx ? eps : 0);
-        chosen = { cardId: mv.card.id, aceChoice: mv.aceChoice };
+      if (!chosen) {
+        if (vsAvanzato && pIdx !== heroIdx) {
+          chosen = chooseSmartBotPlay(state, bot.id);
+        } else if (useV3Opp && pIdx !== heroIdx) {
+          const mv = chooseRolloutPlayMove(state, pIdx, v3PlayNet, rng, 0.02);
+          chosen = { cardId: mv.card.id, aceChoice: mv.aceChoice };
+        } else if (useLeague && pIdx !== heroIdx) {
+          const mv = chooseRolloutPlayMove(state, pIdx, leagueNets.play ?? v3PlayNet, rng, 0.03);
+          chosen = { cardId: mv.card.id, aceChoice: mv.aceChoice };
+        } else {
+          const mv = chooseRolloutPlayMove(state, pIdx, activePlayNet, rng, pIdx === heroIdx ? eps : 0);
+          chosen = { cardId: mv.card.id, aceChoice: mv.aceChoice };
+        }
       }
       state = playCard(state, bot.id, chosen.cardId, chosen.aceChoice);
       if (state.phase === 'TRICK_COMPLETE') state = advanceAfterTrick(state);
@@ -832,7 +832,7 @@ function runWorkerShard(args: Record<string, string>): void {
 }
 
 function buildReplayArg(shardsRoot: string, gen: number, prefix: string): string {
-  const replayFracs = [0.35, 0.22, 0.14, 0.10];
+  const replayFracs = [0.40, 0.25, 0.15, 0.10];
   const parts: string[] = [];
   for (let off = 1; off <= replayFracs.length; off++) {
     const rg = gen - off;
@@ -853,11 +853,11 @@ async function runMaster(args: Record<string, string>): Promise<void> {
   const trainer = (args.trainer === 'ts' ? 'ts' : 'torch') as 'torch' | 'ts';
   const isSmoke = profile === 'smoke';
   const workers = Math.max(1, Number(args.workers ?? defaultWorkers()));
-  const totalGens = args.generations ? Number(args.generations) : isSmoke ? 1 : 12;
-  const worlds = args.worlds ? Number(args.worlds) : isSmoke ? 2 : 18;
+  const totalGens = args.generations ? Number(args.generations) : isSmoke ? 1 : 10;
+  const worlds = args.worlds ? Number(args.worlds) : isSmoke ? 2 : 14;
   const epochs = args.epochs ? Number(args.epochs) : isSmoke ? 2 : 12;
-  const playRounds = args.rounds ? Number(args.rounds) : isSmoke ? 40 : 32000;
-  const bidRounds = args.rounds ? Number(args.rounds) : isSmoke ? 40 : 32000;
+  const playRounds = args.rounds ? Number(args.rounds) : isSmoke ? 24 : 16000;
+  const bidRounds = args.rounds ? Number(args.rounds) : isSmoke ? 24 : 16000;
   const checkpointDir = path.resolve(args.checkpointDir ?? '.train-runs/bisca');
 
   const weightsDir = path.join(checkpointDir, 'weights');
