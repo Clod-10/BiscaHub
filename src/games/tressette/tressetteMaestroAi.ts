@@ -24,6 +24,7 @@ import {
 import {
   decodeQuantizedMlp,
   scoreTressetteCandidatesWithQNet,
+  scoreTressetteWorldValue,
   type DecodedMlp,
 } from './tressetteRlFeatures';
 import { TRESSETTE_Q_WEIGHTS } from './tressetteRlWeights';
@@ -410,7 +411,7 @@ function pickMaestroRolloutCard(
  * Recursive simulator for Maestro rollouts & exact endgame bot branching,
  * scoring terminal states with `scoreMaestroTerminalHand`.
  */
-function simulateMaestroFromMidTrick(
+export function simulateMaestroFromMidTrick(
   state: TressetteMatchState,
   info: PublicTableKnowledge,
   hands: FastCard[][],
@@ -540,7 +541,7 @@ function simulateMaestroFromMidTrick(
   return scoreMaestroTerminalHand(state, info, handThirds, lastTrickWinnerIdx);
 }
 
-function simulateMaestroHandRollout(
+export function simulateMaestroHandRollout(
   state: TressetteMatchState,
   info: PublicTableKnowledge,
   baseHands: FastCard[][],
@@ -611,6 +612,186 @@ function simulateMaestroHandRollout(
 }
 
 /**
+ * Importance-sampled Bayesian determinization for Tressette Maestro v4:
+ * Places unseen Asso di Bastoni first using public `noAssoBastoniLikely` odds
+ * (strictly respecting void masks), assigns remaining unseen cards via void-strict MRV,
+ * and multiplies by the exact importance-sampling ratio (`priorProb / proposalProb`)
+ * times `computeWorldBayesianWeight`. Falls back safely to `sampleDeterminizedHands`.
+ */
+export function sampleGuidedDeterminizedHands(
+  state: TressetteMatchState,
+  info: PublicTableKnowledge,
+  profile: TressetteBayesianProfile,
+  rng: () => number
+): { hands: FastCard[][]; weight: number } {
+  if (!info.assoBastoniUnseen) {
+    const hands = sampleDeterminizedHands(state, info, rng);
+    return { hands, weight: computeWorldBayesianWeight(hands, profile) };
+  }
+
+  const n = info.playerCount;
+  const botIdx = info.botIdx;
+  const bastoniBit = 1 << BASTONI_IDX;
+  const assoCard = info.unseenCards.find((c) => c.isAssoBastoni);
+  if (!assoCard) {
+    const hands = sampleDeterminizedHands(state, info, rng);
+    return { hands, weight: computeWorldBayesianWeight(hands, profile) };
+  }
+
+  let priorSum = 0;
+  let propSum = 0;
+  const elig: number[] = [];
+  const priors: number[] = [];
+  const props: number[] = [];
+  for (let i = 0; i < n; i++) {
+    if (i === botIdx || info.handLengths[i] <= 0) continue;
+    if ((info.knownVoidMask[i] & bastoniBit) !== 0) continue;
+    const cap = info.handLengths[i];
+    const pFactor = profile.noAssoBastoniLikely[i] ? 0.14 : 1.0;
+    elig.push(i);
+    priors.push(cap);
+    props.push(cap * pFactor);
+    priorSum += cap;
+    propSum += cap * pFactor;
+  }
+
+  if (elig.length === 0 || propSum <= 0 || priorSum <= 0) {
+    const hands = sampleDeterminizedHands(state, info, rng);
+    return { hands, weight: computeWorldBayesianWeight(hands, profile) };
+  }
+
+  let r = rng() * propSum;
+  let pickedSlot = elig.length - 1;
+  for (let k = 0; k < elig.length; k++) {
+    r -= props[k];
+    if (r <= 0) {
+      pickedSlot = k;
+      break;
+    }
+  }
+  const chosenHolder = elig[pickedSlot];
+  const priorProb = priors[pickedSlot] / priorSum;
+  const propProb = props[pickedSlot] / propSum;
+  const isRatio = priorProb / Math.max(1e-6, propProb);
+
+  // Assign remaining unseen cards with reduced capacity for chosenHolder & without assoCard
+  const reducedHandLengths = new Int32Array(info.handLengths);
+  reducedHandLengths[chosenHolder] = Math.max(0, reducedHandLengths[chosenHolder] - 1);
+  const reducedUnseen = info.unseenCards.filter((c) => !c.isAssoBastoni);
+  const reducedInfo: PublicTableKnowledge = {
+    ...info,
+    handLengths: reducedHandLengths,
+    unseenCards: reducedUnseen,
+    assoBastoniUnseen: false,
+  };
+  const hands = sampleDeterminizedHands(state, reducedInfo, rng);
+  if (hands[chosenHolder].length >= info.handLengths[chosenHolder]) {
+    // Fallback if synthetic hand capacity prevented insertion
+    const fallback = sampleDeterminizedHands(state, info, rng);
+    return { hands: fallback, weight: computeWorldBayesianWeight(fallback, profile) };
+  }
+  hands[chosenHolder].push(assoCard);
+
+  const rawW = isRatio * computeWorldBayesianWeight(hands, profile);
+  const weight = Math.max(0.05, Math.min(4.0, Number.isFinite(rawW) ? rawW : 1.0));
+  return { hands, weight };
+}
+
+/**
+ * Finishes only the current trick on `baseHands` after `botIdx` plays `candidateCard`,
+ * returning the post-trick state snapshot ready for `scoreTressetteWorldValue` (or rollout).
+ */
+export function advanceMaestroTrick1ToEnd(
+  state: TressetteMatchState,
+  info: PublicTableKnowledge,
+  baseHands: FastCard[][],
+  candidateCard: FastCard
+): {
+  hands: FastCard[][];
+  handThirds: Int32Array;
+  winnerIdx: number;
+  assoBastoniOut: boolean;
+} {
+  const n = info.playerCount;
+  const botIdx = info.botIdx;
+  const hands: FastCard[][] = baseHands.map((h) => [...h]);
+  const handThirds = new Int32Array(n);
+  for (let i = 0; i < n; i++) handThirds[i] = state.players[i].handThirds;
+
+  let assoBastoniOut = info.assoBastoniUnseen || info.assoBastoniInMyHand;
+  let trickLen = state.tableTrick.length;
+  let leadSuitIdx = -1;
+  let winningPower = -1;
+  let winningIdx = -1;
+  let currentTrickThirds = 0;
+
+  if (trickLen > 0) {
+    const first = toFastCard(state.tableTrick[0].card);
+    leadSuitIdx = first.suitIdx;
+    winningPower = first.power;
+    winningIdx = state.players.findIndex((p) => p.id === state.tableTrick[0].playerId);
+    currentTrickThirds = first.thirds;
+    if (first.isAssoBastoni) assoBastoniOut = false;
+    for (let k = 1; k < trickLen; k++) {
+      const fc = toFastCard(state.tableTrick[k].card);
+      currentTrickThirds += fc.thirds;
+      if (fc.isAssoBastoni) assoBastoniOut = false;
+      if (fc.suitIdx === leadSuitIdx && fc.power > winningPower) {
+        winningPower = fc.power;
+        winningIdx = state.players.findIndex((p) => p.id === state.tableTrick[k].playerId);
+      }
+    }
+  }
+
+  const botHand = hands[botIdx];
+  const candPos = botHand.findIndex((c) => c.deckIdx === candidateCard.deckIdx);
+  if (candPos !== -1) botHand.splice(candPos, 1);
+  if (trickLen === 0) {
+    leadSuitIdx = candidateCard.suitIdx;
+    winningPower = candidateCard.power;
+    winningIdx = botIdx;
+  } else if (candidateCard.suitIdx === leadSuitIdx && candidateCard.power > winningPower) {
+    winningPower = candidateCard.power;
+    winningIdx = botIdx;
+  }
+  currentTrickThirds += candidateCard.thirds;
+  if (candidateCard.isAssoBastoni) assoBastoniOut = false;
+  trickLen++;
+
+  let turnIdx = getNextTressettePlayerIndex(n, botIdx);
+  while (trickLen < n) {
+    const hand = hands[turnIdx];
+    if (hand.length === 0) break;
+    const remAfter = n - 1 - trickLen;
+    const pickPos = pickMaestroRolloutCard(
+      hand,
+      turnIdx,
+      leadSuitIdx,
+      winningPower,
+      state.trickIndex,
+      remAfter,
+      currentTrickThirds,
+      assoBastoniOut,
+      handThirds,
+      info
+    );
+    const played = hand[pickPos];
+    hand.splice(pickPos, 1);
+    if (played.suitIdx === leadSuitIdx && played.power > winningPower) {
+      winningPower = played.power;
+      winningIdx = turnIdx;
+    }
+    currentTrickThirds += played.thirds;
+    if (played.isAssoBastoni) assoBastoniOut = false;
+    trickLen++;
+    turnIdx = getNextTressettePlayerIndex(n, turnIdx);
+  }
+
+  if (winningIdx >= 0) handThirds[winningIdx] += currentTrickThirds;
+  return { hands, handThirds, winnerIdx: winningIdx, assoBastoniOut };
+}
+
+/**
  * Information-Set 2-Ply Expectimax for Tressette Maestro:
  * Keys each Trick-2 decision bucket by exact `(trick1WinnerIdx, t2LeadSuit)` (`'LEAD'` if bot leads Trick 2)
  * so legal moves of the bot are identical across 100% of worlds in the same bucket -> zero denominator bias!
@@ -619,7 +800,9 @@ function evaluateTressetteInfoSet2PlyBranches(
   state: TressetteMatchState,
   info: PublicTableKnowledge,
   baseHands: FastCard[][],
-  candidateCard: FastCard
+  candidateCard: FastCard,
+  worldValueNet?: DecodedMlp,
+  valueLeafBlend: number = 1.0
 ): {
   infoKey: string;
   branches: { id: string; penalty: number }[];
@@ -781,21 +964,90 @@ function evaluateTressetteInfoSet2PlyBranches(
       nextWinIdx = botIdx;
     }
 
-    const penalty = simulateMaestroFromMidTrick(
-      state,
-      info,
-      bHands,
-      bThirds,
-      t2Index,
-      t2Len + 1,
-      nextLeadSuit,
-      nextWinPwr,
-      nextWinIdx,
-      t2Thirds + c2.thirds,
-      getNextTressettePlayerIndex(n, botIdx),
-      assoBastoniOut && !c2.isAssoBastoni,
-      useExactSubtree
-    );
+    const nextAssoOut = assoBastoniOut && !c2.isAssoBastoni;
+    let penalty: number;
+    if (worldValueNet && !useExactSubtree && bHands[botIdx].length >= 4) {
+      // Advance end of Trick 2 and evaluate leaf with V_world!
+      let wLen = t2Len + 1;
+      let wLead = nextLeadSuit;
+      let wWinPwr = nextWinPwr;
+      let wWinIdx = nextWinIdx;
+      let wThirds = t2Thirds + c2.thirds;
+      let wAsso = nextAssoOut;
+      let wTurn = getNextTressettePlayerIndex(n, botIdx);
+      while (wLen < n) {
+        const wH = bHands[wTurn];
+        if (wH.length === 0) break;
+        const wPick = pickMaestroRolloutCard(
+          wH,
+          wTurn,
+          wLead,
+          wWinPwr,
+          t2Index,
+          n - 1 - wLen,
+          wThirds,
+          wAsso,
+          bThirds,
+          info
+        );
+        const wp = wH[wPick];
+        wH.splice(wPick, 1);
+        if (wp.suitIdx === wLead && wp.power > wWinPwr) {
+          wWinPwr = wp.power;
+          wWinIdx = wTurn;
+        }
+        wThirds += wp.thirds;
+        if (wp.isAssoBastoni) wAsso = false;
+        wLen++;
+        wTurn = getNextTressettePlayerIndex(n, wTurn);
+      }
+      bThirds[wWinIdx] += wThirds;
+      const vLeaf = scoreTressetteWorldValue(
+        worldValueNet,
+        state,
+        info,
+        bHands,
+        bThirds,
+        wWinIdx,
+        wAsso
+      );
+      if (valueLeafBlend < 1) {
+        const rPen = simulateMaestroFromMidTrick(
+          state,
+          info,
+          bHands,
+          bThirds,
+          t2Index + 1,
+          0,
+          -1,
+          -1,
+          wWinIdx,
+          0,
+          wWinIdx,
+          wAsso,
+          false
+        );
+        penalty = valueLeafBlend * vLeaf + (1 - valueLeafBlend) * rPen;
+      } else {
+        penalty = vLeaf;
+      }
+    } else {
+      penalty = simulateMaestroFromMidTrick(
+        state,
+        info,
+        bHands,
+        bThirds,
+        t2Index,
+        t2Len + 1,
+        nextLeadSuit,
+        nextWinPwr,
+        nextWinIdx,
+        t2Thirds + c2.thirds,
+        getNextTressettePlayerIndex(n, botIdx),
+        nextAssoOut,
+        useExactSubtree
+      );
+    }
     branches.push({ id: c2.id, penalty });
   }
 
@@ -819,6 +1071,8 @@ export interface TressetteMaestroTuneParams {
   workerStage1Scale?: number;
   workerPly2Target?: number;
   qNet?: DecodedMlp;
+  worldValueNet?: DecodedMlp;
+  valueLeafBlend?: number;
 }
 
 /**
@@ -946,6 +1200,8 @@ export function chooseTressetteMaestroPlay(
     candidates = union;
   }
 
+  const worldValueNet = tune?.worldValueNet;
+  const valueLeafBlend = tune?.valueLeafBlend ?? 1.0;
   const workerStage1Scale = tune?.workerStage1Scale ?? 1.25;
   const stage1Rollouts = is3CardEndgame
     ? isWorker
@@ -955,9 +1211,13 @@ export function chooseTressetteMaestroPlay(
       ? isWorker
         ? Math.round(72 * workerStage1Scale)
         : 104
-      : isWorker
-        ? Math.max(56, Math.min(96, Math.floor((380 * workerStage1Scale) / candidates.length)))
-        : Math.max(80, Math.min(120, Math.floor(520 / candidates.length)));
+      : worldValueNet
+        ? isWorker
+          ? Math.max(48, Math.min(84, Math.round(64 * workerStage1Scale)))
+          : 120
+        : isWorker
+          ? Math.max(56, Math.min(96, Math.floor((380 * workerStage1Scale) / candidates.length)))
+          : Math.max(80, Math.min(120, Math.floor(520 / candidates.length)));
 
   const rolloutWeightedSums = new Float64Array(candidates.length);
   let totalWorldWeight = 0;
@@ -966,18 +1226,52 @@ export function chooseTressetteMaestroPlay(
 
   for (let w = 0; w < stage1Rollouts; w++) {
     if (isWorker && w >= minWorlds && Date.now() - startTime >= msBudget) break;
-    const detHands = sampleDeterminizedHands(state, info, rng);
-    const worldW = computeWorldBayesianWeight(detHands, profile);
+    let detHands: FastCard[][];
+    let worldW: number;
+    if (worldValueNet) {
+      const guided = sampleGuidedDeterminizedHands(state, info, profile, rng);
+      detHands = guided.hands;
+      worldW = guided.weight;
+    } else {
+      detHands = sampleDeterminizedHands(state, info, rng);
+      worldW = computeWorldBayesianWeight(detHands, profile);
+    }
     totalWorldWeight += worldW;
 
     for (let cIdx = 0; cIdx < candidates.length; cIdx++) {
-      const pen = simulateMaestroHandRollout(
-        state,
-        info,
-        detHands,
-        candidates[cIdx].fc,
-        useExactEndgame
-      );
+      let pen: number;
+      if (worldValueNet && !useExactEndgame && info.cardsLeftInHand >= 4) {
+        const afterT1 = advanceMaestroTrick1ToEnd(state, info, detHands, candidates[cIdx].fc);
+        const vLeaf = scoreTressetteWorldValue(
+          worldValueNet,
+          state,
+          info,
+          afterT1.hands,
+          afterT1.handThirds,
+          afterT1.winnerIdx,
+          afterT1.assoBastoniOut
+        );
+        if (valueLeafBlend < 1) {
+          const rPen = simulateMaestroHandRollout(
+            state,
+            info,
+            detHands,
+            candidates[cIdx].fc,
+            false
+          );
+          pen = valueLeafBlend * vLeaf + (1 - valueLeafBlend) * rPen;
+        } else {
+          pen = vLeaf;
+        }
+      } else {
+        pen = simulateMaestroHandRollout(
+          state,
+          info,
+          detHands,
+          candidates[cIdx].fc,
+          useExactEndgame
+        );
+      }
       rolloutWeightedSums[cIdx] += pen * worldW;
     }
   }
@@ -991,18 +1285,18 @@ export function chooseTressetteMaestroPlay(
       ? 0.03
       : 0.06
     : is6Plus
-      ? (tune?.heurWeight6p ?? 0.14)
-      : (tune?.heurWeight4p ?? 0.085);
+      ? (tune?.heurWeight6p ?? 0.08)
+      : (tune?.heurWeight4p ?? 0.05);
 
   const qWeight = useExactEndgame
     ? (tune?.qEndgameTieWeight ?? 0.04)
     : handFrac >= 0.65
       ? is6Plus
-        ? (tune?.qWeight6pEarly ?? 0.34)
-        : (tune?.qWeightEarly ?? 0.30)
+        ? (tune?.qWeight6pEarly ?? 0.42)
+        : (tune?.qWeightEarly ?? 0.38)
       : is6Plus
-        ? (tune?.qWeight6pMid ?? 0.22)
-        : (tune?.qWeightMid ?? 0.16);
+        ? (tune?.qWeight6pMid ?? 0.28)
+        : (tune?.qWeightMid ?? 0.24);
 
   const stage1Avg = new Float64Array(candidates.length);
   const denom = Math.max(1e-6, totalWorldWeight);
@@ -1082,13 +1376,28 @@ export function chooseTressetteMaestroPlay(
 
       for (let w = 0; w < ply2Target; w++) {
         if (isWorker && w >= ply2Min && Date.now() - startTime >= msBudget) break;
-        const detHands = sampleDeterminizedHands(state, info, rng);
-        const worldW = computeWorldBayesianWeight(detHands, profile);
+        let detHands: FastCard[][];
+        let worldW: number;
+        if (worldValueNet) {
+          const guided = sampleGuidedDeterminizedHands(state, info, profile, rng);
+          detHands = guided.hands;
+          worldW = guided.weight;
+        } else {
+          detHands = sampleDeterminizedHands(state, info, rng);
+          worldW = computeWorldBayesianWeight(detHands, profile);
+        }
         ply2Weight += worldW;
 
         for (let fIdx = 0; fIdx < finalists.length; fIdx++) {
           const cIdx = finalists[fIdx];
-          const res = evaluateTressetteInfoSet2PlyBranches(state, info, detHands, candidates[cIdx].fc);
+          const res = evaluateTressetteInfoSet2PlyBranches(
+            state,
+            info,
+            detHands,
+            candidates[cIdx].fc,
+            worldValueNet,
+            valueLeafBlend
+          );
           for (const br of res.branches) {
             const key = `${res.infoKey}|${br.id}`;
             buckets[fIdx].set(key, (buckets[fIdx].get(key) ?? 0) + br.penalty * worldW);

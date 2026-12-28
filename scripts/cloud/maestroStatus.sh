@@ -3,7 +3,7 @@ set -euo pipefail
 
 PROJECT_ID="biscahub-training"
 BUCKET="${PROJECT_ID}-maestro"
-RUN_ID="${RUN_ID:-r2}"
+RUN_ID="${RUN_ID:-r3}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_DIR="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 CACHE_DIR="${HOME}/.cache/biscahub-maestro-vsprod"
@@ -744,7 +744,11 @@ run_dashboard() {
   # Fetch read-only in parallelo
   gcloud compute instances list --project="$PROJECT_ID" --format=json >"${tmp_dir}/vms.json" 2>/dev/null &
   gcloud storage cat "${GCS_BASE}/PIPELINE_DONE" >"${tmp_dir}/pipeline_done.txt" 2>/dev/null &
+  gcloud storage cat "${GCS_BASE}/PIPELINE_DONE_tressette" >"${tmp_dir}/pipeline_done_tressette.txt" 2>/dev/null &
+  gcloud storage cat "${GCS_BASE}/PIPELINE_DONE_bisca" >"${tmp_dir}/pipeline_done_bisca.txt" 2>/dev/null &
   gcloud storage cat "${GCS_BASE}/logs/maestro.log" >"${tmp_dir}/maestro.log" 2>/dev/null &
+  gcloud storage cat "${GCS_BASE}/logs/maestro_tressette.log" >"${tmp_dir}/maestro_tressette.log" 2>/dev/null &
+  gcloud storage cat "${GCS_BASE}/logs/maestro_bisca.log" >"${tmp_dir}/maestro_bisca.log" 2>/dev/null &
   gcloud storage ls --json "${GCS_BASE}/logs/maestro.log" >"${tmp_dir}/maestro_log_meta.json" 2>/dev/null &
 
   for g in tressette bisca; do

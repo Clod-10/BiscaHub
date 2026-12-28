@@ -3,24 +3,18 @@ set -euo pipefail
 
 PROJECT_ID="biscahub-training"
 REGION="us-central1"
-VM_NAME="maestro-train"
 BUCKET="${PROJECT_ID}-maestro"
 
 GAMES="${GAMES:-tressette:bisca}"
 PROFILE="${PROFILE:-cloud}"
-MACHINE="${MACHINE:-c2d-highcpu-32}"
 MAX_HOURS="${MAX_HOURS:-36}"
 TRAIN_ARGS="${TRAIN_ARGS:-}"
-RUN_ID="${RUN_ID:-r2}"
+RUN_ID="${RUN_ID:-r3}"
+DUAL_VM="${DUAL_VM:-1}"
+MACHINE_OVERRIDE="${MACHINE:-}"
 BRANCH="${BRANCH:-$(git rev-parse --abbrev-ref HEAD)}"
 
 gcloud config set project "$PROJECT_ID" >/dev/null
-
-EXISTING="$(gcloud compute instances list --project="$PROJECT_ID" --filter="name=${VM_NAME}" --format='value(name)')"
-if [[ -n "$EXISTING" ]]; then
-  echo "ERRORE: l'istanza ${VM_NAME} esiste già. Usa scripts/cloud/maestroStatus.sh per controllarla."
-  exit 1
-fi
 
 if ! gcloud storage buckets describe "gs://${BUCKET}" >/dev/null 2>&1; then
   echo "Creazione bucket gs://${BUCKET} in ${REGION}..."
@@ -44,46 +38,81 @@ gcloud projects add-iam-policy-binding "$PROJECT_ID" \
   --condition=None >/dev/null
 
 COMMIT="$(git rev-parse HEAD)"
-echo "Avvio ${VM_NAME} (${MACHINE}, SPOT, max ${MAX_HOURS}h) su commit ${COMMIT}..."
 
-CREATED_ZONE=""
-for Z in us-central1-a us-central1-b us-central1-c us-central1-f; do
-  echo "Tentativo zona ${Z}..."
-  if gcloud compute instances create "$VM_NAME" \
-    --project="$PROJECT_ID" \
-    --zone="$Z" \
-    --machine-type="$MACHINE" \
-    --provisioning-model=SPOT \
-    --instance-termination-action=DELETE \
-    --max-run-duration="${MAX_HOURS}h" \
-    --image-family=ubuntu-2404-lts-amd64 \
-    --image-project=ubuntu-os-cloud \
-    --boot-disk-size=50GB \
-    --boot-disk-type=pd-balanced \
-    --scopes=cloud-platform \
-    --service-account="$COMPUTE_SA" \
-    --metadata="bucket=${BUCKET},branch=${BRANCH},commit=${COMMIT},games=${GAMES},profile=${PROFILE},trainargs=${TRAIN_ARGS},runid=${RUN_ID}" \
-    --metadata-from-file="startup-script=scripts/cloud/maestroVmStartup.sh"; then
-    CREATED_ZONE="$Z"
-    break
+launch_one() {
+  local vm_name="$1"
+  local vm_games="$2"
+  local zone_list="$3"
+  local machine_list="$4"
+
+  local existing
+  existing="$(gcloud compute instances list --project="$PROJECT_ID" --filter="name=${vm_name}" --format='value(name)')"
+  if [[ -n "$existing" ]]; then
+    echo "ATTENZIONE: l'istanza ${vm_name} esiste già, salto."
+    return 0
   fi
-  echo "Zona ${Z} non disponibile, provo la successiva..."
-done
 
-if [[ -z "$CREATED_ZONE" ]]; then
-  echo "ERRORE: nessuna zona us-central1 disponibile per ${MACHINE} Spot."
-  exit 1
+  local created_zone=""
+  local created_machine=""
+  local IFS_SAVED="$IFS"
+  IFS=' ' read -r -a machines <<< "$machine_list"
+  IFS=' ' read -r -a zones <<< "$zone_list"
+  IFS="$IFS_SAVED"
+
+  for m in "${machines[@]}"; do
+    for z in "${zones[@]}"; do
+      echo "Tentativo ${vm_name} (${m}, SPOT) in ${z}..."
+      if gcloud compute instances create "$vm_name" \
+        --project="$PROJECT_ID" \
+        --zone="$z" \
+        --machine-type="$m" \
+        --provisioning-model=SPOT \
+        --instance-termination-action=DELETE \
+        --max-run-duration="${MAX_HOURS}h" \
+        --image-family=ubuntu-2404-lts-amd64 \
+        --image-project=ubuntu-os-cloud \
+        --boot-disk-size=60GB \
+        --boot-disk-type=pd-balanced \
+        --scopes=cloud-platform \
+        --service-account="$COMPUTE_SA" \
+        --metadata="bucket=${BUCKET},branch=${BRANCH},commit=${COMMIT},games=${vm_games},profile=${PROFILE},trainargs=${TRAIN_ARGS},runid=${RUN_ID}" \
+        --metadata-from-file="startup-script=scripts/cloud/maestroVmStartup.sh"; then
+        created_zone="$z"
+        created_machine="$m"
+        break 2
+      fi
+      echo "Non disponibile (${m} in ${z}), provo alternativa..."
+    done
+  done
+
+  if [[ -z "$created_zone" ]]; then
+    echo "ERRORE: impossibile creare ${vm_name} nelle zone [${zone_list}]." >&2
+    return 1
+  fi
+
+  local rate="0.54"
+  if [[ "$created_machine" == "c2d-highcpu-56" ]]; then rate="0.95"; fi
+  local max_cost
+  max_cost="$(python3 -c "print(f'{${MAX_HOURS} * ${rate}:.2f}')" 2>/dev/null || echo "${MAX_HOURS} * ${rate}")"
+  echo "  -> AVVIATA ${vm_name}: ${created_machine} in ${created_zone} (giochi=${vm_games}, ~${rate} €/h, cap ${MAX_HOURS}h ~${max_cost} €)"
+}
+
+echo "Avvio Maestro v4 (${RUN_ID}) su commit ${COMMIT} (branch=${BRANCH}, dual=${DUAL_VM})..."
+
+DEFAULT_MACHINES="c2d-highcpu-56 c2d-highcpu-32"
+if [[ -n "$MACHINE_OVERRIDE" ]]; then
+  DEFAULT_MACHINES="$MACHINE_OVERRIDE"
 fi
 
-MAX_COST="$(python3 -c "print(f'{${MAX_HOURS} * 0.54:.2f}')" 2>/dev/null || echo "${MAX_HOURS} * 0.54")"
+if [[ "$DUAL_VM" == "1" && "$GAMES" == "tressette:bisca" ]]; then
+  launch_one "maestro-tressette" "tressette" "us-central1-a us-central1-b us-central1-c us-central1-f" "$DEFAULT_MACHINES"
+  launch_one "maestro-bisca" "bisca" "us-east1-b us-east1-c us-east1-d" "$DEFAULT_MACHINES"
+else
+  launch_one "maestro-train" "$GAMES" "us-central1-a us-central1-b us-central1-c us-central1-f" "$DEFAULT_MACHINES"
+fi
+
 echo ""
-echo "=== VM AVVIATA ==="
-echo "Nome:          ${VM_NAME}"
-echo "Zona:          ${CREATED_ZONE}"
-echo "Giochi:        ${GAMES}"
-echo "Profilo:       ${PROFILE}"
-echo "Run ID:        ${RUN_ID:-legacy}"
-echo "Branch:        ${BRANCH}"
+echo "=== AVVIO COMPLETATO ==="
+echo "Run ID:        ${RUN_ID}"
 echo "Commit:        ${COMMIT}"
-echo "Costo massimo: ~${MAX_COST} € (auto-eliminazione dopo ${MAX_HOURS}h o a fine lavoro)"
 echo "Monitora con:  bash scripts/cloud/maestroStatus.sh"

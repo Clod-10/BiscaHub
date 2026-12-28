@@ -20,87 +20,100 @@ interface PresetEvalRow {
 const BISCA_PRESETS: readonly TunePreset[] = [
   { name: 'default', params: {} },
   {
-    name: 'pure_rl',
+    name: 'pure_rl_v4',
     params: { bidGapThreshold: 0, playGapThreshold: 0 },
   },
   {
-    name: 'bid_only_pimc',
-    params: { bidGapThreshold: 3.8, bidPimcBlend: 0.48, playGapThreshold: 0 },
+    name: 'bid_only_v4',
+    params: { bidGapThreshold: 6.0, bidPimcBlend: 0.48, playGapThreshold: 0 },
   },
   {
-    name: 'bid_deep_only',
-    params: { bidGapThreshold: 5.5, bidPimcBlend: 0.62, bidRolloutScale: 1.6, playGapThreshold: 0 },
-  },
-  {
-    name: 'bid_endgame_light',
+    name: 'endgame_exact_light',
     params: {
-      bidGapThreshold: 4.0,
-      bidPimcBlend: 0.50,
-      playGapThreshold: 2.2,
-      playPimcBlendEnd: 0.25,
-      playPimcBlendMid: 0,
-    },
-  },
-  {
-    name: 'bid_endgame_med',
-    params: {
-      bidGapThreshold: 4.2,
-      bidPimcBlend: 0.55,
-      playGapThreshold: 3.2,
-      playPimcBlendEnd: 0.45,
-      playPimcBlendMid: 0,
-      playRolloutScale: 1.35,
-    },
-  },
-  {
-    name: 'light_all',
-    params: {
-      bidGapThreshold: 3.8,
+      bidGapThreshold: 5.5,
       bidPimcBlend: 0.48,
-      playGapThreshold: 2.2,
-      playPimcBlendEnd: 0.30,
-      playPimcBlendMid: 0.15,
-    },
-  },
-  {
-    name: 'balanced_fixed',
-    params: {
-      bidGapThreshold: 4.5,
-      bidPimcBlend: 0.55,
-      playGapThreshold: 3.4,
+      playGapThreshold: 3.5,
       playPimcBlendEnd: 0.45,
-      playPimcBlendMid: 0.25,
-      play2PlyBlend: 0.70,
-      bidRolloutScale: 1.3,
-      playRolloutScale: 1.3,
-      workerBudgetMs: 9,
+      playPimcBlendMid: 0,
+      useExact2Card: true,
     },
   },
   {
-    name: 'deep_endgame_2ply',
+    name: 'endgame_exact_strong',
     params: {
-      bidGapThreshold: 4.8,
-      bidPimcBlend: 0.58,
-      playGapThreshold: 4.0,
-      playPimcBlendEnd: 0.60,
-      playPimcBlendMid: 0.20,
-      play2PlyBlend: 0.80,
-      bidRolloutScale: 1.45,
+      bidGapThreshold: 6.0,
+      bidPimcBlend: 0.55,
+      playGapThreshold: 5.0,
+      playPimcBlendEnd: 0.65,
+      playPimcBlendMid: 0,
+      useExact2Card: true,
+      bidRolloutScale: 1.4,
       playRolloutScale: 1.5,
       workerBudgetMs: 9,
     },
   },
   {
-    name: 'max_bid_endgame',
+    name: 'v4_balanced',
     params: {
       bidGapThreshold: 6.0,
-      bidPimcBlend: 0.65,
-      playGapThreshold: 3.5,
+      bidPimcBlend: 0.52,
+      playGapThreshold: 4.5,
       playPimcBlendEnd: 0.55,
-      playPimcBlendMid: 0.0,
-      bidRolloutScale: 1.8,
-      playRolloutScale: 1.6,
+      playPimcBlendMid: 0.35,
+      useExact2Card: true,
+      workerBudgetMs: 9,
+    },
+  },
+  {
+    name: 'v4_deep_mid',
+    params: {
+      bidGapThreshold: 6.0,
+      bidPimcBlend: 0.50,
+      playGapThreshold: 6.0,
+      playPimcBlendEnd: 0.55,
+      playPimcBlendMid: 0.50,
+      useExact2Card: true,
+      playRolloutScale: 1.5,
       workerBudgetMs: 10,
+    },
+  },
+  {
+    name: 'v4_high_bid_pimc',
+    params: {
+      bidGapThreshold: 8.0,
+      bidPimcBlend: 0.65,
+      bidRolloutScale: 1.6,
+      playGapThreshold: 4.5,
+      playPimcBlendEnd: 0.50,
+      playPimcBlendMid: 0.30,
+      useExact2Card: true,
+      workerBudgetMs: 9,
+    },
+  },
+  {
+    name: 'v4_max_power',
+    params: {
+      bidGapThreshold: 8.0,
+      bidPimcBlend: 0.60,
+      playGapThreshold: 6.5,
+      playPimcBlendEnd: 0.65,
+      playPimcBlendMid: 0.50,
+      bidRolloutScale: 1.6,
+      playRolloutScale: 1.6,
+      useExact2Card: true,
+      workerBudgetMs: 10,
+    },
+  },
+  {
+    name: 'v4_sharp_fast',
+    params: {
+      bidGapThreshold: 5.0,
+      bidPimcBlend: 0.45,
+      playGapThreshold: 3.8,
+      playPimcBlendEnd: 0.45,
+      playPimcBlendMid: 0.25,
+      useExact2Card: true,
+      workerBudgetMs: 7,
     },
   },
 ];
@@ -108,75 +121,80 @@ const BISCA_PRESETS: readonly TunePreset[] = [
 const TRESSETTE_PRESETS: readonly TunePreset[] = [
   { name: 'default', params: {} },
   {
-    name: 'endgame3_2ply',
-    params: { use3Card2Ply: true },
+    name: 'vleaf_pure',
+    params: { valueLeafBlend: 1.0, heurWeight4p: 0.04, heurWeight6p: 0.06 },
   },
   {
-    name: 'classic_q_deep',
+    name: 'vleaf_hybrid_75',
+    params: { valueLeafBlend: 0.75, heurWeight4p: 0.05, heurWeight6p: 0.08 },
+  },
+  {
+    name: 'vleaf_hybrid_50',
+    params: { valueLeafBlend: 0.50, heurWeight4p: 0.05, heurWeight6p: 0.08 },
+  },
+  {
+    name: 'vleaf_endgame3_2ply',
+    params: { valueLeafBlend: 1.0, use3Card2Ply: true, heurWeight4p: 0.04, heurWeight6p: 0.06 },
+  },
+  {
+    name: 'vleaf_q_boost',
     params: {
+      valueLeafBlend: 1.0,
+      qWeightEarly: 0.45,
+      qWeightMid: 0.30,
+      qWeight6pEarly: 0.48,
+      qWeight6pMid: 0.34,
+      heurWeight4p: 0.04,
+      heurWeight6p: 0.06,
+    },
+  },
+  {
+    name: 'vleaf_6p_boost',
+    params: {
+      valueLeafBlend: 1.0,
       qWeightEarly: 0.38,
       qWeightMid: 0.24,
-      qWeight6pEarly: 0.44,
-      qWeight6pMid: 0.30,
+      qWeight6pEarly: 0.52,
+      qWeight6pMid: 0.40,
+      heurWeight4p: 0.04,
+      heurWeight6p: 0.06,
+    },
+  },
+  {
+    name: 'vleaf_deep_2ply',
+    params: {
+      valueLeafBlend: 1.0,
+      ply2Blend: 0.82,
+      workerPly2Target: 96,
       workerBudgetMs: 15,
       workerStage1Scale: 1.35,
     },
   },
   {
-    name: 'q_boost',
-    params: { qWeightEarly: 0.42, qWeightMid: 0.28, qWeight6pEarly: 0.44, qWeight6pMid: 0.32 },
-  },
-  {
-    name: 'q_6p_boost',
+    name: 'vleaf_wide_2ply',
     params: {
-      qWeightEarly: 0.36,
-      qWeightMid: 0.22,
-      qWeight6pEarly: 0.50,
-      qWeight6pMid: 0.38,
-      heurWeight6p: 0.10,
+      valueLeafBlend: 1.0,
+      ply2GapThreshold: 2.2,
+      ply2Blend: 0.80,
+      workerBudgetMs: 15,
+      workerStage1Scale: 1.3,
     },
   },
   {
-    name: 'deep_2ply',
-    params: { ply2Blend: 0.82, workerPly2Target: 96, workerBudgetMs: 15, workerStage1Scale: 1.3 },
-  },
-  {
-    name: 'wide_2ply',
-    params: { ply2GapThreshold: 2.0, ply2Blend: 0.78, workerBudgetMs: 15, workerStage1Scale: 1.25 },
-  },
-  {
-    name: 'low_heur',
+    name: 'vleaf_max_power',
     params: {
-      heurWeight4p: 0.05,
-      heurWeight6p: 0.08,
-      qWeightEarly: 0.38,
-      qWeightMid: 0.24,
-      qWeight6pEarly: 0.42,
-      qWeight6pMid: 0.28,
-    },
-  },
-  {
-    name: 'balanced_6p',
-    params: {
-      qWeightEarly: 0.36,
-      qWeightMid: 0.24,
-      qWeight6pEarly: 0.46,
-      qWeight6pMid: 0.34,
-      heurWeight4p: 0.07,
-      heurWeight6p: 0.10,
-      ply2Blend: 0.75,
-    },
-  },
-  {
-    name: 'fast_sharp',
-    params: {
-      qWeightEarly: 0.40,
-      qWeightMid: 0.26,
-      qWeight6pEarly: 0.45,
-      qWeight6pMid: 0.32,
-      workerBudgetMs: 12,
-      workerStage1Scale: 1.0,
-      workerPly2Target: 56,
+      valueLeafBlend: 0.85,
+      qWeightEarly: 0.34,
+      qWeightMid: 0.20,
+      qWeight6pEarly: 0.40,
+      qWeight6pMid: 0.26,
+      heurWeight4p: 0.03,
+      heurWeight6p: 0.05,
+      ply2GapThreshold: 2.2,
+      ply2Blend: 0.80,
+      workerBudgetMs: 16,
+      workerStage1Scale: 1.4,
+      workerPly2Target: 96,
     },
   },
 ];
@@ -214,10 +232,10 @@ function findBestCandidate(checkpointDir: string): { file: string; gen: number }
 
 function isLatencyOk(res4p: BenchResult, res6p: BenchResult): boolean {
   return (
-    res4p.latency.avg <= 10.5 &&
-    res4p.latency.p95 <= 22.0 &&
-    res6p.latency.avg <= 10.5 &&
-    res6p.latency.p95 <= 22.0
+    res4p.latency.avg <= 11.5 &&
+    res4p.latency.p95 <= 24.0 &&
+    res6p.latency.avg <= 11.5 &&
+    res6p.latency.p95 <= 24.0
   );
 }
 
@@ -355,6 +373,22 @@ async function main(): Promise<void> {
   const winnerPool = validFinalists.length > 0 ? validFinalists : finalists;
   const winner = [...winnerPool].sort((a, b) => b.combinedScore - a.combinedScore)[0];
 
+  // Informative offline browser/Android benchmark of winner (4p)
+  const browserRes4p = await runBenchmark({
+    game,
+    mode: 'vsAvanzato',
+    candidate: bestCand.file,
+    players: 4,
+    boards: isSmoke ? 2 : game === 'bisca' ? 200 : 120,
+    seed: seedBase + 12000,
+    env: 'browser',
+    workers,
+    tune: winner.params,
+  });
+  console.log(
+    `  [browser winner] ${winner.name}: 4p=${browserRes4p.score.toFixed(4)} (${browserRes4p.elo}) | lat=${browserRes4p.latency.avg}/${browserRes4p.latency.p95}ms`
+  );
+
   const report = {
     game,
     profile,
@@ -365,6 +399,7 @@ async function main(): Promise<void> {
     bestParams: winner.params,
     bestResult4p: winner.res4p,
     bestResult6p: winner.res6p,
+    browserResult4p: browserRes4p,
     screening,
     finalists,
   };
@@ -374,13 +409,14 @@ async function main(): Promise<void> {
   saveJsonAtomic(jsonPath, report);
 
   const md: string[] = [
-    `# Auto-Tuning Maestro v3 — ${game} (${profile})`,
+    `# Auto-Tuning Maestro v4 — ${game} (${profile})`,
     '',
     `Generato: ${report.createdAt} | Candidato: gen${bestCand.gen}`,
     '',
     `## Vincitore: \`${winner.name}\``,
-    `- **4p vs Avanzato**: ${winner.res4p.score.toFixed(4)} ± ${winner.res4p.ci95.toFixed(4)} | **ELO ${winner.res4p.elo}** | lat ${winner.res4p.latency.avg}/${winner.res4p.latency.p95} ms`,
-    `- **6p vs Avanzato**: ${winner.res6p.score.toFixed(4)} ± ${winner.res6p.ci95.toFixed(4)} | **ELO ${winner.res6p.elo}** | lat ${winner.res6p.latency.avg}/${winner.res6p.latency.p95} ms`,
+    `- **4p vs Avanzato (worker)**: ${winner.res4p.score.toFixed(4)} ± ${winner.res4p.ci95.toFixed(4)} | **ELO ${winner.res4p.elo}** | lat ${winner.res4p.latency.avg}/${winner.res4p.latency.p95} ms`,
+    `- **6p vs Avanzato (worker)**: ${winner.res6p.score.toFixed(4)} ± ${winner.res6p.ci95.toFixed(4)} | **ELO ${winner.res6p.elo}** | lat ${winner.res6p.latency.avg}/${winner.res6p.latency.p95} ms`,
+    `- **4p vs Avanzato (browser/app)**: ${browserRes4p.score.toFixed(4)} ± ${browserRes4p.ci95.toFixed(4)} | **ELO ${browserRes4p.elo}** | lat ${browserRes4p.latency.avg}/${browserRes4p.latency.p95} ms`,
     `- **Parametri**: \`${JSON.stringify(winner.params)}\``,
     '',
     '## Screening',

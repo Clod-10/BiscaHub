@@ -177,22 +177,30 @@ function loadBiscaCand(filePath: string | undefined): BiscaMaestroNets | undefin
     game: string;
     bid: QuantizedMlpWeights;
     play: QuantizedMlpWeights;
+    worldValue?: QuantizedMlpWeights;
   };
   if (raw.game !== 'bisca') return undefined;
   return {
     bid: decodeQuantizedMlp(raw.bid),
     play: decodeQuantizedMlp(raw.play),
+    worldValue: raw.worldValue ? decodeQuantizedMlp(raw.worldValue) : undefined,
   };
 }
 
-function loadTressetteCand(filePath: string | undefined): DecodedMlp | undefined {
+function loadTressetteCand(
+  filePath: string | undefined
+): { q: DecodedMlp; worldValue?: DecodedMlp } | undefined {
   if (!filePath || !fs.existsSync(filePath)) return undefined;
   const raw = JSON.parse(fs.readFileSync(filePath, 'utf8')) as {
     game: string;
     q: QuantizedMlpWeights;
+    worldValue?: QuantizedMlpWeights;
   };
   if (raw.game !== 'tressette') return undefined;
-  return decodeQuantizedMlp(raw.q);
+  return {
+    q: decodeQuantizedMlp(raw.q),
+    worldValue: raw.worldValue ? decodeQuantizedMlp(raw.worldValue) : undefined,
+  };
 }
 
 function setWorkerNavigator(): void {
@@ -381,13 +389,17 @@ function runTressetteChild(params: {
 }): ChildResult {
   setWorkerNavigator();
   const { heroTier, oppTier, players: playerCount, boardStart, boardEnd, seed, heroPersonalities, trackMetrics } = params;
-  const candNet = loadTressetteCand(params.candidate);
+  const cand = loadTressetteCand(params.candidate);
   const tuneParams = params.tuneJson
     ? (JSON.parse(params.tuneJson) as TressetteMaestroTuneParams)
     : undefined;
   const maestroTune =
-    candNet || tuneParams
-      ? { ...(tuneParams ?? {}), ...(candNet ? { qNet: candNet } : {}) }
+    cand || tuneParams
+      ? {
+          ...(tuneParams ?? {}),
+          ...(cand ? { qNet: cand.q } : {}),
+          ...(cand?.worldValue ? { worldValueNet: cand.worldValue } : {}),
+        }
       : undefined;
   const heroLabel = params.heroName ?? 'Hero';
 

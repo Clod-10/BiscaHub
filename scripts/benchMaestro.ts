@@ -112,15 +112,19 @@ interface ChildResult {
 
 interface CandidateFileTressette {
   game: 'tressette';
+  version?: number;
   gen?: number;
   q: QuantizedMlpWeights;
+  worldValue?: QuantizedMlpWeights;
 }
 
 interface CandidateFileBisca {
   game: 'bisca';
+  version?: number;
   gen?: number;
   bid: QuantizedMlpWeights;
   play: QuantizedMlpWeights;
+  worldValue?: QuantizedMlpWeights;
 }
 
 function createRng(seed: number): () => number {
@@ -165,12 +169,15 @@ function roundMs(ms: number): number {
   return Math.round(ms * 100) / 100;
 }
 
-function loadTressetteCandidate(filePath: string): DecodedMlp {
+function loadTressetteCandidate(filePath: string): { q: DecodedMlp; worldValue?: DecodedMlp } {
   const raw = JSON.parse(fs.readFileSync(filePath, 'utf8')) as CandidateFileTressette;
   if (raw.game !== 'tressette' || !raw.q) {
     throw new Error(`Invalid Tressette candidate file: ${filePath}`);
   }
-  return decodeQuantizedMlp(raw.q);
+  return {
+    q: decodeQuantizedMlp(raw.q),
+    worldValue: raw.worldValue ? decodeQuantizedMlp(raw.worldValue) : undefined,
+  };
 }
 
 function loadBiscaCandidate(filePath: string): BiscaMaestroNets {
@@ -181,6 +188,7 @@ function loadBiscaCandidate(filePath: string): BiscaMaestroNets {
   return {
     bid: decodeQuantizedMlp(raw.bid),
     play: decodeQuantizedMlp(raw.play),
+    worldValue: raw.worldValue ? decodeQuantizedMlp(raw.worldValue) : undefined,
   };
 }
 
@@ -415,15 +423,19 @@ function runTressetteChild(params: {
   applyNavigatorEnv(params.env);
   const { mode, players: playerCount, boardStart, boardEnd, seed } = params;
   const opponent: BenchOpponent = params.opponent === 'prevm' ? 'prevm' : 'v3';
-  const candNet = params.candidate ? loadTressetteCandidate(params.candidate) : undefined;
+  const cand = params.candidate ? loadTressetteCandidate(params.candidate) : undefined;
   const tuneParams = params.tuneJson
     ? (JSON.parse(params.tuneJson) as TressetteMaestroTuneParams)
     : undefined;
   const maestroTune =
-    candNet || tuneParams
-      ? { ...(tuneParams ?? {}), ...(candNet ? { qNet: candNet } : {}) }
+    cand || tuneParams
+      ? {
+          ...(tuneParams ?? {}),
+          ...(cand ? { qNet: cand.q } : {}),
+          ...(cand?.worldValue ? { worldValueNet: cand.worldValue } : {}),
+        }
       : undefined;
-  if (mode === 'h2h' && !candNet && opponent !== 'prevm') {
+  if (mode === 'h2h' && !cand && opponent !== 'prevm') {
     throw new Error('h2h mode requires --candidate=<file>');
   }
 

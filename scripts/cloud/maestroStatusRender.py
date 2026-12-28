@@ -27,6 +27,7 @@ except Exception:
     ZoneInfo = None  # type: ignore
 
 HOURLY_RATE_EUR_BY_MACHINE = {
+    "c2d-highcpu-56": 0.95,
     "c2d-highcpu-32": 0.54,
     "c2d-highcpu-16": 0.27,
     "c2d-highcpu-8": 0.14,
@@ -84,23 +85,23 @@ MILESTONE_RE = re.compile("|".join(MILESTONE_PATTERNS))
 TS_BRACKET_RE = re.compile(r"\[(\d{4}-\d{2}-\d{2}T[0-9:.]+(?:Z|[+-]\d{2}:?\d{2})?)\]")
 
 HEADER_TRESSETTE_RE = re.compile(
-    r"\[Tressette v2\]\s+profile=(\S+)\s+arch=(\S+)\s+workers=(\d+)\s+shards=(\d+)\s+worlds=(\d+)\s+gens=(\d+)"
+    r"\[Tressette v[24]\]\s+profile=(\S+)(?:\s+arch=(\S+)|\s+trainer=(\S+))\s+workers=(\d+)\s+shards=(\d+)\s+worlds=(\d+)\s+gens=(\d+)"
 )
 HEADER_BISCA_RE = re.compile(
-    r"\[Bisca v2\]\s+profile=(\S+)\s+arch=(\S+)\s+workers=(\d+)\s+shards=(\d+)\s+worlds=(\d+)\s+gens=(\d+)"
+    r"\[Bisca v[24]\]\s+profile=(\S+)(?:\s+arch=(\S+)|\s+trainer=(\S+))\s+workers=(\d+)\s+shards=(\d+)\s+worlds=(\d+)\s+gens=(\d+)"
 )
 TRESSETTE_GEN_RE = re.compile(
-    r"=== Tressette RL Generation (\d+)/(\d+) \((\d+) hands,"
+    r"=== Tressette (?:RL|v4) Generation (\d+)/(\d+) \((\d+) hands,"
 )
 BISCA_GEN_RE = re.compile(
-    r"=== Bisca (PLAY|BID) RL Generation (\d+)/(\d+) \((\d+) rounds,"
+    r"=== Bisca (?:v4 )?(PLAY|BID)(?: RL)? Generation (\d+)/(\d+) \((\d+) rounds,"
 )
 SKIP_SHARDS_RE = re.compile(r"Skipping (\d+)/(\d+) already completed")
 TRESSETTE_DATA_RE = re.compile(
-    r"Data generated in ([0-9.]+)s:\s+(\d+) new groups \((\d+) pairs\)\s+\+\s+(\d+) replay\s+=\s+(\d+) groups \((\d+) pairs\)"
+    r"Data (?:generated|ready) in ([0-9.]+)s(?::\s+(\d+) new groups \((\d+) pairs\)\s+\+\s+(\d+) replay\s+=\s+(\d+) groups \((\d+) pairs\))?"
 )
 BISCA_DATA_RE = re.compile(
-    r"(Play|Bid) data in ([0-9.]+)s:\s+(\d+) new groups \((\d+) pairs\)\s+\+\s+(\d+) replay\s+=\s+(\d+) groups \((\d+) pairs\)"
+    r"(Play|Bid)(?: \+ WVal)? data(?: ready)? in ([0-9.]+)s(?::\s+(\d+) new groups \((\d+) pairs\)\s+\+\s+(\d+) replay\s+=\s+(\d+) groups \((\d+) pairs\))?"
 )
 INIT_RE = re.compile(
     r"\[Init\]\s+groups=(\d+) train / (\d+) val \| valLoss=([0-9.]+)\s+top1=([0-9.]+)%\s+regret=([0-9.]+)"
@@ -518,56 +519,85 @@ def default_epochs_for_gen(gen: int, profile: str) -> int:
 
 def parse_vm_info(vms_path: Path, now_utc: datetime) -> Dict[str, Any]:
     raw = read_json(vms_path)
-    vm = None
-    if isinstance(raw, list) and len(raw) > 0:
+    vm_items: List[Dict[str, Any]] = []
+    if isinstance(raw, list):
         for item in raw:
-            if isinstance(item, dict) and item.get("name") == "maestro-train":
-                vm = item
-                break
-        if vm is None and isinstance(raw[0], dict):
-            vm = raw[0]
+            if isinstance(item, dict) and str(item.get("name", "")).startswith("maestro"):
+                vm_items.append(item)
+        if not vm_items:
+            vm_items = [item for item in raw if isinstance(item, dict)]
 
-    if vm is None:
+    if not vm_items:
         return {"active": False, "running": False, "rate_eur_h": DEFAULT_HOURLY_RATE_EUR}
 
-    name = str(vm.get("name", "maestro-train"))
-    zone = str(vm.get("zone", "")).rsplit("/", 1)[-1]
-    machine = str(vm.get("machineType", "")).rsplit("/", 1)[-1]
-    status = str(vm.get("status", "UNKNOWN"))
-    sched = vm.get("scheduling") if isinstance(vm.get("scheduling"), dict) else {}
-    prov_model = str(sched.get("provisioningModel", "")).upper()
-    is_spot = prov_model == "SPOT" or bool(sched.get("preemptible"))
+    names: List[str] = []
+    zones: List[str] = []
+    machines: List[str] = []
+    total_rate = 0.0
+    total_cost = 0.0
+    any_running = False
+    max_uptime: Optional[float] = None
+    min_created: Optional[datetime] = None
     max_run_sec: Optional[float] = None
-    mrd = sched.get("maxRunDuration")
-    if isinstance(mrd, dict) and mrd.get("seconds") is not None:
-        try:
-            max_run_sec = float(mrd["seconds"])
-        except Exception:
-            pass
-    elif isinstance(mrd, str) and mrd.endswith("s"):
-        try:
-            max_run_sec = float(mrd[:-1])
-        except Exception:
-            pass
+    any_spot = False
+    statuses: List[str] = []
 
-    created_dt = parse_iso(vm.get("creationTimestamp"))
-    uptime_sec = max(0.0, (now_utc - created_dt).total_seconds()) if created_dt else None
-    rate = HOURLY_RATE_EUR_BY_MACHINE.get(machine, DEFAULT_HOURLY_RATE_EUR)
-    cost_so_far = (uptime_sec / 3600.0) * rate if uptime_sec is not None else None
+    for item in vm_items:
+        nm = str(item.get("name", "maestro"))
+        zn = str(item.get("zone", "")).rsplit("/", 1)[-1]
+        mc = str(item.get("machineType", "")).rsplit("/", 1)[-1]
+        st = str(item.get("status", "UNKNOWN"))
+        names.append(nm)
+        if zn:
+            zones.append(zn)
+        if mc:
+            machines.append(mc)
+        statuses.append(st)
+        if st.upper() == "RUNNING":
+            any_running = True
+        sched = item.get("scheduling") if isinstance(item.get("scheduling"), dict) else {}
+        if str(sched.get("provisioningModel", "")).upper() == "SPOT" or bool(sched.get("preemptible")):
+            any_spot = True
+        mrd = sched.get("maxRunDuration")
+        if isinstance(mrd, dict) and mrd.get("seconds") is not None:
+            try:
+                sec = float(mrd["seconds"])
+                max_run_sec = sec if max_run_sec is None else max(max_run_sec, sec)
+            except Exception:
+                pass
+        elif isinstance(mrd, str) and mrd.endswith("s"):
+            try:
+                sec = float(mrd[:-1])
+                max_run_sec = sec if max_run_sec is None else max(max_run_sec, sec)
+            except Exception:
+                pass
+        c_dt = parse_iso(item.get("creationTimestamp"))
+        rate = HOURLY_RATE_EUR_BY_MACHINE.get(mc, DEFAULT_HOURLY_RATE_EUR)
+        total_rate += rate
+        if c_dt is not None:
+            up = max(0.0, (now_utc - c_dt).total_seconds())
+            total_cost += (up / 3600.0) * rate
+            max_uptime = up if max_uptime is None else max(max_uptime, up)
+            min_created = c_dt if min_created is None else min(min_created, c_dt)
+
+    label_name = " + ".join(names) if len(names) > 1 else names[0]
+    label_zone = ", ".join(dict.fromkeys(zones))
+    label_machine = " + ".join(machines) if len(machines) > 1 else (machines[0] if machines else "")
+    status = "RUNNING" if any_running else statuses[0]
 
     return {
         "active": True,
-        "running": status.upper() == "RUNNING",
-        "name": name,
-        "zone": zone,
-        "machine": machine,
+        "running": any_running,
+        "name": label_name,
+        "zone": label_zone,
+        "machine": label_machine,
         "status": status,
-        "is_spot": is_spot,
-        "created_dt": created_dt,
-        "uptime_sec": uptime_sec,
+        "is_spot": any_spot,
+        "created_dt": min_created,
+        "uptime_sec": max_uptime,
         "max_run_sec": max_run_sec,
-        "rate_eur_h": rate,
-        "cost_so_far": cost_so_far,
+        "rate_eur_h": total_rate,
+        "cost_so_far": total_cost if max_uptime is not None else None,
     }
 
 
@@ -708,9 +738,10 @@ def parse_train_log(game: str, log_path: Path, state_path: Path) -> Dict[str, An
         if game == "tressette":
             hm = HEADER_TRESSETTE_RE.search(line)
             if hm:
-                profile, arch = hm.group(1), hm.group(2)
+                profile = hm.group(1)
+                arch = hm.group(2) or hm.group(3) or "v4"
                 workers, shards_per_gen, worlds, total_gens = (
-                    int(hm.group(3)), int(hm.group(4)), int(hm.group(5)), int(hm.group(6))
+                    int(hm.group(4)), int(hm.group(5)), int(hm.group(6)), int(hm.group(7))
                 )
                 continue
             gm = TRESSETTE_GEN_RE.search(line)
@@ -740,9 +771,10 @@ def parse_train_log(game: str, log_path: Path, state_path: Path) -> Dict[str, An
             if dm and cur_key in phases:
                 rec = phases[cur_key]
                 rec["data_sec"] = float(dm.group(1))
-                rec["new_groups"] = int(dm.group(2))
-                rec["total_groups"] = int(dm.group(5))
-                rec["total_pairs"] = int(dm.group(6))
+                if dm.group(2) is not None:
+                    rec["new_groups"] = int(dm.group(2))
+                    rec["total_groups"] = int(dm.group(5))
+                    rec["total_pairs"] = int(dm.group(6))
                 continue
             cm = TRESSETTE_DONE_GEN_RE.search(line)
             if cm:
@@ -756,9 +788,10 @@ def parse_train_log(game: str, log_path: Path, state_path: Path) -> Dict[str, An
         else:
             hm = HEADER_BISCA_RE.search(line)
             if hm:
-                profile, arch = hm.group(1), hm.group(2)
+                profile = hm.group(1)
+                arch = hm.group(2) or hm.group(3) or "v4"
                 workers, shards_per_gen, worlds, total_gens = (
-                    int(hm.group(3)), int(hm.group(4)), int(hm.group(5)), int(hm.group(6))
+                    int(hm.group(4)), int(hm.group(5)), int(hm.group(6)), int(hm.group(7))
                 )
                 continue
             gm = BISCA_GEN_RE.search(line)
@@ -791,9 +824,10 @@ def parse_train_log(game: str, log_path: Path, state_path: Path) -> Dict[str, An
                 if key in phases:
                     rec = phases[key]
                     rec["data_sec"] = float(dm.group(2))
-                    rec["new_groups"] = int(dm.group(3))
-                    rec["total_groups"] = int(dm.group(6))
-                    rec["total_pairs"] = int(dm.group(7))
+                    if dm.group(3) is not None:
+                        rec["new_groups"] = int(dm.group(3))
+                        rec["total_groups"] = int(dm.group(6))
+                        rec["total_pairs"] = int(dm.group(7))
                 continue
             cm = BISCA_DONE_GEN_RE.search(line)
             if cm:

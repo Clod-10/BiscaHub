@@ -1633,7 +1633,7 @@ export function chooseSmartBotDeclaration(
     // Principiante (~1000 ELO): rough by-eye blind read with beginner hesitation mistakes
     if (difficulty === 'principiante') {
       let bid = maxOppScore <= 306 ? 1 : 0;
-      if (rng() < 0.24) {
+      if (rng() < 0.29) {
         bid = 1 - bid;
       }
       return pickNearestValidBid(bid, cardsCount, forbidden);
@@ -1726,9 +1726,9 @@ export function chooseSmartBotDeclaration(
       rawEst += -Math.max(-2.0, Math.min(2.0, tableBidPressure)) * tableAdaptStrength * 2.5;
     }
     if (personality) {
-      rawEst += personality.bidAggressionBias * 1.4;
+      rawEst += personality.bidAggressionBias * 0.60;
       if (!disallowZeroForAce && personality.zeroBidBias !== 0 && rawEst < 0.95) {
-        rawEst -= personality.zeroBidBias * 1.0;
+        rawEst -= personality.zeroBidBias * 0.45;
       }
       if (personality.bidVariance > 0) {
         rawEst += (simRng() - 0.5) * 2 * personality.bidVariance * 1.8;
@@ -1743,7 +1743,7 @@ export function chooseSmartBotDeclaration(
     }
 
     // Realistic beginner misjudgment calibrated to ~1000 ELO without systematic overbid bias
-    rawEst += (simRng() - 0.5) * 2.05;
+    rawEst += (simRng() - 0.5) * 2.45;
 
     const legalBids: number[] = [];
     for (let b = 0; b <= cardsCount; b++) {
@@ -2860,13 +2860,13 @@ export function chooseSmartBotPlay(
         } else {
           const topLeadProb = personality
             ? personality.earlyLeadTempoBias > 0.0005
-              ? 0.62
+              ? 0.56
               : personality.earlyLeadTempoBias < -0.0004
-                ? 0.34
+                ? 0.30
                 : personality.id === 'opportunista' && !saturatedPri
-                  ? 0.58
-                  : 0.50
-            : 0.50;
+                  ? 0.52
+                  : 0.45
+            : 0.45;
           chosenCard =
             simRng() < topLeadProb
               ? sortedPool[sortedPool.length - 1]
@@ -2875,14 +2875,14 @@ export function chooseSmartBotPlay(
       } else {
         const beating = sortedPool.filter((c) => cardScore(c, 'max') > currentBestScore);
         if (beating.length > 0) {
-          // 52% minimal winning card, 48% overspend a higher winning card or misread
+          // 46% minimal winning card, 54% overspend a higher winning card or misread
           chosenCard =
-            simRng() < 0.52
+            simRng() < 0.46
               ? beating[0]
               : sortedPool[Math.floor(simRng() * sortedPool.length)];
         } else {
           chosenCard =
-            simRng() < 0.55
+            simRng() < 0.49
               ? sortedPool[0]
               : sortedPool[Math.floor(simRng() * sortedPool.length)];
         }
@@ -2891,8 +2891,8 @@ export function chooseSmartBotPlay(
       if (state.tableTrick.length === 0) {
         const lowLeadProb =
           personality && (personality.earlyLeadTempoBias < -0.0004 || (personality.id === 'opportunista' && saturatedPri))
-            ? 0.68
-            : 0.52;
+            ? 0.62
+            : 0.47;
         chosenCard =
           simRng() < lowLeadProb
             ? sortedPool[0]
@@ -2900,11 +2900,11 @@ export function chooseSmartBotPlay(
       } else {
         const losing = sortedPool.filter((c) => cardScore(c, 'max') < currentBestScore);
         if (losing.length > 0) {
-          // 54% highest losing card, 46% suboptimal discard
-          chosenCard = simRng() < 0.54 ? losing[losing.length - 1] : sortedPool[Math.floor(simRng() * sortedPool.length)];
+          // 48% highest losing card, 52% suboptimal discard
+          chosenCard = simRng() < 0.48 ? losing[losing.length - 1] : sortedPool[Math.floor(simRng() * sortedPool.length)];
         } else {
           chosenCard =
-            simRng() < 0.55
+            simRng() < 0.49
               ? sortedPool[0]
               : sortedPool[Math.floor(simRng() * sortedPool.length)];
         }

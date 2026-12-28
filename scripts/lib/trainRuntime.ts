@@ -315,6 +315,106 @@ export function floatMlpFromQuantized(q: QuantizedMlpWeights): FloatMlp {
   };
 }
 
+export function spawnPython(scriptRelPath: string, args: string[]): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const pyBin =
+      process.env.MAESTRO_PYTHON || (process.platform === 'win32' ? 'python' : 'python3');
+    const scriptPath = path.resolve(scriptRelPath);
+    const child = spawn(pyBin, [scriptPath, ...args], {
+      stdio: 'inherit',
+    });
+    child.on('exit', (code) => {
+      if (code === 0) resolve();
+      else reject(new Error(`Python ${scriptRelPath} exited with code ${code}`));
+    });
+    child.on('error', reject);
+  });
+}
+
+export function writeScalarSamplesBinary(
+  filePath: string,
+  dim: number,
+  features: Float32Array,
+  targets: Float32Array,
+  count: number
+): void {
+  const featBytesLen = count * dim * 4;
+  const targBytesLen = count * 4;
+  const buf = Buffer.allocUnsafe(4 + featBytesLen + targBytesLen);
+  buf.writeInt32LE(count, 0);
+  if (count > 0) {
+    const fBytes = new Uint8Array(features.buffer, features.byteOffset, featBytesLen);
+    buf.set(fBytes, 4);
+    const tBytes = new Uint8Array(targets.buffer, targets.byteOffset, targBytesLen);
+    buf.set(tBytes, 4 + featBytesLen);
+  }
+  atomicWriteFile(filePath, buf);
+}
+
+export function readScalarSamplesBinary(
+  filePath: string,
+  dim: number
+): { count: number; features: Float32Array; targets: Float32Array } {
+  const buf = fs.readFileSync(filePath);
+  const ab = buf.buffer;
+  const base = buf.byteOffset;
+  const count = buf.readInt32LE(0);
+  const featBytes = count * dim * 4;
+  const targBytes = count * 4;
+  const features = new Float32Array(ab.slice(base + 4, base + 4 + featBytes));
+  const targets = new Float32Array(ab.slice(base + 4 + featBytes, base + 4 + featBytes + targBytes));
+  return { count, features, targets };
+}
+
+export function createSmokeQuantizedResMlp(
+  inputDim: number,
+  hidden1: number,
+  hidden2: number,
+  hidden3: number,
+  seed: number = 1337
+): QuantizedMlpWeights {
+  let s = seed >>> 0;
+  const rand = (scale: number) => {
+    s = (s + 0x6d2b79f5) | 0;
+    let t = Math.imul(s ^ (s >>> 15), 1 | s);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((((t ^ (t >>> 14)) >>> 0) / 4294967296) * 2 - 1) * scale;
+  };
+  const make = (len: number, scale: number) => {
+    const arr = new Float32Array(len);
+    for (let i = 0; i < len; i++) arr[i] = rand(scale);
+    return encodeQuantizedTensor(arr);
+  };
+  const ones = (len: number) => encodeQuantizedTensor(new Float32Array(len).fill(1.0));
+  const zeros = (len: number) => encodeQuantizedTensor(new Float32Array(len).fill(0.0));
+  const hasH3 = hidden3 > 0;
+  const out: QuantizedMlpWeights = {
+    inputDim,
+    hidden1,
+    hidden2,
+    outputDim: 1,
+    residual12: hidden1 === hidden2,
+    w1: make(hidden1 * inputDim, Math.sqrt(1 / Math.max(1, inputDim)) * 0.5),
+    b1: zeros(hidden1),
+    w2: make(hidden2 * hidden1, Math.sqrt(1 / Math.max(1, hidden1)) * 0.5),
+    b2: zeros(hidden2),
+    w3: make(hasH3 ? hidden3 * hidden2 : hidden2, Math.sqrt(1 / Math.max(1, hidden2)) * 0.5),
+    b3: zeros(hasH3 ? hidden3 : 1),
+    ln1g: ones(hidden1),
+    ln1b: zeros(hidden1),
+    ln2g: ones(hidden2),
+    ln2b: zeros(hidden2),
+  };
+  if (hasH3) {
+    out.hidden3 = hidden3;
+    out.w4 = make(hidden3, Math.sqrt(1 / Math.max(1, hidden3)) * 0.5);
+    out.b4 = zeros(1);
+    out.ln3g = ones(hidden3);
+    out.ln3b = zeros(hidden3);
+  }
+  return out;
+}
+
 export function averageFloatMlps(mlps: readonly FloatMlp[]): FloatMlp {
   if (mlps.length === 0) {
     throw new Error('averageFloatMlps requires at least one MLP');

@@ -3,7 +3,7 @@ set -euo pipefail
 
 PROJECT_ID="biscahub-training"
 REGION="us-central1"
-RUN_ID="${RUN_ID:-r2}"
+RUN_ID="${RUN_ID:-r3}"
 SRC_BUCKET="${PROJECT_ID}-maestro"
 if [[ -n "$RUN_ID" ]]; then
   GCS_BASE="gs://${SRC_BUCKET}/runs/${RUN_ID}"

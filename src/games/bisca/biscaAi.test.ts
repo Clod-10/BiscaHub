@@ -17,12 +17,22 @@ import {
 import { decodeQuantizedMlp } from '../rlMlp';
 import {
   MAESTRO_BID_FEATURE_DIM,
+  MAESTRO_BID_V4_DIM,
   MAESTRO_PLAY_Q_FEATURE_DIM,
+  MAESTRO_PLAY_Q_V4_DIM,
+  MAESTRO_WORLD_VALUE_V4_DIM,
+  extractAllMaestroPlayQFeatureVectorsV4,
+  extractBiscaWorldValueFeatures,
   extractMaestroBidFeatures,
+  extractMaestroBidFeaturesV4,
   extractMaestroPlayQFeatures,
   scoreMaestroBidsWithNet,
   scoreMaestroPlayCandidatesWithQNet,
 } from './biscaMaestroRlFeatures';
+import {
+  buildBiscaBayesianProfile,
+  solveBiscaExact2Card,
+} from './biscaMaestroAi';
 import {
   MAESTRO_BID_WEIGHTS,
   MAESTRO_PLAY_Q_WEIGHTS,
@@ -1069,6 +1079,140 @@ test('Bisca Maestro RL weights decode cleanly with finite outputs and strictly n
     cands
   );
   assert.deepEqual(Array.from(playVecSwap), Array.from(playVecBase));
+});
+
+test('Bisca Maestro v4 features are strictly non-clairvoyant, exact-sized, and finite on 4p and 6p', () => {
+  for (const playerCount of [4, 6]) {
+    const players = Array.from({ length: playerCount }, (_, idx) => ({
+      id: `p${idx + 1}`,
+      name: `Bot${idx + 1}`,
+      isBot: true,
+    }));
+    let rngState = playerCount * 9973;
+    const rng = () => {
+      rngState = (rngState * 1664525 + 1013904223) >>> 0;
+      return rngState / 4294967296;
+    };
+    const base = createMatch(
+      players,
+      { ...DEFAULT_BISCA_RULES, botDifficulty: 'maestro', initialCards: 5, initialLives: 3 },
+      rng,
+      { randomizeDealer: true }
+    );
+    const unseen = getUnseenCards(base, base.players[0].hand);
+    const winProbTable = buildUnseenWinProbTable(unseen, playerCount - 1);
+    const bidV4 = extractMaestroBidFeaturesV4({
+      state: base,
+      botIdx: 0,
+      cardsCount: getCardsForCurrentRound(base),
+      seatOffsetFromLeader: getSeatOffsetFromLeader(base.players, base.leadPlayerIndex, 0),
+      isDealer: base.dealerIndex === 0,
+      forbidden: getForbiddenBid(base, 0),
+      candidateBid: 1,
+      unseenPool: unseen,
+      winProbTable,
+    });
+    assert.equal(bidV4.length, MAESTRO_BID_V4_DIM);
+    for (let i = 0; i < bidV4.length; i++) assert.ok(Number.isFinite(bidV4[i]));
+
+    // Permute opponent hands: Bid v4 & Play Q v4 & Bayesian profile must be bit-identical
+    const swappedPlayers = base.players.map((p) => ({ ...p, hand: [...p.hand] }));
+    const tmp = swappedPlayers[1].hand;
+    swappedPlayers[1].hand = swappedPlayers[2].hand;
+    swappedPlayers[2].hand = tmp;
+    const swappedState: BiscaMatchState = {
+      ...base,
+      players: swappedPlayers,
+    };
+    const bidV4Swap = extractMaestroBidFeaturesV4({
+      state: swappedState,
+      botIdx: 0,
+      cardsCount: getCardsForCurrentRound(swappedState),
+      seatOffsetFromLeader: getSeatOffsetFromLeader(swappedState.players, swappedState.leadPlayerIndex, 0),
+      isDealer: swappedState.dealerIndex === 0,
+      forbidden: getForbiddenBid(swappedState, 0),
+      candidateBid: 1,
+      unseenPool: getUnseenCards(swappedState, swappedState.players[0].hand),
+      winProbTable,
+    });
+    assert.deepEqual(Array.from(bidV4Swap), Array.from(bidV4));
+
+    const playState: BiscaMatchState = {
+      ...base,
+      phase: 'PLAYING',
+      players: base.players.map((p, i) => ({ ...p, declaration: i % 2 === 0 ? 1 : 0, tricksWon: 0 })),
+    };
+    const playSwapped: BiscaMatchState = {
+      ...swappedState,
+      phase: 'PLAYING',
+      players: swappedState.players.map((p, i) => ({ ...p, declaration: i % 2 === 0 ? 1 : 0, tricksWon: 0 })),
+    };
+    const profBase = buildBiscaBayesianProfile(playState, 0);
+    const profSwap = buildBiscaBayesianProfile(playSwapped, 0);
+    assert.deepEqual(profSwap.noAceDenariLikely, profBase.noAceDenariLikely);
+    assert.deepEqual(Array.from(profSwap.upperBounds.entries()), Array.from(profBase.upperBounds.entries()));
+
+    const cands = listCandidateActions(playState.players[0].hand);
+    const qV4Base = extractAllMaestroPlayQFeatureVectorsV4(playState, 0, cands, unseen, winProbTable, profBase.upperBounds, profBase);
+    const qV4Swap = extractAllMaestroPlayQFeatureVectorsV4(playSwapped, 0, cands, unseen, winProbTable, profSwap.upperBounds, profSwap);
+    assert.equal(qV4Base.length, cands.length);
+    for (let k = 0; k < cands.length; k++) {
+      assert.equal(qV4Base[k].length, MAESTRO_PLAY_Q_V4_DIM);
+      assert.deepEqual(Array.from(qV4Swap[k]), Array.from(qV4Base[k]));
+      for (let i = 0; i < qV4Base[k].length; i++) assert.ok(Number.isFinite(qV4Base[k][i]));
+    }
+
+    const wv = extractBiscaWorldValueFeatures(
+      playState,
+      0,
+      playState.players.map((p) => p.hand),
+      playState.players.map((p) => p.declaration ?? 0),
+      playState.players.map((p) => p.tricksWon),
+      0
+    );
+    assert.equal(wv.length, MAESTRO_WORLD_VALUE_V4_DIM);
+    for (let i = 0; i < wv.length; i++) assert.ok(Number.isFinite(wv[i]));
+  }
+});
+
+test('solveBiscaExact2Card finds exact Asso di Denari outcome on a 2-card 4p endgame', () => {
+  const st = buildDifficileMatch({
+    roundSequence: [2, 1],
+    roundIndex: 0,
+    phase: 'PLAYING',
+    turnIndex: 0,
+    leadPlayerIndex: 0,
+    players: [
+      {
+        id: 'p1', name: 'P1', isBot: true, lives: 3, eliminated: false, declaration: 1, tricksWon: 0,
+        hand: [{ id: 'denari-1', suit: 'denari', rank: 1 }, { id: 'bastoni-2', suit: 'bastoni', rank: 2 }],
+      },
+      {
+        id: 'p2', name: 'P2', isBot: true, lives: 3, eliminated: false, declaration: 1, tricksWon: 0,
+        hand: [{ id: 'coppe-9', suit: 'coppe', rank: 9 }, { id: 'bastoni-3', suit: 'bastoni', rank: 3 }],
+      },
+      {
+        id: 'p3', name: 'P3', isBot: true, lives: 3, eliminated: false, declaration: 0, tricksWon: 0,
+        hand: [{ id: 'spade-4', suit: 'spade', rank: 4 }, { id: 'bastoni-4', suit: 'bastoni', rank: 4 }],
+      },
+      {
+        id: 'p4', name: 'P4', isBot: true, lives: 3, eliminated: false, declaration: 0, tricksWon: 0,
+        hand: [{ id: 'spade-5', suit: 'spade', rank: 5 }, { id: 'bastoni-5', suit: 'bastoni', rank: 5 }],
+      },
+    ],
+  });
+  const val = solveBiscaExact2Card(
+    st,
+    0,
+    st.players.map((p) => p.hand),
+    [1, 1, 0, 0],
+    [0, 0, 0, 0],
+    [],
+    0,
+    false
+  );
+  // With Asso di Denari + 2 di Bastoni and decl=1, P1 ALWAYS makes exact bid (>= 15)
+  assert.ok(Number.isFinite(val) && val >= 14, `Expected exact-bid positive score, got ${val}`);
 });
 
 

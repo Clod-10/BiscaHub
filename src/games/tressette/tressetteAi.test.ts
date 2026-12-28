@@ -18,11 +18,18 @@ import {
   sampleConsistentTressetteHands,
   toFastCard,
 } from './tressetteAi';
-import { buildTressetteBayesianProfile } from './tressetteMaestroAi';
+import {
+  buildTressetteBayesianProfile,
+  sampleGuidedDeterminizedHands,
+} from './tressetteMaestroAi';
 import {
   TRESSETTE_Q_FEATURE_DIM,
+  TRESSETTE_Q_V4_DIM,
+  TRESSETTE_WORLD_VALUE_V4_DIM,
   decodeQuantizedMlp,
+  extractAllTressetteQFeatureVectorsV4,
   extractTressetteQFeatures,
+  extractTressetteWorldValueFeatures,
   scoreTressetteCandidatesWithQNet,
 } from './tressetteRlFeatures';
 import { TRESSETTE_Q_WEIGHTS } from './tressetteRlWeights';
@@ -814,4 +821,91 @@ test('Tressette Maestro decisively dominates Intermedio within fast move latency
     maeVsInt.msPerHeroMove < 12,
     `Maestro move latency must stay fast (got ${maeVsInt.msPerHeroMove.toFixed(2)} ms/move)`
   );
+});
+
+test('Tressette Maestro v4 features are strictly non-clairvoyant, exact-sized, and finite on 4p and 6p', () => {
+  for (const playerCount of [4, 6]) {
+    const rng = makeSeededRng(77000 + playerCount * 97);
+    let cur = createTressetteMatch(
+      makePlayers(playerCount),
+      { targetScore: 71, botDifficulty: 'maestro', botPersonalities: false },
+      rng
+    );
+    // Play 1 full trick so trickHistory & voids are populated
+    for (let s = 0; s < playerCount; s++) {
+      const actor = cur.players[cur.turnIndex];
+      const pick = chooseTressetteBotPlay(cur, actor.id, 'difficile', rng);
+      cur = playTressetteCard(cur, actor.id, pick.id);
+      if (cur.phase === 'TRICK_COMPLETE') cur = advanceAfterTressetteTrick(cur);
+    }
+
+    const actorIdx = cur.turnIndex;
+    const myHandFast = cur.players[actorIdx].hand.map(toFastCard);
+    const legalFast = getLegalCardsForTressettePlay({
+      hand: cur.players[actorIdx].hand,
+      tableTrick: cur.tableTrick,
+      trickIndex: cur.trickIndex,
+    }).map(toFastCard);
+    const rawInfo = buildPublicKnowledge(cur, actorIdx);
+    const profile = buildTressetteBayesianProfile(cur, rawInfo);
+    const trick = getCurrentTrickState(cur);
+
+    const vecsBase = extractAllTressetteQFeatureVectorsV4({
+      state: cur,
+      info: profile.enrichedInfo,
+      profile,
+      myHandFast,
+      legalFast,
+      trick,
+    });
+    assert.equal(vecsBase.length, legalFast.length);
+    for (const v of vecsBase) {
+      assert.equal(v.length, TRESSETTE_Q_V4_DIM);
+      for (let i = 0; i < v.length; i++) assert.ok(Number.isFinite(v[i]));
+    }
+
+    // Swap hidden opponent hands -> v4 Q features must be bit-identical
+    const oppIndices = cur.players.map((_, i) => i).filter((i) => i !== actorIdx);
+    const swappedHands = cur.players.map((p) => ({ ...p, hand: [...p.hand] }));
+    const tmp = swappedHands[oppIndices[0]].hand;
+    swappedHands[oppIndices[0]].hand = swappedHands[oppIndices[1]].hand;
+    swappedHands[oppIndices[1]].hand = tmp;
+    const mutated: TressetteMatchState = { ...cur, players: swappedHands };
+    const rawInfoMut = buildPublicKnowledge(mutated, actorIdx);
+    const profileMut = buildTressetteBayesianProfile(mutated, rawInfoMut);
+    const vecsMut = extractAllTressetteQFeatureVectorsV4({
+      state: mutated,
+      info: profileMut.enrichedInfo,
+      profile: profileMut,
+      myHandFast,
+      legalFast,
+      trick: getCurrentTrickState(mutated),
+    });
+    for (let k = 0; k < vecsBase.length; k++) {
+      assert.deepEqual(Array.from(vecsMut[k]), Array.from(vecsBase[k]));
+    }
+
+    // Guided determinization preserves voids & produces finite positive weights
+    const guided = sampleGuidedDeterminizedHands(cur, profile.enrichedInfo, profile, rng);
+    assert.ok(Number.isFinite(guided.weight) && guided.weight > 0);
+    for (let i = 0; i < playerCount; i++) {
+      if (i === actorIdx) continue;
+      assert.equal(guided.hands[i].length, cur.players[i].hand.length);
+      for (const fc of guided.hands[i]) {
+        assert.equal(profile.enrichedInfo.knownVoidMask[i] & (1 << fc.suitIdx), 0);
+      }
+    }
+
+    const handThirds = new Int32Array(cur.players.map((p) => p.handThirds));
+    const wv = extractTressetteWorldValueFeatures(
+      cur,
+      profile.enrichedInfo,
+      guided.hands,
+      handThirds,
+      cur.turnIndex,
+      profile.enrichedInfo.assoBastoniUnseen || profile.enrichedInfo.assoBastoniInMyHand
+    );
+    assert.equal(wv.length, TRESSETTE_WORLD_VALUE_V4_DIM);
+    for (let i = 0; i < wv.length; i++) assert.ok(Number.isFinite(wv[i]));
+  }
 });

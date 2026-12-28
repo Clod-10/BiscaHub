@@ -1727,7 +1727,7 @@ function choosePrincipiantePlay(
   let bestScore = Infinity;
 
   for (const fc of legalFast) {
-    let penalty = rng() * 17.0; // casual beginner noise calibrated to ~1000 ELO
+    let penalty = rng() * 9.5; // casual beginner noise calibrated to ~1000 ELO
 
     if (!trick) {
       // Casual lead: mildly prefers lower cards, unaware of advanced hunting/Sciacquone
@@ -1858,14 +1858,14 @@ export function chooseTressetteBotPlay(
           traits,
         });
         // Moderate tactical noise centers Intermedio right around ~1500 ELO (midway between 1000 and 2000)
-        const jitter = (rng() - 0.5) * 3.0;
+        const jitter = (rng() - 0.5) * 2.7;
         return { fc, total: base + jitter };
       })
       .sort((a, b) => a.total - b.total);
 
     // Realistic club-player 2nd-best choice on non-blunder gaps (never blunders Asso di Bastoni or Cappotto)
     const pick =
-      ranked.length >= 2 && ranked[1].total - ranked[0].total < 16 && rng() < 0.22
+      ranked.length >= 2 && ranked[1].total - ranked[0].total < 16 && rng() < 0.15
         ? ranked[1].fc
         : ranked[0].fc;
     return legalCards.find((c) => c.id === pick.id) ?? legalCards[0];

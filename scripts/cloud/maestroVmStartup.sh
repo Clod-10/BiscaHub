@@ -27,7 +27,36 @@ NAME="$(get_meta name)"
 ZONE_FULL="$(get_meta zone)"
 ZONE="${ZONE_FULL##*/}"
 
+IFS=':' read -r -a GAME_ARR <<< "$GAMES"
+PRIMARY_TAG="${GAME_ARR[0]:-all}"
+if [[ "${#GAME_ARR[@]}" -gt 1 ]]; then
+  REMOTE_LOG="${GCS_BASE}/logs/maestro.log"
+else
+  REMOTE_LOG="${GCS_BASE}/logs/maestro_${PRIMARY_TAG}.log"
+fi
+
 SYNC_PID=""
+
+sync_checkpoints() {
+  for g in "${GAME_ARR[@]}"; do
+    if [[ -d "/opt/ck/${g}" ]]; then
+      gcloud storage rsync -r --delete-unmatched-destination-objects "/opt/ck/${g}" "${GCS_BASE}/checkpoints/${g}" || true
+    fi
+    if [[ -d "/opt/ck/tuning" ]]; then
+      for f in /opt/ck/tuning/"${g}"*; do
+        [[ -e "$f" ]] || continue
+        gcloud storage cp "$f" "${GCS_BASE}/checkpoints/tuning/" || true
+      done
+    fi
+    if [[ -d "/opt/ck/calibration" ]]; then
+      for f in /opt/ck/calibration/"${g}"*; do
+        [[ -e "$f" ]] || continue
+        gcloud storage cp "$f" "${GCS_BASE}/checkpoints/calibration/" || true
+      done
+    fi
+  done
+  gcloud storage cp "$LOG_FILE" "$REMOTE_LOG" || true
+}
 
 self_delete() {
   if [[ -n "$SYNC_PID" ]]; then
@@ -40,8 +69,8 @@ self_delete() {
 die() {
   local code=$?
   trap - ERR
-  echo "[$(date -Is)] ERRORE FATALE (exit=${code}). Carico log su ${GCS_BASE}/logs/..."
-  gcloud storage cp "$LOG_FILE" "${GCS_BASE}/logs/maestro.log" || true
+  echo "[$(date -Is)] ERRORE FATALE (exit=${code}). Carico log su ${REMOTE_LOG}..."
+  sync_checkpoints || true
   self_delete
   exit "$code"
 }
@@ -52,7 +81,7 @@ echo "bucket=${BUCKET} runid=${RUN_ID:-legacy} gcs=${GCS_BASE} branch=${BRANCH} 
 
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -y
-apt-get install -y git curl build-essential ca-certificates
+apt-get install -y git curl build-essential ca-certificates python3 python3-venv python3-pip
 
 if ! command -v node >/dev/null 2>&1 || [[ "$(node -v | cut -d. -f1 | tr -d v)" -lt 22 ]]; then
   curl -fsSL https://deb.nodesource.com/setup_24.x | bash -
@@ -63,7 +92,17 @@ if ! command -v gcloud >/dev/null 2>&1; then
   snap install google-cloud-cli --classic
 fi
 
-echo "Node: $(node -v) | npm: $(npm -v) | CPU: $(nproc)"
+echo "Node: $(node -v) | npm: $(npm -v) | Python: $(python3 --version) | CPU: $(nproc)"
+
+# Dedicated PyTorch CPU venv for ResMLP training (fast AVX2/multi-thread)
+if [[ ! -x /opt/venv/bin/python ]]; then
+  python3 -m venv /opt/venv
+fi
+/opt/venv/bin/pip install --upgrade pip --quiet
+/opt/venv/bin/pip install --no-cache-dir numpy --quiet
+/opt/venv/bin/pip install --no-cache-dir torch --index-url https://download.pytorch.org/whl/cpu --quiet
+export MAESTRO_PYTHON="/opt/venv/bin/python"
+/opt/venv/bin/python -c "import torch, numpy; print('torch=' + torch.__version__ + ' numpy=' + numpy.__version__)"
 
 rm -rf /opt/biscahub
 git clone --branch "$BRANCH" --single-branch https://github.com/Clod-10/BiscaHub.git /opt/biscahub
@@ -71,20 +110,26 @@ cd /opt/biscahub
 git checkout "$COMMIT"
 npm install --no-audit --no-fund
 
-mkdir -p /opt/ck
-if gcloud storage ls "${GCS_BASE}/checkpoints/" >/dev/null 2>&1; then
-  echo "[$(date -Is)] Ripristino checkpoint esistenti da ${GCS_BASE}/checkpoints/..."
-  gcloud storage rsync -r "${GCS_BASE}/checkpoints" /opt/ck
-else
-  echo "[$(date -Is)] Nessun checkpoint precedente trovato: avvio da zero."
-fi
+# Fail fast if PyTorch <-> TypeScript ResMLP parity breaks
+echo "[$(date -Is)] Verifica parità PyTorch <-> TypeScript ResMLP..."
+node node_modules/tsx/dist/cli.mjs scripts/train/verifyTorchParity.ts
 
-# Avvia sync periodico solo DOPO il restore iniziale
+mkdir -p /opt/ck/tuning /opt/ck/calibration
+for g in "${GAME_ARR[@]}"; do
+  mkdir -p "/opt/ck/${g}"
+  if gcloud storage ls "${GCS_BASE}/checkpoints/${g}/" >/dev/null 2>&1; then
+    echo "[$(date -Is)] Ripristino checkpoint esistenti per ${g} da ${GCS_BASE}/checkpoints/${g}/..."
+    gcloud storage rsync -r "${GCS_BASE}/checkpoints/${g}" "/opt/ck/${g}"
+  else
+    echo "[$(date -Is)] Nessun checkpoint precedente per ${g}: avvio da zero."
+  fi
+done
+
+# Periodic per-game sync (safe for concurrent Dual-VM without root --delete!)
 (
   while true; do
     sleep 300
-    gcloud storage rsync -r --delete-unmatched-destination-objects /opt/ck "${GCS_BASE}/checkpoints" || true
-    gcloud storage cp "$LOG_FILE" "${GCS_BASE}/logs/maestro.log" || true
+    sync_checkpoints
   done
 ) &
 SYNC_PID=$!
@@ -94,7 +139,6 @@ NPROC="$(nproc)"
 W=$(( NPROC - 1 ))
 if [[ "$W" -lt 1 ]]; then W=1; fi
 
-IFS=':' read -r -a GAME_ARR <<< "$GAMES"
 PIDS=()
 PID_GAMES=()
 
@@ -108,10 +152,11 @@ for g in "${GAME_ARR[@]}"; do
     echo "Gioco non supportato: ${g}"
     false
   fi
-  echo "[$(date -Is)] Avvio training ${g} (workers=${W}, profile=${PROFILE})..."
+  echo "[$(date -Is)] Avvio training ${g} (workers=${W}, profile=${PROFILE}, trainer=torch)..."
   # shellcheck disable=SC2086
   node node_modules/tsx/dist/cli.mjs "$SCRIPT" \
     --profile="$PROFILE" \
+    --trainer=torch \
     --workers="$W" \
     --checkpointDir="/opt/ck/${g}" \
     $TRAIN_ARGS >> "/opt/ck/${g}/train.log" 2>&1 &
@@ -134,7 +179,6 @@ if [[ "$FAILED" -ne 0 ]]; then
   false
 fi
 
-# Evaluation sequenziale (nessun training parallelo per non falsare le latenze)
 for g in "${GAME_ARR[@]}"; do
   echo "[$(date -Is)] Avvio evaluation ${g} (workers=${NPROC}, profile=${PROFILE})..."
   node node_modules/tsx/dist/cli.mjs scripts/maestroEvalAll.ts \
@@ -145,8 +189,6 @@ for g in "${GAME_ARR[@]}"; do
   echo "[$(date -Is)] Evaluation ${g} completata."
 done
 
-# Auto-tuning iperparametri Maestro v3 (+ oracolo diagnostico offline per Tressette)
-mkdir -p /opt/ck/tuning
 for g in "${GAME_ARR[@]}"; do
   echo "[$(date -Is)] Avvio tuning ${g} (workers=${NPROC}, profile=${PROFILE})..."
   node node_modules/tsx/dist/cli.mjs scripts/tuneMaestroParams.ts \
@@ -158,8 +200,6 @@ for g in "${GAME_ARR[@]}"; do
   echo "[$(date -Is)] Tuning ${g} completato."
 done
 
-# Calibrazione diagnostica ELO & personalità (sequenziale)
-mkdir -p /opt/ck/calibration
 for g in "${GAME_ARR[@]}"; do
   echo "[$(date -Is)] Avvio calibrazione ELO/personalità ${g} (workers=${NPROC}, profile=${PROFILE})..."
   node node_modules/tsx/dist/cli.mjs scripts/calibrateEloPersonalities.ts \
@@ -173,9 +213,17 @@ for g in "${GAME_ARR[@]}"; do
 done
 
 echo "[$(date -Is)] Sincronizzazione finale checkpoint e log..."
-gcloud storage rsync -r --delete-unmatched-destination-objects /opt/ck "${GCS_BASE}/checkpoints"
-gcloud storage cp "$LOG_FILE" "${GCS_BASE}/logs/maestro.log"
-printf '%s\n' "$(date -Is)" | gcloud storage cp - "${GCS_BASE}/PIPELINE_DONE"
+sync_checkpoints
+
+DONE_TS="$(date -Is)"
+for g in "${GAME_ARR[@]}"; do
+  printf '%s\n' "$DONE_TS" | gcloud storage cp - "${GCS_BASE}/PIPELINE_DONE_${g}"
+done
+
+if gcloud storage ls "${GCS_BASE}/PIPELINE_DONE_tressette" >/dev/null 2>&1 && \
+   gcloud storage ls "${GCS_BASE}/PIPELINE_DONE_bisca" >/dev/null 2>&1; then
+  printf '%s\n' "$DONE_TS" | gcloud storage cp - "${GCS_BASE}/PIPELINE_DONE"
+fi
 
 echo "=== [$(date -Is)] PIPELINE COMPLETATA ==="
 trap - ERR
