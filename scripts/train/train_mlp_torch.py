@@ -339,6 +339,10 @@ def train_groups(args: argparse.Namespace) -> None:
 
     init_loss, init_top1, init_reg = eval_groups(model, x_va, y_va, m_va, sign, args.targetScale)
     print(
+        f"  [Init] groups={len(tr_groups)} train / {len(val_groups)} val | valLoss={init_loss:.4f} top1={init_top1 * 100:.1f}% regret={init_reg:.3f}",
+        flush=True,
+    )
+    print(
         f"  Epoch 0/{args.epochs} (lr={args.lrMax:.2e}) | valLoss={init_loss:.4f} top1={init_top1 * 100:.1f}% regret={init_reg:.3f}",
         flush=True,
     )

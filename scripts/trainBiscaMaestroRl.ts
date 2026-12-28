@@ -37,6 +37,7 @@ import {
   chooseBiscaMaestroDeclaration,
   chooseBiscaMaestroPlay,
   computeBiscaBayesianWorldWeight,
+  finishCurrentTrickAvanzato,
   solveBiscaExact2Card,
   type BiscaMaestroNets,
 } from '../src/games/bisca/biscaMaestroAi';
@@ -48,6 +49,7 @@ import {
   extractAllMaestroPlayQFeatureVectorsV4,
   extractBiscaWorldValueFeatures,
   extractMaestroBidFeaturesV4,
+  scoreBiscaWorldValue,
   scoreMaestroBidsWithNet,
   scoreMaestroPlayCandidatesWithQNetV4,
 } from '../src/games/bisca/biscaMaestroRlFeatures';
@@ -74,15 +76,15 @@ import {
 const SCRIPT_REL = 'scripts/trainBiscaMaestroRl.ts';
 const TORCH_TRAINER = 'scripts/train/train_mlp_torch.py';
 
-const BID_H1 = 384;
-const BID_H2 = 384;
+const BID_H1 = 256;
+const BID_H2 = 256;
 const BID_H3 = 128;
-const PLAY_H1 = 384;
-const PLAY_H2 = 384;
+const PLAY_H1 = 256;
+const PLAY_H2 = 256;
 const PLAY_H3 = 128;
-const WVAL_H1 = 256;
-const WVAL_H2 = 256;
-const WVAL_H3 = 128;
+const WVAL_H1 = 128;
+const WVAL_H2 = 128;
+const WVAL_H3 = 64;
 
 interface BiscaV4CandidateFile {
   game: 'bisca';
@@ -300,9 +302,9 @@ function chooseBidPolicy(
       nets
         ? {
             ...nets,
-            tune: { workerBudgetMs: 4, bidRolloutScale: 0.45 },
+            tune: { forceBudgetMs: 6, maxRollouts: 32, bidRolloutScale: 0.5, playRolloutScale: 0.5 },
           }
-        : undefined
+        : { tune: { forceBudgetMs: 6, maxRollouts: 32, bidRolloutScale: 0.5, playRolloutScale: 0.5 } }
     );
   }
   if (rng() < eps) return legalBids[Math.floor(rng() * legalBids.length)];
@@ -336,71 +338,225 @@ function chooseBidPolicy(
   return chooseBiscaMaestroDeclaration(state, bot.id, rng);
 }
 
-function finishRoundExactOrNet(
-  simStart: BiscaMatchState,
+function evalBiscaPlayWorld(
+  state: BiscaMatchState,
   botIdx: number,
-  playNet: DecodedMlp | null,
-  isBidding: boolean,
-  rng: () => number
+  hands: CardInstance[][],
+  decls: number[],
+  baseWon: number[],
+  simBaseCtx: ReturnType<typeof buildSimBaseContext>,
+  act: SimCandidate,
+  worldValueNet: DecodedMlp | null,
+  vWeight: number
 ): number {
-  let sim = simStart;
-  const ivanUnavailable = sim.leggeIvanUsed || sim.rules.initialLives <= 1;
-  const activeCount = sim.players.filter((p) => !p.eliminated).length;
+  const eliminatedFlags = simBaseCtx.eliminated;
+  const activeCount = simBaseCtx.activeTotal;
+  const cardsLeft = hands[botIdx].length;
+  const botLives = state.players[botIdx].lives;
+  const ivanUnavailable = state.leggeIvanUsed || state.rules.initialLives <= 1;
+  const nextAfterBot = getNextAliveIdx(eliminatedFlags, botIdx);
 
-  let playGuard = 80;
-  while (playGuard-- > 0 && sim.phase === 'PLAYING') {
-    const pIdx = sim.turnIndex;
-    const bot = sim.players[pIdx];
-    if (bot.hand.length <= 2 && activeCount <= 6) {
-      // Exact backward-induction finish on <= 2 cards!
-      const eliminated = sim.players.map((p) => p.eliminated);
-      const tScores = sim.tableTrick.map((t) => ({
-        playerIdx: sim.players.findIndex((p) => p.id === t.playerId),
-        score: cardScore(t.card, t.aceChoice ?? 'max'),
-      }));
-      return solveBiscaExact2Card(
-        sim,
-        botIdx,
-        sim.players.map((p) => p.hand),
-        sim.players.map((p) => (p.eliminated ? 0 : p.declaration ?? 0)),
-        sim.players.map((p) => p.tricksWon),
-        tScores,
-        pIdx,
-        isBidding
-      );
-    }
-    const mv = chooseRolloutPlayMove(sim, pIdx, playNet, rng, 0);
-    sim = playCard(sim, bot.id, mv.card.id, mv.aceChoice);
-    if (sim.phase === 'TRICK_COMPLETE') sim = advanceAfterTrick(sim);
+  if (cardsLeft <= 2 && activeCount <= 6) {
+    const cHands = hands.map((h) => [...h]);
+    const rm = cHands[botIdx].findIndex((c) => c.id === act.card.id);
+    if (rm >= 0) cHands[botIdx].splice(rm, 1);
+    const tScores = simBaseCtx.baseTrickScores.slice();
+    tScores.push({ playerIdx: botIdx, score: cardScore(act.card, act.aceChoice ?? 'max') });
+    return solveBiscaExact2Card(state, botIdx, cHands, decls, baseWon, tScores, nextAfterBot, false);
   }
 
-  const lastHist = sim.history[sim.history.length - 1];
-  let botWon = sim.players[botIdx].tricksWon;
-  let oppLossSum = 0;
-  let oppEliminations = 0;
-  let oppDroppedToOne = 0;
-  if (lastHist) {
-    for (const r of lastHist.results) {
-      if (r.playerId === sim.players[botIdx].id) {
-        botWon = r.won;
+  if (cardsLeft === 3 && activeCount <= 6) {
+    const cHands = hands.map((h) => [...h]);
+    const rm = cHands[botIdx].findIndex((c) => c.id === act.card.id);
+    if (rm >= 0) cHands[botIdx].splice(rm, 1);
+    const tScores = simBaseCtx.baseTrickScores.slice();
+    tScores.push({ playerIdx: botIdx, score: cardScore(act.card, act.aceChoice ?? 'max') });
+    const afterT1 = finishCurrentTrickAvanzato(
+      state,
+      cHands,
+      decls,
+      baseWon,
+      tScores,
+      nextAfterBot,
+      simBaseCtx.baseSeenMask
+    );
+    return solveBiscaExact2Card(
+      state,
+      botIdx,
+      afterT1.hands,
+      decls,
+      afterT1.won,
+      [],
+      afterT1.winnerIdx,
+      false
+    );
+  }
+
+  const outcome = simulateRestOfRound(
+    state,
+    botIdx,
+    botIdx,
+    hands,
+    decls,
+    act,
+    false,
+    false,
+    simBaseCtx
+  );
+  const rVal = scoreMatchAwareOutcome(
+    outcome.botWon,
+    outcome.botDecl,
+    botLives,
+    ivanUnavailable,
+    outcome.oppLossSum,
+    outcome.oppEliminations,
+    outcome.oppDroppedToOne,
+    false
+  );
+
+  if (worldValueNet && vWeight > 0) {
+    const cHands = hands.map((h) => [...h]);
+    const rm = cHands[botIdx].findIndex((c) => c.id === act.card.id);
+    if (rm >= 0) cHands[botIdx].splice(rm, 1);
+    const tScores = simBaseCtx.baseTrickScores.slice();
+    tScores.push({ playerIdx: botIdx, score: cardScore(act.card, act.aceChoice ?? 'max') });
+    const afterT1 = finishCurrentTrickAvanzato(
+      state,
+      cHands,
+      decls,
+      baseWon,
+      tScores,
+      nextAfterBot,
+      simBaseCtx.baseSeenMask
+    );
+    const vVal = scoreBiscaWorldValue(
+      worldValueNet,
+      state,
+      botIdx,
+      afterT1.hands,
+      decls,
+      afterT1.won,
+      afterT1.winnerIdx
+    );
+    return vWeight * vVal + (1 - vWeight) * rVal;
+  }
+
+  return rVal;
+}
+
+function evalBiscaBidWorld(
+  state: BiscaMatchState,
+  botIdx: number,
+  actualLeadIdx: number,
+  hands: CardInstance[][],
+  baseDecls: number[],
+  candidateBid: number,
+  cardsCount: number,
+  simBaseCtx: ReturnType<typeof buildSimBaseContext>,
+  worldValueNet: DecodedMlp | null,
+  vWeight: number,
+  dealerRawEst: number,
+  dealerNeedsForbiddenCheck: boolean
+): number {
+  const decls = [...baseDecls];
+  decls[botIdx] = candidateBid;
+  if (dealerNeedsForbiddenCheck) {
+    let sumWithoutDealer = 0;
+    for (let idx = 0; idx < decls.length; idx++) {
+      if (!state.players[idx].eliminated && idx !== state.dealerIndex) {
+        sumWithoutDealer += decls[idx];
+      }
+    }
+    const dealerForbidden = cardsCount - sumWithoutDealer;
+    if (decls[state.dealerIndex] === dealerForbidden) {
+      if (dealerForbidden <= 0) {
+        decls[state.dealerIndex] = 1;
+      } else if (dealerForbidden >= cardsCount) {
+        decls[state.dealerIndex] = Math.max(0, cardsCount - 1);
       } else {
-        const loss = Math.abs(r.declared - r.won);
-        oppLossSum += loss;
-        if (r.eliminatedNow) oppEliminations++;
-        else if (r.livesAfter === 1 && r.livesDelta < 0) oppDroppedToOne++;
+        decls[state.dealerIndex] =
+          dealerRawEst >= dealerForbidden ? dealerForbidden + 1 : dealerForbidden - 1;
       }
     }
   }
-  return scoreMatchAwareOutcome(
-    botWon,
-    sim.players[botIdx].declaration ?? 0,
-    sim.players[botIdx].lives,
-    ivanUnavailable,
-    oppLossSum,
-    oppEliminations,
-    oppDroppedToOne,
-    isBidding
+
+  const zeroWon = new Array<number>(state.players.length).fill(0);
+  if (cardsCount === 2 && simBaseCtx.activeTotal <= 6) {
+    return solveBiscaExact2Card(state, botIdx, hands, decls, zeroWon, [], actualLeadIdx, true);
+  }
+
+  const leaderHand = hands[actualLeadIdx];
+  if (!leaderHand || leaderHand.length === 0) return 0;
+
+  let totalRemNeed = 0;
+  let anyOppNeeds = false;
+  for (let i = 0; i < state.players.length; i++) {
+    if (!simBaseCtx.eliminated[i]) {
+      const needI = Math.max(0, decls[i]);
+      totalRemNeed += needI;
+      if (i !== actualLeadIdx && needI > 0) anyOppNeeds = true;
+    }
+  }
+  let maxUnseen = -1;
+  for (let p = 0; p < hands.length; p++) {
+    if (p === actualLeadIdx || simBaseCtx.eliminated[p]) continue;
+    const oh = hands[p];
+    if (oh.length > 0) {
+      const sc = cardScore(oh[oh.length - 1], 'max');
+      if (sc > maxUnseen) maxUnseen = sc;
+    }
+  }
+  const leadMove = pickPlayoutMoveAvanzato(
+    leaderHand,
+    decls[actualLeadIdx] ?? 0,
+    0,
+    [],
+    maxUnseen,
+    true,
+    anyOppNeeds,
+    Math.max(0, simBaseCtx.activeTotal - 1),
+    Math.max(1, simBaseCtx.activeTotal - 1),
+    totalRemNeed,
+    true
   );
+
+  const outcome = simulateRestOfRound(
+    state,
+    actualLeadIdx,
+    botIdx,
+    hands,
+    decls,
+    leadMove,
+    false,
+    true,
+    simBaseCtx
+  );
+  const ivanUnavailable = state.leggeIvanUsed || state.rules.initialLives <= 1;
+  const rVal = scoreMatchAwareOutcome(
+    outcome.botWon,
+    candidateBid,
+    state.players[botIdx].lives,
+    ivanUnavailable,
+    outcome.oppLossSum,
+    outcome.oppEliminations,
+    outcome.oppDroppedToOne,
+    true
+  );
+
+  if (worldValueNet && vWeight > 0) {
+    const vVal = scoreBiscaWorldValue(
+      worldValueNet,
+      state,
+      botIdx,
+      hands,
+      decls,
+      zeroWon,
+      actualLeadIdx
+    );
+    return vWeight * vVal + (1 - vWeight) * rVal;
+  }
+
+  return rVal;
 }
 
 function runWorkerShard(args: Record<string, string>): void {
@@ -414,7 +570,26 @@ function runWorkerShard(args: Record<string, string>): void {
   const wvalOutPath = args.wvalOut;
   if (!outPath) throw new Error('--out is required for --worker');
 
-  const curNets = loadCandidateNets(args.curCandidate);
+  const curNets: BiscaMaestroNets | null = loadCandidateNets(args.curCandidate) ?? (
+    args.playJson || args.wvalJson ? {} : null
+  );
+  if (curNets && args.playJson && fs.existsSync(args.playJson)) {
+    const pRaw = loadJson<QuantizedMlpWeights>(args.playJson);
+    if (pRaw) curNets.play = decodeQuantizedMlp(pRaw);
+  }
+  if (curNets && args.wvalJson && fs.existsSync(args.wvalJson)) {
+    const wRaw = loadJson<QuantizedMlpWeights>(args.wvalJson);
+    if (wRaw) curNets.worldValue = decodeQuantizedMlp(wRaw);
+  }
+  const vWeight = curNets?.worldValue
+    ? 0.40 + 0.25 * Math.min(1, Math.max(0, gen - 1) / Math.max(1, totalGens - 1))
+    : 0;
+  const searchTune = {
+    forceBudgetMs: 6,
+    maxRollouts: 32,
+    bidRolloutScale: 0.5,
+    playRolloutScale: 0.5,
+  };
   const leagueList: BiscaMaestroNets[] = [];
   if (args.leagueFiles) {
     for (const fp of args.leagueFiles.split(',')) {
@@ -467,9 +642,35 @@ function runWorkerShard(args: Record<string, string>): void {
         const winProbTable = buildUnseenWinProbTable(unseenSorted, Math.max(1, activeCount - 1));
         const profile = buildBiscaBayesianProfile(state, pIdx);
 
+        const simBaseCtx = buildSimBaseContext(state);
+        const trueHands = state.players.map((pl) => pl.hand);
+        const trueBaseDecls = estimateImplicitDeclarationsFast(state, trueHands, unseenSorted, winProbTable);
+        const dealerNeedsForbiddenCheck =
+          cardsCount > 1 &&
+          state.dealerIndex >= 0 &&
+          state.dealerIndex < state.players.length &&
+          !state.players[state.dealerIndex].eliminated &&
+          state.players[state.dealerIndex].declaration === null &&
+          state.dealerIndex !== pIdx;
+        const calcDealerRawEst = (handsArr: CardInstance[][]): number => {
+          if (!dealerNeedsForbiddenCheck) return 0;
+          const dHand = handsArr[state.dealerIndex];
+          let est = 0;
+          for (let d = 0; d < dHand.length; d++) {
+            const c = dHand[d];
+            if (isAceDenari(c)) est += dHand.length >= 2 ? 0.72 : 0.95;
+            else {
+              const dIdx = CARD_ID_TO_DECK_IDX.get(c.id);
+              if (dIdx !== undefined) est += winProbTable[dIdx];
+            }
+          }
+          return est;
+        };
+        const trueDealerRawEst = calcDealerRawEst(trueHands);
+
         const flatFeats = new Float32Array(legalBids.length * MAESTRO_BID_V4_DIM);
         const targets = new Float32Array(legalBids.length);
-        const worlds: { state: BiscaMatchState; weight: number }[] = [];
+        const worlds: { hands: CardInstance[][]; baseDecls: number[]; dealerRawEst: number; weight: number }[] = [];
         for (let w = 0; w < worldsK - 1; w++) {
           const sampled = sampleOpponentHandsAvanzato(state, pIdx, unseenSorted, rng, profile.upperBounds);
           const ww = computeBiscaBayesianWorldWeight(
@@ -481,14 +682,12 @@ function runWorkerShard(args: Record<string, string>): void {
             sampled.usedPureUniform,
             profile
           );
+          const baseDecls = estimateImplicitDeclarationsFast(state, sampled.hands, unseenSorted, winProbTable);
           worlds.push({
+            hands: sampled.hands,
+            baseDecls,
+            dealerRawEst: calcDealerRawEst(sampled.hands),
             weight: ww,
-            state: {
-              ...state,
-              players: state.players.map((pl, idx) =>
-                idx === pIdx ? pl : { ...pl, hand: sampled.hands[idx] }
-              ),
-            },
           });
         }
 
@@ -507,22 +706,38 @@ function runWorkerShard(args: Record<string, string>): void {
           });
           flatFeats.set(fVec, k * MAESTRO_BID_V4_DIM);
 
-          const evalOne = (stWorld: BiscaMatchState): number => {
-            let sBid = submitDeclaration(stWorld, bot.id, b);
-            let bg = 16;
-            while (bg-- > 0 && sBid.phase === 'BIDDING') {
-              const pi = sBid.turnIndex;
-              const decl = chooseBidPolicy(sBid, pi, curNets, false, false, rng, 0);
-              sBid = submitDeclaration(sBid, sBid.players[pi].id, decl);
-            }
-            return finishRoundExactOrNet(sBid, pIdx, curNets?.play ?? null, true, rng);
-          };
-
-          const trueVal = evalOne(state);
+          const trueVal = evalBiscaBidWorld(
+            state,
+            pIdx,
+            actualLeadIdx,
+            trueHands,
+            trueBaseDecls,
+            b,
+            cardsCount,
+            simBaseCtx,
+            curNets?.worldValue ?? null,
+            vWeight,
+            trueDealerRawEst,
+            dealerNeedsForbiddenCheck
+          );
           let wSum = 1.0;
           let vSum = trueVal;
           for (const dw of worlds) {
-            vSum += evalOne(dw.state) * dw.weight;
+            vSum +=
+              evalBiscaBidWorld(
+                state,
+                pIdx,
+                actualLeadIdx,
+                dw.hands,
+                dw.baseDecls,
+                b,
+                cardsCount,
+                simBaseCtx,
+                curNets?.worldValue ?? null,
+                vWeight,
+                dw.dealerRawEst,
+                dealerNeedsForbiddenCheck
+              ) * dw.weight;
             wSum += dw.weight;
           }
           targets[k] = vSum / wSum / MAESTRO_BISCA_TARGET_SCALE;
@@ -535,7 +750,7 @@ function runWorkerShard(args: Record<string, string>): void {
       const chosenBid = chooseBidPolicy(
         state,
         pIdx,
-        oppUseLeague ? leagueNets : curNets,
+        oppUseLeague ? { ...leagueNets, tune: searchTune } : curNets,
         useSearchSelf && pIdx === heroIdx,
         oppUseAv,
         rng,
@@ -594,9 +809,14 @@ function runWorkerShard(args: Record<string, string>): void {
           profile
         );
 
+        const simBaseCtx = buildSimBaseContext(state);
+        const trueHands = state.players.map((pl) => pl.hand);
+        const baseWon = state.players.map((pl) => pl.tricksWon);
+        const knownDecls = state.players.map((pl) => (pl.eliminated ? 0 : pl.declaration ?? 0));
+
         const flatFeats = new Float32Array(candidates.length * MAESTRO_PLAY_Q_V4_DIM);
         const targets = new Float32Array(candidates.length);
-        const worlds: { state: BiscaMatchState; weight: number }[] = [];
+        const worlds: { hands: CardInstance[][]; weight: number }[] = [];
         for (let w = 0; w < worldsK - 1; w++) {
           const sampled = sampleOpponentHandsAvanzato(state, pIdx, unseenSorted, rng, profile.upperBounds);
           const ww = computeBiscaBayesianWorldWeight(
@@ -608,30 +828,38 @@ function runWorkerShard(args: Record<string, string>): void {
             sampled.usedPureUniform,
             profile
           );
-          worlds.push({
-            weight: ww,
-            state: {
-              ...state,
-              players: state.players.map((pl, idx) =>
-                idx === pIdx ? pl : { ...pl, hand: sampled.hands[idx] }
-              ),
-            },
-          });
+          worlds.push({ hands: sampled.hands, weight: ww });
         }
 
         for (let k = 0; k < candidates.length; k++) {
           flatFeats.set(featVecs[k], k * MAESTRO_PLAY_Q_V4_DIM);
           const cand = candidates[k];
-          const evalCand = (stWorld: BiscaMatchState): number => {
-            let sNext = playCard(stWorld, bot.id, cand.card.id, cand.aceChoice);
-            if (sNext.phase === 'TRICK_COMPLETE') sNext = advanceAfterTrick(sNext);
-            return finishRoundExactOrNet(sNext, pIdx, curNets?.play ?? null, false, rng);
-          };
-          const trueVal = evalCand(state);
+          const trueVal = evalBiscaPlayWorld(
+            state,
+            pIdx,
+            trueHands,
+            knownDecls,
+            baseWon,
+            simBaseCtx,
+            cand,
+            curNets?.worldValue ?? null,
+            vWeight
+          );
           let wSum = 1.0;
           let vSum = trueVal;
           for (const dw of worlds) {
-            vSum += evalCand(dw.state) * dw.weight;
+            vSum +=
+              evalBiscaPlayWorld(
+                state,
+                pIdx,
+                dw.hands,
+                knownDecls,
+                baseWon,
+                simBaseCtx,
+                cand,
+                curNets?.worldValue ?? null,
+                vWeight
+              ) * dw.weight;
             wSum += dw.weight;
           }
           targets[k] = vSum / wSum / MAESTRO_BISCA_TARGET_SCALE;
@@ -643,7 +871,7 @@ function runWorkerShard(args: Record<string, string>): void {
       if (vsAvanzato && pIdx !== heroIdx) {
         chosen = chooseSmartBotPlay(state, bot.id);
       } else if (useLeague && pIdx !== heroIdx && leagueNets) {
-        chosen = chooseBiscaMaestroPlay(state, bot.id, leagueNets, rng);
+        chosen = chooseBiscaMaestroPlay(state, bot.id, { ...leagueNets, tune: searchTune }, rng);
       } else if (useSearchSelf && pIdx === heroIdx) {
         chosen = chooseBiscaMaestroPlay(
           state,
@@ -651,9 +879,9 @@ function runWorkerShard(args: Record<string, string>): void {
           curNets
             ? {
                 ...curNets,
-                tune: { workerBudgetMs: 4, playRolloutScale: 0.45 },
+                tune: searchTune,
               }
-            : undefined,
+            : { tune: searchTune },
           rng
         );
       } else {
@@ -741,10 +969,10 @@ async function runMaster(args: Record<string, string>): Promise<void> {
   const isSmoke = profile === 'smoke';
   const workers = Math.max(1, Number(args.workers ?? defaultWorkers()));
   const totalGens = args.generations ? Number(args.generations) : isSmoke ? 1 : 12;
-  const worlds = args.worlds ? Number(args.worlds) : isSmoke ? 2 : 16;
+  const worlds = args.worlds ? Number(args.worlds) : isSmoke ? 2 : 18;
   const epochs = args.epochs ? Number(args.epochs) : isSmoke ? 2 : 12;
-  const playRounds = args.rounds ? Number(args.rounds) : isSmoke ? 40 : 28000;
-  const bidRounds = args.rounds ? Number(args.rounds) : isSmoke ? 40 : 28000;
+  const playRounds = args.rounds ? Number(args.rounds) : isSmoke ? 40 : 32000;
+  const bidRounds = args.rounds ? Number(args.rounds) : isSmoke ? 40 : 32000;
   const checkpointDir = path.resolve(args.checkpointDir ?? '.train-runs/bisca');
 
   const weightsDir = path.join(checkpointDir, 'weights');
@@ -761,7 +989,7 @@ async function runMaster(args: Record<string, string>): Promise<void> {
   let resumePartial = existing?.version === 4 ? existing.partial : undefined;
 
   if (completedGen >= totalGens) {
-    console.log(`[Bisca v4] Training già completo (${completedGen}/${totalGens}).`);
+    console.log(`[Bisca v4] Training già completo (${completedGen}/${totalGens} gen).`);
     if (!fs.existsSync(donePath)) fs.writeFileSync(donePath, `${completedGen}\n`, 'utf8');
     return;
   }
@@ -828,6 +1056,7 @@ async function runMaster(args: Record<string, string>): Promise<void> {
       const playPt = path.join(weightsDir, `play_gen${gen}.pt`);
       const playJson = path.join(weightsDir, `play_gen${gen}.json`);
 
+      const playTrainT0 = Date.now();
       if (trainer === 'torch') {
         const prevWvalPt = gen > 1 ? path.join(weightsDir, `wval_gen${gen - 1}.pt`) : '';
         const prevPlayPt = gen > 1 ? path.join(weightsDir, `play_gen${gen - 1}.pt`) : '';
@@ -868,6 +1097,7 @@ async function runMaster(args: Record<string, string>): Promise<void> {
         saveJsonAtomic(wvalJson, createSmokeQuantizedResMlp(MAESTRO_WORLD_VALUE_V4_DIM, 32, 32, 16, 8100 + gen));
         saveJsonAtomic(playJson, createSmokeQuantizedResMlp(MAESTRO_PLAY_Q_V4_DIM, 32, 32, 16, 3100 + gen));
       }
+      console.log(`  Play training Gen ${gen} completed in ${((Date.now() - playTrainT0) / 1000).toFixed(1)}s`);
 
       saveJsonAtomic(statePath, {
         version: 4,
@@ -885,6 +1115,8 @@ async function runMaster(args: Record<string, string>): Promise<void> {
       );
       const perShard = Math.ceil(bidRounds / shardsPerGen);
       const tasks: (() => Promise<void>)[] = [];
+      const genPlayJson = path.join(weightsDir, `play_gen${gen}.json`);
+      const genWvalJson = path.join(weightsDir, `wval_gen${gen}.json`);
       for (let s = 0; s < shardsPerGen; s++) {
         const sp = path.join(genShardDir, `bid_s${String(s).padStart(3, '0')}.bin`);
         bidShards.push(sp);
@@ -900,6 +1132,8 @@ async function runMaster(args: Record<string, string>): Promise<void> {
           `--out=${sp}`,
         ];
         if (prevCand && fs.existsSync(prevCand)) wArgs.push(`--curCandidate=${prevCand}`);
+        if (fs.existsSync(genPlayJson)) wArgs.push(`--playJson=${genPlayJson}`);
+        if (fs.existsSync(genWvalJson)) wArgs.push(`--wvalJson=${genWvalJson}`);
         if (leagueFiles.length > 0) wArgs.push(`--leagueFiles=${leagueFiles.join(',')}`);
         tasks.push(() => spawnTsxWorker(SCRIPT_REL, wArgs));
       }
@@ -908,6 +1142,7 @@ async function runMaster(args: Record<string, string>): Promise<void> {
 
       const bidPt = path.join(weightsDir, `bid_gen${gen}.pt`);
       const bidJson = path.join(weightsDir, `bid_gen${gen}.json`);
+      const bidTrainT0 = Date.now();
       if (trainer === 'torch') {
         const prevBidPt = gen > 1 ? path.join(weightsDir, `bid_gen${gen - 1}.pt`) : '';
         const bReplay = buildReplayArg(shardsRoot, gen, 'bid');
@@ -930,6 +1165,7 @@ async function runMaster(args: Record<string, string>): Promise<void> {
       } else {
         saveJsonAtomic(bidJson, createSmokeQuantizedResMlp(MAESTRO_BID_V4_DIM, 32, 32, 16, 4100 + gen));
       }
+      console.log(`  Bid training Gen ${gen} completed in ${((Date.now() - bidTrainT0) / 1000).toFixed(1)}s`);
     }
 
     const cand: BiscaV4CandidateFile = {

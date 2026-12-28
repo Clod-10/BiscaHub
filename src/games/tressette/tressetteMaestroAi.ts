@@ -1070,6 +1070,8 @@ export interface TressetteMaestroTuneParams {
   workerBudgetMs?: number;
   workerStage1Scale?: number;
   workerPly2Target?: number;
+  forceBudgetMs?: number;
+  maxRollouts?: number;
   qNet?: DecodedMlp;
   worldValueNet?: DecodedMlp;
   valueLeafBlend?: number;
@@ -1160,7 +1162,8 @@ export function chooseTressetteMaestroPlay(
   }
 
   const isWorker = isCloudflareWorkerRuntime();
-  const startTime = isWorker ? Date.now() : 0;
+  const hasBudget = isWorker || (tune?.forceBudgetMs !== undefined && tune.forceBudgetMs > 0);
+  const startTime = hasBudget ? Date.now() : 0;
 
   // Avoid strategy fusion on 3-card endgames when enabled via tuner; default uses fast exact <=3 solver
   const want3Card2Ply = tune?.use3Card2Ply === true;
@@ -1203,7 +1206,7 @@ export function chooseTressetteMaestroPlay(
   const worldValueNet = tune?.worldValueNet;
   const valueLeafBlend = tune?.valueLeafBlend ?? 1.0;
   const workerStage1Scale = tune?.workerStage1Scale ?? 1.25;
-  const stage1Rollouts = is3CardEndgame
+  let stage1Rollouts = is3CardEndgame
     ? isWorker
       ? Math.round(36 * workerStage1Scale)
       : 60
@@ -1218,14 +1221,17 @@ export function chooseTressetteMaestroPlay(
         : isWorker
           ? Math.max(56, Math.min(96, Math.floor((380 * workerStage1Scale) / candidates.length)))
           : Math.max(80, Math.min(120, Math.floor(520 / candidates.length)));
+  if (tune?.maxRollouts && tune.maxRollouts > 0) {
+    stage1Rollouts = Math.min(stage1Rollouts, tune.maxRollouts);
+  }
 
   const rolloutWeightedSums = new Float64Array(candidates.length);
   let totalWorldWeight = 0;
-  const msBudget = isWorker ? (tune?.workerBudgetMs ?? 14) : 26;
-  const minWorlds = useExactEndgame ? 30 : is3CardEndgame ? 24 : 36;
+  const msBudget = tune?.forceBudgetMs ?? (isWorker ? (tune?.workerBudgetMs ?? 12) : 26);
+  const minWorlds = hasBudget ? (useExactEndgame ? 16 : 8) : 24;
 
   for (let w = 0; w < stage1Rollouts; w++) {
-    if (isWorker && w >= minWorlds && Date.now() - startTime >= msBudget) break;
+    if (hasBudget && w >= minWorlds && Date.now() - startTime >= msBudget) break;
     let detHands: FastCard[][];
     let worldW: number;
     if (worldValueNet) {
@@ -1312,17 +1318,20 @@ export function chooseTressetteMaestroPlay(
   if (
     is3CardEndgame &&
     rankedIndices.length >= 2 &&
-    (!isWorker || Date.now() - startTime < msBudget) &&
+    (!hasBudget || Date.now() - startTime < msBudget) &&
     stage1Avg[rankedIndices[1]] - stage1Avg[rankedIndices[0]] < (tune?.endgame3GapThreshold ?? 2.2)
   ) {
     const finalists = rankedIndices.slice(0, Math.min(3, rankedIndices.length));
-    const ply2Target = isWorker ? 36 : 64;
+    let ply2Target = isWorker ? 36 : 64;
+    if (tune?.maxRollouts && tune.maxRollouts > 0) {
+      ply2Target = Math.min(ply2Target, tune.maxRollouts);
+    }
     const buckets = finalists.map(() => new Map<string, number>());
     let ply2Weight = 0;
-    const ply2Min = 12;
+    const ply2Min = hasBudget ? 6 : 12;
 
     for (let w = 0; w < ply2Target; w++) {
-      if (isWorker && w >= ply2Min && Date.now() - startTime >= msBudget) break;
+      if (hasBudget && w >= ply2Min && Date.now() - startTime >= msBudget) break;
       const detHands = sampleDeterminizedHands(state, info, rng);
       const worldW = computeWorldBayesianWeight(detHands, profile);
       ply2Weight += worldW;
@@ -1364,18 +1373,21 @@ export function chooseTressetteMaestroPlay(
     info.cardsLeftInHand >= 4 &&
     info.cardsLeftInHand <= 8 &&
     rankedIndices.length >= 2 &&
-    (!isWorker || Date.now() - startTime < msBudget)
+    (!hasBudget || Date.now() - startTime < msBudget)
   ) {
     const finalists = rankedIndices.slice(0, Math.min(3, rankedIndices.length));
     const ply2GapThreshold = tune?.ply2GapThreshold ?? 1.35;
     if (stage1Avg[finalists[1]] - stage1Avg[finalists[0]] < ply2GapThreshold) {
-      const ply2Target = isWorker ? (tune?.workerPly2Target ?? 80) : 88;
+      let ply2Target = isWorker ? (tune?.workerPly2Target ?? 80) : 88;
+      if (tune?.maxRollouts && tune.maxRollouts > 0) {
+        ply2Target = Math.min(ply2Target, tune.maxRollouts);
+      }
       const buckets = finalists.map(() => new Map<string, number>());
       let ply2Weight = 0;
-      const ply2Min = 24;
+      const ply2Min = hasBudget ? 6 : 24;
 
       for (let w = 0; w < ply2Target; w++) {
-        if (isWorker && w >= ply2Min && Date.now() - startTime >= msBudget) break;
+        if (hasBudget && w >= ply2Min && Date.now() - startTime >= msBudget) break;
         let detHands: FastCard[][];
         let worldW: number;
         if (worldValueNet) {

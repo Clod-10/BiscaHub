@@ -746,6 +746,8 @@ export interface BiscaMaestroTuneParams {
   playWorldValueBlend?: number;
   useExact2Card?: boolean;
   workerBudgetMs?: number;
+  forceBudgetMs?: number;
+  maxRollouts?: number;
 }
 
 export interface BiscaMaestroNets {
@@ -833,7 +835,9 @@ export function chooseBiscaMaestroDeclaration(
   const isWorker = isCloudflareWorkerRuntime();
   const scale = tune?.bidRolloutScale ?? 1.0;
   const workerBudgetMs = tune?.workerBudgetMs ?? 8;
-  const maxContenders = isWorker ? 2 : 3;
+  const hasBudget = isWorker || (tune?.forceBudgetMs !== undefined && tune.forceBudgetMs > 0);
+  const effBudgetMs = tune?.forceBudgetMs ?? workerBudgetMs;
+  const maxContenders = hasBudget ? 2 : 3;
   const contenders = ranked
     .filter((item, idx) => idx < 2 || ranked[0].netScore - item.netScore < bidGapThreshold)
     .slice(0, maxContenders);
@@ -850,7 +854,7 @@ export function chooseBiscaMaestroDeclaration(
   const useExact2Card = tune?.useExact2Card ?? isV4;
   const useWorldValueBid = isV4 && cardsCount >= 3;
 
-  const rollouts = useWorldValueBid
+  let rollouts = useWorldValueBid
     ? isWorker
       ? Math.max(48, Math.min(72, Math.round(64 * scale)))
       : Math.max(64, Math.round(160 * scale))
@@ -863,6 +867,9 @@ export function chooseBiscaMaestroDeclaration(
           )
         )
       : Math.max(12, Math.round(72 * scale));
+  if (tune?.maxRollouts && tune.maxRollouts > 0) {
+    rollouts = Math.min(rollouts, tune.maxRollouts);
+  }
 
   const botLeads2Card = actualLeadIdx === botIdx && cardsCount === 2;
   const bot2CardLeads = botLeads2Card ? listCandidateActions(bot.hand) : null;
@@ -873,11 +880,11 @@ export function chooseBiscaMaestroDeclaration(
   const zeroWon = new Array<number>(state.players.length).fill(0);
   let totalWorldWeight = 0;
 
-  const t0 = isWorker ? Date.now() : 0;
-  const minWorlds = useWorldValueBid ? 24 : 10;
+  const t0 = hasBudget ? Date.now() : 0;
+  const minWorlds = hasBudget ? (useWorldValueBid ? 8 : 6) : 10;
 
   for (let w = 0; w < rollouts; w++) {
-    if (isWorker && w >= minWorlds && Date.now() - t0 >= workerBudgetMs) break;
+    if (hasBudget && w >= minWorlds && Date.now() - t0 >= effBudgetMs) break;
     const sampled = sampleOpponentHandsAvanzato(state, botIdx, unseenSorted, simRng, upperBounds);
     const hands = sampled.hands;
     const baseDecls = estimateImplicitDeclarationsFast(state, hands, unseenSorted, winProbTable);
@@ -1212,6 +1219,8 @@ export function chooseBiscaMaestroPlay(
     const isWorker = isCloudflareWorkerRuntime();
     const scale = tune?.playRolloutScale ?? 1.0;
     const workerBudgetMs = tune?.workerBudgetMs ?? 8;
+    const hasBudget = isWorker || (tune?.forceBudgetMs !== undefined && tune.forceBudgetMs > 0);
+    const effBudgetMs = tune?.forceBudgetMs ?? workerBudgetMs;
     const play2PlyBlend = tune?.play2PlyBlend ?? 0.70;
     const ivanUnavailable = state.leggeIvanUsed || state.rules.initialLives <= 1;
 
@@ -1227,22 +1236,25 @@ export function chooseBiscaMaestroPlay(
       : null;
     if (knownDecls) knownDecls[botIdx] = declared;
 
-    const t0 = isWorker ? Date.now() : 0;
-    const minWorlds = isV4 ? 16 : 10;
+    const t0 = hasBudget ? Date.now() : 0;
+    const minWorlds = hasBudget ? 8 : 10;
     const eliminatedFlags = state.players.map((p) => p.eliminated);
     const baseWon = state.players.map((p) => p.tricksWon);
     const nextAfterBot = getNextAliveIdx(eliminatedFlags, botIdx);
 
     if (isV4 && legal.length === 2 && useExact2Card && activeAliveCount <= 6) {
       const evalCands = rankedIndices.slice(0, Math.min(3, candidates.length));
-      const rollouts = isWorker
+      let rollouts = isWorker
         ? Math.max(24, Math.min(56, Math.round(44 * scale)))
         : Math.max(36, Math.round(112 * scale));
+      if (tune?.maxRollouts && tune.maxRollouts > 0) {
+        rollouts = Math.min(rollouts, tune.maxRollouts);
+      }
       const totals = new Float64Array(evalCands.length);
       let totalWorldWeight = 0;
 
       for (let w = 0; w < rollouts; w++) {
-        if (isWorker && w >= minWorlds && Date.now() - t0 >= workerBudgetMs) break;
+        if (hasBudget && w >= minWorlds && Date.now() - t0 >= effBudgetMs) break;
         const sampled = sampleOpponentHandsAvanzato(state, botIdx, unseenSorted, simRng, upperBounds);
         const hands = sampled.hands;
         const decls =
@@ -1289,7 +1301,7 @@ export function chooseBiscaMaestroPlay(
       }
     } else if (isEndgame3 && (!isWorker || activeAliveCount <= 6)) {
       const evalCands = rankedIndices.slice(0, Math.min(3, candidates.length));
-      const rollouts = isWorker
+      let rollouts = isWorker
         ? Math.max(
             14,
             Math.min(
@@ -1301,13 +1313,16 @@ export function chooseBiscaMaestroPlay(
             )
           )
         : Math.max(14, Math.round((legal.length === 2 ? 96 : 80) * scale));
+      if (tune?.maxRollouts && tune.maxRollouts > 0) {
+        rollouts = Math.min(rollouts, tune.maxRollouts);
+      }
 
       const wonBuckets = evalCands.map(() => new Map<string, number>());
       const lostBuckets = evalCands.map(() => new Map<string, number>());
       let totalWorldWeight = 0;
 
       for (let w = 0; w < rollouts; w++) {
-        if (isWorker && w >= minWorlds && Date.now() - t0 >= workerBudgetMs) break;
+        if (hasBudget && w >= minWorlds && Date.now() - t0 >= effBudgetMs) break;
         const sampled = sampleOpponentHandsAvanzato(state, botIdx, unseenSorted, simRng, upperBounds);
         const hands = sampled.hands;
         const decls =
@@ -1448,15 +1463,18 @@ export function chooseBiscaMaestroPlay(
       }
     } else if (isV4 && worldValueNet) {
       // 4..8 cards v4: fast post-Trick-1 Value-Leaf PIMC using worldValueNet
-      const evalCands = rankedIndices.slice(0, Math.min(isWorker ? 3 : 4, candidates.length));
-      const rollouts = isWorker
+      const evalCands = rankedIndices.slice(0, Math.min(hasBudget ? 3 : 4, candidates.length));
+      let rollouts = isWorker
         ? Math.max(32, Math.min(56, Math.round(48 * scale)))
         : Math.max(64, Math.round(120 * scale));
+      if (tune?.maxRollouts && tune.maxRollouts > 0) {
+        rollouts = Math.min(rollouts, tune.maxRollouts);
+      }
       const pimcTotals = new Float64Array(evalCands.length);
       let totalWorldWeight = 0;
 
       for (let w = 0; w < rollouts; w++) {
-        if (isWorker && w >= minWorlds && Date.now() - t0 >= workerBudgetMs) break;
+        if (hasBudget && w >= minWorlds && Date.now() - t0 >= effBudgetMs) break;
         const sampled = sampleOpponentHandsAvanzato(state, botIdx, unseenSorted, simRng, upperBounds);
         const hands = sampled.hands;
         const decls =
@@ -1510,8 +1528,8 @@ export function chooseBiscaMaestroPlay(
         applyZeroShiftBlend(evalCands, pimcAvgs, activePlayBlend);
       }
     } else {
-      const evalCands = rankedIndices.slice(0, Math.min(isWorker ? 2 : 3, candidates.length));
-      const rollouts = isWorker
+      const evalCands = rankedIndices.slice(0, Math.min(hasBudget ? 2 : 3, candidates.length));
+      let rollouts = isWorker
         ? Math.max(
             12,
             Math.min(
@@ -1522,12 +1540,15 @@ export function chooseBiscaMaestroPlay(
             )
           )
         : Math.max(12, Math.round(72 * scale));
+      if (tune?.maxRollouts && tune.maxRollouts > 0) {
+        rollouts = Math.min(rollouts, tune.maxRollouts);
+      }
 
       const pimcTotals = new Float64Array(evalCands.length);
       let totalWorldWeight = 0;
 
       for (let w = 0; w < rollouts; w++) {
-        if (isWorker && w >= minWorlds && Date.now() - t0 >= workerBudgetMs) break;
+        if (hasBudget && w >= minWorlds && Date.now() - t0 >= effBudgetMs) break;
         const sampled = sampleOpponentHandsAvanzato(state, botIdx, unseenSorted, simRng, upperBounds);
         const hands = sampled.hands;
         const decls =
@@ -1577,18 +1598,21 @@ export function chooseBiscaMaestroPlay(
         if (
           legal.length <= 5 &&
           evalCands.length >= 2 &&
-          (!isWorker || Date.now() - t0 < workerBudgetMs * 0.65)
+          (!hasBudget || Date.now() - t0 < effBudgetMs * 0.65)
         ) {
           const topOrder = evalCands.map((_, k) => k).sort((a, b) => pimcAvgs[b] - pimcAvgs[a]);
           if (pimcAvgs[topOrder[0]] - pimcAvgs[topOrder[1]] < 1.8) {
             const fPair = [evalCands[topOrder[0]], evalCands[topOrder[1]]];
-            const ply2Worlds = isWorker ? 16 : 48;
+            let ply2Worlds = isWorker ? 16 : 48;
+            if (tune?.maxRollouts && tune.maxRollouts > 0) {
+              ply2Worlds = Math.min(ply2Worlds, tune.maxRollouts);
+            }
             const wonBuckets = [new Map<string, number>(), new Map<string, number>()];
             const lostBuckets = [new Map<string, number>(), new Map<string, number>()];
             let ply2Weight = 0;
 
             for (let w = 0; w < ply2Worlds; w++) {
-              if (isWorker && w >= 8 && Date.now() - t0 >= workerBudgetMs) break;
+              if (hasBudget && w >= 6 && Date.now() - t0 >= effBudgetMs) break;
               const sampled = sampleOpponentHandsAvanzato(
                 state,
                 botIdx,
