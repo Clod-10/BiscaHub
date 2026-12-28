@@ -1160,6 +1160,9 @@ test('Bisca Maestro v4 features are strictly non-clairvoyant, exact-sized, and f
       assert.equal(qV4Base[k].length, MAESTRO_PLAY_Q_V4_DIM);
       assert.deepEqual(Array.from(qV4Swap[k]), Array.from(qV4Base[k]));
       for (let i = 0; i < qV4Base[k].length; i++) assert.ok(Number.isFinite(qV4Base[k][i]));
+      // Explicit myNeed <= 0 flag (prefix index 56) must match declaration - tricksWon
+      const myNeed = (playState.players[0].declaration ?? 0) - playState.players[0].tricksWon;
+      assert.equal(qV4Base[k][56], myNeed <= 0 ? 1 : 0);
     }
 
     const wv = extractBiscaWorldValueFeatures(

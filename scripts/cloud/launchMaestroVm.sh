@@ -9,7 +9,7 @@ GAMES="${GAMES:-tressette:bisca}"
 PROFILE="${PROFILE:-cloud}"
 MAX_HOURS="${MAX_HOURS:-36}"
 TRAIN_ARGS="${TRAIN_ARGS:-}"
-RUN_ID="${RUN_ID:-r3}"
+RUN_ID="${RUN_ID:-r4}"
 DUAL_VM="${DUAL_VM:-1}"
 MACHINE_OVERRIDE="${MACHINE:-}"
 BRANCH="${BRANCH:-$(git rev-parse --abbrev-ref HEAD)}"
@@ -91,7 +91,10 @@ launch_one() {
   fi
 
   local rate="0.54"
-  if [[ "$created_machine" == "c2d-highcpu-56" ]]; then rate="0.95"; fi
+  if [[ "$created_machine" == "c2d-highcpu-56" ]]; then rate="0.95"
+  elif [[ "$created_machine" == "c2d-highcpu-16" ]]; then rate="0.27"
+  elif [[ "$created_machine" == "c2d-highcpu-8" ]]; then rate="0.14"
+  fi
   local max_cost
   max_cost="$(python3 -c "print(f'{${MAX_HOURS} * ${rate}:.2f}')" 2>/dev/null || echo "${MAX_HOURS} * ${rate}")"
   echo "  -> AVVIATA ${vm_name}: ${created_machine} in ${created_zone} (giochi=${vm_games}, ~${rate} €/h, cap ${MAX_HOURS}h ~${max_cost} €)"

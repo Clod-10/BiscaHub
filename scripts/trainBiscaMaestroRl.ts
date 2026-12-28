@@ -38,6 +38,7 @@ import {
   chooseBiscaMaestroPlay,
   computeBiscaBayesianWorldWeight,
   finishCurrentTrickAvanzato,
+  simulateRestOfRoundExact2,
   solveBiscaExact2Card,
   type BiscaMaestroNets,
 } from '../src/games/bisca/biscaMaestroAi';
@@ -45,11 +46,8 @@ import {
   MAESTRO_BID_V4_DIM,
   MAESTRO_BISCA_TARGET_SCALE,
   MAESTRO_PLAY_Q_V4_DIM,
-  MAESTRO_WORLD_VALUE_V4_DIM,
   extractAllMaestroPlayQFeatureVectorsV4,
-  extractBiscaWorldValueFeatures,
   extractMaestroBidFeaturesV4,
-  scoreBiscaWorldValue,
   scoreMaestroBidsWithNet,
   scoreMaestroPlayCandidatesWithQNetV4,
 } from '../src/games/bisca/biscaMaestroRlFeatures';
@@ -69,7 +67,6 @@ import {
   spawnPython,
   spawnTsxWorker,
   writeGroupsBinary,
-  writeScalarSamplesBinary,
   type DecisionGroup,
 } from './lib/trainRuntime';
 
@@ -82,9 +79,6 @@ const BID_H3 = 128;
 const PLAY_H1 = 256;
 const PLAY_H2 = 256;
 const PLAY_H3 = 128;
-const WVAL_H1 = 128;
-const WVAL_H2 = 128;
-const WVAL_H3 = 64;
 
 interface BiscaV4CandidateFile {
   game: 'bisca';
@@ -93,14 +87,13 @@ interface BiscaV4CandidateFile {
   swa?: boolean;
   bid: QuantizedMlpWeights;
   play: QuantizedMlpWeights;
-  worldValue: QuantizedMlpWeights;
 }
 
 interface BiscaV4TrainState {
   version: 4;
   game: 'bisca';
   completedGen: number;
-  partial?: { gen: number; wvalDone?: boolean; playDone?: boolean };
+  partial?: { gen: number; playDone?: boolean };
 }
 
 function createSeededRng(seed: number): () => number {
@@ -190,7 +183,6 @@ function loadCandidateNets(filePath: string | undefined): BiscaMaestroNets | nul
   return {
     bid: decodeQuantizedMlp(raw.bid),
     play: decodeQuantizedMlp(raw.play),
-    worldValue: raw.worldValue ? decodeQuantizedMlp(raw.worldValue) : undefined,
   };
 }
 
@@ -302,9 +294,9 @@ function chooseBidPolicy(
       nets
         ? {
             ...nets,
-            tune: { forceBudgetMs: 6, maxRollouts: 32, bidRolloutScale: 0.5, playRolloutScale: 0.5 },
+            tune: { forceBudgetMs: 6, maxRollouts: 32, bidRolloutScale: 0.5, playRolloutScale: 0.5, useExact2Card: true },
           }
-        : { tune: { forceBudgetMs: 6, maxRollouts: 32, bidRolloutScale: 0.5, playRolloutScale: 0.5 } }
+        : { tune: { forceBudgetMs: 6, maxRollouts: 32, bidRolloutScale: 0.5, playRolloutScale: 0.5, useExact2Card: true } }
     );
   }
   if (rng() < eps) return legalBids[Math.floor(rng() * legalBids.length)];
@@ -345,9 +337,7 @@ function evalBiscaPlayWorld(
   decls: number[],
   baseWon: number[],
   simBaseCtx: ReturnType<typeof buildSimBaseContext>,
-  act: SimCandidate,
-  worldValueNet: DecodedMlp | null,
-  vWeight: number
+  act: SimCandidate
 ): number {
   const eliminatedFlags = simBaseCtx.eliminated;
   const activeCount = simBaseCtx.activeTotal;
@@ -392,6 +382,19 @@ function evalBiscaPlayWorld(
     );
   }
 
+  if (activeCount <= 6) {
+    return simulateRestOfRoundExact2(
+      state,
+      botIdx,
+      botIdx,
+      hands,
+      decls,
+      act,
+      false,
+      simBaseCtx
+    );
+  }
+
   const outcome = simulateRestOfRound(
     state,
     botIdx,
@@ -400,10 +403,10 @@ function evalBiscaPlayWorld(
     decls,
     act,
     false,
-    false,
+    true,
     simBaseCtx
   );
-  const rVal = scoreMatchAwareOutcome(
+  return scoreMatchAwareOutcome(
     outcome.botWon,
     outcome.botDecl,
     botLives,
@@ -413,35 +416,6 @@ function evalBiscaPlayWorld(
     outcome.oppDroppedToOne,
     false
   );
-
-  if (worldValueNet && vWeight > 0) {
-    const cHands = hands.map((h) => [...h]);
-    const rm = cHands[botIdx].findIndex((c) => c.id === act.card.id);
-    if (rm >= 0) cHands[botIdx].splice(rm, 1);
-    const tScores = simBaseCtx.baseTrickScores.slice();
-    tScores.push({ playerIdx: botIdx, score: cardScore(act.card, act.aceChoice ?? 'max') });
-    const afterT1 = finishCurrentTrickAvanzato(
-      state,
-      cHands,
-      decls,
-      baseWon,
-      tScores,
-      nextAfterBot,
-      simBaseCtx.baseSeenMask
-    );
-    const vVal = scoreBiscaWorldValue(
-      worldValueNet,
-      state,
-      botIdx,
-      afterT1.hands,
-      decls,
-      afterT1.won,
-      afterT1.winnerIdx
-    );
-    return vWeight * vVal + (1 - vWeight) * rVal;
-  }
-
-  return rVal;
 }
 
 function evalBiscaBidWorld(
@@ -453,8 +427,6 @@ function evalBiscaBidWorld(
   candidateBid: number,
   cardsCount: number,
   simBaseCtx: ReturnType<typeof buildSimBaseContext>,
-  worldValueNet: DecodedMlp | null,
-  vWeight: number,
   dealerRawEst: number,
   dealerNeedsForbiddenCheck: boolean
 ): number {
@@ -520,6 +492,19 @@ function evalBiscaBidWorld(
     true
   );
 
+  if (simBaseCtx.activeTotal <= 6) {
+    return simulateRestOfRoundExact2(
+      state,
+      actualLeadIdx,
+      botIdx,
+      hands,
+      decls,
+      leadMove,
+      true,
+      simBaseCtx
+    );
+  }
+
   const outcome = simulateRestOfRound(
     state,
     actualLeadIdx,
@@ -532,7 +517,7 @@ function evalBiscaBidWorld(
     simBaseCtx
   );
   const ivanUnavailable = state.leggeIvanUsed || state.rules.initialLives <= 1;
-  const rVal = scoreMatchAwareOutcome(
+  return scoreMatchAwareOutcome(
     outcome.botWon,
     candidateBid,
     state.players[botIdx].lives,
@@ -542,21 +527,6 @@ function evalBiscaBidWorld(
     outcome.oppDroppedToOne,
     true
   );
-
-  if (worldValueNet && vWeight > 0) {
-    const vVal = scoreBiscaWorldValue(
-      worldValueNet,
-      state,
-      botIdx,
-      hands,
-      decls,
-      zeroWon,
-      actualLeadIdx
-    );
-    return vWeight * vVal + (1 - vWeight) * rVal;
-  }
-
-  return rVal;
 }
 
 function runWorkerShard(args: Record<string, string>): void {
@@ -567,28 +537,21 @@ function runWorkerShard(args: Record<string, string>): void {
   const rounds = Number(args.rounds ?? '100');
   const worldsK = Math.max(1, Number(args.worlds ?? '2'));
   const outPath = args.out;
-  const wvalOutPath = args.wvalOut;
   if (!outPath) throw new Error('--out is required for --worker');
 
   const curNets: BiscaMaestroNets | null = loadCandidateNets(args.curCandidate) ?? (
-    args.playJson || args.wvalJson ? {} : null
+    args.playJson ? {} : null
   );
   if (curNets && args.playJson && fs.existsSync(args.playJson)) {
     const pRaw = loadJson<QuantizedMlpWeights>(args.playJson);
     if (pRaw) curNets.play = decodeQuantizedMlp(pRaw);
   }
-  if (curNets && args.wvalJson && fs.existsSync(args.wvalJson)) {
-    const wRaw = loadJson<QuantizedMlpWeights>(args.wvalJson);
-    if (wRaw) curNets.worldValue = decodeQuantizedMlp(wRaw);
-  }
-  const vWeight = curNets?.worldValue
-    ? 0.40 + 0.25 * Math.min(1, Math.max(0, gen - 1) / Math.max(1, totalGens - 1))
-    : 0;
   const searchTune = {
     forceBudgetMs: 6,
     maxRollouts: 32,
     bidRolloutScale: 0.5,
     playRolloutScale: 0.5,
+    useExact2Card: true,
   };
   const leagueList: BiscaMaestroNets[] = [];
   if (args.leagueFiles) {
@@ -603,8 +566,6 @@ function runWorkerShard(args: Record<string, string>): void {
   const rng = createSeededRng((phase === 'play' ? 2000003 : 3000017) * gen + 9973 * (shard + 1));
 
   const groups: DecisionGroup[] = [];
-  const wvalFeats: Float32Array[] = [];
-  const wvalTargets: number[] = [];
 
   for (let r = 0; r < rounds; r++) {
     let state = createRandomBiscaRoundState(rng);
@@ -715,8 +676,6 @@ function runWorkerShard(args: Record<string, string>): void {
             b,
             cardsCount,
             simBaseCtx,
-            curNets?.worldValue ?? null,
-            vWeight,
             trueDealerRawEst,
             dealerNeedsForbiddenCheck
           );
@@ -733,8 +692,6 @@ function runWorkerShard(args: Record<string, string>): void {
                 b,
                 cardsCount,
                 simBaseCtx,
-                curNets?.worldValue ?? null,
-                vWeight,
                 dw.dealerRawEst,
                 dealerNeedsForbiddenCheck
               ) * dw.weight;
@@ -759,27 +716,9 @@ function runWorkerShard(args: Record<string, string>): void {
       state = submitDeclaration(state, bot.id, chosenBid);
     }
 
-    // 2. PLAYING phase (+ collect V_world snapshots during play phase)
-    const pendingSnapshots: { pIdx: number; feat: Float32Array }[] = [];
-    let lastTrickCompleted = -1;
+    // 2. PLAYING phase
     let playGuard = 80;
     while (playGuard-- > 0 && state.phase === 'PLAYING') {
-      if (wvalOutPath && state.tableTrick.length === 0) {
-        const tricksDone = state.roundTrickHistory?.length ?? 0;
-        if (tricksDone !== lastTrickCompleted && state.players[state.turnIndex].hand.length >= 2) {
-          lastTrickCompleted = tricksDone;
-          const handsNow = state.players.map((p) => p.hand);
-          const declsNow = state.players.map((p) => (p.eliminated ? 0 : p.declaration ?? 0));
-          const wonNow = state.players.map((p) => p.tricksWon);
-          for (let i = 0; i < n; i++) {
-            if (state.players[i].eliminated) continue;
-            pendingSnapshots.push({
-              pIdx: i,
-              feat: extractBiscaWorldValueFeatures(state, i, handsNow, declsNow, wonNow, state.turnIndex),
-            });
-          }
-        }
-      }
 
       const pIdx = state.turnIndex;
       const bot = state.players[pIdx];
@@ -841,9 +780,7 @@ function runWorkerShard(args: Record<string, string>): void {
             knownDecls,
             baseWon,
             simBaseCtx,
-            cand,
-            curNets?.worldValue ?? null,
-            vWeight
+            cand
           );
           let wSum = 1.0;
           let vSum = trueVal;
@@ -856,9 +793,7 @@ function runWorkerShard(args: Record<string, string>): void {
                 knownDecls,
                 baseWon,
                 simBaseCtx,
-                cand,
-                curNets?.worldValue ?? null,
-                vWeight
+                cand
               ) * dw.weight;
             wSum += dw.weight;
           }
@@ -891,59 +826,9 @@ function runWorkerShard(args: Record<string, string>): void {
       state = playCard(state, bot.id, chosen.cardId, chosen.aceChoice);
       if (state.phase === 'TRICK_COMPLETE') state = advanceAfterTrick(state);
     }
-
-    // Label all collected V_world snapshots using exact terminal round outcome
-    if (wvalOutPath && pendingSnapshots.length > 0) {
-      const lastHist = state.history[state.history.length - 1];
-      if (lastHist) {
-        const ivanUnavail = state.leggeIvanUsed || state.rules.initialLives <= 1;
-        const resultById = new Map(lastHist.results.map((res) => [res.playerId, res]));
-        for (const snap of pendingSnapshots) {
-          const pl = state.players[snap.pIdx];
-          const myRes = resultById.get(pl.id);
-          if (!myRes) continue;
-          let oppLossSum = 0;
-          let oppElims = 0;
-          let oppDrop1 = 0;
-          for (const rr of lastHist.results) {
-            if (rr.playerId === pl.id) continue;
-            oppLossSum += Math.abs(rr.declared - rr.won);
-            if (rr.eliminatedNow) oppElims++;
-            else if (rr.livesAfter === 1 && rr.livesDelta < 0) oppDrop1++;
-          }
-          const score = scoreMatchAwareOutcome(
-            myRes.won,
-            myRes.declared,
-            myRes.livesAfter - myRes.livesDelta,
-            ivanUnavail,
-            oppLossSum,
-            oppElims,
-            oppDrop1,
-            false
-          );
-          wvalFeats.push(snap.feat);
-          wvalTargets.push(score / MAESTRO_BISCA_TARGET_SCALE);
-        }
-      }
-    }
   }
-
-  // Silence unused import warning cleanly
-  void buildSimBaseContext;
-  void estimateImplicitDeclarationsFast;
-  void simulateRestOfRound;
 
   writeGroupsBinary(outPath, phase === 'play' ? MAESTRO_PLAY_Q_V4_DIM : MAESTRO_BID_V4_DIM, groups);
-  if (wvalOutPath) {
-    const cnt = wvalFeats.length;
-    const flatW = new Float32Array(cnt * MAESTRO_WORLD_VALUE_V4_DIM);
-    const flatT = new Float32Array(cnt);
-    for (let i = 0; i < cnt; i++) {
-      flatW.set(wvalFeats[i], i * MAESTRO_WORLD_VALUE_V4_DIM);
-      flatT[i] = wvalTargets[i];
-    }
-    writeScalarSamplesBinary(wvalOutPath, MAESTRO_WORLD_VALUE_V4_DIM, flatW, flatT, cnt);
-  }
 }
 
 function buildReplayArg(shardsRoot: string, gen: number, prefix: string): string {
@@ -1016,7 +901,6 @@ async function runMaster(args: Record<string, string>): Promise<void> {
     const skipPlay = resumePartial?.gen === gen && resumePartial?.playDone;
     resumePartial = undefined;
 
-    const wvalShards: string[] = [];
     const playShards: string[] = [];
     const bidShards: string[] = [];
 
@@ -1029,10 +913,8 @@ async function runMaster(args: Record<string, string>): Promise<void> {
       const tasks: (() => Promise<void>)[] = [];
       for (let s = 0; s < shardsPerGen; s++) {
         const sp = path.join(genShardDir, `play_s${String(s).padStart(3, '0')}.bin`);
-        const wp = path.join(genShardDir, `wval_s${String(s).padStart(3, '0')}.bin`);
         playShards.push(sp);
-        wvalShards.push(wp);
-        if (isShardValid(sp) && isShardValid(wp)) continue;
+        if (isShardValid(sp)) continue;
         const wArgs = [
           '--worker',
           '--phase=play',
@@ -1042,41 +924,21 @@ async function runMaster(args: Record<string, string>): Promise<void> {
           `--rounds=${perShard}`,
           `--worlds=${worlds}`,
           `--out=${sp}`,
-          `--wvalOut=${wp}`,
         ];
         if (prevCand && fs.existsSync(prevCand)) wArgs.push(`--curCandidate=${prevCand}`);
         if (leagueFiles.length > 0) wArgs.push(`--leagueFiles=${leagueFiles.join(',')}`);
         tasks.push(() => spawnTsxWorker(SCRIPT_REL, wArgs));
       }
       if (tasks.length > 0) await runPool(tasks, workers);
-      console.log(`  Play + WVal data ready in ${((Date.now() - t0) / 1000).toFixed(1)}s`);
+      console.log(`  Play data ready in ${((Date.now() - t0) / 1000).toFixed(1)}s`);
 
-      const wvalPt = path.join(weightsDir, `wval_gen${gen}.pt`);
-      const wvalJson = path.join(weightsDir, `wval_gen${gen}.json`);
       const playPt = path.join(weightsDir, `play_gen${gen}.pt`);
       const playJson = path.join(weightsDir, `play_gen${gen}.json`);
 
       const playTrainT0 = Date.now();
       if (trainer === 'torch') {
-        const prevWvalPt = gen > 1 ? path.join(weightsDir, `wval_gen${gen - 1}.pt`) : '';
         const prevPlayPt = gen > 1 ? path.join(weightsDir, `play_gen${gen - 1}.pt`) : '';
-        const wReplay = buildReplayArg(shardsRoot, gen, 'wval');
         const pReplay = buildReplayArg(shardsRoot, gen, 'play');
-        await spawnPython(TORCH_TRAINER, [
-          '--mode=scalar',
-          `--shards=${wvalShards.join(',')}`,
-          ...(wReplay ? [`--replay=${wReplay}`] : []),
-          ...(prevWvalPt && fs.existsSync(prevWvalPt) ? [`--initPt=${prevWvalPt}`] : []),
-          `--outPt=${wvalPt}`,
-          `--outJson=${wvalJson}`,
-          `--inputDim=${MAESTRO_WORLD_VALUE_V4_DIM}`,
-          `--h1=${WVAL_H1}`, `--h2=${WVAL_H2}`, `--h3=${WVAL_H3}`,
-          `--targetScale=${MAESTRO_BISCA_TARGET_SCALE}`,
-          `--epochs=${epochs}`,
-          `--lrMax=${lrMax}`, `--lrMin=${lrMin}`,
-          `--seed=${8100 + gen}`,
-          `--threads=${workers}`,
-        ]);
         await spawnPython(TORCH_TRAINER, [
           '--mode=groups',
           '--sense=max',
@@ -1094,7 +956,6 @@ async function runMaster(args: Record<string, string>): Promise<void> {
           `--threads=${workers}`,
         ]);
       } else {
-        saveJsonAtomic(wvalJson, createSmokeQuantizedResMlp(MAESTRO_WORLD_VALUE_V4_DIM, 32, 32, 16, 8100 + gen));
         saveJsonAtomic(playJson, createSmokeQuantizedResMlp(MAESTRO_PLAY_Q_V4_DIM, 32, 32, 16, 3100 + gen));
       }
       console.log(`  Play training Gen ${gen} completed in ${((Date.now() - playTrainT0) / 1000).toFixed(1)}s`);
@@ -1103,7 +964,7 @@ async function runMaster(args: Record<string, string>): Promise<void> {
         version: 4,
         game: 'bisca',
         completedGen,
-        partial: { gen, wvalDone: true, playDone: true },
+        partial: { gen, playDone: true },
       } satisfies BiscaV4TrainState);
     }
 
@@ -1116,7 +977,6 @@ async function runMaster(args: Record<string, string>): Promise<void> {
       const perShard = Math.ceil(bidRounds / shardsPerGen);
       const tasks: (() => Promise<void>)[] = [];
       const genPlayJson = path.join(weightsDir, `play_gen${gen}.json`);
-      const genWvalJson = path.join(weightsDir, `wval_gen${gen}.json`);
       for (let s = 0; s < shardsPerGen; s++) {
         const sp = path.join(genShardDir, `bid_s${String(s).padStart(3, '0')}.bin`);
         bidShards.push(sp);
@@ -1133,7 +993,6 @@ async function runMaster(args: Record<string, string>): Promise<void> {
         ];
         if (prevCand && fs.existsSync(prevCand)) wArgs.push(`--curCandidate=${prevCand}`);
         if (fs.existsSync(genPlayJson)) wArgs.push(`--playJson=${genPlayJson}`);
-        if (fs.existsSync(genWvalJson)) wArgs.push(`--wvalJson=${genWvalJson}`);
         if (leagueFiles.length > 0) wArgs.push(`--leagueFiles=${leagueFiles.join(',')}`);
         tasks.push(() => spawnTsxWorker(SCRIPT_REL, wArgs));
       }
@@ -1174,7 +1033,6 @@ async function runMaster(args: Record<string, string>): Promise<void> {
       gen,
       bid: loadJson<QuantizedMlpWeights>(path.join(weightsDir, `bid_gen${gen}.json`))!,
       play: loadJson<QuantizedMlpWeights>(path.join(weightsDir, `play_gen${gen}.json`))!,
-      worldValue: loadJson<QuantizedMlpWeights>(path.join(weightsDir, `wval_gen${gen}.json`))!,
     };
     saveJsonAtomic(path.join(candidatesDir, `gen${gen}.json`), cand);
 
@@ -1201,11 +1059,9 @@ async function runMaster(args: Record<string, string>): Promise<void> {
     const swaGen = totalGens + 1;
     const bidPts: string[] = [];
     const playPts: string[] = [];
-    const wvalPts: string[] = [];
     for (let g = swaStart; g <= totalGens; g++) {
       bidPts.push(path.join(weightsDir, `bid_gen${g}.pt`));
       playPts.push(path.join(weightsDir, `play_gen${g}.pt`));
-      wvalPts.push(path.join(weightsDir, `wval_gen${g}.pt`));
     }
     await spawnPython(TORCH_TRAINER, [
       '--mode=swa',
@@ -1219,12 +1075,6 @@ async function runMaster(args: Record<string, string>): Promise<void> {
       `--outPt=${path.join(weightsDir, `play_gen${swaGen}.pt`)}`,
       `--outJson=${path.join(weightsDir, `play_gen${swaGen}.json`)}`,
     ]);
-    await spawnPython(TORCH_TRAINER, [
-      '--mode=swa',
-      `--inputs=${wvalPts.join(',')}`,
-      `--outPt=${path.join(weightsDir, `wval_gen${swaGen}.pt`)}`,
-      `--outJson=${path.join(weightsDir, `wval_gen${swaGen}.json`)}`,
-    ]);
     saveJsonAtomic(path.join(candidatesDir, `gen${swaGen}.json`), {
       game: 'bisca',
       version: 4,
@@ -1232,7 +1082,6 @@ async function runMaster(args: Record<string, string>): Promise<void> {
       swa: true,
       bid: loadJson<QuantizedMlpWeights>(path.join(weightsDir, `bid_gen${swaGen}.json`))!,
       play: loadJson<QuantizedMlpWeights>(path.join(weightsDir, `play_gen${swaGen}.json`))!,
-      worldValue: loadJson<QuantizedMlpWeights>(path.join(weightsDir, `wval_gen${swaGen}.json`))!,
     } satisfies BiscaV4CandidateFile);
     finalGenCount = swaGen;
     console.log(`[Bisca v4] Saved SWA candidate gen${swaGen}`);

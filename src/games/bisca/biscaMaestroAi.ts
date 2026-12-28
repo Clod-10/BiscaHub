@@ -5,7 +5,8 @@ import {
 } from './biscaEngine';
 import { decodeQuantizedMlp, type DecodedMlp } from '../rlMlp';
 import {
-  scoreBiscaWorldValue,
+  MAESTRO_BID_V4_DIM,
+  MAESTRO_PLAY_Q_V4_DIM,
   scoreMaestroBidsWithNet,
   scoreMaestroPlayCandidatesWithQNet,
 } from './biscaMaestroRlFeatures';
@@ -36,6 +37,7 @@ import {
   sampleOpponentHandsAvanzato,
   scoreMatchAwareOutcome,
   simulateRestOfRound,
+  type SimCandidate,
 } from './biscaAi';
 
 function isCloudflareWorkerRuntime(): boolean {
@@ -529,25 +531,30 @@ export function solveBiscaExact2Card(
     bestP: number,
     bestSc: number,
     turnIdx: number,
-    depth: number
+    depth: number,
+    skips: number = 0
   ): void => {
     const out = EXACT2_DEPTH_OUT[depth];
     if (trickLen >= activeTotal) {
-      won[bestP] += 1;
-      if (cnt[bestP] > 0) {
-        solveNode(0, -1, -20000, bestP, depth + 1);
+      if (bestP >= 0) won[bestP] += 1;
+      if (bestP >= 0 && cnt[bestP] > 0) {
+        solveNode(0, -1, -20000, bestP, depth + 1, 0);
         copyWon(out, EXACT2_DEPTH_OUT[depth + 1]);
       } else {
         copyWon(out, won);
       }
-      won[bestP] -= 1;
+      if (bestP >= 0) won[bestP] -= 1;
       return;
     }
 
     const rem = cnt[turnIdx];
     const nxt = nextAlive[turnIdx];
     if (rem === 0) {
-      solveNode(trickLen, bestP, bestSc, nxt, depth);
+      if (skips + 1 >= activeTotal) {
+        solveNode(activeTotal, bestP, bestSc, nxt, depth, 0);
+        return;
+      }
+      solveNode(trickLen, bestP, bestSc, nxt, depth, skips + 1);
       return;
     }
 
@@ -561,17 +568,17 @@ export function solveBiscaExact2Card(
       if (sc !== 10000) {
         const np = sc > bestSc ? turnIdx : bestP;
         const ns = sc > bestSc ? sc : bestSc;
-        solveNode(trickLen + 1, np, ns, nxt, nextDepth);
+        solveNode(trickLen + 1, np, ns, nxt, nextDepth, 0);
         copyWon(out, childOut);
         cnt[turnIdx] = 1;
         return;
       }
-      solveNode(trickLen + 1, turnIdx, 10000, nxt, nextDepth);
+      solveNode(trickLen + 1, turnIdx, 10000, nxt, nextDepth, 0);
       const uMax = evalActor(turnIdx, childOut);
       copyWon(localBest, childOut);
       const minP = bestP === -1 ? turnIdx : bestP;
       const minS = bestSc === -20000 ? -10000 : bestSc;
-      solveNode(trickLen + 1, minP, minS, nxt, nextDepth);
+      solveNode(trickLen + 1, minP, minS, nxt, nextDepth, 0);
       const uMin = evalActor(turnIdx, childOut);
       copyWon(out, uMax >= uMin ? localBest : childOut);
       cnt[turnIdx] = 1;
@@ -589,14 +596,14 @@ export function solveBiscaExact2Card(
     {
       const np = s0 > bestSc ? turnIdx : bestP;
       const ns = s0 > bestSc ? s0 : bestSc;
-      solveNode(trickLen + 1, np, ns, nxt, nextDepth);
+      solveNode(trickLen + 1, np, ns, nxt, nextDepth, 0);
       const u = evalActor(turnIdx, childOut);
       if (u > bestUtil) {
         bestUtil = u;
         copyWon(localBest, childOut);
       }
       if (s0 === 10000) {
-        solveNode(trickLen + 1, minP, minS, nxt, nextDepth);
+        solveNode(trickLen + 1, minP, minS, nxt, nextDepth, 0);
         const uMin = evalActor(turnIdx, childOut);
         if (uMin > bestUtil) {
           bestUtil = uMin;
@@ -609,14 +616,14 @@ export function solveBiscaExact2Card(
     {
       const np = s1 > bestSc ? turnIdx : bestP;
       const ns = s1 > bestSc ? s1 : bestSc;
-      solveNode(trickLen + 1, np, ns, nxt, nextDepth);
+      solveNode(trickLen + 1, np, ns, nxt, nextDepth, 0);
       const u = evalActor(turnIdx, childOut);
       if (u > bestUtil) {
         bestUtil = u;
         copyWon(localBest, childOut);
       }
       if (s1 === 10000) {
-        solveNode(trickLen + 1, minP, minS, nxt, nextDepth);
+        solveNode(trickLen + 1, minP, minS, nxt, nextDepth, 0);
         const uMin = evalActor(turnIdx, childOut);
         if (uMin > bestUtil) {
           bestUtil = uMin;
@@ -629,7 +636,7 @@ export function solveBiscaExact2Card(
     copyWon(out, localBest);
   };
 
-  solveNode(initialTrickScores.length, initBestP, initBestSc, nextTurnIdx, 0);
+  solveNode(initialTrickScores.length, initBestP, initBestSc, nextTurnIdx, 0, 0);
   return evalActor(evalBotIdx, EXACT2_DEPTH_OUT[0]);
 }
 
@@ -733,6 +740,184 @@ export function finishCurrentTrickAvanzato(
   return { hands, won, winnerIdx };
 }
 
+/**
+ * Plays out remaining tricks with `pickPlayoutMoveAvanzato` and switches to exact
+ * `solveBiscaExact2Card` backward induction the instant `<= 2` cards remain (when `activeTotal <= 6`).
+ */
+export function simulateRestOfRoundExact2(
+  state: BiscaMatchState,
+  actorIdx: number,
+  evalBotIdx: number,
+  initialHands: readonly (readonly CardInstance[])[],
+  initialDecls: readonly number[],
+  firstMove: SimCandidate,
+  isBidding: boolean = false,
+  baseCtx?: ReturnType<typeof buildSimBaseContext>
+): number {
+  const ctx = baseCtx ?? buildSimBaseContext(state);
+  const n = state.players.length;
+  const eliminated = ctx.eliminated;
+  const activeTotal = ctx.activeTotal;
+  const activeOppsTotal = Math.max(1, activeTotal - 1);
+  const ivanUnavailable = state.leggeIvanUsed || state.rules.initialLives <= 1;
+
+  const hands: CardInstance[][] = initialHands.map((h) => [...h]);
+  const won = state.players.map((p) => p.tricksWon);
+  const decls = initialDecls;
+  const seenMask = new Uint8Array(ctx.baseSeenMask);
+
+  const actorCardIdx = hands[actorIdx].findIndex((c) => c.id === firstMove.card.id);
+  if (actorCardIdx >= 0) hands[actorIdx].splice(actorCardIdx, 1);
+  const firstIdx = CARD_ID_TO_DECK_IDX.get(firstMove.card.id);
+  if (firstIdx !== undefined) seenMask[firstIdx] = 1;
+
+  let trickScores: { playerIdx: number; score: number }[] = ctx.baseTrickScores.slice();
+  trickScores.push({
+    playerIdx: actorIdx,
+    score: cardScore(firstMove.card, firstMove.aceChoice ?? 'max'),
+  });
+
+  let currentTurn = getNextAliveIdx(eliminated, actorIdx);
+
+  const allAliveAtMost2 = (): boolean => {
+    for (let i = 0; i < n; i++) {
+      if (!eliminated[i] && hands[i].length > 2) return false;
+    }
+    return true;
+  };
+
+  if (hands[evalBotIdx].length > 0 && activeTotal <= 6 && allAliveAtMost2()) {
+    return solveBiscaExact2Card(
+      state,
+      evalBotIdx,
+      hands,
+      decls,
+      won,
+      trickScores,
+      currentTurn,
+      isBidding
+    );
+  }
+
+  let guard = 64;
+  while (guard-- > 0) {
+    while (trickScores.length < activeTotal) {
+      const pHand = hands[currentTurn];
+      if (pHand.length === 0) break;
+
+      const remOpponents = activeTotal - trickScores.length - 1;
+      let behindNeeds = false;
+      let anyOppNeeds = false;
+      let cursor = currentTurn;
+      for (let step = 0; step < remOpponents; step++) {
+        cursor = getNextAliveIdx(eliminated, cursor);
+        if (won[cursor] < (decls[cursor] ?? 0)) behindNeeds = true;
+      }
+      let totalRemNeed = 0;
+      for (let i = 0; i < n; i++) {
+        if (!eliminated[i]) {
+          const needI = Math.max(0, (decls[i] ?? 0) - won[i]);
+          totalRemNeed += needI;
+          if (i !== currentTurn && needI > 0) anyOppNeeds = true;
+        }
+      }
+
+      let maxUnseen = -1;
+      for (let i = 0; i < pHand.length; i++) {
+        const idx = CARD_ID_TO_DECK_IDX.get(pHand[i].id);
+        if (idx !== undefined) seenMask[idx] += 1;
+      }
+      for (let i = 39; i >= 0; i--) {
+        if (seenMask[i] === 0) {
+          maxUnseen =
+            i === 39
+              ? 10000
+              : (i >= 30 ? 4 : i >= 20 ? 3 : i >= 10 ? 2 : 1) * 100 + ((i % 10) + 1);
+          break;
+        }
+      }
+      for (let i = 0; i < pHand.length; i++) {
+        const idx = CARD_ID_TO_DECK_IDX.get(pHand[i].id);
+        if (idx !== undefined) seenMask[idx] -= 1;
+      }
+
+      const mv = pickPlayoutMoveAvanzato(
+        pHand,
+        decls[currentTurn] ?? 0,
+        won[currentTurn],
+        trickScores,
+        maxUnseen,
+        behindNeeds,
+        anyOppNeeds,
+        remOpponents,
+        activeOppsTotal,
+        totalRemNeed,
+        true
+      );
+      const rmIdx = pHand.findIndex((c) => c.id === mv.card.id);
+      if (rmIdx >= 0) pHand.splice(rmIdx, 1);
+      const mDeckIdx = CARD_ID_TO_DECK_IDX.get(mv.card.id);
+      if (mDeckIdx !== undefined) seenMask[mDeckIdx] = 1;
+      trickScores.push({
+        playerIdx: currentTurn,
+        score: cardScore(mv.card, mv.aceChoice ?? 'max'),
+      });
+      currentTurn = getNextAliveIdx(eliminated, currentTurn);
+    }
+
+    let winEntry = trickScores[0];
+    for (let i = 1; i < trickScores.length; i++) {
+      if (trickScores[i].score > winEntry.score) winEntry = trickScores[i];
+    }
+    if (winEntry && winEntry.playerIdx >= 0) {
+      won[winEntry.playerIdx] += 1;
+      currentTurn = winEntry.playerIdx;
+    }
+
+    if (hands[evalBotIdx].length === 0) break;
+    trickScores = [];
+    if (hands[evalBotIdx].length <= 2 && activeTotal <= 6) {
+      return solveBiscaExact2Card(
+        state,
+        evalBotIdx,
+        hands,
+        decls,
+        won,
+        [],
+        currentTurn,
+        isBidding
+      );
+    }
+  }
+
+  let oppLossSum = 0;
+  let oppEliminations = 0;
+  let oppDroppedToOne = 0;
+  if (!isBidding) {
+    for (let i = 0; i < n; i++) {
+      if (!eliminated[i] && i !== evalBotIdx) {
+        const loss = Math.abs((decls[i] ?? 0) - won[i]);
+        if (loss > 0) {
+          oppLossSum += loss;
+          const la = state.players[i].lives - loss;
+          if (la <= 0) oppEliminations++;
+          else if (la === 1) oppDroppedToOne++;
+        }
+      }
+    }
+  }
+  return scoreMatchAwareOutcome(
+    won[evalBotIdx],
+    decls[evalBotIdx] ?? 0,
+    state.players[evalBotIdx].lives,
+    ivanUnavailable,
+    oppLossSum,
+    oppEliminations,
+    oppDroppedToOne,
+    isBidding
+  );
+}
+
 export interface BiscaMaestroTuneParams {
   bidGapThreshold?: number;
   bidPimcBlend?: number;
@@ -799,8 +984,9 @@ export function chooseBiscaMaestroDeclaration(
   }
   if (legalBids.length <= 1) return legalBids[0] ?? 0;
 
+  const activeBidNet = nets?.bid ?? getDecodedMaestroBidNet();
   const netScores = scoreMaestroBidsWithNet(
-    nets?.bid ?? getDecodedMaestroBidNet(),
+    activeBidNet,
     {
       state,
       botIdx,
@@ -819,10 +1005,11 @@ export function chooseBiscaMaestroDeclaration(
     .sort((a, b) => b.netScore - a.netScore);
 
   const tune = nets?.tune;
-  const worldValueNet = nets?.worldValue;
-  const isV4 = Boolean(worldValueNet);
-  const bidGapThreshold = tune?.bidGapThreshold ?? (isV4 ? 6.0 : 3.8);
-  const bidPimcBlend = tune?.bidPimcBlend ?? 0.48;
+  const isV4 =
+    activeBidNet.inputDim === MAESTRO_BID_V4_DIM ||
+    nets?.play?.inputDim === MAESTRO_PLAY_Q_V4_DIM;
+  const bidGapThreshold = tune?.bidGapThreshold ?? (isV4 ? 5.5 : 3.8);
+  const bidPimcBlend = tune?.bidPimcBlend ?? (isV4 ? 0.50 : 0.48);
   if (
     ranked.length < 2 ||
     bidGapThreshold <= 0 ||
@@ -834,7 +1021,7 @@ export function chooseBiscaMaestroDeclaration(
 
   const isWorker = isCloudflareWorkerRuntime();
   const scale = tune?.bidRolloutScale ?? 1.0;
-  const workerBudgetMs = tune?.workerBudgetMs ?? 8;
+  const workerBudgetMs = tune?.workerBudgetMs ?? (isV4 ? 9 : 8);
   const hasBudget = isWorker || (tune?.forceBudgetMs !== undefined && tune.forceBudgetMs > 0);
   const effBudgetMs = tune?.forceBudgetMs ?? workerBudgetMs;
   const maxContenders = hasBudget ? 2 : 3;
@@ -852,21 +1039,19 @@ export function chooseBiscaMaestroDeclaration(
   const upperBounds = profile.upperBounds;
   const ivanUnavailable = state.leggeIvanUsed || state.rules.initialLives <= 1;
   const useExact2Card = tune?.useExact2Card ?? isV4;
-  const useWorldValueBid = isV4 && cardsCount >= 3;
 
-  let rollouts = useWorldValueBid
-    ? isWorker
-      ? Math.max(48, Math.min(72, Math.round(64 * scale)))
-      : Math.max(64, Math.round(160 * scale))
-    : isWorker
-      ? Math.max(
-          12,
-          Math.min(
-            40,
-            Math.floor((950 * scale) / Math.max(1, contenders.length * cardsCount * alivePlayers.length))
+  let rollouts = isWorker
+    ? Math.max(
+        16,
+        Math.min(
+          isV4 ? 48 : 40,
+          Math.floor(
+            ((isV4 ? 1200 : 950) * scale) /
+              Math.max(1, contenders.length * cardsCount * alivePlayers.length)
           )
         )
-      : Math.max(12, Math.round(72 * scale));
+      )
+    : Math.max(24, Math.round((isV4 ? 120 : 72) * scale));
   if (tune?.maxRollouts && tune.maxRollouts > 0) {
     rollouts = Math.min(rollouts, tune.maxRollouts);
   }
@@ -881,7 +1066,7 @@ export function chooseBiscaMaestroDeclaration(
   let totalWorldWeight = 0;
 
   const t0 = hasBudget ? Date.now() : 0;
-  const minWorlds = hasBudget ? (useWorldValueBid ? 8 : 6) : 10;
+  const minWorlds = hasBudget ? 8 : 10;
 
   for (let w = 0; w < rollouts; w++) {
     if (hasBudget && w >= minWorlds && Date.now() - t0 >= effBudgetMs) break;
@@ -1010,17 +1195,6 @@ export function chooseBiscaMaestroDeclaration(
           }
           arr[lIdx] += val * worldW;
         }
-      } else if (useWorldValueBid && worldValueNet) {
-        const val = scoreBiscaWorldValue(
-          worldValueNet,
-          state,
-          botIdx,
-          hands,
-          decls,
-          zeroWon,
-          actualLeadIdx
-        );
-        rolloutTotals[cIdx] += val * worldW;
       } else if (useExact2Card && cardsCount === 2 && alivePlayers.length <= 6) {
         const val = solveBiscaExact2Card(
           state,
@@ -1055,27 +1229,41 @@ export function chooseBiscaMaestroDeclaration(
           totalRemNeed,
           true
         );
-        const outcome = simulateRestOfRound(
-          state,
-          actualLeadIdx,
-          botIdx,
-          hands,
-          decls,
-          leadMove,
-          false,
-          true,
-          simBaseCtx
-        );
-        const val = scoreMatchAwareOutcome(
-          outcome.botWon,
-          b,
-          bot.lives,
-          ivanUnavailable,
-          outcome.oppLossSum,
-          outcome.oppEliminations,
-          outcome.oppDroppedToOne,
-          true
-        );
+        let val: number;
+        if (useExact2Card && alivePlayers.length <= 6) {
+          val = simulateRestOfRoundExact2(
+            state,
+            actualLeadIdx,
+            botIdx,
+            hands,
+            decls,
+            leadMove,
+            true,
+            simBaseCtx
+          );
+        } else {
+          const outcome = simulateRestOfRound(
+            state,
+            actualLeadIdx,
+            botIdx,
+            hands,
+            decls,
+            leadMove,
+            false,
+            true,
+            simBaseCtx
+          );
+          val = scoreMatchAwareOutcome(
+            outcome.botWon,
+            b,
+            bot.lives,
+            ivanUnavailable,
+            outcome.oppLossSum,
+            outcome.oppEliminations,
+            outcome.oppDroppedToOne,
+            true
+          );
+        }
         rolloutTotals[cIdx] += val * worldW;
       }
     }
@@ -1148,8 +1336,9 @@ export function chooseBiscaMaestroPlay(
     if (sc > currentBestScore) currentBestScore = sc;
   }
 
+  const activePlayNet = nets?.play ?? getDecodedMaestroPlayQNet();
   const maestroQValues = scoreMaestroPlayCandidatesWithQNet(
-    nets?.play ?? getDecodedMaestroPlayQNet(),
+    activePlayNet,
     state,
     botIdx,
     candidates,
@@ -1165,12 +1354,11 @@ export function chooseBiscaMaestroPlay(
   const topQGap = maxQ - secondQ;
 
   const tune = nets?.tune;
-  const worldValueNet = nets?.worldValue;
-  const isV4 = Boolean(worldValueNet);
+  const isV4 = activePlayNet.inputDim === MAESTRO_PLAY_Q_V4_DIM;
   const useExact2Card = tune?.useExact2Card ?? isV4;
-  const playGapThreshold = tune?.playGapThreshold ?? (isV4 ? 4.5 : 0);
+  const playGapThreshold = tune?.playGapThreshold ?? (isV4 ? 4.2 : 0);
   const blendEnd = tune?.playPimcBlendEnd ?? (isV4 ? 0.45 : 0.30);
-  const blendMid = tune?.playPimcBlendMid ?? (isV4 ? 0.35 : 0.0);
+  const blendMid = tune?.playPimcBlendMid ?? (isV4 ? 0.30 : 0.0);
   const isEndgame3 = legal.length <= 3;
   const activePlayBlend = isEndgame3 ? blendEnd : blendMid;
 
@@ -1218,7 +1406,7 @@ export function chooseBiscaMaestroPlay(
   ) {
     const isWorker = isCloudflareWorkerRuntime();
     const scale = tune?.playRolloutScale ?? 1.0;
-    const workerBudgetMs = tune?.workerBudgetMs ?? 8;
+    const workerBudgetMs = tune?.workerBudgetMs ?? (isV4 ? 9 : 8);
     const hasBudget = isWorker || (tune?.forceBudgetMs !== undefined && tune.forceBudgetMs > 0);
     const effBudgetMs = tune?.forceBudgetMs ?? workerBudgetMs;
     const play2PlyBlend = tune?.play2PlyBlend ?? 0.70;
@@ -1242,11 +1430,11 @@ export function chooseBiscaMaestroPlay(
     const baseWon = state.players.map((p) => p.tricksWon);
     const nextAfterBot = getNextAliveIdx(eliminatedFlags, botIdx);
 
-    if (isV4 && legal.length === 2 && useExact2Card && activeAliveCount <= 6) {
+    if (legal.length === 2 && useExact2Card && activeAliveCount <= 6) {
       const evalCands = rankedIndices.slice(0, Math.min(3, candidates.length));
       let rollouts = isWorker
-        ? Math.max(24, Math.min(56, Math.round(44 * scale)))
-        : Math.max(36, Math.round(112 * scale));
+        ? Math.max(24, Math.min(48, Math.round(44 * scale)))
+        : Math.max(36, Math.round(120 * scale));
       if (tune?.maxRollouts && tune.maxRollouts > 0) {
         rollouts = Math.min(rollouts, tune.maxRollouts);
       }
@@ -1350,7 +1538,7 @@ export function chooseBiscaMaestroPlay(
 
         for (let k = 0; k < evalCands.length; k++) {
           const cIdx = evalCands[k];
-          if (isV4 && legal.length === 3 && useExact2Card && activeAliveCount <= 6) {
+          if (legal.length === 3 && useExact2Card && activeAliveCount <= 6) {
             const act = candidates[cIdx];
             const cHands = hands.map((h) => [...h]);
             const rm = cHands[botIdx].findIndex((c) => c.id === act.card.id);
@@ -1461,85 +1649,20 @@ export function chooseBiscaMaestroPlay(
         });
         applyZeroShiftBlend(evalCands, pimcAvgs, blendEnd);
       }
-    } else if (isV4 && worldValueNet) {
-      // 4..8 cards v4: fast post-Trick-1 Value-Leaf PIMC using worldValueNet
-      const evalCands = rankedIndices.slice(0, Math.min(hasBudget ? 3 : 4, candidates.length));
-      let rollouts = isWorker
-        ? Math.max(32, Math.min(56, Math.round(48 * scale)))
-        : Math.max(64, Math.round(120 * scale));
-      if (tune?.maxRollouts && tune.maxRollouts > 0) {
-        rollouts = Math.min(rollouts, tune.maxRollouts);
-      }
-      const pimcTotals = new Float64Array(evalCands.length);
-      let totalWorldWeight = 0;
-
-      for (let w = 0; w < rollouts; w++) {
-        if (hasBudget && w >= minWorlds && Date.now() - t0 >= effBudgetMs) break;
-        const sampled = sampleOpponentHandsAvanzato(state, botIdx, unseenSorted, simRng, upperBounds);
-        const hands = sampled.hands;
-        const decls =
-          knownDecls ?? estimateImplicitDeclarationsFast(state, hands, unseenSorted, winProbTable);
-        if (!knownDecls) decls[botIdx] = declared;
-        const worldW = computeBiscaBayesianWorldWeight(
-          state,
-          botIdx,
-          hands,
-          unseenSorted,
-          winProbTable,
-          sampled.usedPureUniform,
-          profile
-        );
-        totalWorldWeight += worldW;
-
-        for (let k = 0; k < evalCands.length; k++) {
-          const act = candidates[evalCands[k]];
-          const cHands = hands.map((h) => [...h]);
-          const rm = cHands[botIdx].findIndex((c) => c.id === act.card.id);
-          if (rm >= 0) cHands[botIdx].splice(rm, 1);
-          const tScores = simBaseCtx.baseTrickScores.slice();
-          tScores.push({
-            playerIdx: botIdx,
-            score: cardScore(act.card, act.aceChoice ?? 'max'),
-          });
-          const afterT1 = finishCurrentTrickAvanzato(
-            state,
-            cHands,
-            decls,
-            baseWon,
-            tScores,
-            nextAfterBot,
-            simBaseCtx.baseSeenMask
-          );
-          const val = scoreBiscaWorldValue(
-            worldValueNet,
-            state,
-            botIdx,
-            afterT1.hands,
-            decls,
-            afterT1.won,
-            afterT1.winnerIdx
-          );
-          pimcTotals[k] += worldW * val;
-        }
-      }
-
-      if (totalWorldWeight > 1e-6) {
-        const pimcAvgs = evalCands.map((_, k) => pimcTotals[k] / totalWorldWeight);
-        applyZeroShiftBlend(evalCands, pimcAvgs, activePlayBlend);
-      }
     } else {
       const evalCands = rankedIndices.slice(0, Math.min(hasBudget ? 2 : 3, candidates.length));
       let rollouts = isWorker
         ? Math.max(
             12,
             Math.min(
-              36,
+              isV4 ? 44 : 36,
               Math.floor(
-                (950 * scale) / Math.max(1, evalCands.length * legal.length * activeAliveCount)
+                ((isV4 ? 1100 : 950) * scale) /
+                  Math.max(1, evalCands.length * legal.length * activeAliveCount)
               )
             )
           )
-        : Math.max(12, Math.round(72 * scale));
+        : Math.max(12, Math.round((isV4 ? 96 : 72) * scale));
       if (tune?.maxRollouts && tune.maxRollouts > 0) {
         rollouts = Math.min(rollouts, tune.maxRollouts);
       }
@@ -1554,32 +1677,53 @@ export function chooseBiscaMaestroPlay(
         const decls =
           knownDecls ?? estimateImplicitDeclarationsFast(state, hands, unseenSorted, winProbTable);
         if (!knownDecls) decls[botIdx] = declared;
-        const worldW = computeWorldLikelihood(
-          state,
-          botIdx,
-          hands,
-          unseenSorted,
-          winProbTable,
-          sampled.usedPureUniform
-        );
+        const worldW = isV4
+          ? computeBiscaBayesianWorldWeight(
+              state,
+              botIdx,
+              hands,
+              unseenSorted,
+              winProbTable,
+              sampled.usedPureUniform,
+              profile
+            )
+          : computeWorldLikelihood(
+              state,
+              botIdx,
+              hands,
+              unseenSorted,
+              winProbTable,
+              sampled.usedPureUniform
+            );
         totalWorldWeight += worldW;
 
         for (let k = 0; k < evalCands.length; k++) {
           const cIdx = evalCands[k];
-          const outcome = simulateRestOfRound(
-            state,
-            botIdx,
-            botIdx,
-            hands,
-            decls,
-            candidates[cIdx],
-            false,
-            true,
-            simBaseCtx
-          );
-          pimcTotals[k] +=
-            worldW *
-            scoreMatchAwareOutcome(
+          let val: number;
+          if (useExact2Card && activeAliveCount <= 6) {
+            val = simulateRestOfRoundExact2(
+              state,
+              botIdx,
+              botIdx,
+              hands,
+              decls,
+              candidates[cIdx],
+              false,
+              simBaseCtx
+            );
+          } else {
+            const outcome = simulateRestOfRound(
+              state,
+              botIdx,
+              botIdx,
+              hands,
+              decls,
+              candidates[cIdx],
+              false,
+              true,
+              simBaseCtx
+            );
+            val = scoreMatchAwareOutcome(
               outcome.botWon,
               outcome.botDecl,
               bot.lives,
@@ -1589,6 +1733,8 @@ export function chooseBiscaMaestroPlay(
               outcome.oppDroppedToOne,
               false
             );
+          }
+          pimcTotals[k] += worldW * val;
         }
       }
 

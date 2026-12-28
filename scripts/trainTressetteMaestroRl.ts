@@ -17,22 +17,18 @@ import {
   type PublicTableKnowledge,
 } from '../src/games/tressette/tressetteAi';
 import {
-  advanceMaestroTrick1ToEnd,
   buildTressetteBayesianProfile,
   chooseTressetteMaestroPlay,
+  evaluateTressetteInfoSet2PlyBranches,
   sampleGuidedDeterminizedHands,
-  scoreMaestroTerminalHand,
   simulateMaestroHandRollout,
 } from '../src/games/tressette/tressetteMaestroAi';
 import {
   TRESSETTE_Q_TARGET_SCALE,
   TRESSETTE_Q_V4_DIM,
-  TRESSETTE_WORLD_VALUE_V4_DIM,
   decodeQuantizedMlp,
   extractAllTressetteQFeatureVectorsV4,
-  extractTressetteWorldValueFeatures,
   scoreTressetteCandidatesWithQNetV4,
-  scoreTressetteWorldValue,
   type DecodedMlp,
   type QuantizedMlpWeights,
 } from '../src/games/tressette/tressetteRlFeatures';
@@ -47,7 +43,6 @@ import {
   spawnPython,
   spawnTsxWorker,
   writeGroupsBinary,
-  writeScalarSamplesBinary,
   type DecisionGroup,
 } from './lib/trainRuntime';
 
@@ -57,9 +52,6 @@ const TORCH_TRAINER = 'scripts/train/train_mlp_torch.py';
 const Q_H1 = 256;
 const Q_H2 = 256;
 const Q_H3 = 128;
-const WVAL_H1 = 128;
-const WVAL_H2 = 128;
-const WVAL_H3 = 64;
 
 interface TressetteV4CandidateFile {
   game: 'tressette';
@@ -67,7 +59,6 @@ interface TressetteV4CandidateFile {
   gen: number;
   swa?: boolean;
   q: QuantizedMlpWeights;
-  worldValue: QuantizedMlpWeights;
 }
 
 interface TressetteV4TrainState {
@@ -130,7 +121,6 @@ function createRandomTressetteHandState(rng: () => number): TressetteMatchState 
 
 interface LoadedTressetteV4 {
   q: DecodedMlp;
-  worldValue?: DecodedMlp;
 }
 
 function loadCandidate(filePath: string | undefined): LoadedTressetteV4 | null {
@@ -139,7 +129,6 @@ function loadCandidate(filePath: string | undefined): LoadedTressetteV4 | null {
   if (!raw?.q) return null;
   return {
     q: decodeQuantizedMlp(raw.q),
-    worldValue: raw.worldValue ? decodeQuantizedMlp(raw.worldValue) : undefined,
   };
 }
 
@@ -147,28 +136,9 @@ function evalTressetteCounterfactualWorld(
   state: TressetteMatchState,
   info: PublicTableKnowledge,
   worldHands: FastCard[][],
-  candidateFast: FastCard,
-  worldValueNet: DecodedMlp | null,
-  vWeight: number
+  candidateFast: FastCard
 ): number {
-  if (info.cardsLeftInHand <= 3) {
-    return simulateMaestroHandRollout(state, info, worldHands, candidateFast, true);
-  }
-  const rPen = simulateMaestroHandRollout(state, info, worldHands, candidateFast, false);
-  if (worldValueNet !== null && vWeight > 0) {
-    const afterT1 = advanceMaestroTrick1ToEnd(state, info, worldHands, candidateFast);
-    const vLeaf = scoreTressetteWorldValue(
-      worldValueNet,
-      state,
-      info,
-      afterT1.hands,
-      afterT1.handThirds,
-      afterT1.winnerIdx,
-      afterT1.assoBastoniOut
-    );
-    return vWeight * vLeaf + (1 - vWeight) * rPen;
-  }
-  return rPen;
+  return simulateMaestroHandRollout(state, info, worldHands, candidateFast, info.cardsLeftInHand <= 3);
 }
 
 function runWorkerShard(args: Record<string, string>): void {
@@ -178,12 +148,10 @@ function runWorkerShard(args: Record<string, string>): void {
   const hands = Number(args.hands ?? '100');
   const worldsK = Math.max(1, Number(args.worlds ?? '2'));
   const outPath = args.out;
-  const wvalOutPath = args.wvalOut;
   if (!outPath) throw new Error('--out is required for --worker');
 
   const curCand = loadCandidate(args.curCandidate);
   const prevNet = curCand?.q ?? null;
-  const worldValueNet = curCand?.worldValue ?? null;
   const leagueList: LoadedTressetteV4[] = [];
   if (args.leagueFiles) {
     for (const fp of args.leagueFiles.split(',')) {
@@ -197,12 +165,9 @@ function runWorkerShard(args: Record<string, string>): void {
   const rng = createSeededRng(1000003 * gen + 7919 * (shard + 1));
 
   const groups: DecisionGroup[] = [];
-  const wvalFeats: Float32Array[] = [];
-  const wvalTargets: number[] = [];
 
   for (let h = 0; h < hands; h++) {
     let state = createRandomTressetteHandState(rng);
-    const baseStateForScoring = state;
     const n = state.players.length;
     const modeRoll = rng();
     const useSearchSelf = modeRoll < 0.45;
@@ -213,38 +178,8 @@ function runWorkerShard(args: Record<string, string>): void {
     const sampleModulo = 3;
     const sampleOffset = Math.floor(rng() * sampleModulo);
 
-    const pendingSnapshots: { pIdx: number; info: PublicTableKnowledge; feat: Float32Array }[] = [];
-    let lastSnapshotTrick = -1;
-
     let guard = 120;
     while (guard-- > 0 && state.phase === 'PLAYING') {
-      if (
-        wvalOutPath &&
-        state.tableTrick.length === 0 &&
-        state.trickIndex !== lastSnapshotTrick &&
-        state.players[state.turnIndex].hand.length >= 2 &&
-        state.players[state.turnIndex].hand.length <= 9
-      ) {
-        lastSnapshotTrick = state.trickIndex;
-        const fastHands = state.players.map((pl) => canonicalizeBotHand(pl.hand).map(toFastCard));
-        const handThirds = new Int32Array(state.players.map((pl) => pl.handThirds));
-        for (let i = 0; i < n; i++) {
-          const pInfo = buildPublicKnowledge(state, i);
-          const assoOut = pInfo.assoBastoniUnseen || pInfo.assoBastoniInMyHand;
-          pendingSnapshots.push({
-            pIdx: i,
-            info: pInfo,
-            feat: extractTressetteWorldValueFeatures(
-              state,
-              pInfo,
-              fastHands,
-              handThirds,
-              state.turnIndex,
-              assoOut
-            ),
-          });
-        }
-      }
 
       const pIdx = state.turnIndex;
       const p = state.players[pIdx];
@@ -290,43 +225,66 @@ function runWorkerShard(args: Record<string, string>): void {
           detWorlds.push({ fastHands: guided.hands, weight: guided.weight });
         }
 
-        const vWeight =
-          worldValueNet !== null && gen >= 2
-            ? 0.40 + 0.25 * Math.min(1, (gen - 2) / Math.max(1, totalGens - 2))
-            : 0;
+        const use2PlyDistill =
+          info.cardsLeftInHand >= 4 &&
+          info.cardsLeftInHand <= 9 &&
+          gen >= 2 &&
+          rng() < 0.35;
 
         let bestIdx = 0;
         let bestTarget = Infinity;
-        for (let k = 0; k < m; k++) {
-          flatFeats.set(featVecs[k], k * TRESSETTE_Q_V4_DIM);
-          const truePen = evalTressetteCounterfactualWorld(
-            state,
-            info,
-            trueHands,
-            legalFast[k],
-            worldValueNet,
-            vWeight
-          );
+        if (use2PlyDistill) {
           let wSum = 1.0;
-          let pSum = truePen;
-          for (let w = 0; w < detWorlds.length; w++) {
-            const dw = detWorlds[w];
-            const pen = evalTressetteCounterfactualWorld(
-              state,
-              info,
-              dw.fastHands,
-              legalFast[k],
-              worldValueNet,
-              vWeight
-            );
-            pSum += pen * dw.weight;
-            wSum += dw.weight;
+          for (let w = 0; w < detWorlds.length; w++) wSum += detWorlds[w].weight;
+          for (let k = 0; k < m; k++) {
+            flatFeats.set(featVecs[k], k * TRESSETTE_Q_V4_DIM);
+            const bucket = new Map<string, number>();
+            const resTrue = evaluateTressetteInfoSet2PlyBranches(state, info, trueHands, legalFast[k]);
+            for (const br of resTrue.branches) {
+              const key = `${resTrue.infoKey}|${br.id}`;
+              bucket.set(key, (bucket.get(key) ?? 0) + br.penalty);
+            }
+            for (let w = 0; w < detWorlds.length; w++) {
+              const dw = detWorlds[w];
+              const resW = evaluateTressetteInfoSet2PlyBranches(state, info, dw.fastHands, legalFast[k]);
+              for (const br of resW.branches) {
+                const key = `${resW.infoKey}|${br.id}`;
+                bucket.set(key, (bucket.get(key) ?? 0) + br.penalty * dw.weight);
+              }
+            }
+            const minByInfoKey = new Map<string, number>();
+            for (const [fullKey, val] of bucket.entries()) {
+              const ik = fullKey.slice(0, fullKey.indexOf('|'));
+              const prev = minByInfoKey.get(ik);
+              if (prev === undefined || val < prev) minByInfoKey.set(ik, val);
+            }
+            let sumMin = 0;
+            for (const v of minByInfoKey.values()) sumMin += v;
+            const scaled = sumMin / Math.max(1e-6, wSum) / TRESSETTE_Q_TARGET_SCALE;
+            targets[k] = scaled;
+            if (scaled < bestTarget) {
+              bestTarget = scaled;
+              bestIdx = k;
+            }
           }
-          const scaled = pSum / wSum / TRESSETTE_Q_TARGET_SCALE;
-          targets[k] = scaled;
-          if (scaled < bestTarget) {
-            bestTarget = scaled;
-            bestIdx = k;
+        } else {
+          for (let k = 0; k < m; k++) {
+            flatFeats.set(featVecs[k], k * TRESSETTE_Q_V4_DIM);
+            const truePen = evalTressetteCounterfactualWorld(state, info, trueHands, legalFast[k]);
+            let wSum = 1.0;
+            let pSum = truePen;
+            for (let w = 0; w < detWorlds.length; w++) {
+              const dw = detWorlds[w];
+              const pen = evalTressetteCounterfactualWorld(state, info, dw.fastHands, legalFast[k]);
+              pSum += pen * dw.weight;
+              wSum += dw.weight;
+            }
+            const scaled = pSum / wSum / TRESSETTE_Q_TARGET_SCALE;
+            targets[k] = scaled;
+            if (scaled < bestTarget) {
+              bestTarget = scaled;
+              bestIdx = k;
+            }
           }
         }
         groups.push({ m, features: flatFeats, targets });
@@ -339,14 +297,14 @@ function runWorkerShard(args: Record<string, string>): void {
             prevNet
               ? {
                   qNet: prevNet,
-                  worldValueNet: worldValueNet ?? undefined,
                   forceBudgetMs: 6,
                   maxRollouts: 32,
                   workerBudgetMs: 6,
                   workerStage1Scale: 0.45,
                   workerPly2Target: 16,
+                  useGuidedSampling: true,
                 }
-              : { forceBudgetMs: 6, maxRollouts: 32 }
+              : { forceBudgetMs: 6, maxRollouts: 32, useGuidedSampling: true }
           ).id;
         } else if (rng() < eps && pIdx === heroIdx) {
           trajectoryChosenId = legalFast[Math.floor(rng() * m)].id;
@@ -364,11 +322,11 @@ function runWorkerShard(args: Record<string, string>): void {
         if (useLeague && leagueCand && pIdx !== heroIdx) {
           trajectoryChosenId = chooseTressetteMaestroPlay(state, p.id, rng, {
             qNet: leagueCand.q,
-            worldValueNet: leagueCand.worldValue,
             forceBudgetMs: 6,
             maxRollouts: 32,
             workerBudgetMs: 6,
             workerStage1Scale: 0.4,
+            useGuidedSampling: true,
           }).id;
         } else if (vsAvanzato && pIdx !== heroIdx) {
           trajectoryChosenId = chooseTressetteBotPlay(state, p.id, 'difficile', rng).id;
@@ -380,14 +338,14 @@ function runWorkerShard(args: Record<string, string>): void {
             prevNet
               ? {
                   qNet: prevNet,
-                  worldValueNet: worldValueNet ?? undefined,
                   forceBudgetMs: 6,
                   maxRollouts: 32,
                   workerBudgetMs: 6,
                   workerStage1Scale: 0.45,
                   workerPly2Target: 16,
+                  useGuidedSampling: true,
                 }
-              : { forceBudgetMs: 6, maxRollouts: 32 }
+              : { forceBudgetMs: 6, maxRollouts: 32, useGuidedSampling: true }
           ).id;
         } else if (rng() < eps && pIdx === heroIdx) {
           trajectoryChosenId = legalFast[Math.floor(rng() * legalFast.length)].id;
@@ -407,6 +365,7 @@ function runWorkerShard(args: Record<string, string>): void {
           trajectoryChosenId = chooseTressetteMaestroPlay(state, p.id, rng, {
             forceBudgetMs: 6,
             maxRollouts: 32,
+            useGuidedSampling: true,
           }).id;
         }
       }
@@ -414,37 +373,9 @@ function runWorkerShard(args: Record<string, string>): void {
       state = playTressetteCard(state, p.id, trajectoryChosenId);
       if (state.phase === 'TRICK_COMPLETE') state = advanceAfterTressetteTrick(state);
     }
-
-    if (wvalOutPath && pendingSnapshots.length > 0) {
-      const termThirds = new Int32Array(state.players.map((pl) => pl.handThirds));
-      const lastWinnerId =
-        state.lastTrickWinnerId ??
-        (state.history.length > 0
-          ? state.history[state.history.length - 1].lastTrickWinnerId
-          : state.players[0].id);
-      const lastWinnerIdx = Math.max(
-        0,
-        state.players.findIndex((pl) => pl.id === lastWinnerId)
-      );
-      for (const snap of pendingSnapshots) {
-        const pen = scoreMaestroTerminalHand(baseStateForScoring, snap.info, termThirds, lastWinnerIdx);
-        wvalFeats.push(snap.feat);
-        wvalTargets.push(pen / TRESSETTE_Q_TARGET_SCALE);
-      }
-    }
   }
 
   writeGroupsBinary(outPath, TRESSETTE_Q_V4_DIM, groups);
-  if (wvalOutPath) {
-    const cnt = wvalFeats.length;
-    const flatW = new Float32Array(cnt * TRESSETTE_WORLD_VALUE_V4_DIM);
-    const flatT = new Float32Array(cnt);
-    for (let i = 0; i < cnt; i++) {
-      flatW.set(wvalFeats[i], i * TRESSETTE_WORLD_VALUE_V4_DIM);
-      flatT[i] = wvalTargets[i];
-    }
-    writeScalarSamplesBinary(wvalOutPath, TRESSETTE_WORLD_VALUE_V4_DIM, flatW, flatT, cnt);
-  }
 }
 
 function buildReplayArg(shardsRoot: string, gen: number, prefix: string): string {
@@ -518,14 +449,11 @@ async function runMaster(args: Record<string, string>): Promise<void> {
     );
     const perShard = Math.ceil(totalHands / shardsPerGen);
     const playShards: string[] = [];
-    const wvalShards: string[] = [];
     const tasks: (() => Promise<void>)[] = [];
     for (let s = 0; s < shardsPerGen; s++) {
       const sp = path.join(genShardDir, `play_s${String(s).padStart(3, '0')}.bin`);
-      const wp = path.join(genShardDir, `wval_s${String(s).padStart(3, '0')}.bin`);
       playShards.push(sp);
-      wvalShards.push(wp);
-      if (isShardValid(sp) && isShardValid(wp)) continue;
+      if (isShardValid(sp)) continue;
       const wArgs = [
         '--worker',
         `--gen=${gen}`,
@@ -534,7 +462,6 @@ async function runMaster(args: Record<string, string>): Promise<void> {
         `--hands=${perShard}`,
         `--worlds=${worlds}`,
         `--out=${sp}`,
-        `--wvalOut=${wp}`,
       ];
       if (prevCand && fs.existsSync(prevCand)) wArgs.push(`--curCandidate=${prevCand}`);
       if (leagueFiles.length > 0) wArgs.push(`--leagueFiles=${leagueFiles.join(',')}`);
@@ -543,32 +470,13 @@ async function runMaster(args: Record<string, string>): Promise<void> {
     if (tasks.length > 0) await runPool(tasks, workers);
     console.log(`  Data ready in ${((Date.now() - t0) / 1000).toFixed(1)}s`);
 
-    const wvalPt = path.join(weightsDir, `wval_gen${gen}.pt`);
-    const wvalJson = path.join(weightsDir, `wval_gen${gen}.json`);
     const qPt = path.join(weightsDir, `q_gen${gen}.pt`);
     const qJson = path.join(weightsDir, `q_gen${gen}.json`);
 
     const trainT0 = Date.now();
     if (trainer === 'torch') {
-      const prevWvalPt = gen > 1 ? path.join(weightsDir, `wval_gen${gen - 1}.pt`) : '';
       const prevQPt = gen > 1 ? path.join(weightsDir, `q_gen${gen - 1}.pt`) : '';
-      const wReplay = buildReplayArg(shardsRoot, gen, 'wval');
       const qReplay = buildReplayArg(shardsRoot, gen, 'play');
-      await spawnPython(TORCH_TRAINER, [
-        '--mode=scalar',
-        `--shards=${wvalShards.join(',')}`,
-        ...(wReplay ? [`--replay=${wReplay}`] : []),
-        ...(prevWvalPt && fs.existsSync(prevWvalPt) ? [`--initPt=${prevWvalPt}`] : []),
-        `--outPt=${wvalPt}`,
-        `--outJson=${wvalJson}`,
-        `--inputDim=${TRESSETTE_WORLD_VALUE_V4_DIM}`,
-        `--h1=${WVAL_H1}`, `--h2=${WVAL_H2}`, `--h3=${WVAL_H3}`,
-        `--targetScale=${TRESSETTE_Q_TARGET_SCALE}`,
-        `--epochs=${epochs}`,
-        `--lrMax=${lrMax}`, `--lrMin=${lrMin}`,
-        `--seed=${7100 + gen}`,
-        `--threads=${workers}`,
-      ]);
       await spawnPython(TORCH_TRAINER, [
         '--mode=groups',
         '--sense=min',
@@ -586,7 +494,6 @@ async function runMaster(args: Record<string, string>): Promise<void> {
         `--threads=${workers}`,
       ]);
     } else {
-      saveJsonAtomic(wvalJson, createSmokeQuantizedResMlp(TRESSETTE_WORLD_VALUE_V4_DIM, 32, 32, 16, 7100 + gen));
       saveJsonAtomic(qJson, createSmokeQuantizedResMlp(TRESSETTE_Q_V4_DIM, 32, 32, 16, 9100 + gen));
     }
     console.log(`  Training Gen ${gen} completed in ${((Date.now() - trainT0) / 1000).toFixed(1)}s`);
@@ -596,7 +503,6 @@ async function runMaster(args: Record<string, string>): Promise<void> {
       version: 4,
       gen,
       q: loadJson<QuantizedMlpWeights>(qJson)!,
-      worldValue: loadJson<QuantizedMlpWeights>(wvalJson)!,
     };
     saveJsonAtomic(path.join(candidatesDir, `gen${gen}.json`), cand);
 
@@ -620,10 +526,8 @@ async function runMaster(args: Record<string, string>): Promise<void> {
     const swaStart = Math.max(1, totalGens - 3);
     const swaGen = totalGens + 1;
     const qPts: string[] = [];
-    const wvalPts: string[] = [];
     for (let g = swaStart; g <= totalGens; g++) {
       qPts.push(path.join(weightsDir, `q_gen${g}.pt`));
-      wvalPts.push(path.join(weightsDir, `wval_gen${g}.pt`));
     }
     await spawnPython(TORCH_TRAINER, [
       '--mode=swa',
@@ -631,19 +535,12 @@ async function runMaster(args: Record<string, string>): Promise<void> {
       `--outPt=${path.join(weightsDir, `q_gen${swaGen}.pt`)}`,
       `--outJson=${path.join(weightsDir, `q_gen${swaGen}.json`)}`,
     ]);
-    await spawnPython(TORCH_TRAINER, [
-      '--mode=swa',
-      `--inputs=${wvalPts.join(',')}`,
-      `--outPt=${path.join(weightsDir, `wval_gen${swaGen}.pt`)}`,
-      `--outJson=${path.join(weightsDir, `wval_gen${swaGen}.json`)}`,
-    ]);
     saveJsonAtomic(path.join(candidatesDir, `gen${swaGen}.json`), {
       game: 'tressette',
       version: 4,
       gen: swaGen,
       swa: true,
       q: loadJson<QuantizedMlpWeights>(path.join(weightsDir, `q_gen${swaGen}.json`))!,
-      worldValue: loadJson<QuantizedMlpWeights>(path.join(weightsDir, `wval_gen${swaGen}.json`))!,
     } satisfies TressetteV4CandidateFile);
     finalGenCount = swaGen;
     console.log(`[Tressette v4] Saved SWA candidate gen${swaGen}`);

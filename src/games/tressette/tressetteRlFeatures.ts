@@ -28,9 +28,9 @@ export {
 } from '../rlMlp';
 
 export const TRESSETTE_Q_FEATURE_DIM = 102;
-export const TRESSETTE_Q_V4_STATE_DIM = 196;
+export const TRESSETTE_Q_V4_STATE_DIM = 130;
 export const TRESSETTE_Q_V4_ACTION_DIM = 36;
-export const TRESSETTE_Q_V4_DIM = TRESSETTE_Q_V4_STATE_DIM + TRESSETTE_Q_V4_ACTION_DIM; // 232
+export const TRESSETTE_Q_V4_DIM = TRESSETTE_Q_V4_STATE_DIM + TRESSETTE_Q_V4_ACTION_DIM; // 166
 export const TRESSETTE_WORLD_VALUE_V4_DIM = 176;
 export const TRESSETTE_Q_TARGET_SCALE = 10;
 
@@ -345,45 +345,13 @@ function fillTressetteQV4Prefix(
   out: Float32Array
 ): void {
   out.fill(0);
-  const { state, info, profile, myHandFast, trick } = ctx;
+  const { state, info, profile, trick } = ctx;
   const n = info.playerCount;
   const botIdx = info.botIdx;
   const target = Math.max(1, state.rules.targetScore);
 
-  // 0..39: 40-bit myHand mask
-  for (let i = 0; i < myHandFast.length; i++) {
-    out[myHandFast[i].deckIdx] = 1;
-  }
-  // 40..79: 40-bit unseen mask
-  for (let i = 0; i < info.unseenCards.length; i++) {
-    out[40 + info.unseenCards[i].deckIdx] = 1;
-  }
-
-  // 80..111: 4 suits * 8 = 32
-  let p = 80;
-  for (let s = 0; s < 4; s++) {
-    const uList = info.unseenBySuit[s];
-    let unseenThirds = 0;
-    let unseenHigh = 0;
-    let unseenFigs = 0;
-    let unseenLow = 0;
-    for (let i = 0; i < uList.length; i++) {
-      const fc = uList[i];
-      unseenThirds += fc.thirds;
-      if (fc.rank === 3 || fc.rank === 2 || fc.rank === 1) unseenHigh++;
-      else if (fc.rank >= 8) unseenFigs++;
-      else unseenLow++;
-    }
-    const myVulnHigh = Math.max(0, pre.highCount[s] - pre.lowGuards[s]);
-    out[p++] = Math.min(33, unseenThirds) / 33;
-    out[p++] = unseenHigh / 3;
-    out[p++] = unseenFigs / 3;
-    out[p++] = unseenLow / 4;
-    out[p++] = pre.suitCounts[s] / 10;
-    out[p++] = Math.min(5, pre.lowGuards[s]) / 5;
-    out[p++] = Math.min(4, myVulnHigh) / 4;
-    out[p++] = info.remainingAfterMe > 0 ? pre.oppVoidAfterCounts[s] / info.remainingAfterMe : 0;
-  }
+  // 0..69: all 70 v3 state features untouched (suit structure, Asso danger, trick geom, thirds, Cappotto, Sciacquone, Legge Ivan, standings)
+  out.set(pre.staticTail, 0);
 
   // Track seats acting after botIdx in current trick
   const afterSet = new Set<number>();
@@ -393,23 +361,8 @@ function fillTressetteQV4Prefix(
     cur = getNextTressettePlayerIndex(n, cur);
   }
 
-  // 112..171: 5 clockwise opponents * 12 = 60
-  p = 112;
-  let othersIntPtsSum = 0;
-  let maxOppScore = -1;
-  let oppScoreSum = 0;
-  let probableAssoHolders = 0;
-  for (let i = 0; i < n; i++) {
-    if (i === botIdx) continue;
-    othersIntPtsSum += getTressetteIntegerPoints(state.players[i].handThirds);
-    const sc = state.players[i].score;
-    oppScoreSum += sc;
-    if (sc > maxOppScore) maxOppScore = sc;
-    if ((info.knownVoidMask[i] & (1 << 3)) === 0 && !profile.noAssoBastoniLikely[i]) {
-      probableAssoHolders++;
-    }
-  }
-
+  // 70..129: 5 clockwise opponents * 12 = 60
+  let p = 70;
   cur = botIdx;
   let slots = 0;
   for (let step = 0; step < n - 1 && slots < 5; step++) {
@@ -434,38 +387,6 @@ function fillTressetteQV4Prefix(
     out[p++] = isWinner ? 1 : afterSet.has(cur) ? 0.5 : 0;
     slots++;
   }
-
-  // 172..195: 24 globals
-  p = 172;
-  const myThirds = state.players[botIdx].handThirds;
-  const myScore = state.players[botIdx].score;
-  const avgOppScore = oppScoreSum / Math.max(1, n - 1);
-  const sciacquonePot = Math.max(1, TRESSETTE_HAND_TOTAL_POINTS - othersIntPtsSum);
-
-  out[p++] = info.assoBastoniInMyHand ? 1 : 0;
-  out[p++] = info.assoBastoniUnseen ? 1 : 0;
-  out[p++] = info.assoBastoniPlayed ? 1 : 0;
-  out[p++] = info.bastoniThreeUnseen ? 1 : 0;
-  out[p++] = info.bastoniTwoUnseen ? 1 : 0;
-  out[p++] = probableAssoHolders / Math.max(1, n - 1);
-  out[p++] = state.tableTrick.length / n;
-  out[p++] = info.remainingAfterMe / Math.max(1, n - 1);
-  out[p++] = trick && trick.leadSuitIdx === 0 ? 1 : 0;
-  out[p++] = trick && trick.leadSuitIdx === 1 ? 1 : 0;
-  out[p++] = trick && trick.leadSuitIdx === 2 ? 1 : 0;
-  out[p++] = trick && trick.leadSuitIdx === 3 ? 1 : 0;
-  out[p++] = trick ? trick.winningPower / 9 : 0;
-  out[p++] = trick ? Math.min(33, trick.trickThirds) / 33 : 0;
-  out[p++] = trick && trick.hasAssoBastoni ? 1 : 0;
-  out[p++] = info.cardsLeftInHand / 10;
-  out[p++] = n / 8;
-  out[p++] = Math.min(33, myThirds) / 33;
-  out[p++] = Math.min(1.5, myScore / target);
-  out[p++] = Math.max(-1, Math.min(1, (myScore - avgOppScore) / target));
-  out[p++] = info.selfCappottoCandidate ? 1 : 0;
-  out[p++] = info.cappottoThreatIdx !== -1 ? 1 : 0;
-  out[p++] = Math.min(TRESSETTE_HAND_TOTAL_POINTS, sciacquonePot) / TRESSETTE_HAND_TOTAL_POINTS;
-  out[p++] = state.rules.leggeIvanEnabled && !state.leggeIvanUsed ? 1 : 0;
 }
 
 function fillTressetteQV4Suffix(

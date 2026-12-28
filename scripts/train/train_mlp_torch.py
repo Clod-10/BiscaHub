@@ -229,40 +229,40 @@ def group_loss_fn(
     mask: torch.Tensor,
     sign: float,
 ) -> torch.Tensor:
-    # 1. Huber regression on valid actions
+    # 1. Calibrated value Huber regression on valid actions (keeps Q-scale aligned with PIMC)
     valid_pred = pred[mask]
     valid_targ = target[mask]
-    huber = F.smooth_l1_loss(valid_pred, valid_targ, beta=0.5)
+    val_huber = F.smooth_l1_loss(valid_pred, valid_targ, beta=1.5)
 
-    # 2. ListNet cross-entropy on groups with >= 2 actions
+    # 2. Group-centered advantage Huber + mild regret-weighted pairwise margin on groups with >= 2 actions
     counts = mask.sum(dim=1)
     multi = counts >= 2
     if not bool(multi.any()):
-        return huber
+        return 0.35 * val_huber
 
     pm = pred[multi]
     tm = target[multi]
     mm = mask[multi]
+    m_float = mm.float()
+    denom_cnt = m_float.sum(dim=1, keepdim=True).clamp(min=1.0)
+
+    mean_p = (pm * m_float).sum(dim=1, keepdim=True) / denom_cnt
+    mean_t = (tm * m_float).sum(dim=1, keepdim=True) / denom_cnt
+    adv_diff = ((pm - mean_p) - (tm - mean_t)) * m_float
+    adv_elem = F.smooth_l1_loss(adv_diff, torch.zeros_like(adv_diff), beta=1.0, reduction="none") * m_float
+    adv_huber = (adv_elem.sum(dim=1) / denom_cnt.squeeze(1)).mean()
 
     neg_inf = -1e9
-    s_t = (sign * tm / 0.25).masked_fill(~mm, neg_inf)
-    s_p = (sign * pm / 0.25).masked_fill(~mm, neg_inf)
-    p_dist = F.softmax(s_t, dim=1)
-    log_q = F.log_softmax(s_p, dim=1).masked_fill(~mm, 0.0)
-    listnet = -(p_dist * log_q).sum(dim=1).mean()
-
-    # 3. Regret-weighted pairwise margin between best true action and all worse actions
     st_raw = (sign * tm).masked_fill(~mm, neg_inf)
     best_idx = st_raw.argmax(dim=1, keepdim=True)
     t_best = torch.gather(sign * tm, 1, best_idx)
     p_best = torch.gather(sign * pm, 1, best_idx)
-    regret = (t_best - sign * tm).clamp(min=0.0) * mm.float()
-    margin = 0.05
-    pair_hinge = F.relu(margin - (p_best - sign * pm)) * regret
-    denom = regret.sum(dim=1).clamp(min=1e-6)
-    pairwise = (pair_hinge.sum(dim=1) / denom).mean()
+    regret = (t_best - sign * tm).clamp(min=0.0) * m_float
+    pair_hinge = F.relu(0.04 - (p_best - sign * pm)) * regret
+    r_denom = regret.sum(dim=1).clamp(min=1e-6)
+    pairwise = (pair_hinge.sum(dim=1) / r_denom).mean()
 
-    return huber + 0.35 * listnet + 0.25 * pairwise
+    return 0.35 * val_huber + 1.0 * adv_huber + 0.15 * pairwise
 
 
 @torch.no_grad()

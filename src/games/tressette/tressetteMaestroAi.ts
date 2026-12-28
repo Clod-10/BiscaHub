@@ -797,7 +797,7 @@ export function advanceMaestroTrick1ToEnd(
  * Keys each Trick-2 decision bucket by exact `(trick1WinnerIdx, t2LeadSuit)` (`'LEAD'` if bot leads Trick 2)
  * so legal moves of the bot are identical across 100% of worlds in the same bucket -> zero denominator bias!
  */
-function evaluateTressetteInfoSet2PlyBranches(
+export function evaluateTressetteInfoSet2PlyBranches(
   state: TressetteMatchState,
   info: PublicTableKnowledge,
   baseHands: FastCard[][],
@@ -1073,6 +1073,7 @@ export interface TressetteMaestroTuneParams {
   workerPly2Target?: number;
   forceBudgetMs?: number;
   maxRollouts?: number;
+  useGuidedSampling?: boolean;
   qNet?: DecodedMlp;
   worldValueNet?: DecodedMlp;
   valueLeafBlend?: number;
@@ -1199,8 +1200,7 @@ export function chooseTressetteMaestroPlay(
     candidates = union;
   }
 
-  const worldValueNet = tune?.worldValueNet;
-  const valueLeafBlend = tune?.valueLeafBlend ?? 1.0;
+  const useGuided = tune?.useGuidedSampling !== false;
   const workerStage1Scale = tune?.workerStage1Scale ?? 1.25;
   let stage1Rollouts = is3CardEndgame
     ? isWorker
@@ -1210,13 +1210,9 @@ export function chooseTressetteMaestroPlay(
       ? isWorker
         ? Math.round(72 * workerStage1Scale)
         : 104
-      : worldValueNet
-        ? isWorker
-          ? Math.max(48, Math.min(84, Math.round(64 * workerStage1Scale)))
-          : 120
-        : isWorker
-          ? Math.max(56, Math.min(96, Math.floor((380 * workerStage1Scale) / candidates.length)))
-          : Math.max(80, Math.min(120, Math.floor(520 / candidates.length)));
+      : isWorker
+        ? Math.max(56, Math.min(96, Math.floor((380 * workerStage1Scale) / candidates.length)))
+        : Math.max(80, Math.min(120, Math.floor(520 / candidates.length)));
   if (tune?.maxRollouts && tune.maxRollouts > 0) {
     stage1Rollouts = Math.min(stage1Rollouts, tune.maxRollouts);
   }
@@ -1224,13 +1220,13 @@ export function chooseTressetteMaestroPlay(
   const rolloutWeightedSums = new Float64Array(candidates.length);
   let totalWorldWeight = 0;
   const msBudget = tune?.forceBudgetMs ?? (isWorker ? (tune?.workerBudgetMs ?? 12) : 26);
-  const minWorlds = hasBudget ? (useExactEndgame ? 16 : 8) : 24;
+  const minWorlds = hasBudget ? (useExactEndgame ? 16 : 10) : 24;
 
   for (let w = 0; w < stage1Rollouts; w++) {
     if (hasBudget && w >= minWorlds && Date.now() - startTime >= msBudget) break;
     let detHands: FastCard[][];
     let worldW: number;
-    if (worldValueNet) {
+    if (useGuided) {
       const guided = sampleGuidedDeterminizedHands(state, info, profile, rng);
       detHands = guided.hands;
       worldW = guided.weight;
@@ -1241,39 +1237,13 @@ export function chooseTressetteMaestroPlay(
     totalWorldWeight += worldW;
 
     for (let cIdx = 0; cIdx < candidates.length; cIdx++) {
-      let pen: number;
-      if (worldValueNet && !useExactEndgame && info.cardsLeftInHand >= 4) {
-        const afterT1 = advanceMaestroTrick1ToEnd(state, info, detHands, candidates[cIdx].fc);
-        const vLeaf = scoreTressetteWorldValue(
-          worldValueNet,
-          state,
-          info,
-          afterT1.hands,
-          afterT1.handThirds,
-          afterT1.winnerIdx,
-          afterT1.assoBastoniOut
-        );
-        if (valueLeafBlend < 1) {
-          const rPen = simulateMaestroHandRollout(
-            state,
-            info,
-            detHands,
-            candidates[cIdx].fc,
-            false
-          );
-          pen = valueLeafBlend * vLeaf + (1 - valueLeafBlend) * rPen;
-        } else {
-          pen = vLeaf;
-        }
-      } else {
-        pen = simulateMaestroHandRollout(
-          state,
-          info,
-          detHands,
-          candidates[cIdx].fc,
-          useExactEndgame
-        );
-      }
+      const pen = simulateMaestroHandRollout(
+        state,
+        info,
+        detHands,
+        candidates[cIdx].fc,
+        useExactEndgame
+      );
       rolloutWeightedSums[cIdx] += pen * worldW;
     }
   }
@@ -1364,10 +1334,10 @@ export function chooseTressetteMaestroPlay(
       }
     }
   } else if (
-    // Bias-free dense 5-bucket 2-Ply Information-Set refinement on top finalists in 4..8 card mid-game
+    // Bias-free dense 5-bucket 2-Ply Information-Set refinement on top finalists in 4..9 card mid-game
     !useExactEndgame &&
     info.cardsLeftInHand >= 4 &&
-    info.cardsLeftInHand <= 8 &&
+    info.cardsLeftInHand <= 9 &&
     rankedIndices.length >= 2 &&
     (!hasBudget || Date.now() - startTime < msBudget)
   ) {
@@ -1380,13 +1350,13 @@ export function chooseTressetteMaestroPlay(
       }
       const buckets = finalists.map(() => new Map<string, number>());
       let ply2Weight = 0;
-      const ply2Min = hasBudget ? 6 : 24;
+      const ply2Min = hasBudget ? 8 : 24;
 
       for (let w = 0; w < ply2Target; w++) {
         if (hasBudget && w >= ply2Min && Date.now() - startTime >= msBudget) break;
         let detHands: FastCard[][];
         let worldW: number;
-        if (worldValueNet) {
+        if (useGuided) {
           const guided = sampleGuidedDeterminizedHands(state, info, profile, rng);
           detHands = guided.hands;
           worldW = guided.weight;
@@ -1402,9 +1372,7 @@ export function chooseTressetteMaestroPlay(
             state,
             info,
             detHands,
-            candidates[cIdx].fc,
-            worldValueNet,
-            valueLeafBlend
+            candidates[cIdx].fc
           );
           for (const br of res.branches) {
             const key = `${res.infoKey}|${br.id}`;

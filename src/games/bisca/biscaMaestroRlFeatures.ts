@@ -22,9 +22,9 @@ import type { BiscaBayesianProfile } from './biscaMaestroAi';
 export const MAESTRO_BID_FEATURE_DIM = 84;
 export const MAESTRO_PLAY_Q_FEATURE_DIM = 88;
 export const MAESTRO_BID_V4_DIM = 136;
-export const MAESTRO_PLAY_Q_V4_STATE_DIM = 128;
-export const MAESTRO_PLAY_Q_V4_ACTION_DIM = 48;
-export const MAESTRO_PLAY_Q_V4_DIM = MAESTRO_PLAY_Q_V4_STATE_DIM + MAESTRO_PLAY_Q_V4_ACTION_DIM; // 176
+export const MAESTRO_PLAY_Q_V4_STATE_DIM = 88;
+export const MAESTRO_PLAY_Q_V4_ACTION_DIM = 52;
+export const MAESTRO_PLAY_Q_V4_DIM = MAESTRO_PLAY_Q_V4_STATE_DIM + MAESTRO_PLAY_Q_V4_ACTION_DIM; // 140
 export const MAESTRO_WORLD_VALUE_V4_DIM = 124;
 export const MAESTRO_BISCA_TARGET_SCALE = 15;
 
@@ -753,8 +753,10 @@ function fillBiscaPlayQV4Prefix(
     state,
     botIdx,
     unseenSorted,
+    winProbTable,
     currentBestDeckIdx,
     currentBestIsAceMin,
+    currentBestIsAceMax,
     tableWinnerIdx,
   } = shared;
   const upperBounds = profile?.upperBounds ?? shared.upperBounds;
@@ -771,17 +773,6 @@ function fillBiscaPlayQV4Prefix(
   const myNeed = declared - bot.tricksWon;
   const ivanUnavailable = state.leggeIvanUsed || state.rules.initialLives <= 1 ? 1 : 0;
 
-  // 0..39: unseen 40-bit mask
-  for (let i = 0; i < unseenSorted.length; i++) {
-    const idx = CARD_ID_TO_DECK_IDX.get(unseenSorted[i].id);
-    if (idx !== undefined) out[idx] = 1;
-  }
-  // 40..79: myHand 40-bit mask
-  for (let i = 0; i < bot.hand.length; i++) {
-    const idx = CARD_ID_TO_DECK_IDX.get(bot.hand[i].id);
-    if (idx !== undefined) out[40 + idx] = 1;
-  }
-
   // Track which alive seats act after botIdx in this trick
   const actsAfterSet = new Set<number>();
   const behindOpps: number[] = [];
@@ -794,11 +785,27 @@ function fillBiscaPlayQV4Prefix(
   }
 
   let totalOppNeed = 0;
+  let allDeclsKnown = 1;
+  let minOppLives = Infinity;
+  let sumOppLives = 0;
+  let oppsAt1Life = 0;
+  for (let i = 0; i < state.players.length; i++) {
+    if (eliminated[i] || i === botIdx) continue;
+    const pl = state.players[i];
+    if (pl.declaration === null) allDeclsKnown = 0;
+    totalOppNeed += Math.max(0, (pl.declaration ?? 0) - pl.tricksWon);
+    if (pl.lives <= 1) oppsAt1Life++;
+    if (pl.lives < minOppLives) minOppLives = pl.lives;
+    sumOppLives += pl.lives;
+  }
+
   let behindNeedsCount = 0;
   let behindUrgentCount = 0;
   let behindSatisfiedCount = 0;
   let behindAt1LifeCount = 0;
   let behindNoAceCount = 0;
+  let behindUBBelowTable = 0;
+  const isLeading = tableLen === 0;
   for (let i = 0; i < behindOpps.length; i++) {
     const oIdx = behindOpps[i];
     const opp = state.players[oIdx];
@@ -808,11 +815,15 @@ function fillBiscaPlayQV4Prefix(
     if (opp.declaration !== null && need === remCardsNow) behindUrgentCount++;
     if (opp.lives <= 1) behindAt1LifeCount++;
     if (noAceLikely?.[oIdx]) behindNoAceCount++;
+    const ub = upperBounds.get(oIdx);
+    if (!isLeading && ub !== undefined && ub < shared.currentBestScore) {
+      behindUBBelowTable++;
+    }
   }
   const behindDenom = Math.max(1, behindOpps.length);
 
-  // 80..119: 5 alive opponents clockwise after botIdx * 8
-  let p = 80;
+  // 0..39: 5 alive opponents clockwise after botIdx * 8
+  let p = 0;
   cursor = botIdx;
   let slotsFilled = 0;
   for (let step = 0; step < state.players.length - 1 && slotsFilled < 5; step++) {
@@ -821,7 +832,6 @@ function fillBiscaPlayQV4Prefix(
     const opp = state.players[cursor];
     if (opp.eliminated) continue;
     const oppNeed = opp.declaration !== null ? opp.declaration - opp.tricksWon : 0.5;
-    totalOppNeed += Math.max(0, oppNeed);
     const ub = upperBounds.get(cursor);
     let ubNorm = 1;
     if (ub !== undefined) {
@@ -849,9 +859,9 @@ function fillBiscaPlayQV4Prefix(
     out[p++] = actsAfterSet.has(cursor) ? 1 : 0;
     slotsFilled++;
   }
-  p = 120;
+  p = 40;
 
-  const isLeading = tableLen === 0;
+  // 40..63: all 24 Group 3 v3 state scalars (including explicit myNeed flags, declared, tricksWon!)
   const tableWinner = tableWinnerIdx >= 0 ? state.players[tableWinnerIdx] : null;
   const tableWinnerNeeds =
     tableWinner && tableWinner.declaration !== null
@@ -865,16 +875,87 @@ function fillBiscaPlayQV4Prefix(
       ? 1
       : 0;
   const tableWinnerAt1Life = !isLeading && tableWinner && tableWinner.lives <= 1 ? 1 : 0;
+  const initialRoundCards = Math.max(1, getCardsForCurrentRound(state));
 
-  // 120..127: 8 globals
   out[p++] = tableLen / activePlayers;
   out[p++] = remOpps / numOpps;
+  out[p++] = activePlayers / 8;
   out[p++] = isLeading ? 0 : currentBestIsAceMin ? -0.1 : currentBestDeckIdx / 39;
+  out[p++] = isLeading || currentBestIsAceMin ? 0 : currentBestIsAceMax ? 1 : winProbTable[currentBestDeckIdx];
+  out[p++] = currentBestIsAceMax ? 1 : 0;
+  out[p++] = currentBestIsAceMin ? 1 : 0;
+  out[p++] = tableWinnerNeeds / 8;
   out[p++] = tableWinnerSatisfied;
-  out[p++] = Math.min(1.5, bot.lives / maxLives);
-  out[p++] = ivanUnavailable;
+  out[p++] = tableWinnerAt1Life;
+  out[p++] = remOpps > 0 ? behindNeedsCount / behindDenom : 0;
+  out[p++] = remOpps > 0 ? behindUrgentCount / behindDenom : 0;
+  out[p++] = remOpps > 0 ? behindSatisfiedCount / behindDenom : 0;
+  out[p++] = Math.max(-1, Math.min(1, totalOppNeed / Math.max(1, activePlayers * remCardsNow)));
+  out[p++] = Math.max(-1, Math.min(1, (totalOppNeed + Math.max(0, myNeed) - remCardsNow) / activePlayers));
   out[p++] = Math.max(-1, Math.min(1, myNeed / 8));
+  out[p++] = myNeed <= 0 ? 1 : 0;
+  out[p++] = myNeed === remCardsNow ? 1 : 0;
+  out[p++] = myNeed > remCardsNow ? 1 : 0;
+  out[p++] = myNeed < 0 ? 1 : 0;
+  out[p++] = bot.tricksWon / 8;
+  out[p++] = declared / 8;
+  out[p++] = (state.playedInRound?.length ?? 0) / Math.max(1, activePlayers * initialRoundCards);
   out[p++] = remCardsNow / 8;
+
+  // 64..75: all 12 Group 5 v3 survival scalars
+  const avgOppLives = sumOppLives / numOpps;
+  out[p++] = Math.min(1.5, bot.lives / maxLives);
+  out[p++] = bot.lives <= 1 ? 1 : 0;
+  out[p++] = ivanUnavailable;
+  out[p++] = bot.lives <= 1 && ivanUnavailable === 1 ? 1 : 0;
+  out[p++] = oppsAt1Life / numOpps;
+  out[p++] = remOpps > 0 ? behindAt1LifeCount / behindDenom : 0;
+  out[p++] = tableWinner ? Math.min(1.5, tableWinner.lives / maxLives) : 0;
+  out[p++] = Math.min(1.5, (Number.isFinite(minOppLives) ? minOppLives : 0) / maxLives);
+  out[p++] = Math.min(1.5, avgOppLives / maxLives);
+  out[p++] = Math.max(-1, Math.min(1, (bot.lives - avgOppLives) / maxLives));
+  out[p++] = initialRoundCards / 8;
+  out[p++] = allDeclsKnown;
+
+  // 76..87: 12 card-counting state extras
+  let unseenHasAce = 0;
+  for (let i = 0; i < unseenSorted.length; i++) {
+    if (isAceDenari(unseenSorted[i])) {
+      unseenHasAce = 1;
+      break;
+    }
+  }
+  let playedHighDenari = 0;
+  for (const pc of state.playedInRound ?? []) {
+    if (pc.suit === 'denari' && pc.rank >= 8) playedHighDenari++;
+  }
+  const unseenTopCard = unseenSorted.length > 0 ? unseenSorted[unseenSorted.length - 1] : null;
+  const unseenMedCard = unseenSorted.length > 0 ? unseenSorted[Math.floor(unseenSorted.length / 2)] : null;
+  let myHandDenariCnt = 0;
+  let myHandCoppeCnt = 0;
+  let myHandHasAce = 0;
+  for (let i = 0; i < bot.hand.length; i++) {
+    const c = bot.hand[i];
+    if (c.suit === 'denari') {
+      myHandDenariCnt++;
+      if (c.rank === 1) myHandHasAce = 1;
+    } else if (c.suit === 'coppe') {
+      myHandCoppeCnt++;
+    }
+  }
+
+  out[p++] = remOpps > 0 ? behindUBBelowTable / behindDenom : 0;
+  out[p++] = unseenTopCard ? (CARD_ID_TO_DECK_IDX.get(unseenTopCard.id) ?? 0) / 39 : 0;
+  out[p++] = unseenMedCard ? (CARD_ID_TO_DECK_IDX.get(unseenMedCard.id) ?? 0) / 39 : 0;
+  out[p++] = unseenHasAce;
+  out[p++] = playedHighDenari / 3;
+  out[p++] = ((state.playedInRound?.length ?? 0) + tableLen) / 40;
+  out[p++] = remCardsNow <= 2 ? 1 : 0;
+  out[p++] = remCardsNow === 2 ? 1 : 0;
+  out[p++] = remOpps > 0 ? behindNoAceCount / behindDenom : 0;
+  out[p++] = myHandDenariCnt / 8;
+  out[p++] = myHandCoppeCnt / 8;
+  out[p++] = myHandHasAce;
 
   return {
     remCardsNow,
@@ -957,7 +1038,7 @@ function fillBiscaPlayQV4Suffix(
   }
 
   let p = baseOffset;
-  // Action (18)
+  // 0..17: exact Group 1 v3 Action (18)
   out[p++] = candWinProb;
   out[p++] = candStrengthNorm;
   out[p++] = isAce ? 1 : 0;
@@ -982,7 +1063,7 @@ function fillBiscaPlayQV4Suffix(
         Math.min(1, ((isAceMin ? -4 : candDeckIdx) - (currentBestIsAceMin ? -4 : currentBestDeckIdx)) / 39)
       );
 
-  // Remaining hand post-move (14)
+  // 18..39: exact Group 2 v3 Remaining hand post-move (top 6 cards * 3 + 4 = 22)
   const remSorted = bot.hand
     .filter((c) => c.id !== cand.card.id)
     .map((c) => {
@@ -997,7 +1078,7 @@ function fillBiscaPlayQV4Suffix(
     remExpectedWins += remSorted[i].wp;
     if (remSorted[i].ace) remHasAce = 1;
   }
-  for (let k = 0; k < 3; k++) {
+  for (let k = 0; k < 6; k++) {
     if (k < remSorted.length) {
       out[p++] = remSorted[k].wp;
       out[p++] = remSorted[k].idx / 39;
@@ -1016,42 +1097,32 @@ function fillBiscaPlayQV4Suffix(
     -1,
     Math.min(1, (pre.myNeed - (beatsTable ? candWinProb : 0)) / Math.max(1, remCardsAfter))
   );
-  out[p++] = candWinProb * (pre.myNeed > 0 ? 1 : -1);
 
-  // Traps & history deductions (16)
+  // 40..51: 12 explicit need-action interactions, traps & suit flags
   const trapEval = evaluateDifficileTrapOpportunity(state, botIdx, cand, unseenSorted);
   const aceSab = evaluateAceDenariEndgameSabotage(state, botIdx, cand, unseenSorted);
   let behindUBBelowCand = 0;
-  let behindUBBelowTable = 0;
   const candEffForBehind = isAceMin ? -10000 : effScore;
   for (let i = 0; i < pre.behindOpps.length; i++) {
     const ub = upperBounds.get(pre.behindOpps[i]);
-    if (ub !== undefined) {
-      if (ub < candEffForBehind) behindUBBelowCand++;
-      if (!isLeading && ub < currentBestScore) behindUBBelowTable++;
+    if (ub !== undefined && ub < candEffForBehind) {
+      behindUBBelowCand++;
     }
   }
   const behindDenom = Math.max(1, pre.behindOpps.length);
 
+  out[p++] = candWinProb * (pre.myNeed > 0 ? 1 : -1);
+  out[p++] = pre.myNeed <= 0 && !beatsTable && !isLeading ? 1 : 0;
+  out[p++] = pre.myNeed <= 0 && beatsTable && !isLeading ? 1 : 0;
+  out[p++] = pre.myNeed > 0 && beatsTable ? 1 : 0;
+  out[p++] = pre.behindOpps.length > 0 ? behindUBBelowCand / behindDenom : 0;
   out[p++] = trapEval.causesPiccionato ? 1 : 0;
   out[p++] = Math.min(1, Math.max(-0.5, trapEval.immediateBonus / 3));
   out[p++] = Math.min(1, aceSab.sabotageCount / 3);
   out[p++] = Math.min(1, aceSab.holdPenalty / 2);
-  out[p++] = pre.behindOpps.length > 0 ? behindUBBelowCand / behindDenom : 0;
-  out[p++] = pre.behindOpps.length > 0 ? behindUBBelowTable / behindDenom : 0;
-  out[p++] = pre.behindNeedsRatio;
-  out[p++] = pre.behindUrgentRatio;
-  out[p++] = pre.behindSatisfiedRatio;
-  out[p++] = pre.behindAt1LifeRatio;
-  out[p++] = pre.behindNoAceRatio;
-  out[p++] = pre.tableWinnerNeeds / 8;
-  out[p++] = pre.tableWinnerAt1Life;
-  out[p++] = Math.max(-1, Math.min(1, pre.totalOppNeed / Math.max(1, pre.activePlayers * pre.remCardsNow)));
-  out[p++] = Math.max(
-    -1,
-    Math.min(1, (pre.totalOppNeed + Math.max(0, pre.myNeed) - pre.remCardsNow) / pre.activePlayers)
-  );
-  out[p++] = pre.remCardsNow <= 2 ? 1 : 0;
+  out[p++] = cand.card.suit === 'denari' ? 1 : 0;
+  out[p++] = cand.card.suit === 'coppe' ? 1 : 0;
+  out[p++] = cand.card.suit === 'bastoni' ? 1 : 0;
 }
 
 export function scoreMaestroPlayCandidatesWithQNetV4(
