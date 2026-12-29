@@ -379,13 +379,13 @@ export const briscolaServerAdapter: ServerGameAdapter<BriscolaRules, BriscolaMat
     if (lobbyPlayers.length < BRISCOLA_MIN_PLAYERS) {
       return {
         ok: false,
-        message: `Briscola a 5 richiede esattamente ${BRISCOLA_MIN_PLAYERS} pirati (ora siete ${lobbyPlayers.length}).`,
+        message: `Briscola a 5 richiede esattamente ${BRISCOLA_MIN_PLAYERS} pirati.`,
       };
     }
     if (lobbyPlayers.length > BRISCOLA_MAX_PLAYERS) {
       return {
         ok: false,
-        message: `Briscola a 5 supporta esattamente ${BRISCOLA_MAX_PLAYERS} pirati (ora siete ${lobbyPlayers.length}).`,
+        message: `Briscola a 5 supporta esattamente ${BRISCOLA_MAX_PLAYERS} pirati.`,
       };
     }
     return { ok: true };

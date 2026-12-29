@@ -92,13 +92,13 @@ export function getGameSeatEligibility(
     if (playerCount < entry.minPlayers) {
       return {
         eligible: false,
-        reason: `${displayName}: servono esattamente ${entry.minPlayers} giocatori (ora siete ${playerCount})`,
+        reason: `${displayName}: servono esattamente ${entry.minPlayers} giocatori`,
       };
     }
     if (playerCount > entry.maxPlayers) {
       return {
         eligible: false,
-        reason: `${displayName}: massimo ${entry.maxPlayers} giocatori (ora siete ${playerCount})`,
+        reason: `${displayName}: massimo ${entry.maxPlayers} giocatori`,
       };
     }
     return { eligible: true };
@@ -106,13 +106,13 @@ export function getGameSeatEligibility(
   if (playerCount < entry.minPlayers) {
     return {
       eligible: false,
-      reason: `${displayName}: servono almeno ${entry.minPlayers} giocatori (ora siete ${playerCount})`,
+      reason: `${displayName}: servono almeno ${entry.minPlayers} giocatori`,
     };
   }
   if (playerCount > entry.maxPlayers) {
     return {
       eligible: false,
-      reason: `${displayName}: massimo ${entry.maxPlayers} giocatori (ora siete ${playerCount})`,
+      reason: `${displayName}: massimo ${entry.maxPlayers} giocatori`,
     };
   }
   return { eligible: true };

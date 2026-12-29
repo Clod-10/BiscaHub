@@ -91,11 +91,11 @@ export const ConfirmLeaveModal: React.FC<ConfirmLeaveModalProps> = ({
                     Se esci ora perderai{' '}
                     <span className="font-semibold text-red-200">
                       {Math.round(soloAbandonEloLoss!)} ELO
-                    </span>{' '}
-                    (metà della perdita da ultimo posto).
+                    </span>
+                    .
                   </>
                 ) : (
-                  'Se esci ora perderai metà dell’ELO previsto per l’ultimo posto.'
+                  'Se esci ora perderai punti ELO.'
                 )}
               </p>
             </div>

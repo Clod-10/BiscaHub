@@ -59,6 +59,6 @@ test('gameTypes: catalog seat eligibility matches Phase 0 rules for all three ga
   assert.equal(getGameSeatEligibility('briscola_chiamata', 7).eligible, false);
   assert.match(
     getGameSeatEligibility('briscola_chiamata', 7).reason ?? '',
-    /massimo 5 giocatori \(ora siete 7\)/
+    /^Briscola a 5: massimo 5 giocatori$/
   );
 });
