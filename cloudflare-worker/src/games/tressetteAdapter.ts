@@ -1,6 +1,7 @@
 import type { CardInstance } from '../../../src/games/bisca/biscaEngine';
 import type { MatchLuckContext } from '../../../src/games/elo';
 import { LEGGE_IVAN_OVERLAY_DURATION_MS } from '../../../src/utils/handHelpers';
+import { evaluateTressetteSoloAbandonStatus } from '../../../src/utils/soloAbandonPenalty';
 import {
   advanceAfterTressetteTrick,
   buildTressetteMatchPlayerStats,
@@ -376,6 +377,10 @@ export const tressetteServerAdapter: ServerGameAdapter<TressetteRules, Tressette
 
   isGameOver(match: TressetteMatchState): boolean {
     return match.phase === 'GAME_OVER';
+  },
+
+  evaluateSoloAbandonStatus(match: TressetteMatchState, humanPlayerId: string) {
+    return evaluateTressetteSoloAbandonStatus(match, humanPlayerId);
   },
 
   extractMatchScoreSummary(match: TressetteMatchState): MatchPlayerScoreSummary[] {

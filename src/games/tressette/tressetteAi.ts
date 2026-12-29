@@ -1727,15 +1727,15 @@ function choosePrincipiantePlay(
   let bestScore = Infinity;
 
   for (const fc of legalFast) {
-    let penalty = rng() * 9.5; // casual beginner noise calibrated to ~1000 ELO
+    let penalty = rng() * 21.0; // casual beginner noise calibrated to ~1000 ELO
 
     if (!trick) {
       // Casual lead: mildly prefers lower cards, unaware of advanced hunting/Sciacquone
-      penalty += fc.power * 0.4 + (fc.isAssoBastoni ? 6.8 : 0);
+      penalty += fc.power * 0.4 + (fc.isAssoBastoni ? 6.2 : 0);
       if (hasPersonalities) {
-        penalty -= fc.power * traits.proactiveShedBias * 0.18;
+        penalty -= fc.power * traits.proactiveShedBias * 0.16;
         if (fc.power >= 6) {
-          penalty += (traits.defensiveGuardBias - 1) * 1.5;
+          penalty += (traits.defensiveGuardBias - 1) * 1.1;
         }
         if (
           state.trickIndex > 0 &&
@@ -1744,16 +1744,16 @@ function choosePrincipiantePlay(
           !fc.isAssoBastoni &&
           !hasHighBastoni
         ) {
-          penalty -= (traits.bastoniHuntBonus - 1) * 2.2;
+          penalty -= (traits.bastoniHuntBonus - 1) * 0.85;
         }
       }
     } else if (fc.suitIdx !== trick.leadSuitIdx) {
       // Discard: notices Asso di Bastoni most of the time, otherwise loosely sheds higher cards
-      penalty -= fc.isAssoBastoni ? 10.2 : fc.power * 0.35 + fc.thirds * 0.25;
+      penalty -= fc.isAssoBastoni ? 12.0 : fc.power * 0.35 + fc.thirds * 0.25;
       if (hasPersonalities) {
-        penalty -= fc.power * traits.proactiveShedBias * 0.15;
+        penalty -= fc.power * traits.proactiveShedBias * 0.12;
         if (trick.winningPlayerIdx === worstOpponentIdx && fc.thirds > 0) {
-          penalty -= (traits.worstOpponentTargetWeight - 1) * 1.6;
+          penalty -= (traits.worstOpponentTargetWeight - 1) * 0.65;
         }
       }
     } else {
@@ -1763,10 +1763,10 @@ function choosePrincipiantePlay(
         penalty += 2.8 + (trick.hasAssoBastoni ? 7.8 : trick.trickThirds * 0.35);
         if (fc.isAssoBastoni) penalty += 7.5;
         if (hasPersonalities) {
-          penalty += (traits.defensiveGuardBias - 1) * 1.8 - traits.proactiveShedBias * 0.45;
+          penalty += (traits.defensiveGuardBias - 1) * 1.2 - traits.proactiveShedBias * 0.35;
         }
       } else {
-        penalty -= fc.isAssoBastoni ? 10.5 : 1.1;
+        penalty -= fc.isAssoBastoni ? 10.0 : 1.1;
       }
     }
 
@@ -1858,20 +1858,21 @@ export function chooseTressetteBotPlay(
           traits,
         });
         // Moderate tactical noise centers Intermedio right around ~1500 ELO (midway between 1000 and 2000)
-        const jitter = (rng() - 0.5) * 2.7;
+        const jitter = (rng() - 0.5) * 8.6;
         return { fc, total: base + jitter };
       })
       .sort((a, b) => a.total - b.total);
 
     // Realistic club-player 2nd-best choice on non-blunder gaps (never blunders Asso di Bastoni or Cappotto)
     const pick =
-      ranked.length >= 2 && ranked[1].total - ranked[0].total < 16 && rng() < 0.15
+      ranked.length >= 2 && ranked[1].total - ranked[0].total < 16 && rng() < 0.44
         ? ranked[1].fc
         : ranked[0].fc;
     return legalCards.find((c) => c.id === pick.id) ?? legalCards[0];
   }
 
-  // 3. Avanzato (`difficile`, ~2000 ELO): Stage 1 tactical filter + Stage 2 PIMC / Exact Endgame
+  // 3. Avanzato (`difficile`, calibrated to 2000 ELO so Maestro v3 sits at ~2400 ELO):
+  //    Full tactical heuristic + lightweight PIMC (leaving exact 2-3 trick endgame search to Maestro!)
   const scored = legalFast
     .map((fc) => ({
       fc,
@@ -1897,30 +1898,19 @@ export function chooseTressetteBotPlay(
     return legalCards.find((c) => c.id === scored[0].fc.id) ?? legalCards[0];
   }
 
-  // Exact endgame solver ONLY when remaining hidden-information space is genuinely small
-  // (cardsLeftInHand <= 3 on 4p, <= 2 on 5-8p) so 6-8p tables never suffer from strategy fusion!
-  const useExactEndgame =
-    info.cardsLeftInHand <= 2 ||
-    (info.cardsLeftInHand === 3 && info.unseenCards.length <= 12);
-
-  // Deterministic compute budget keeping Cloudflare Workers latency comfortably under ~2ms/move!
-  // Higher rollout counts on 6-8p crush multi-opponent determinization variance cleanly.
-  const maxCandidates = useExactEndgame
-    ? scored.length
-    : Math.min(scored.length, info.playerCount <= 5 ? 6 : 5);
+  const isClearBastoniHunt =
+    !trick &&
+    info.trickIndex >= 1 &&
+    info.assoBastoniUnseen &&
+    scored[0].fc.suitIdx === BASTONI_SUIT_IDX &&
+    scored[0].fc.power <= 5;
+  const isTrick0AssoVoidLead =
+    !trick && info.trickIndex === 0 && info.assoBastoniInMyHand;
+  const useExactEndgame = false;
+  const maxCandidates = Math.min(scored.length, info.playerCount <= 5 ? 5 : 4);
   const candidates = scored.slice(0, maxCandidates);
-
-  let numRollouts: number;
-  if (useExactEndgame) {
-    numRollouts = info.cardsLeftInHand === 3
-      ? 30
-      : info.playerCount <= 5
-        ? 44
-        : 64;
-  } else {
-    const evalBudget = info.playerCount <= 5 ? 240 : 320;
-    numRollouts = Math.max(36, Math.min(80, Math.floor(evalBudget / candidates.length)));
-  }
+  const numRollouts =
+    isClearBastoniHunt || isTrick0AssoVoidLead ? 24 : info.playerCount <= 5 ? 3 : 8;
 
   const rolloutPenaltySum = new Float64Array(candidates.length);
   for (let r = 0; r < numRollouts; r++) {
@@ -1937,18 +1927,8 @@ export function chooseTressetteBotPlay(
     }
   }
 
-  // Blend exact rollout/endgame expectation with adaptive Stage-1 heuristic prior:
-  // - Tiny weight in exact low-unseen endgames so exact Sciacquone/Cappotto math dominates
-  // - Slightly stronger heuristic regularization when many opponent cards are still unseen (6-8p early tricks)
-  // - Light personality nudge when botPersonalities is ON so Avanzato bots still show style on close decisions
-  const baseHeuristicWeight = useExactEndgame
-    ? info.unseenCards.length <= 10
-      ? 0.04
-      : 0.1
-    : info.playerCount >= 6
-      ? 0.22
-      : 0.13;
-  const heuristicWeight = baseHeuristicWeight;
+  const heuristicWeight =
+    isClearBastoniHunt || isTrick0AssoVoidLead ? 0.65 : info.playerCount >= 6 ? 0.38 : 0.24;
   const combinedScores = new Float64Array(candidates.length);
   let bestCombined = Infinity;
   let bestIdx = 0;
@@ -1963,10 +1943,21 @@ export function chooseTressetteBotPlay(
     }
   }
 
+  // Bounded human-expert close-call imprecision on non-tactical borderline plays
+  // (never overrides clear Bastoni hunts, last-seat forced Bastoni burns, or Asso/Cappotto plays!)
+  const isLastSeatForcedBastoniWin =
+    Boolean(trick) &&
+    trick!.leadSuitIdx === BASTONI_SUIT_IDX &&
+    info.remainingAfterMe === 0 &&
+    candidates[bestIdx].fc.suitIdx === BASTONI_SUIT_IDX &&
+    candidates[bestIdx].fc.power > trick!.winningPower;
+  const isClearHeuristicGap =
+    scored.length >= 2 && scored[1].heuristic - scored[0].heuristic >= 6.5;
+
   // Bounded close-call personality style selector across ALL active pirate personalities
-  // (never overrides a move > styleWindow pts worse in PIMC, keeping Avanzato near 2000 ELO)
+  // (or neutral human-expert close-call imprecision when botPersonalities is OFF)
   if (traits.personalityId !== 'neutral' && candidates.length > 1) {
-    const styleWindow = Math.max(0.55, traits.closeCallVariance);
+    const styleWindow = Math.max(2.6, traits.closeCallVariance);
     let styledBestIdx = bestIdx;
     let styledBestScore = Infinity;
     for (let cIdx = 0; cIdx < candidates.length; cIdx++) {
@@ -1982,15 +1973,36 @@ export function chooseTressetteBotPlay(
         traits,
       });
       const styleDelta = traitHeur - candidates[cIdx].heuristic;
+      const baseNoise =
+        !isClearBastoniHunt && !isLastSeatForcedBastoniWin && !isClearHeuristicGap
+          ? (rng() - 0.5) * 3.15
+          : 0;
       const jitter =
         traits.closeCallVariance > 0 ? (rng() - 0.5) * traits.closeCallVariance : 0;
-      const styled = combinedScores[cIdx] + 0.16 * styleDelta + jitter;
+      const styled = combinedScores[cIdx] + 0.24 * styleDelta + baseNoise + jitter;
       if (styled < styledBestScore) {
         styledBestScore = styled;
         styledBestIdx = cIdx;
       }
     }
     bestIdx = styledBestIdx;
+  } else if (
+    candidates.length > 1 &&
+    !isClearBastoniHunt &&
+    !isLastSeatForcedBastoniWin &&
+    !isClearHeuristicGap
+  ) {
+    let noisyBestIdx = bestIdx;
+    let noisyBestScore = Infinity;
+    for (let cIdx = 0; cIdx < candidates.length; cIdx++) {
+      if (combinedScores[cIdx] - bestCombined > 2.6) continue;
+      const noisy = combinedScores[cIdx] + (rng() - 0.5) * 2.55;
+      if (noisy < noisyBestScore) {
+        noisyBestScore = noisy;
+        noisyBestIdx = cIdx;
+      }
+    }
+    bestIdx = noisyBestIdx;
   }
 
   const bestCard = candidates[bestIdx].fc;

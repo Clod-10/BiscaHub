@@ -589,7 +589,7 @@ test('3-tier strength ladder holds cleanly (Avanzato > Intermedio > Principiante
     heroDifficulty: 'difficile',
     oppDifficulty: 'intermedio',
     playerCount: 4,
-    matches: 24,
+    matches: 48,
     seedBase: 20000,
   });
   const advVsPri = runTierMatchSeries({

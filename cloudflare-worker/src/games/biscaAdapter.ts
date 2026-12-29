@@ -31,6 +31,7 @@ import {
 } from '../../../src/games/bisca/botReactions';
 import { buildBiscaMatchPlayerStats, type MatchLuckContext } from '../../../src/games/elo';
 import { LEGGE_IVAN_OVERLAY_DURATION_MS } from '../../../src/utils/handHelpers';
+import { evaluateBiscaSoloAbandonStatus } from '../../../src/utils/soloAbandonPenalty';
 import type { ClientWsMessage, LobbyPlayer } from '../../../src/services/realtimeProtocol';
 import {
   consumeBotReactionQuota,
@@ -441,6 +442,10 @@ export const biscaServerAdapter: ServerGameAdapter<BiscaRules, BiscaMatchState> 
 
   isGameOver(match: BiscaMatchState): boolean {
     return match.phase === 'GAME_OVER';
+  },
+
+  evaluateSoloAbandonStatus(match: BiscaMatchState, humanPlayerId: string) {
+    return evaluateBiscaSoloAbandonStatus(match, humanPlayerId);
   },
 
   extractMatchScoreSummary(match: BiscaMatchState): MatchPlayerScoreSummary[] {

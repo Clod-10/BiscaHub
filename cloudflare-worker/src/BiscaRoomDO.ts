@@ -842,6 +842,10 @@ export class BiscaRoomDO extends DurableObject<WorkerEnv> {
       return;
     }
 
+    if (result.soloAbandonPenaltyPayload) {
+      this.recordSoloAbandonPenalty(result.soloAbandonPenaltyPayload, nowMs);
+    }
+
     if (result.state === null) {
       await this.saveState(null);
       this.closeAllSockets({
@@ -1041,6 +1045,9 @@ export class BiscaRoomDO extends DurableObject<WorkerEnv> {
     }
 
     const tick = processServerAlarmTick(state, connected, nowMs);
+    if (tick.soloAbandonPenaltyPayload) {
+      this.recordSoloAbandonPenalty(tick.soloAbandonPenaltyPayload, nowMs);
+    }
     if (tick.state === null) {
       await this.saveState(null);
       this.closeAllSockets({
@@ -1066,6 +1073,27 @@ export class BiscaRoomDO extends DurableObject<WorkerEnv> {
     } else {
       await this.scheduleNextAlarm(tick.state, deadSockets, false);
     }
+  }
+
+  private recordSoloAbandonPenalty(
+    payload: import('./auth/statsStore').RankedMatchScoringPayload,
+    nowMs: number
+  ): void {
+    if (!this.env.DB) return;
+    if (this.recordingMatchKeys.has(payload.matchKey)) return;
+    this.recordingMatchKeys.add(payload.matchKey);
+    const db = this.env.DB;
+    this.ctx.waitUntil(
+      (async () => {
+        try {
+          await recordRankedOnlineMatch(db, payload, nowMs);
+        } catch {
+          // Best-effort penalty recording; `recorded_matches` prevents duplicates
+        } finally {
+          this.recordingMatchKeys.delete(payload.matchKey);
+        }
+      })()
+    );
   }
 
   private maybeRecordCompletedMatch(state: ServerRoomState, nowMs: number): void {

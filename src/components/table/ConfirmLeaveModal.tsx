@@ -5,6 +5,7 @@ export interface ConfirmLeaveModalProps {
   isOnline: boolean;
   isHost: boolean;
   mode?: 'match' | 'lobby';
+  soloAbandonPenaltyWarning?: boolean;
   onCancel: () => void;
   onConfirm: () => void;
 }
@@ -14,6 +15,7 @@ export const ConfirmLeaveModal: React.FC<ConfirmLeaveModalProps> = ({
   isOnline,
   isHost,
   mode = 'match',
+  soloAbandonPenaltyWarning = false,
   onCancel,
   onConfirm,
 }) => {
@@ -63,6 +65,16 @@ export const ConfirmLeaveModal: React.FC<ConfirmLeaveModalProps> = ({
           {title}
         </h3>
         <p className="text-xs sm:text-sm text-[#cbbba0] leading-relaxed">{description}</p>
+        {!isLobby && soloAbandonPenaltyWarning && (
+          <div
+            className="rounded-lg border border-amber-400/40 bg-amber-500/10 px-3 py-2 text-[11px] sm:text-xs text-amber-200 leading-relaxed"
+            data-testid="solo-abandon-penalty-warning"
+          >
+            <span className="font-semibold text-amber-300">Penalità ELO:</span> stai perdendo
+            questa partita classificata contro i bot. Se esci ora perderai metà dell’ELO previsto
+            per l’ultimo posto.
+          </div>
+        )}
         <div className="grid grid-cols-2 gap-2.5 pt-1">
           <button
             type="button"

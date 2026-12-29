@@ -644,6 +644,7 @@ function createMockD1() {
       const offset = hasPeakCol ? 1 : 0;
       const nextElo = Number(args[2]);
       const nextPeakElo = hasPeakCol ? Number(args[3]) : nextElo;
+      const gamesPlayedDelta = Number(args[3 + offset]);
       const key = `${userId}:${gameType}`;
       const prev = stats.get(key);
       if (!prev) {
@@ -652,36 +653,36 @@ function createMockD1() {
           game_type: gameType,
           elo: nextElo,
           peak_elo: Math.max(1000, nextElo, nextPeakElo),
-          games_played: 1,
-          wins: Number(args[3 + offset]),
-          current_win_streak: Number(args[4 + offset]),
-          best_win_streak: Number(args[5 + offset]),
-          bisca_rounds_played: Number(args[6 + offset]),
-          bisca_exact_bids: Number(args[7 + offset]),
-          bisca_lives_lost: Number(args[8 + offset]),
-          tressette_hands_played: Number(args[9 + offset]),
-          tressette_points_total: Number(args[10 + offset]),
-          tressette_cappotti_made: Number(args[11 + offset]),
-          tressette_cappotti_suffered: Number(args[12 + offset]),
-          tressette_times_last: Number(args[13 + offset]),
-          briscola_auctions_won: Number(args[14 + offset]),
-          briscola_auctions_succeeded: Number(args[15 + offset]),
-          briscola_auction_bid_sum: Number(args[16 + offset]),
-          briscola_times_partner: Number(args[17 + offset]),
-          briscola_solo_wins: Number(args[18 + offset]),
-          updated_at: Number(args[19 + offset]),
+          games_played: gamesPlayedDelta,
+          wins: Number(args[4 + offset]),
+          current_win_streak: Number(args[5 + offset]),
+          best_win_streak: Number(args[6 + offset]),
+          bisca_rounds_played: Number(args[7 + offset]),
+          bisca_exact_bids: Number(args[8 + offset]),
+          bisca_lives_lost: Number(args[9 + offset]),
+          tressette_hands_played: Number(args[10 + offset]),
+          tressette_points_total: Number(args[11 + offset]),
+          tressette_cappotti_made: Number(args[12 + offset]),
+          tressette_cappotti_suffered: Number(args[13 + offset]),
+          tressette_times_last: Number(args[14 + offset]),
+          briscola_auctions_won: Number(args[15 + offset]),
+          briscola_auctions_succeeded: Number(args[16 + offset]),
+          briscola_auction_bid_sum: Number(args[17 + offset]),
+          briscola_times_partner: Number(args[18 + offset]),
+          briscola_solo_wins: Number(args[19 + offset]),
+          updated_at: Number(args[20 + offset]),
         });
       } else {
         prev.elo = nextElo;
         prev.peak_elo = Math.max(1000, prev.peak_elo ?? prev.elo, nextElo, nextPeakElo);
-        prev.games_played += 1;
-        prev.wins += Number(args[3 + offset]);
-        prev.current_win_streak = Number(args[4 + offset]);
-        prev.best_win_streak = Math.max(prev.best_win_streak, Number(args[5 + offset]));
-        prev.bisca_rounds_played += Number(args[6 + offset]);
-        prev.bisca_exact_bids += Number(args[7 + offset]);
-        prev.bisca_lives_lost += Number(args[8 + offset]);
-        prev.updated_at = Number(args[19 + offset]);
+        prev.games_played += gamesPlayedDelta;
+        prev.wins += Number(args[4 + offset]);
+        prev.current_win_streak = Number(args[5 + offset]);
+        prev.best_win_streak = Math.max(prev.best_win_streak, Number(args[6 + offset]));
+        prev.bisca_rounds_played += Number(args[7 + offset]);
+        prev.bisca_exact_bids += Number(args[8 + offset]);
+        prev.bisca_lives_lost += Number(args[9 + offset]);
+        prev.updated_at = Number(args[20 + offset]);
       }
       return { results: [] };
     }
@@ -2284,5 +2285,112 @@ describe('D1 account, stats, ranking parity, and HTTP rate-limit regressions', (
     } finally {
       Date.now = origNow;
     }
+  });
+
+  it('recordRankedOnlineMatch applies half last-place ELO loss without incrementing games_played on solo abandon penalty', async () => {
+    const { db, stats } = createMockD1();
+    const now = 1_750_000_000_000;
+    const pirate = await upsertUserByGoogleSub(db, 'sub_solo_abandon_1', now);
+    await setUserNickname(db, pirate.id, 'CorsaroFuga', now);
+    stats.set(`${pirate.id}:bisca`, {
+      user_id: pirate.id,
+      game_type: 'bisca',
+      elo: 2000,
+      peak_elo: 2000,
+      games_played: 25,
+      wins: 12,
+      current_win_streak: 4,
+      best_win_streak: 5,
+      bisca_rounds_played: 100,
+      bisca_exact_bids: 60,
+      bisca_lives_lost: 50,
+      tressette_hands_played: 0,
+      tressette_points_total: 0,
+      tressette_cappotti_made: 0,
+      tressette_cappotti_suffered: 0,
+      tressette_times_last: 0,
+      briscola_auctions_won: 0,
+      briscola_auctions_succeeded: 0,
+      briscola_auction_bid_sum: 0,
+      briscola_times_partner: 0,
+      briscola_solo_wins: 0,
+      updated_at: now,
+    });
+
+    // Reference full last-place loss against 3 Avanzato (2000) bots on a second identical account
+    const refPirate = await upsertUserByGoogleSub(db, 'sub_solo_abandon_ref', now);
+    await setUserNickname(db, refPirate.id, 'CorsaroRef', now);
+    stats.set(`${refPirate.id}:bisca`, {
+      ...stats.get(`${pirate.id}:bisca`)!,
+      user_id: refPirate.id,
+    });
+
+    const fullRes = await recordRankedOnlineMatch(
+      db,
+      {
+        matchKey: 'ROOM1:1:1000',
+        gameType: 'bisca',
+        humans: [{ accountUserId: refPirate.id, rank: 4, isWinner: false }],
+        bots: [
+          { id: 'b1', rank: 1, elo: 2000 },
+          { id: 'b2', rank: 2, elo: 2000 },
+          { id: 'b3', rank: 3, elo: 2000 },
+        ],
+      },
+      now + 1000
+    );
+    assert.equal(fullRes.recorded, true);
+    const fullDelta = fullRes.eloUpdatesByAccount![refPirate.id].delta;
+    assert.ok(fullDelta < 0, `expected negative full delta, got ${fullDelta}`);
+
+    const halfRes = await recordRankedOnlineMatch(
+      db,
+      {
+        matchKey: 'ROOM2:1:1000',
+        gameType: 'bisca',
+        humans: [{ accountUserId: pirate.id, rank: 4, isWinner: false }],
+        bots: [
+          { id: 'b1', rank: 1, elo: 2000 },
+          { id: 'b2', rank: 2, elo: 2000 },
+          { id: 'b3', rank: 3, elo: 2000 },
+        ],
+        eloLossScale: 0.5,
+        skipGamesPlayed: true,
+      },
+      now + 2000
+    );
+    assert.equal(halfRes.recorded, true);
+    const halfDelta = halfRes.eloUpdatesByAccount![pirate.id].delta;
+    assert.equal(halfDelta, -Math.max(1, Math.round(Math.abs(fullDelta) * 0.5)));
+
+    const after = stats.get(`${pirate.id}:bisca`)!;
+    assert.equal(after.elo, 2000 + halfDelta);
+    assert.equal(after.games_played, 25, 'skipGamesPlayed must not increment games_played');
+    assert.equal(after.current_win_streak, 0, 'abandoning must reset current win streak');
+    const histRows = await db
+      .prepare('SELECT game_type, elo, delta, recorded_at FROM user_elo_history WHERE user_id = ? AND game_type = ?')
+      .bind(pirate.id, 'bisca')
+      .all<{ delta: number; elo: number }>();
+    assert.equal(histRows.results?.[0]?.delta, halfDelta);
+    assert.equal(histRows.results?.[0]?.elo, 2000 + halfDelta);
+
+    // Idempotency: recording the same matchKey a second time is ignored
+    const dup = await recordRankedOnlineMatch(
+      db,
+      {
+        matchKey: 'ROOM2:1:1000',
+        gameType: 'bisca',
+        humans: [{ accountUserId: pirate.id, rank: 4, isWinner: false }],
+        bots: [
+          { id: 'b1', rank: 1, elo: 2000 },
+          { id: 'b2', rank: 2, elo: 2000 },
+          { id: 'b3', rank: 3, elo: 2000 },
+        ],
+        eloLossScale: 0.5,
+        skipGamesPlayed: true,
+      },
+      now + 3000
+    );
+    assert.equal(dup.recorded, false);
   });
 });

@@ -158,6 +158,14 @@ export interface ServerGameAdapter<TRules = RoomRules, TMatch = RoomMatchState> 
     options?: CreateServerMatchOptions
   ): TMatch;
   isGameOver(match: TMatch): boolean;
+  /**
+   * Evaluates whether abandoning an active ranked solo-vs-bots match should
+   * incur the anti-farming ELO penalty (only when losing after >= 2 completed rounds/hands).
+   */
+  evaluateSoloAbandonStatus?(
+    match: TMatch,
+    humanPlayerId: string
+  ): { isPenalizable: boolean };
   extractMatchScoreSummary(match: TMatch): MatchPlayerScoreSummary[];
   getPhase(match: TMatch): string;
   getRoundIndex(match: TMatch): number;

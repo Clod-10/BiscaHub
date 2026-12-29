@@ -571,7 +571,13 @@ export const RulesModal: React.FC<RulesModalProps> = ({
                   <span className="font-semibold text-[#f5d078]">Sconfitta</span> (ultimo posto ai
                   fini ELO senza ereditare i badge del bot) oppure{' '}
                   <span className="font-semibold text-[#f5d078]">Non conta</span> (escluso dal
-                  calcolo ELO della partita).
+                  calcolo ELO della partita). Nelle partite classificate in solitaria contro i bot,
+                  abbandonare a partita avviata (dopo almeno 2 round completati) mentre si è in
+                  svantaggio — o già eliminati — comporta una{' '}
+                  <span className="font-semibold text-[#f5d078]">
+                    penalità pari a metà dell’ELO previsto per l’ultimo posto
+                  </span>
+                  ; uscire nei primi 2 round oppure in parità o vantaggio non comporta penalità.
                 </p>
               </section>
 
@@ -1009,7 +1015,13 @@ export const RulesModal: React.FC<RulesModalProps> = ({
                   <span className="font-semibold text-[#f5d078]">Sconfitta</span> (ultimo posto ai
                   fini ELO senza ereditare i badge del bot) oppure{' '}
                   <span className="font-semibold text-[#f5d078]">Non conta</span> (escluso dal
-                  calcolo ELO della partita).
+                  calcolo ELO della partita). Nelle partite classificate in solitaria contro i bot,
+                  abbandonare a partita avviata (dopo almeno 2 mani completate) mentre si è in
+                  svantaggio comporta una{' '}
+                  <span className="font-semibold text-[#f5d078]">
+                    penalità pari a metà dell’ELO previsto per l’ultimo posto
+                  </span>
+                  ; uscire nelle prime 2 mani oppure in parità o vantaggio non comporta penalità.
                 </p>
               </section>
 

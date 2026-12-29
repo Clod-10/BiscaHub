@@ -4,6 +4,7 @@ import {
   computePairwiseEloUpdates,
   evaluateEloMilestoneCelebration,
   INITIAL_ELO,
+  MIN_ELO_FLOOR,
   type EloParticipant,
   type MatchLuckContext,
 } from '../../../src/games/elo';
@@ -57,6 +58,10 @@ export interface RankedMatchScoringPayload {
   humans: RankedHumanScoreInput[];
   bots: RankedBotOpponentInput[];
   luckContext?: MatchLuckContext;
+  /** Optional scaling factor in (0, 1) applied to negative ELO deltas (e.g. 0.5 for mid-game solo abandon penalty). */
+  eloLossScale?: number;
+  /** When true, applies ELO & streak reset without incrementing `games_played` (prevents cheesing leaderboard minimum). */
+  skipGamesPlayed?: boolean;
 }
 
 function clampNonNegInt(raw: unknown, max: number): number {
@@ -278,7 +283,25 @@ export async function recordRankedOnlineMatch(
       };
       const update = eloUpdates[h.accountUserId];
       const oldEloRounded = Math.round(update?.oldElo ?? prev.elo);
-      const nextElo = Math.round(update?.newElo ?? prev.elo);
+      const rawNextElo = Math.round(update?.newElo ?? prev.elo);
+      const rawDelta = update?.delta ?? rawNextElo - oldEloRounded;
+      let nextElo = rawNextElo;
+      let finalDelta = rawDelta;
+      if (
+        typeof payload.eloLossScale === 'number' &&
+        Number.isFinite(payload.eloLossScale) &&
+        payload.eloLossScale > 0 &&
+        payload.eloLossScale < 1
+      ) {
+        if (rawDelta < 0) {
+          const scaledLoss = Math.max(1, Math.round(Math.abs(rawDelta) * payload.eloLossScale));
+          nextElo = Math.max(MIN_ELO_FLOOR, oldEloRounded - scaledLoss);
+          finalDelta = nextElo - oldEloRounded;
+        } else {
+          nextElo = oldEloRounded;
+          finalDelta = 0;
+        }
+      }
       const previousPeakElo = Math.round(Math.max(INITIAL_ELO, prev.peakElo, oldEloRounded));
       const newPeakElo = Math.max(previousPeakElo, nextElo);
       const celebration = evaluateEloMilestoneCelebration({
@@ -290,7 +313,7 @@ export async function recordRankedOnlineMatch(
       recordedEloUpdates[h.accountUserId] = {
         oldElo: oldEloRounded,
         newElo: nextElo,
-        delta: update?.delta ?? nextElo - oldEloRounded,
+        delta: finalDelta,
         previousPeakElo,
         newPeakElo,
         ...(celebration?.title ? { unlockedTitleCode: celebration.title.code } : {}),
@@ -299,6 +322,7 @@ export async function recordRankedOnlineMatch(
 
       const nextStreak = h.isWinner ? prev.currentWinStreak + 1 : 0;
       const nextBestStreak = Math.max(prev.bestWinStreak, nextStreak);
+      const gamesPlayedDelta = payload.skipGamesPlayed ? 0 : 1;
       const winDelta = h.isWinner ? 1 : 0;
 
       const biscaRounds = clampNonNegInt(h.bisca?.roundsPlayed, 500);
@@ -327,11 +351,11 @@ export async function recordRankedOnlineMatch(
                  tressette_hands_played, tressette_points_total, tressette_cappotti_made, tressette_cappotti_suffered, tressette_times_last,
                  briscola_auctions_won, briscola_auctions_succeeded, briscola_auction_bid_sum, briscola_times_partner, briscola_solo_wins,
                  updated_at
-               ) VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+               ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                ON CONFLICT(user_id, game_type) DO UPDATE SET
                  elo = excluded.elo,
                  peak_elo = MAX(COALESCE(peak_elo, elo, 1000), excluded.peak_elo),
-                 games_played = games_played + 1,
+                 games_played = games_played + excluded.games_played,
                  wins = wins + excluded.wins,
                  current_win_streak = excluded.current_win_streak,
                  best_win_streak = MAX(best_win_streak, excluded.best_win_streak),
@@ -355,6 +379,7 @@ export async function recordRankedOnlineMatch(
               payload.gameType,
               nextElo,
               newPeakElo,
+              gamesPlayedDelta,
               winDelta,
               nextStreak,
               nextBestStreak,
@@ -384,10 +409,10 @@ export async function recordRankedOnlineMatch(
                  tressette_hands_played, tressette_points_total, tressette_cappotti_made, tressette_cappotti_suffered, tressette_times_last,
                  briscola_auctions_won, briscola_auctions_succeeded, briscola_auction_bid_sum, briscola_times_partner, briscola_solo_wins,
                  updated_at
-               ) VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+               ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                ON CONFLICT(user_id, game_type) DO UPDATE SET
                  elo = excluded.elo,
-                 games_played = games_played + 1,
+                 games_played = games_played + excluded.games_played,
                  wins = wins + excluded.wins,
                  current_win_streak = excluded.current_win_streak,
                  best_win_streak = MAX(best_win_streak, excluded.best_win_streak),
@@ -410,6 +435,7 @@ export async function recordRankedOnlineMatch(
               h.accountUserId,
               payload.gameType,
               nextElo,
+              gamesPlayedDelta,
               winDelta,
               nextStreak,
               nextBestStreak,

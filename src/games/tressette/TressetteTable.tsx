@@ -20,10 +20,11 @@ import { RoomLiveChat } from '../../components/RoomLiveChat';
 import { EloMilestoneModal } from '../../components/EloMilestoneModal';
 import { PlayerIdentityBadge } from '../../components/VerifiedAccountBadge';
 import { INITIAL_ELO, type PirateTitleCode } from '../elo';
-import type { AbandonVerdict } from '../../services/accountProtocol';
+import { RANKED_SOLO_MIN_BOTS, type AbandonVerdict } from '../../services/accountProtocol';
 import type { RealtimePlayerEloDelta } from '../../services/realtimeProtocol';
 import type { TableBackResult } from '../../utils/androidBackButton';
 import { formatMatchEloDelta } from '../../utils/eloDisplay';
+import { evaluateTressetteSoloAbandonStatus } from '../../utils/soloAbandonPenalty';
 import {
   AbandonVerdictModal,
   ConfirmLeaveModal,
@@ -316,6 +317,20 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
     name: string;
   } | null>(null);
   const [confirmLeaveOpen, setConfirmLeaveOpen] = useState(false);
+  const soloAbandonPenaltyWarning = useMemo(() => {
+    if (!isOnline || !isRankedMatch || !isHost || match.phase === 'GAME_OVER') {
+      return false;
+    }
+    const humanPlayers = match.players.filter((p) => !p.isBot);
+    const botPlayers = match.players.filter((p) => p.isBot);
+    if (humanPlayers.length !== 1 || humanPlayers[0].id !== humanId) {
+      return false;
+    }
+    if (botPlayers.length < RANKED_SOLO_MIN_BOTS) {
+      return false;
+    }
+    return evaluateTressetteSoloAbandonStatus(match, humanId).isPenalizable;
+  }, [isOnline, isRankedMatch, isHost, match, humanId]);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [lastCompletedTrick, setLastCompletedTrick] = useState<{
     cards: TressettePlayedCard[];
@@ -3710,6 +3725,7 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
         isOpen={confirmLeaveOpen}
         isOnline={isOnline}
         isHost={isHost}
+        soloAbandonPenaltyWarning={soloAbandonPenaltyWarning}
         onCancel={() => setConfirmLeaveOpen(false)}
         onConfirm={() => {
           setConfirmLeaveOpen(false);

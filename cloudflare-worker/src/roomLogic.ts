@@ -18,6 +18,7 @@ import {
   type SpecialRuleId,
 } from '../../src/services/accountProtocol';
 import { MAX_REACTIONS_PER_ROUND } from '../../src/utils/handHelpers';
+import { SOLO_ABANDON_ELO_LOSS_SCALE } from '../../src/utils/soloAbandonPenalty';
 import {
   extractMentionedUids,
   getChatBurstCooldownRemainingMs,
@@ -210,6 +211,7 @@ export interface RoomActionOutcome {
   updatedChatReaction?: ChatReactionUpdateEvent;
   nudgeEvent?: TurnNudgeEvent;
   extraPushAlerts?: RoomPushAlertIntent[];
+  soloAbandonPenaltyPayload?: RankedMatchScoringPayload;
 }
 
 export interface RoomActionFailure {
@@ -1168,6 +1170,10 @@ export function applyClientAction(params: {
           message: 'Aspetta che tutta la ciurma sia pronta per la rivincita.',
         };
       }
+      const soloAbandonPenaltyPayload =
+        state.status === 'PLAYING' && state.match && !adapter.isGameOver(state.match)
+          ? buildSoloAbandonPenaltyPayload(state) ?? undefined
+          : undefined;
       const resolvedRules = adapter.resolveRulesForMatchStart(
         state.rules,
         state.lobbyPlayers.length
@@ -1229,7 +1235,12 @@ export function applyClientAction(params: {
       state.reactionUsageKey = adapter.getReactionScopeKey(state.match);
       refreshMatchSchedules(state, nowMs);
       state.updatedAt = nowMs;
-      return { ok: true, state, broadcastState: true };
+      return {
+        ok: true,
+        state,
+        broadcastState: true,
+        ...(soloAbandonPenaltyPayload ? { soloAbandonPenaltyPayload } : {}),
+      };
     }
 
     case 'return_to_lobby': {
@@ -1240,6 +1251,7 @@ export function applyClientAction(params: {
           message: 'Solo il capitano può riportare la ciurma in lobby.',
         };
       }
+      const soloAbandonPenaltyPayload = buildSoloAbandonPenaltyPayload(state) ?? undefined;
       state.status = 'LOBBY';
       state.match = null;
       state.matchRanked = false;
@@ -1257,7 +1269,12 @@ export function applyClientAction(params: {
       state.offlineUids = state.memberUids.filter((id) => !connectedUids.has(id));
       refreshMatchSchedules(state, nowMs);
       state.updatedAt = nowMs;
-      return { ok: true, state, broadcastState: true };
+      return {
+        ok: true,
+        state,
+        broadcastState: true,
+        ...(soloAbandonPenaltyPayload ? { soloAbandonPenaltyPayload } : {}),
+      };
     }
 
     case 'leave_room': {
@@ -1330,6 +1347,7 @@ export function applyClientAction(params: {
         });
       }
       if (state.hostUid === uid) {
+        const soloAbandonPenaltyPayload = buildSoloAbandonPenaltyPayload(state) ?? undefined;
         state.status = 'LOBBY';
         state.match = null;
         state.matchRanked = false;
@@ -1343,7 +1361,12 @@ export function applyClientAction(params: {
         state.lastNudgeAt = null;
         refreshMatchSchedules(state, nowMs);
         state.updatedAt = nowMs;
-        return { ok: true, state, broadcastState: true };
+        return {
+          ok: true,
+          state,
+          broadcastState: true,
+          ...(soloAbandonPenaltyPayload ? { soloAbandonPenaltyPayload } : {}),
+        };
       }
       if (!state.offlineUids.includes(uid)) {
         state.offlineUids = [...state.offlineUids, uid];
@@ -1760,7 +1783,11 @@ export function processServerAlarmTick(
   state: ServerRoomState,
   connectedUids: ReadonlySet<string>,
   nowMs: number
-): { state: ServerRoomState | null; changed: boolean } {
+): {
+  state: ServerRoomState | null;
+  changed: boolean;
+  soloAbandonPenaltyPayload?: RankedMatchScoringPayload;
+} {
   // 1. Cleanup completely abandoned or idle rooms
   if (
     (connectedUids.size === 0 &&
@@ -1768,7 +1795,12 @@ export function processServerAlarmTick(
       nowMs - state.allDisconnectedSince >= EMPTY_ROOM_CLEANUP_MS) ||
     nowMs - state.updatedAt >= IDLE_ROOM_TTL_MS
   ) {
-    return { state: null, changed: true };
+    const soloAbandonPenaltyPayload = buildSoloAbandonPenaltyPayload(state) ?? undefined;
+    return {
+      state: null,
+      changed: true,
+      ...(soloAbandonPenaltyPayload ? { soloAbandonPenaltyPayload } : {}),
+    };
   }
 
   let changed = false;
@@ -2085,10 +2117,80 @@ export function buildClientRoomSnapshot(
 }
 
 /**
+ * Builds the server-authoritative anti-farming penalty payload when a solo player
+ * abandons an in-progress ranked match vs bots while strictly losing (after >= 2
+ * completed rounds/hands, or already eliminated in Bisca).
+ * Deducts half of the normal last-place ELO loss without incrementing `games_played`.
+ */
+export function buildSoloAbandonPenaltyPayload(
+  state: ServerRoomState
+): RankedMatchScoringPayload | null {
+  if (
+    state.status !== 'PLAYING' ||
+    !state.match ||
+    !state.matchRanked ||
+    state.matchResultRecorded
+  ) {
+    return null;
+  }
+  const adapter = getServerGameAdapter(state.gameType);
+  if (adapter.isGameOver(state.match)) {
+    return null;
+  }
+  const participants = state.matchParticipants ?? {};
+  const humanEntries: Array<{ uid: string; accountUserId?: string }> = [];
+  const initialBotUids: string[] = [];
+  for (const [participantUid, info] of Object.entries(participants)) {
+    if (info.isInitialBot) {
+      initialBotUids.push(participantUid);
+    } else {
+      humanEntries.push({ uid: participantUid, accountUserId: info.accountUserId });
+    }
+  }
+  if (
+    humanEntries.length !== 1 ||
+    !humanEntries[0].accountUserId ||
+    initialBotUids.length < RANKED_SOLO_MIN_BOTS
+  ) {
+    return null;
+  }
+  const soloHuman = humanEntries[0];
+  const soloAccountUserId = soloHuman.accountUserId;
+  if (!soloAccountUserId) {
+    return null;
+  }
+  const abandonStatus = adapter.evaluateSoloAbandonStatus?.(state.match, soloHuman.uid);
+  if (!abandonStatus?.isPenalizable) {
+    return null;
+  }
+  const botElo = getBotDifficultyElo(state.rules.botDifficulty, adapter.gameType);
+  const luckContext = adapter.getMatchLuckContext?.(state.rules);
+  return {
+    matchKey: `${state.roomCode}:${state.matchSeq ?? 1}:${state.createdAt}`,
+    gameType: normalizeGameType(state.gameType),
+    humans: [
+      {
+        accountUserId: soloAccountUserId,
+        rank: initialBotUids.length + 1,
+        isWinner: false,
+      },
+    ],
+    bots: initialBotUids.map((id, idx) => ({
+      id,
+      rank: idx + 1,
+      elo: botElo,
+    })),
+    ...(luckContext ? { luckContext } : {}),
+    eloLossScale: SOLO_ABANDON_ELO_LOSS_SCALE,
+    skipGamesPlayed: true,
+  };
+}
+
+/**
  * Builds the server-authoritative ranked scoring payload when a valid online match
  * reaches GAME_OVER (once per match). Applies host abandon verdicts ('loss' = last place,
  * 'ignore' = excluded from ELO & stats), ignores anonymous humans, attaches luck-adjusted
- * match context (lives & starting cards), and includes initial Avanzato (2000) or Maestro (2200) bots.
+ * match context (lives & starting cards), and includes initial Avanzato (2000) or Maestro (2400) bots.
  */
 export function buildOnlineMatchScoringPayload(
   state: ServerRoomState

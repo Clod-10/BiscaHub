@@ -426,7 +426,7 @@ function runTressetteChild(params: {
       );
       let handIdx = 0;
       const aiRng = createRng(dealSeed ^ (heroSeat * 7919 + 41));
-      let guard = 400;
+      let guard = 2500;
       let countedHands = 0;
 
       while (guard-- > 0 && state.phase !== 'GAME_OVER') {

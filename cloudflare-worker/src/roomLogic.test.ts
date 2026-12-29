@@ -9,6 +9,7 @@ import {
   BOT_ACTION_DELAY_MS,
   buildClientRoomSnapshot,
   buildOnlineMatchScoringPayload,
+  buildSoloAbandonPenaltyPayload,
   buildUnrankedOnlineOfflineStatsPayload,
   captureRoomAlertState,
   createInitialRoomState,
@@ -2907,8 +2908,155 @@ describe('Server game adapter & registry', () => {
       assert.ok(payload !== null);
       assert.equal(payload.bots.length, 3);
       const expectedElo = getBotDifficultyElo('maestro', gameType);
-      assert.equal(expectedElo, 2200);
+      assert.equal(expectedElo, 2400);
       assert.ok(payload.bots.every((b) => b.elo === expectedElo));
+    }
+  });
+
+  it('emits half-loss soloAbandonPenaltyPayload across leave_game, return_to_lobby, restart_match, and idle cleanup only when losing after >=2 rounds/hands', () => {
+    const setupSoloRoom = (gameType: 'bisca' | 'tressette_perdere', nowMs: number) => {
+      const hostUid = 'u-solo-host';
+      const { state } = createInitialRoomState({
+        roomCode: gameType === 'bisca' ? 'ABND1' : 'ABND2',
+        hostUid,
+        hostName: 'CapitanoSolo',
+        accountUserId: 'acc-solo-host',
+        nowMs,
+      });
+      const connected = new Set([hostUid]);
+      if (gameType === 'tressette_perdere') {
+        assert.equal(
+          applyClientAction({ state, uid: hostUid, msg: { type: 'set_game_type', gameType }, connectedUids: connected, nowMs }).ok,
+          true
+        );
+      }
+      assert.equal(
+        applyClientAction({
+          state,
+          uid: hostUid,
+          msg: { type: 'update_rules', rules: { ...state.rules, botDifficulty: 'difficile' } },
+          connectedUids: connected,
+          nowMs,
+        }).ok,
+        true
+      );
+      for (const botName of ['Jack Sparrow', 'Barbossa', 'Cotton']) {
+        assert.equal(
+          applyClientAction({ state, uid: hostUid, msg: { type: 'add_bot', botName }, connectedUids: connected, nowMs }).ok,
+          true
+        );
+      }
+      assert.equal(
+        applyClientAction({ state, uid: hostUid, msg: { type: 'start_match' }, connectedUids: connected, nowMs }).ok,
+        true
+      );
+      return { state, hostUid, connected };
+    };
+
+    const setBiscaState = (
+      state: ReturnType<typeof createInitialRoomState>['state'],
+      hostUid: string,
+      historyLen: number,
+      humanLives: number,
+      botLives: number
+    ) => {
+      const m = state.match as import('../../src/games/bisca/biscaEngine').BiscaMatchState;
+      m.phase = 'PLAYING';
+      m.history = Array.from({ length: historyLen }, (_, idx) => ({
+        roundNumber: idx + 1,
+        cardsCount: 5,
+        results: [],
+      }));
+      m.players = m.players.map((p) => ({
+        ...p,
+        lives: p.id === hostUid ? humanLives : botLives,
+        eliminated: (p.id === hostUid ? humanLives : botLives) <= 0,
+        declaration: 1,
+        tricksWon: 0,
+      }));
+    };
+
+    const setTressetteState = (
+      state: ReturnType<typeof createInitialRoomState>['state'],
+      hostUid: string,
+      historyLen: number,
+      humanScore: number,
+      botScore: number
+    ) => {
+      const m = state.match as import('../../src/games/tressette/tressetteEngine').TressetteMatchState;
+      m.phase = 'PLAYING';
+      m.history = Array.from({ length: historyLen }, (_, idx) => ({
+        handNumber: idx + 1,
+        results: [],
+        cappottoByPlayerId: null,
+      }));
+      m.players = m.players.map((p) => ({
+        ...p,
+        score: p.id === hostUid ? humanScore : botScore,
+        handThirds: 0,
+      }));
+    };
+
+    // 1. Bisca: early exit (<2 rounds) & tied/ahead after 2 rounds -> NO penalty
+    {
+      const { state, hostUid, connected } = setupSoloRoom('bisca', 1000);
+      setBiscaState(state, hostUid, 1, 1, 3);
+      assert.equal(buildSoloAbandonPenaltyPayload(state), null);
+
+      setBiscaState(state, hostUid, 2, 2, 2);
+      assert.equal(buildSoloAbandonPenaltyPayload(state), null);
+
+      setBiscaState(state, hostUid, 3, 3, 1);
+      const res = applyClientAction({ state, uid: hostUid, msg: { type: 'leave_game' }, connectedUids: connected, nowMs: 2000 });
+      assert.equal(res.ok, true);
+      if (res.ok) assert.equal(res.soloAbandonPenaltyPayload, undefined);
+    }
+
+    // 2. Bisca: losing after >= 2 rounds via leave_game, return_to_lobby, restart_match, and idle cleanup -> penalized
+    for (const exitAction of ['leave_game', 'return_to_lobby', 'restart_match'] as const) {
+      const { state, hostUid, connected } = setupSoloRoom('bisca', 1000);
+      setBiscaState(state, hostUid, 2, 1, 3);
+      const res = applyClientAction({ state, uid: hostUid, msg: { type: exitAction }, connectedUids: connected, nowMs: 2000 });
+      assert.equal(res.ok, true);
+      if (res.ok) {
+        assert.ok(res.soloAbandonPenaltyPayload, `expected penalty on ${exitAction}`);
+        assert.equal(res.soloAbandonPenaltyPayload.eloLossScale, 0.5);
+        assert.equal(res.soloAbandonPenaltyPayload.skipGamesPlayed, true);
+        assert.equal(res.soloAbandonPenaltyPayload.humans[0].accountUserId, 'acc-solo-host');
+        assert.equal(res.soloAbandonPenaltyPayload.humans[0].rank, 4);
+        assert.equal(res.soloAbandonPenaltyPayload.bots.length, 3);
+      }
+    }
+
+    // 3. Tressette: losing after >= 2 hands via empty-room alarm cleanup -> penalized; tied -> not penalized
+    {
+      const { state, hostUid } = setupSoloRoom('tressette_perdere', 1000);
+      setTressetteState(state, hostUid, 2, 12, 12);
+      assert.equal(buildSoloAbandonPenaltyPayload(state), null);
+
+      setTressetteState(state, hostUid, 2, 30, 12);
+      state.allDisconnectedSince = 2000;
+      const tick = processServerAlarmTick(state, new Set(), 2000 + EMPTY_ROOM_CLEANUP_MS);
+      assert.equal(tick.state, null);
+      assert.ok(tick.soloAbandonPenaltyPayload);
+      assert.equal(tick.soloAbandonPenaltyPayload.gameType, 'tressette_perdere');
+      assert.equal(tick.soloAbandonPenaltyPayload.eloLossScale, 0.5);
+      assert.equal(tick.soloAbandonPenaltyPayload.skipGamesPlayed, true);
+    }
+
+    // 4. Multi-human ranked room (2 humans + 2 bots) is NEVER touched by solo abandon penalty
+    {
+      const { state, hostUid, connected } = setupSoloRoom('bisca', 1000);
+      // Add a second verified human participant to the snapshot
+      state.matchParticipants = {
+        ...state.matchParticipants,
+        'u-second-human': { accountUserId: 'acc-second', isInitialBot: false },
+      };
+      setBiscaState(state, hostUid, 3, 1, 3);
+      assert.equal(buildSoloAbandonPenaltyPayload(state), null);
+      const res = applyClientAction({ state, uid: hostUid, msg: { type: 'leave_game' }, connectedUids: connected, nowMs: 2000 });
+      assert.equal(res.ok, true);
+      if (res.ok) assert.equal(res.soloAbandonPenaltyPayload, undefined);
     }
   });
 });

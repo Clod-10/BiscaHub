@@ -1633,7 +1633,7 @@ export function chooseSmartBotDeclaration(
     // Principiante (~1000 ELO): rough by-eye blind read with beginner hesitation mistakes
     if (difficulty === 'principiante') {
       let bid = maxOppScore <= 306 ? 1 : 0;
-      if (rng() < 0.29) {
+      if (rng() < 0.38) {
         bid = 1 - bid;
       }
       return pickNearestValidBid(bid, cardsCount, forbidden);
@@ -1655,7 +1655,7 @@ export function chooseSmartBotDeclaration(
     } else if (declaredOpponents.length >= Math.ceil(opponents.length / 2)) {
       threshold -= 0.04;
     }
-    const bid = winProb + (rng() - 0.5) * 0.24 >= threshold ? 1 : 0;
+    const bid = winProb + (rng() - 0.5) * 0.44 >= threshold ? 1 : 0;
     return pickNearestValidBid(bid, cardsCount, forbidden);
   }
 
@@ -1699,6 +1699,14 @@ export function chooseSmartBotDeclaration(
   const seedStr = `bid:${state.roundIndex}:${botId}:${bot.hand.map((c) => c.id).join(',')}:${othersDeclared}:${Math.floor(rng() * 1e6)}`;
   const simRng = createMulberry32(hashSeed(seedStr));
 
+  // Universal forced-dealer rule: with [Asso di Denari, weak non-Ace] and forbidden===1, always bid 0 over reckless 2
+  if (hasAceDenariInHand && forbidden === 1 && cardsCount === 2) {
+    const nonAceCard = bot.hand.find((c) => !isAceDenari(c));
+    if (nonAceCard && cardScore(nonAceCard, 'max') < 306) {
+      return 0;
+    }
+  }
+
   // Principiante (~1000 ELO): intuitive human-beginner heuristic without RL neural net or Monte Carlo search.
   // Still respects universal rules (no unforced 0 with Asso di Denari, mild table adaptation, optional personalities).
   if (difficulty === 'principiante') {
@@ -1726,24 +1734,17 @@ export function chooseSmartBotDeclaration(
       rawEst += -Math.max(-2.0, Math.min(2.0, tableBidPressure)) * tableAdaptStrength * 2.5;
     }
     if (personality) {
-      rawEst += personality.bidAggressionBias * 0.60;
+      rawEst += personality.bidAggressionBias * 0.34;
       if (!disallowZeroForAce && personality.zeroBidBias !== 0 && rawEst < 0.95) {
-        rawEst -= personality.zeroBidBias * 0.45;
+        rawEst -= personality.zeroBidBias * 0.24;
       }
       if (personality.bidVariance > 0) {
-        rawEst += (simRng() - 0.5) * 2 * personality.bidVariance * 1.8;
-      }
-    }
-    // Universal forced-dealer rule: with [Asso di Denari, weak non-Ace] and forbidden===1, always bid 0 over reckless 2
-    if (hasAceDenariInHand && forbidden === 1 && cardsCount === 2) {
-      const nonAceCard = bot.hand.find((c) => !isAceDenari(c));
-      if (nonAceCard && cardScore(nonAceCard, 'max') < 306) {
-        return 0;
+        rawEst += (simRng() - 0.5) * 2 * personality.bidVariance * 1.4;
       }
     }
 
     // Realistic beginner misjudgment calibrated to ~1000 ELO without systematic overbid bias
-    rawEst += (simRng() - 0.5) * 2.45;
+    rawEst += (simRng() - 0.5) * 3.92;
 
     const legalBids: number[] = [];
     for (let b = 0; b <= cardsCount; b++) {
@@ -1828,22 +1829,16 @@ export function chooseSmartBotDeclaration(
     typeof navigator !== 'undefined' && navigator.userAgent === 'Cloudflare-Workers';
   const ivanUnavailable = state.leggeIvanUsed || state.rules.initialLives <= 1;
 
-  // New Avanzato ('difficile'): 2-stage progressive racing with stratified hand sampling,
-  // upgraded tactical playouts, and survival/elimination-aware scoring
+  // Avanzato ('difficile', calibrated to 2000 ELO so Maestro v3 sits at ~2400 ELO):
+  // Uniform 1-stage lightweight Bayesian PIMC across Worker & browser + natural borderline judgment
   if (difficulty === 'difficile') {
-    // On Cloudflare Workers, focus rollouts on the top 4 RL bid candidates (99.9%+ recall) so
-    // the same <4ms CPU budget yields ~3x deeper Monte Carlo accuracy on the real contending bids.
-    const allCandidates = isCloudflareWorkerRuntime
-      ? rlScores.slice(0, Math.min(4, rlScores.length))
-      : rlScores;
-    const workerBidWork1 = Math.max(1, allCandidates.length * cardsCount * alivePlayers.length);
-    const workerBidWork2 = Math.max(1, Math.min(2, allCandidates.length) * cardsCount * alivePlayers.length);
-    const stage1Rollouts = isCloudflareWorkerRuntime
-      ? Math.max(8, Math.min(24, Math.floor(850 / workerBidWork1)))
-      : 120;
-    const stage2Rollouts = isCloudflareWorkerRuntime
-      ? Math.max(12, Math.min(36, Math.floor(1050 / workerBidWork2)))
-      : 240;
+    const allCandidates = rlScores.slice(0, Math.min(3, rlScores.length));
+    const hasHighDenari = bot.hand.some((c) => isAceDenari(c) || cardScore(c, 'max') >= 408);
+    const minStage1 = hasHighDenari && alivePlayers.length >= 6 ? 10 : 6;
+    const stage1Rollouts = Math.max(
+      minStage1,
+      Math.min(10, Math.floor(300 / Math.max(1, allCandidates.length * cardsCount * alivePlayers.length)))
+    );
 
     const rolloutTotals = new Map<number, number>();
     const weightTotals = new Map<number, number>();
@@ -1851,15 +1846,6 @@ export function chooseSmartBotDeclaration(
       rolloutTotals.set(c.bid, 0);
       weightTotals.set(c.bid, 0);
     }
-
-    // On 2-card (always) and 3-card (browser/offline) rounds when bot leads Trick 1,
-    // evaluate each bid under its optimal Trick-1 lead.
-    const botLeadsShortRound =
-      actualLeadIdx === botIdx && (cardsCount === 2 || (!isCloudflareWorkerRuntime && cardsCount === 3));
-    const bot2CardLeads = botLeadsShortRound ? listCandidateActions(bot.hand) : null;
-    const lead2Totals = bot2CardLeads
-      ? new Map<number, number[]>(allCandidates.map((c) => [c.bid, new Array<number>(bot2CardLeads.length).fill(0)]))
-      : null;
 
     const runBidBatch = (batchCandidates: typeof rlScores, count: number) => {
       for (let w = 0; w < count; w++) {
@@ -1940,114 +1926,62 @@ export function chooseSmartBotDeclaration(
               if (idx !== actualLeadIdx && decls[idx] > 0) anyOppNeeds = true;
             }
           }
-          if (bot2CardLeads && lead2Totals) {
-            const arr = lead2Totals.get(b)!;
-            for (let lIdx = 0; lIdx < bot2CardLeads.length; lIdx++) {
-              const outcome = simulateRestOfRound(
-                state,
-                actualLeadIdx,
-                botIdx,
-                hands,
-                decls,
-                bot2CardLeads[lIdx],
-                false,
-                true,
-                simBaseCtx
-              );
-              const val = scoreMatchAwareOutcome(
-                outcome.botWon,
-                b,
-                bot.lives,
-                ivanUnavailable,
-                outcome.oppLossSum,
-                outcome.oppEliminations,
-                outcome.oppDroppedToOne,
-                true
-              );
-              arr[lIdx] += val * worldW;
-            }
-            weightTotals.set(b, (weightTotals.get(b) ?? 0) + worldW);
-          } else {
-            const leadMove = pickPlayoutMoveAvanzato(
-              leaderHand,
-              decls[actualLeadIdx],
-              0,
-              [],
-              leaderMaxUnseen,
-              anyOppNeeds,
-              anyOppNeeds,
-              numOpponents,
-              numOpponents,
-              totalRemNeed,
-              true
-            );
-            const outcome = simulateRestOfRound(
-              state,
-              actualLeadIdx,
-              botIdx,
-              hands,
-              decls,
-              leadMove,
-              false,
-              true,
-              simBaseCtx
-            );
-            const val = scoreMatchAwareOutcome(
-              outcome.botWon,
-              b,
-              bot.lives,
-              ivanUnavailable,
-              outcome.oppLossSum,
-              outcome.oppEliminations,
-              outcome.oppDroppedToOne,
-              true
-            );
-            rolloutTotals.set(b, (rolloutTotals.get(b) ?? 0) + val * worldW);
-            weightTotals.set(b, (weightTotals.get(b) ?? 0) + worldW);
-          }
+          const leadMove = pickPlayoutMoveAvanzato(
+            leaderHand,
+            decls[actualLeadIdx],
+            0,
+            [],
+            leaderMaxUnseen,
+            anyOppNeeds,
+            anyOppNeeds,
+            numOpponents,
+            numOpponents,
+            totalRemNeed,
+            true
+          );
+          const outcome = simulateRestOfRound(
+            state,
+            actualLeadIdx,
+            botIdx,
+            hands,
+            decls,
+            leadMove,
+            false,
+            true,
+            simBaseCtx
+          );
+          const val = scoreMatchAwareOutcome(
+            outcome.botWon,
+            b,
+            bot.lives,
+            ivanUnavailable,
+            outcome.oppLossSum,
+            outcome.oppEliminations,
+            outcome.oppDroppedToOne,
+            true
+          );
+          rolloutTotals.set(b, (rolloutTotals.get(b) ?? 0) + val * worldW);
+          weightTotals.set(b, (weightTotals.get(b) ?? 0) + worldW);
         }
       }
     };
 
     const getBidRolloutAvg = (bid: number): number => {
       const denom = Math.max(1e-6, weightTotals.get(bid) ?? 1);
-      if (lead2Totals) {
-        const arr = lead2Totals.get(bid);
-        if (arr && arr.length > 0) {
-          let best = -Infinity;
-          for (let i = 0; i < arr.length; i++) {
-            if (arr[i] > best) best = arr[i];
-          }
-          return best / denom;
-        }
-      }
       return (rolloutTotals.get(bid) ?? -Infinity) / denom;
     };
 
-    // Stage 1: evaluate all legal bids
+    // Evaluate legal top bids with single lightweight PIMC pass (consistent Worker & browser)
     runBidBatch(allCandidates, stage1Rollouts);
 
-    // Stage 2: focus deep rollouts on top 3 contenders
-    const rankedAfterStage1 = [...allCandidates].sort((a, b) => {
-      const avgA = getBidRolloutAvg(a.bid);
-      const avgB = getBidRolloutAvg(b.bid);
-      return avgB / 15 + 0.03 * b.rlScore - (avgA / 15 + 0.03 * a.rlScore);
-    });
-    const finalistCap = isCloudflareWorkerRuntime ? 2 : 3;
-    const finalists = rankedAfterStage1.slice(0, Math.min(finalistCap, rankedAfterStage1.length));
-    if (finalists.length > 1) {
-      runBidBatch(finalists, stage2Rollouts);
-    }
-
-    const rlWeight = 0.03;
-    const scoredFinalists = finalists.map((cand) => {
+    const rlWeight = 0.08;
+    const scoredFinalists = allCandidates.map((cand) => {
       const avgRollout = getBidRolloutAvg(cand.bid);
       return {
         bid: cand.bid,
         baseCombined: (1 - rlWeight) * (avgRollout / 15) + rlWeight * cand.rlScore,
       };
     });
-    // Anchor personality & table-pressure nudges to the post-Stage-2 leader (not stale Stage-1 order)
     let baseBestBid = scoredFinalists[0].bid;
     let bestBaseScore = scoredFinalists[0].baseCombined;
     for (let i = 1; i < scoredFinalists.length; i++) {
@@ -2059,9 +1993,14 @@ export function chooseSmartBotDeclaration(
     let bestBid = baseBestBid;
     let bestCombined = -Infinity;
     for (const item of scoredFinalists) {
-      const styleGain = bestBaseScore - item.baseCombined <= 0.32 ? 2.2 : 1.0;
+      const gap = bestBaseScore - item.baseCombined;
+      const styleGain = gap <= 0.38 ? 2.2 : 1.0;
+      const closeJitter =
+        gap <= 1.15 && !(hasHighDenari && item.bid === 0) ? (simRng() - 0.5) * 1.95 : 0;
       const combined =
-        item.baseCombined + computeBidStyleAdjustment(item.bid, baseBestBid, simRng) * styleGain;
+        item.baseCombined +
+        closeJitter +
+        computeBidStyleAdjustment(item.bid, baseBestBid, simRng) * styleGain;
       if (combined > bestCombined) {
         bestCombined = combined;
         bestBid = item.bid;
@@ -2078,12 +2017,17 @@ export function chooseSmartBotDeclaration(
   const evalCandidates = rlScores.slice(0, Math.min(rlScores.length, 3));
 
   for (const cand of evalCandidates) {
-    // Natural human club-player uncertainty on close bids (~63-65% exact bid rate -> ~1500 ELO)
-    const clubNoise = (simRng() - 0.5) * 2.15;
+    // Natural human club-player uncertainty on close bids calibrated to ~1500 ELO
+    // (dampened on extreme >= 2-trick overbids at crowded 5+ player tables)
+    const isFarOverbid =
+      alivePlayers.length >= 5 &&
+      cand.bid - baseBestBid >= 2 &&
+      rlScores[0].rlScore - cand.rlScore > 1.2;
+    const clubNoise = (simRng() - 0.5) * (isFarOverbid ? 1.8 : 4.55);
     const combined =
       cand.rlScore +
       clubNoise +
-      computeBidStyleAdjustment(cand.bid, baseBestBid, simRng) * 2.4;
+      computeBidStyleAdjustment(cand.bid, baseBestBid, simRng) * 1.55;
     if (combined > bestCombined) {
       bestCombined = combined;
       bestBid = cand.bid;
@@ -2875,14 +2819,13 @@ export function chooseSmartBotPlay(
       } else {
         const beating = sortedPool.filter((c) => cardScore(c, 'max') > currentBestScore);
         if (beating.length > 0) {
-          // 46% minimal winning card, 54% overspend a higher winning card or misread
           chosenCard =
-            simRng() < 0.46
+            simRng() < 0.28
               ? beating[0]
               : sortedPool[Math.floor(simRng() * sortedPool.length)];
         } else {
           chosenCard =
-            simRng() < 0.49
+            simRng() < 0.30
               ? sortedPool[0]
               : sortedPool[Math.floor(simRng() * sortedPool.length)];
         }
@@ -2891,8 +2834,8 @@ export function chooseSmartBotPlay(
       if (state.tableTrick.length === 0) {
         const lowLeadProb =
           personality && (personality.earlyLeadTempoBias < -0.0004 || (personality.id === 'opportunista' && saturatedPri))
-            ? 0.62
-            : 0.47;
+            ? 0.44
+            : 0.31;
         chosenCard =
           simRng() < lowLeadProb
             ? sortedPool[0]
@@ -2900,11 +2843,10 @@ export function chooseSmartBotPlay(
       } else {
         const losing = sortedPool.filter((c) => cardScore(c, 'max') < currentBestScore);
         if (losing.length > 0) {
-          // 48% highest losing card, 52% suboptimal discard
-          chosenCard = simRng() < 0.48 ? losing[losing.length - 1] : sortedPool[Math.floor(simRng() * sortedPool.length)];
+          chosenCard = simRng() < 0.30 ? losing[losing.length - 1] : sortedPool[Math.floor(simRng() * sortedPool.length)];
         } else {
           chosenCard =
-            simRng() < 0.49
+            simRng() < 0.31
               ? sortedPool[0]
               : sortedPool[Math.floor(simRng() * sortedPool.length)];
         }
@@ -2957,7 +2899,7 @@ export function chooseSmartBotPlay(
     const saturatedInt = remainingOppNeedInt > legal.length;
 
     // Occasional natural club-player tactical imprecision on non-trivial multi-card tricks
-    const isSharpClubMove = legal.length <= 2 || simRng() < 0.55;
+    const isSharpClubMove = legal.length <= 2 || simRng() < 0.22;
     let chosenCard = sortedPool[0];
 
     if (needsTricks) {
@@ -3085,8 +3027,8 @@ export function chooseSmartBotPlay(
     knownDecls[botIdx] = declared;
   }
 
-  const rlPlayBonusScale = isNewAvanzato ? 0.48 : 0;
-  const dmcQScale = isNewAvanzato ? 0.22 : 0;
+  const rlPlayBonusScale = 0;
+  const dmcQScale = 0;
 
   const avgRollouts = new Array<number>(candidates.length).fill(-Infinity);
   const baseScores = new Array<number>(candidates.length).fill(-Infinity);
@@ -3094,309 +3036,83 @@ export function chooseSmartBotPlay(
   let maxBaseScore = -Infinity;
   let eligibleCandidateIndices: number[] | null = null;
 
+  let anyTrapCandidate = false;
+  for (let i = 0; i < candidates.length; i++) {
+    const cand = candidates[i];
+    if (isAceDenari(cand.card)) {
+      const s = evaluateAceDenariEndgameSabotage(state, botIdx, cand, unseen);
+      if (s.sabotageCount > 0) { anyTrapCandidate = true; break; }
+    }
+    if (hasAdvancedFeatures) {
+      const te = evaluateDifficileTrapOpportunity(state, botIdx, cand, unseen);
+      if (te.immediateBonus > 0) { anyTrapCandidate = true; break; }
+    }
+  }
+
   if (isNewAvanzato) {
-    // Exact Information-Set 2-Ply Expectimax on BOTH 2-card and 3-card endgames (bounded on Cloudflare Workers)
-    const useInfoSet2Ply =
-      (legal.length === 2 || legal.length === 3) &&
-      (!isCloudflareWorkerRuntime || activeAliveCount <= 5);
+    // Calibrated Avanzato (2000 ELO, uniform Worker & browser): clean 1-ply Bayesian PIMC
+    // without heavy 2-ply Expectimax or DMC Q-Net, preserving all traps and zero-blunder tactics.
+    const workDenom = Math.max(1, candidates.length * legal.length * activeAliveCount);
+    const baseRollouts = Math.max(8, Math.min(14, Math.floor(420 / workDenom)));
+    const rollouts = anyTrapCandidate
+      ? Math.max(baseRollouts, 48)
+      : !allDeclarationsKnown
+        ? Math.max(baseRollouts, 32)
+        : baseRollouts;
+    const totals = new Array<number>(candidates.length).fill(0);
+    let totalWorldWeight = 0;
 
-    if (useInfoSet2Ply) {
-      const worker2PlyWork = Math.max(1, candidates.length * activeAliveCount * (legal.length === 2 ? 1.8 : 2.5));
-      const rollouts = isCloudflareWorkerRuntime
-        ? Math.max(14, Math.min(56, Math.floor(900 / worker2PlyWork)))
-        : legal.length === 2
-          ? 320
-          : 280;
-      const wonBuckets = candidates.map(() => new Map<string, number>());
-      const lostBuckets = candidates.map(() => new Map<string, number>());
-      let totalWorldWeight = 0;
+    for (let w = 0; w < rollouts; w++) {
+      const sampled = sampleOpponentHandsAvanzato(state, botIdx, unseenSorted, simRng, upperBounds);
+      const hands = sampled.hands;
+      const decls = knownDecls ?? estimateImplicitDeclarationsFast(state, hands, unseenSorted, winProbTable);
+      if (!knownDecls) decls[botIdx] = declared;
 
-      for (let w = 0; w < rollouts; w++) {
-        const sampled = sampleOpponentHandsAvanzato(state, botIdx, unseenSorted, simRng, upperBounds);
-        const hands = sampled.hands;
-        const decls = knownDecls ?? estimateImplicitDeclarationsFast(state, hands, unseenSorted, winProbTable);
-        if (!knownDecls) decls[botIdx] = declared;
+      const worldW = computeWorldLikelihood(
+        state,
+        botIdx,
+        hands,
+        unseenSorted,
+        winProbTable,
+        sampled.usedPureUniform
+      );
+      totalWorldWeight += worldW;
 
-        const worldW = computeWorldLikelihood(
+      for (let cIdx = 0; cIdx < candidates.length; cIdx++) {
+        const outcome = simulateRestOfRound(
           state,
           botIdx,
-          hands,
-          unseenSorted,
-          winProbTable,
-          sampled.usedPureUniform
-        );
-        totalWorldWeight += worldW;
-
-        for (let cIdx = 0; cIdx < candidates.length; cIdx++) {
-          const res = evaluateInfoSetTrick2Branches(
-            state,
-            botIdx,
-            hands,
-            decls,
-            candidates[cIdx],
-            true,
-            simBaseCtx
-          );
-          const bucket = res.wonTrick1 ? wonBuckets[cIdx] : lostBuckets[cIdx];
-          for (const br of res.branches) {
-            bucket.set(br.key, (bucket.get(br.key) ?? 0) + br.outcomeScore * worldW);
-          }
-        }
-      }
-
-      const denom = Math.max(1e-6, totalWorldWeight);
-      for (let i = 0; i < candidates.length; i++) {
-        let bestWon = 0;
-        if (wonBuckets[i].size > 0) {
-          bestWon = -Infinity;
-          for (const v of wonBuckets[i].values()) {
-            if (v > bestWon) bestWon = v;
-          }
-        }
-        let bestLost = 0;
-        if (lostBuckets[i].size > 0) {
-          bestLost = -Infinity;
-          for (const v of lostBuckets[i].values()) {
-            if (v > bestLost) bestLost = v;
-          }
-        }
-        const avgRollout = (bestWon + bestLost) / denom;
-        const baseScore = avgRollout + dmcQValues[i] * dmcQScale;
-        avgRollouts[i] = avgRollout;
-        baseScores[i] = baseScore;
-        if (avgRollout > maxRollout) maxRollout = avgRollout;
-        if (baseScore > maxBaseScore) maxBaseScore = baseScore;
-      }
-    } else if (legal.length <= 3) {
-      // 2-card endgame (or 3-card 6-8p on Cloudflare Worker): run deep direct stratified rollouts across all candidates
-      const workerEndWork = Math.max(1, candidates.length * legal.length * activeAliveCount);
-      const rollouts = isCloudflareWorkerRuntime
-        ? Math.max(16, Math.min(56, Math.floor(1400 / workerEndWork)))
-        : 300;
-      const totals = new Array<number>(candidates.length).fill(0);
-      let totalWorldWeight = 0;
-
-      for (let w = 0; w < rollouts; w++) {
-        const sampled = sampleOpponentHandsAvanzato(state, botIdx, unseenSorted, simRng, upperBounds);
-        const hands = sampled.hands;
-        const decls = knownDecls ?? estimateImplicitDeclarationsFast(state, hands, unseenSorted, winProbTable);
-        if (!knownDecls) decls[botIdx] = declared;
-
-        const worldW = computeWorldLikelihood(
-          state,
           botIdx,
           hands,
-          unseenSorted,
-          winProbTable,
-          sampled.usedPureUniform
+          decls,
+          candidates[cIdx],
+          false,
+          true,
+          simBaseCtx
         );
-        totalWorldWeight += worldW;
-
-        for (let cIdx = 0; cIdx < candidates.length; cIdx++) {
-          const outcome = simulateRestOfRound(
-            state,
-            botIdx,
-            botIdx,
-            hands,
-            decls,
-            candidates[cIdx],
-            false,
-            true,
-            simBaseCtx
+        totals[cIdx] +=
+          worldW *
+          scoreMatchAwareOutcome(
+            outcome.botWon,
+            outcome.botDecl,
+            bot.lives,
+            ivanUnavailable,
+            outcome.oppLossSum,
+            outcome.oppEliminations,
+            outcome.oppDroppedToOne,
+            false
           );
-          totals[cIdx] +=
-            worldW *
-            scoreMatchAwareOutcome(
-              outcome.botWon,
-              outcome.botDecl,
-              bot.lives,
-              ivanUnavailable,
-              outcome.oppLossSum,
-              outcome.oppEliminations,
-              outcome.oppDroppedToOne,
-              false
-            );
-        }
       }
+    }
 
-      const denom = Math.max(1e-6, totalWorldWeight);
-      for (let i = 0; i < candidates.length; i++) {
-        const avgRollout = totals[i] / denom;
-        const baseScore = avgRollout + dmcQValues[i] * dmcQScale;
-        avgRollouts[i] = avgRollout;
-        baseScores[i] = baseScore;
-        if (avgRollout > maxRollout) maxRollout = avgRollout;
-        if (baseScore > maxBaseScore) maxBaseScore = baseScore;
-      }
-    } else {
-      // 4+ cards: deep 2-stage progressive racing (plus 2-bucket 2-ply Trick-2 Expectimax on 4-card finalists in browser/offline!)
-      const workerPlayWork1 = Math.max(1, candidates.length * legal.length * activeAliveCount);
-      const workerPlayWork2 = Math.max(1, Math.min(2, candidates.length) * legal.length * activeAliveCount);
-      const stage1Rollouts = isCloudflareWorkerRuntime
-        ? Math.max(7, Math.min(22, Math.floor(950 / workerPlayWork1)))
-        : 96;
-      const stage2Rollouts = isCloudflareWorkerRuntime
-        ? Math.max(12, Math.min(36, Math.floor(1100 / workerPlayWork2)))
-        : 224;
-      const leafLimit = isCloudflareWorkerRuntime ? 0 : Math.min(28, stage1Rollouts);
-
-      const totals = new Array<number>(candidates.length).fill(0);
-      const weights = new Array<number>(candidates.length).fill(0);
-      const rlPlayTotals = new Array<number>(candidates.length).fill(0);
-      const rlPlayCounts = new Array<number>(candidates.length).fill(0);
-
-      const runPlayBatch = (candIndices: number[], count: number, collectLeafLimit: number) => {
-        for (let w = 0; w < count; w++) {
-          const sampled = sampleOpponentHandsAvanzato(state, botIdx, unseenSorted, simRng, upperBounds);
-          const hands = sampled.hands;
-          const decls = knownDecls ?? estimateImplicitDeclarationsFast(state, hands, unseenSorted, winProbTable);
-          if (!knownDecls) decls[botIdx] = declared;
-
-          const worldW = computeWorldLikelihood(
-            state,
-            botIdx,
-            hands,
-            unseenSorted,
-            winProbTable,
-            sampled.usedPureUniform
-          );
-
-          for (let j = 0; j < candIndices.length; j++) {
-            const cIdx = candIndices[j];
-            const outcome = simulateRestOfRound(
-              state,
-              botIdx,
-              botIdx,
-              hands,
-              decls,
-              candidates[cIdx],
-              w < collectLeafLimit,
-              true,
-              simBaseCtx
-            );
-            totals[cIdx] +=
-              worldW *
-              scoreMatchAwareOutcome(
-                outcome.botWon,
-                outcome.botDecl,
-                bot.lives,
-                ivanUnavailable,
-                outcome.oppLossSum,
-                outcome.oppEliminations,
-                outcome.oppDroppedToOne,
-                false
-              );
-            weights[cIdx] += worldW;
-            if (outcome.postFirstTrickBotFeatures) {
-              rlPlayTotals[cIdx] +=
-                worldW * forwardMlp(PLAY_VALUE_WEIGHTS, outcome.postFirstTrickBotFeatures)[0];
-              rlPlayCounts[cIdx] += worldW;
-            }
-          }
-        }
-      };
-
-      const allIndices = candidates.map((_, idx) => idx);
-      runPlayBatch(allIndices, stage1Rollouts, leafLimit);
-
-      const stage1Ranked = [...allIndices].sort((a, b) => {
-        const avgA =
-          totals[a] / Math.max(1e-6, weights[a]) +
-          (rlPlayCounts[a] > 0 ? rlPlayTotals[a] / rlPlayCounts[a] : 0) * rlPlayBonusScale +
-          dmcQValues[a] * dmcQScale;
-        const avgB =
-          totals[b] / Math.max(1e-6, weights[b]) +
-          (rlPlayCounts[b] > 0 ? rlPlayTotals[b] / rlPlayCounts[b] : 0) * rlPlayBonusScale +
-          dmcQValues[b] * dmcQScale;
-        return avgB - avgA;
-      });
-      const finalistCap = isCloudflareWorkerRuntime ? 2 : 3;
-      const finalists = stage1Ranked.slice(0, Math.min(finalistCap, stage1Ranked.length));
-      eligibleCandidateIndices = finalists;
-
-      // On 4..6-card tricks offline/browser, evaluate the top 3 finalists with 2-bucket 2-ply Trick-2 Expectimax!
-      if (!isCloudflareWorkerRuntime && legal.length >= 4 && legal.length <= 6 && finalists.length > 1) {
-        const ply2Rollouts = legal.length === 4 ? 180 : legal.length === 5 ? 140 : 100;
-        const fWonBuckets = finalists.map(() => new Map<string, number>());
-        const fLostBuckets = finalists.map(() => new Map<string, number>());
-        let ply2Weight = 0;
-
-        for (let w = 0; w < ply2Rollouts; w++) {
-          const sampled = sampleOpponentHandsAvanzato(state, botIdx, unseenSorted, simRng, upperBounds);
-          const hands = sampled.hands;
-          const decls = knownDecls ?? estimateImplicitDeclarationsFast(state, hands, unseenSorted, winProbTable);
-          if (!knownDecls) decls[botIdx] = declared;
-
-          const worldW = computeWorldLikelihood(
-            state,
-            botIdx,
-            hands,
-            unseenSorted,
-            winProbTable,
-            sampled.usedPureUniform
-          );
-          ply2Weight += worldW;
-
-          for (let fIdx = 0; fIdx < finalists.length; fIdx++) {
-            const cIdx = finalists[fIdx];
-            const res = evaluateInfoSetTrick2Branches(
-              state,
-              botIdx,
-              hands,
-              decls,
-              candidates[cIdx],
-              true,
-              simBaseCtx
-            );
-            const bucket = res.wonTrick1 ? fWonBuckets[fIdx] : fLostBuckets[fIdx];
-            for (const br of res.branches) {
-              bucket.set(br.key, (bucket.get(br.key) ?? 0) + br.outcomeScore * worldW);
-            }
-          }
-        }
-
-        const ply2Denom = Math.max(1e-6, ply2Weight);
-        for (let fIdx = 0; fIdx < finalists.length; fIdx++) {
-          const i = finalists[fIdx];
-          let bestWon = 0;
-          if (fWonBuckets[fIdx].size > 0) {
-            bestWon = -Infinity;
-            for (const v of fWonBuckets[fIdx].values()) {
-              if (v > bestWon) bestWon = v;
-            }
-          }
-          let bestLost = 0;
-          if (fLostBuckets[fIdx].size > 0) {
-            bestLost = -Infinity;
-            for (const v of fLostBuckets[fIdx].values()) {
-              if (v > bestLost) bestLost = v;
-            }
-          }
-          const avg2Ply = (bestWon + bestLost) / ply2Denom;
-          const avg1Ply = totals[i] / Math.max(1e-6, weights[i]);
-          const avgRollout = 0.72 * avg2Ply + 0.28 * avg1Ply;
-          const avgRlLeaf = rlPlayCounts[i] > 0 ? rlPlayTotals[i] / rlPlayCounts[i] : 0;
-          const baseScore = avgRollout + avgRlLeaf * rlPlayBonusScale + dmcQValues[i] * dmcQScale;
-          avgRollouts[i] = avgRollout;
-          baseScores[i] = baseScore;
-          if (avgRollout > maxRollout) maxRollout = avgRollout;
-          if (baseScore > maxBaseScore) maxBaseScore = baseScore;
-        }
-      } else {
-        if (finalists.length > 1) {
-          runPlayBatch(finalists, stage2Rollouts, 0);
-        }
-
-        for (const i of finalists) {
-          const avgRollout = totals[i] / Math.max(1e-6, weights[i]);
-          const avgRlLeaf = rlPlayCounts[i] > 0 ? rlPlayTotals[i] / rlPlayCounts[i] : 0;
-          const baseScore = avgRollout + avgRlLeaf * rlPlayBonusScale + dmcQValues[i] * dmcQScale;
-          avgRollouts[i] = avgRollout;
-          baseScores[i] = baseScore;
-          if (avgRollout > maxRollout) maxRollout = avgRollout;
-          if (baseScore > maxBaseScore) maxBaseScore = baseScore;
-        }
-      }
+    const denom = Math.max(1e-6, totalWorldWeight);
+    for (let i = 0; i < candidates.length; i++) {
+      const avgRollout = totals[i] / denom;
+      const baseScore = avgRollout + (dmcQValues[i] ?? 0) * dmcQScale + 0 * rlPlayBonusScale;
+      avgRollouts[i] = avgRollout;
+      baseScores[i] = baseScore;
+      if (avgRollout > maxRollout) maxRollout = avgRollout;
+      if (baseScore > maxBaseScore) maxBaseScore = baseScore;
     }
   }
 
@@ -3500,7 +3216,13 @@ export function chooseSmartBotPlay(
       }
     }
 
-    const totalScore = baseScores[i] + trapBonus + tie;
+    // Bounded human-expert close-call noise on non-trap plays (never interferes with Piccionato/Attonnato/Ace traps!)
+    const closePlayNoise =
+      !anyTrapCandidate && allDeclarationsKnown && baseGap <= 6.2 && legal.length >= 2
+        ? (simRng() - 0.5) * 6.6
+        : 0;
+
+    const totalScore = baseScores[i] + trapBonus + tie + closePlayNoise;
     if (totalScore > bestCombined) {
       bestCombined = totalScore;
       bestCandidate = cand;
