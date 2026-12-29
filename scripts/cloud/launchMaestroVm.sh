@@ -45,6 +45,29 @@ launch_one() {
   local zone_list="$3"
   local machine_list="$4"
 
+  if [[ "${SKIP_DONE:-1}" == "1" ]]; then
+    local all_done=1
+    local IFS_DONE="$IFS"
+    IFS=':' read -r -a chk_games <<< "$vm_games"
+    IFS="$IFS_DONE"
+    local gcs_check
+    if [[ -n "$RUN_ID" ]]; then
+      gcs_check="gs://${BUCKET}/runs/${RUN_ID}"
+    else
+      gcs_check="gs://${BUCKET}"
+    fi
+    for g in "${chk_games[@]}"; do
+      if ! gcloud storage ls "${gcs_check}/PIPELINE_DONE_${g}" >/dev/null 2>&1; then
+        all_done=0
+        break
+      fi
+    done
+    if [[ "$all_done" == "1" ]]; then
+      echo "INFO: ${vm_name} (${vm_games}) già completata su ${gcs_check}, salto."
+      return 0
+    fi
+  fi
+
   local existing
   existing="$(gcloud compute instances list --project="$PROJECT_ID" --filter="name=${vm_name}" --format='value(name)')"
   if [[ -n "$existing" ]]; then
@@ -102,7 +125,11 @@ launch_one() {
 
 echo "Avvio Maestro v4 (${RUN_ID}) su commit ${COMMIT} (branch=${BRANCH}, dual=${DUAL_VM})..."
 
-DEFAULT_MACHINES="c2d-highcpu-56 c2d-highcpu-32"
+if [[ "$DUAL_VM" == "1" && "$GAMES" == "tressette:bisca" ]]; then
+  DEFAULT_MACHINES="c2d-highcpu-16"
+else
+  DEFAULT_MACHINES="c2d-highcpu-32 c2d-highcpu-16"
+fi
 if [[ -n "$MACHINE_OVERRIDE" ]]; then
   DEFAULT_MACHINES="$MACHINE_OVERRIDE"
 fi
