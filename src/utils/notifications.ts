@@ -459,6 +459,30 @@ export function buildTurnNotificationPayload(params: {
       ...(eventKey ? { eventKey } : {}),
     };
   }
+  if (params.phase === 'AUCTION') {
+    const eventKey =
+      typeof params.roundIndex === 'number' && typeof params.turnIndex === 'number'
+        ? `turn_auction:${cleanCode}:r${params.roundIndex}:t${params.turnIndex}`
+        : undefined;
+    return {
+      title: 'È il tuo turno all’asta!',
+      body: 'Rilancia o passa a Briscola a 5!',
+      tag: `biscahub-turn-${cleanCode}`,
+      ...(eventKey ? { eventKey } : {}),
+    };
+  }
+  if (params.phase === 'CALL_CARD') {
+    const eventKey =
+      typeof params.roundIndex === 'number' && typeof params.turnIndex === 'number'
+        ? `turn_call:${cleanCode}:r${params.roundIndex}:t${params.turnIndex}`
+        : undefined;
+    return {
+      title: 'Hai vinto l’asta!',
+      body: 'Scegli la carta da chiamare per la Briscola!',
+      tag: `biscahub-turn-${cleanCode}`,
+      ...(eventKey ? { eventKey } : {}),
+    };
+  }
   if (params.phase === 'PLAYING') {
     const eventKey =
       typeof params.roundIndex === 'number' &&

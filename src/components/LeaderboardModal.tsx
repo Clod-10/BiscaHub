@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { ArrowDown, ArrowUp, ArrowUpDown, RefreshCw, Trophy, X } from 'lucide-react';
 import { PIRATE_AWARD_DEFINITIONS } from '../games/bisca/biscaEngine';
 import { TRESSETTE_AWARD_DEFINITIONS } from '../games/tressette/tressetteEngine';
+import { BRISCOLA_AWARD_DEFINITIONS } from '../games/briscola/briscolaEngine';
 import {
   ALL_GAME_TYPES,
   DEFAULT_GAME_TYPE,
@@ -59,6 +60,16 @@ const BADGE_SHORT_LABELS: Record<string, string> = {
   re_dei_boschi: 'Re Boschi',
   spazzino: 'Spazzino',
   intoccabile: 'Intocc.',
+  lupo_solitario: 'Lupo Sol.',
+  cappotto_120: 'Capp. 120',
+  asta_audace: 'Asta Aud.',
+  socio_fantasma: 'Socio Fant.',
+  colpo_di_scena: 'Colpo Sc.',
+  difesa_di_ferro: 'Dif. Ferro',
+  ruba_carico: 'Ruba-Car.',
+  briscola_minima: 'Brisc. 2',
+  rimonta: 'Rimonta',
+  re_d_asta: 'Re Asta',
 };
 
 function getColumnsForGame(gameType: GameType): SortColumnDef[] {
@@ -134,6 +145,13 @@ function getColumnsForGame(gameType: GameType): SortColumnDef[] {
     ];
   }
 
+  const briscolaBadgeCols: SortColumnDef[] = BRISCOLA_AWARD_DEFINITIONS.map((def) => ({
+    key: `badge:${def.id}`,
+    label: BADGE_SHORT_LABELS[def.id] ?? def.label,
+    title: `${def.label}: ${def.description}`,
+    render: (e) => String(e.briscola?.badges?.[def.id] ?? 0),
+  }));
+
   return [
     ...common,
     streakCol,
@@ -167,6 +185,7 @@ function getColumnsForGame(gameType: GameType): SortColumnDef[] {
       title: 'Partite da solo vinte',
       render: (e) => String(e.briscola?.soloWins ?? 0),
     },
+    ...briscolaBadgeCols,
   ];
 }
 

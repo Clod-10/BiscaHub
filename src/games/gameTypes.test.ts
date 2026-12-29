@@ -13,16 +13,16 @@ import {
   shouldShowGameSelector,
 } from './gameTypes';
 
-test('gameTypes: Bisca and Tressette a perdere are playable in Phase 3 while Briscola stays queued', () => {
+test('gameTypes: Bisca, Tressette a perdere, and Briscola a 5 are all playable', () => {
   assert.equal(DEFAULT_GAME_TYPE, 'bisca');
-  assert.deepEqual([...PLAYABLE_GAME_TYPES], ['bisca', 'tressette_perdere']);
+  assert.deepEqual([...PLAYABLE_GAME_TYPES], ['bisca', 'tressette_perdere', 'briscola_chiamata']);
   assert.equal(ALL_GAME_TYPES.length, 3);
   assert.equal(shouldShowGameSelector(), true);
   assert.equal(shouldShowGameSelector(['bisca']), false);
   assert.equal(shouldShowGameSelector(['bisca', 'tressette_perdere']), true);
   assert.equal(isPlayableGameType('bisca'), true);
   assert.equal(isPlayableGameType('tressette_perdere'), true);
-  assert.equal(isPlayableGameType('briscola_chiamata'), false);
+  assert.equal(isPlayableGameType('briscola_chiamata'), true);
   assert.equal(getSavedLastGameType(), 'bisca');
 });
 

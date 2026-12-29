@@ -15,6 +15,11 @@ import {
   TRESSETTE_TARGET_SCORE_OPTIONS,
   type TressetteRules,
 } from '../games/tressette/tressetteEngine';
+import {
+  BRISCOLA_TARGET_SCORE_OPTIONS,
+  DEFAULT_BRISCOLA_RULES,
+  type BriscolaRules,
+} from '../games/briscola/briscolaEngine';
 import { getBotLobbyRoleLabel } from '../games/bisca/botPersonalities';
 
 import { resolveOnlinePlayerStatus } from '../services/roomService';
@@ -37,6 +42,7 @@ import { AccountApiError, inviteFriendToRoom } from '../services/accountService'
 
 import {
   isBiscaRules,
+  isBriscolaRules,
   isTressetteRules,
   type LobbyPlayer,
   type RealtimeGameRules,
@@ -236,11 +242,15 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
 
   const gameMeta = GAME_CATALOG[gameType] ?? GAME_CATALOG[DEFAULT_GAME_TYPE];
   const isTressette = gameType === 'tressette_perdere';
+  const isBriscola = gameType === 'briscola_chiamata';
   const biscaRules: BiscaRules = isBiscaRules(rules) ? rules : DEFAULT_BISCA_RULES;
   const tressetteRules: TressetteRules = isTressetteRules(rules)
     ? rules
     : DEFAULT_TRESSETTE_RULES;
-  const sharedRules = isTressette ? tressetteRules : biscaRules;
+  const briscolaRules: BriscolaRules = isBriscolaRules(rules)
+    ? rules
+    : DEFAULT_BRISCOLA_RULES;
+  const sharedRules = isTressette ? tressetteRules : isBriscola ? briscolaRules : biscaRules;
   const canStart = players.length >= gameMeta.minPlayers && players.length <= gameMeta.maxPlayers;
   const maxForCrew = getMaxCardsForCrew(players.length);
   const cardOptions = getLobbyCardOptions(players.length);
@@ -628,7 +638,9 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
             <p className="text-xs text-[#e7c97f]">
               {players.length > gameMeta.maxPlayers
                 ? `Massimo ${gameMeta.maxPlayers} giocatori o bot al tavolo per iniziare una partita di ${gameMeta.fullTitle}.`
-                : `Servono almeno ${gameMeta.minPlayers} giocatori o bot al tavolo per iniziare una partita di ${gameMeta.fullTitle}.`}
+                : gameMeta.minPlayers === gameMeta.maxPlayers
+                  ? `Servono esattamente ${gameMeta.minPlayers} giocatori o bot al tavolo per iniziare una partita di ${gameMeta.fullTitle}.`
+                  : `Servono almeno ${gameMeta.minPlayers} giocatori o bot al tavolo per iniziare una partita di ${gameMeta.fullTitle}.`}
             </p>
           )}
         </section>
@@ -709,7 +721,9 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
               <p className="text-xs text-[#9e8d73] mt-0.5">
                 {isTressette
                   ? 'Imposta tempo di scelta, soglia punti (31–101) e livello dei bot.'
-                  : 'Imposta tempo di scelta, vite iniziali, carte di partenza e livello dei bot.'}
+                  : isBriscola
+                    ? 'Imposta tempo di scelta, soglia vittoria (3–6 pt), opzioni di chiamata e livello dei bot.'
+                    : 'Imposta tempo di scelta, vite iniziali, carte di partenza e livello dei bot.'}
               </p>
             </div>
 
@@ -779,6 +793,35 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
                     Perde chi supera la soglia per ultimo posto unico (vince chi ha meno punti).
                   </p>
                 )}
+              </div>
+            ) : isBriscola ? (
+              <div data-testid="briscola-target-score-options">
+                <div className="flex justify-between text-xs mb-1.5">
+                  <span className="text-[#cbbba0]">Soglia punti vittoria</span>
+                  <span className="font-mono-num text-[#f5d078]">
+                    {briscolaRules.targetScore} punti
+                  </span>
+                </div>
+                <div className="grid grid-cols-4 gap-2">
+                  {BRISCOLA_TARGET_SCORE_OPTIONS.map((score) => (
+                    <button
+                      key={score}
+                      type="button"
+                      disabled={!canEdit}
+                      onClick={() => onUpdateRules({ ...briscolaRules, targetScore: score })}
+                      className={`py-2 rounded-lg text-xs font-mono-num font-semibold transition-colors ${
+                        briscolaRules.targetScore === score
+                          ? 'bg-[#d4a74a] text-[#140e09]'
+                          : 'bg-[#110c09] border border-white/10 text-[#d6cbb8] hover:border-white/25'
+                      } ${!canEdit ? 'opacity-75 cursor-default' : 'cursor-pointer'}`}
+                    >
+                      {score}
+                    </button>
+                  ))}
+                </div>
+                <p className="text-[11px] text-[#9e8d73] mt-1.5 leading-snug">
+                  Tavolo fisso a 5 giocatori (8 carte a testa). Vince chi chiude con il punteggio più alto al raggiungimento della soglia.
+                </p>
               </div>
             ) : (
               <>
@@ -933,7 +976,9 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
                         ? 'Aggiungi almeno un bot per attivare gli stili di gioco.'
                         : isTressette
                           ? 'Ogni pirata bot segue il proprio stile su tagli, Asso di Bastoni e reazioni.'
-                          : 'Ogni pirata bot segue il proprio stile su dichiarazioni e giocate.'}
+                          : isBriscola
+                            ? 'Ogni pirata bot segue il proprio stile su aste, carte chiamate, rivelazioni e tagli.'
+                            : 'Ogni pirata bot segue il proprio stile su dichiarazioni e giocate.'}
                     </p>
                   </div>
                   <button
@@ -1010,7 +1055,87 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
               );
             })()}
 
-            {!isTressette && (
+            {isBriscola && (
+              <>
+                <div className="rounded-lg bg-[#110c09] border border-white/10 px-3.5 py-2.5 flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="text-xs font-medium text-[#f5ecd8]">
+                      Chiamarsi da solo (1 contro 4)
+                    </div>
+                    <p className="text-[11px] text-[#9e8d73] leading-snug mt-0.5">
+                      Consente al vincitore dell’asta di chiamare una propria carta per sfidare da solo i 4 avversari (±4 pt).
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={Boolean(briscolaRules.allowSelfCall)}
+                    aria-label="Chiamarsi da solo"
+                    data-testid="briscola-self-call-toggle"
+                    disabled={!canEdit}
+                    onClick={() =>
+                      onUpdateRules({
+                        ...briscolaRules,
+                        allowSelfCall: !Boolean(briscolaRules.allowSelfCall),
+                      })
+                    }
+                    className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors ${
+                      briscolaRules.allowSelfCall
+                        ? 'bg-[#d4a74a] border-[#f5d078]'
+                        : 'bg-[#1b140f] border-white/15'
+                    } ${!canEdit ? 'cursor-not-allowed opacity-70' : 'cursor-pointer'}`}
+                  >
+                    <span
+                      className={`inline-block h-4 w-4 transform rounded-full transition-transform ${
+                        briscolaRules.allowSelfCall
+                          ? 'translate-x-5.5 bg-[#140e09]'
+                          : 'translate-x-1 bg-[#cbbba0]'
+                      }`}
+                    />
+                  </button>
+                </div>
+
+                <div className="rounded-lg bg-[#110c09] border border-white/10 px-3.5 py-2.5 flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="text-xs font-medium text-[#f5ecd8]">
+                      Mostra punti live
+                    </div>
+                    <p className="text-[11px] text-[#9e8d73] leading-snug mt-0.5">
+                      Mostra i punti carte catturati durante la mano; la somma della squadra Chiamante appare solo dopo la rivelazione del socio.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={Boolean(briscolaRules.showLivePoints)}
+                    aria-label="Mostra punti live"
+                    data-testid="briscola-live-points-toggle"
+                    disabled={!canEdit}
+                    onClick={() =>
+                      onUpdateRules({
+                        ...briscolaRules,
+                        showLivePoints: !Boolean(briscolaRules.showLivePoints),
+                      })
+                    }
+                    className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors ${
+                      briscolaRules.showLivePoints
+                        ? 'bg-[#d4a74a] border-[#f5d078]'
+                        : 'bg-[#1b140f] border-white/15'
+                    } ${!canEdit ? 'cursor-not-allowed opacity-70' : 'cursor-pointer'}`}
+                  >
+                    <span
+                      className={`inline-block h-4 w-4 transform rounded-full transition-transform ${
+                        briscolaRules.showLivePoints
+                          ? 'translate-x-5.5 bg-[#140e09]'
+                          : 'translate-x-1 bg-[#cbbba0]'
+                      }`}
+                    />
+                  </button>
+                </div>
+              </>
+            )}
+
+            {!isTressette && !isBriscola && (
               <>
                 {/* Opzione: +1 vita nel round alla cieca */}
                 {(() => {

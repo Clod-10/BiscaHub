@@ -23,6 +23,7 @@ import {
   type BotDifficulty,
 } from '../games/bisca/biscaEngine';
 import { TRESSETTE_AWARD_DEFINITIONS } from '../games/tressette/tressetteEngine';
+import { BRISCOLA_AWARD_DEFINITIONS } from '../games/briscola/briscolaEngine';
 import { getEloTier } from '../games/elo';
 import { soundFx } from '../utils/sound';
 import {
@@ -1231,6 +1232,29 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
                           />
                         </>
                       )}
+                      {selectedGame === 'briscola_chiamata' && gameSection.online.briscola && (
+                        <>
+                          <StatTile
+                            label="Aste riuscite"
+                            value={`${gameSection.online.briscola.auctionSuccessRate}%`}
+                            sub={`${gameSection.online.briscola.auctionsSucceeded}/${gameSection.online.briscola.auctionsWon} aste`}
+                          />
+                          <StatTile
+                            label="Asta media"
+                            value={
+                              gameSection.online.briscola.auctionsWon > 0
+                                ? `${gameSection.online.briscola.avgAuctionBid} pt`
+                                : '—'
+                            }
+                            sub={`Volte socio: ${gameSection.online.briscola.timesPartner}`}
+                          />
+                          <StatTile
+                            label="Da solo (1v4)"
+                            value={String(gameSection.online.briscola.soloWins)}
+                            sub="Vittorie in solitaria"
+                          />
+                        </>
+                      )}
                     </div>
                   </section>
 
@@ -1292,6 +1316,22 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
                                   </div>
                                 </>
                               )}
+                              {selectedGame === 'briscola_chiamata' && off.briscola && (
+                                <>
+                                  <div className="flex justify-between">
+                                    <span className="text-[#9e8d73]">Aste riuscite</span>
+                                    <span className="text-[#fdf8ec]">
+                                      {off.briscola.auctionSuccessRate}% ({off.briscola.auctionsSucceeded}/{off.briscola.auctionsWon})
+                                    </span>
+                                  </div>
+                                  <div className="flex justify-between">
+                                    <span className="text-[#9e8d73]">Socio / 1v4</span>
+                                    <span className="text-[#fdf8ec]">
+                                      {off.briscola.timesPartner} / {off.briscola.soloWins}
+                                    </span>
+                                  </div>
+                                </>
+                              )}
                             </div>
                           </div>
                         );
@@ -1299,12 +1339,16 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
                     </div>
                   </section>
 
-                  {/* Pirate Badges (Bisca & Tressette) */}
-                  {(selectedGame === 'bisca' || selectedGame === 'tressette_perdere') && (() => {
+                  {/* Pirate Badges (Bisca, Tressette & Briscola a 5) */}
+                  {(selectedGame === 'bisca' ||
+                    selectedGame === 'tressette_perdere' ||
+                    selectedGame === 'briscola_chiamata') && (() => {
                     const awardDefs =
                       selectedGame === 'tressette_perdere'
                         ? TRESSETTE_AWARD_DEFINITIONS
-                        : PIRATE_AWARD_DEFINITIONS;
+                        : selectedGame === 'briscola_chiamata'
+                          ? BRISCOLA_AWARD_DEFINITIONS
+                          : PIRATE_AWARD_DEFINITIONS;
                     return (
                     <section className="space-y-2.5">
                       <div className="flex flex-wrap items-center justify-between gap-2">

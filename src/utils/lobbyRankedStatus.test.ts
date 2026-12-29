@@ -275,3 +275,72 @@ test('Maestro bots enable ranked matches on bisca and tressette_perdere identica
   assert.match(twoHumansTwoMaestroTressette.detail, /con bot Maestro/i);
 });
 
+test('briscola_chiamata ranked status enforces exact 5 seats and Avanzato/Maestro bots', () => {
+  const fourPlayersNotEnough = evaluateLobbyRankedStatus({
+    isOnline: true,
+    gameType: 'briscola_chiamata',
+    botDifficulty: 'difficile',
+    currentUserId: 'u1',
+    verifiedAccountsByUid: { u1: 'acc-1', u2: 'acc-2' },
+    players: [
+      { id: 'u1', isBot: false },
+      { id: 'u2', isBot: false },
+      { id: 'bot-1', isBot: true },
+      { id: 'bot-2', isBot: true },
+    ],
+  });
+  assert.equal(fourPlayersNotEnough.isRanked, false);
+  assert.match(fourPlayersNotEnough.detail, /esattamente 5 giocatori/i);
+
+  const soloFourAdvancedBots = evaluateLobbyRankedStatus({
+    isOnline: true,
+    gameType: 'briscola_chiamata',
+    botDifficulty: 'difficile',
+    currentUserId: 'u1',
+    verifiedAccountsByUid: { u1: 'acc-1' },
+    players: [
+      { id: 'u1', isBot: false },
+      { id: 'bot-1', isBot: true },
+      { id: 'bot-2', isBot: true },
+      { id: 'bot-3', isBot: true },
+      { id: 'bot-4', isBot: true },
+    ],
+  });
+  assert.equal(soloFourAdvancedBots.isRanked, true);
+
+  const soloFourMaestroBots = evaluateLobbyRankedStatus({
+    isOnline: true,
+    gameType: 'briscola_chiamata',
+    botDifficulty: 'maestro',
+    currentUserId: 'u1',
+    verifiedAccountsByUid: { u1: 'acc-1' },
+    players: [
+      { id: 'u1', isBot: false },
+      { id: 'bot-1', isBot: true },
+      { id: 'bot-2', isBot: true },
+      { id: 'bot-3', isBot: true },
+      { id: 'bot-4', isBot: true },
+    ],
+  });
+  assert.equal(soloFourMaestroBots.isRanked, true);
+  assert.match(soloFourMaestroBots.detail, /4 bot Maestro/i);
+
+  const sixPlayersTooMany = evaluateLobbyRankedStatus({
+    isOnline: true,
+    gameType: 'briscola_chiamata',
+    botDifficulty: 'difficile',
+    currentUserId: 'u1',
+    verifiedAccountsByUid: { u1: 'acc-1', u2: 'acc-2' },
+    players: [
+      { id: 'u1', isBot: false },
+      { id: 'u2', isBot: false },
+      { id: 'bot-1', isBot: true },
+      { id: 'bot-2', isBot: true },
+      { id: 'bot-3', isBot: true },
+      { id: 'bot-4', isBot: true },
+    ],
+  });
+  assert.equal(sixPlayersTooMany.isRanked, false);
+  assert.match(sixPlayersTooMany.detail, /Massimo 5 giocatori/i);
+});
+

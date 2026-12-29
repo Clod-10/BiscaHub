@@ -138,10 +138,14 @@ export function evaluateLobbyRankedStatus(input: LobbyRankedStatusInput): LobbyR
   }
 
   if (players.length < gameMeta.minPlayers) {
+    const exactSeatCopy =
+      gameMeta.minPlayers === gameMeta.maxPlayers
+        ? `Servono esattamente ${gameMeta.minPlayers} giocatori (o bot Avanzati/Maestro)`
+        : `Servono almeno ${gameMeta.minPlayers} giocatori o bot Avanzati/Maestro`;
     return {
       isRanked: false,
       label: 'Partita non classificata',
-      detail: `Servono almeno ${gameMeta.minPlayers} giocatori o bot Avanzati/Maestro per iniziare una partita classificata di ${gameMeta.fullTitle}.`,
+      detail: `${exactSeatCopy} per iniziare una partita classificata di ${gameMeta.fullTitle}.`,
     };
   }
 

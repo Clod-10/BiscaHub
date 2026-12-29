@@ -295,7 +295,7 @@ export interface LeaderboardEntry {
   bestWinStreak: number;
   bisca?: BiscaStatsDetails & { badges: Record<string, number> };
   tressette?: TressetteStatsDetails & { badges?: Record<string, number> };
-  briscola?: BriscolaStatsDetails;
+  briscola?: BriscolaStatsDetails & { badges?: Record<string, number> };
 }
 
 export interface LeaderboardResponse {
