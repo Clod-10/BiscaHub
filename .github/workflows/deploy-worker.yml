@@ -11,6 +11,7 @@ on:
       - 'src/games/**'
       - 'src/utils/liveChat.ts'
       - 'src/utils/handHelpers.ts'
+      - 'src/utils/soloAbandonPenalty.ts'
       - 'src/services/realtimeProtocol.ts'
       - 'src/services/accountProtocol.ts'
       - '.github/workflows/deploy-worker.yml'
