@@ -223,7 +223,14 @@ export function shouldPlayCountdownTick(params: {
   phase: string;
 }): boolean {
   if (params.turnTimerSeconds <= 0) return false;
-  if (params.phase !== 'BIDDING' && params.phase !== 'PLAYING') return false;
+  if (
+    params.phase !== 'BIDDING' &&
+    params.phase !== 'AUCTION' &&
+    params.phase !== 'CALL_CARD' &&
+    params.phase !== 'PLAYING'
+  ) {
+    return false;
+  }
   if (
     !params.isMyTurn ||
     params.isBidPauseActive ||

@@ -1,0 +1,500 @@
+import { RANK_NAMES, SUIT_LABELS } from '../../data/deck';
+import {
+  buildMobileHandRows,
+  getDesktopFanMetrics,
+  type DesktopFanItemStyle,
+  type MobileHandRow,
+} from '../../utils/handHelpers';
+import type { CardInstance, EngineRank, EngineSuit } from '../bisca/biscaEngine';
+import {
+  BRISCOLA_MAX_BID,
+  BRISCOLA_MIN_BID,
+  getBriscolaAuctionBidBounds,
+  getBriscolaTrickPoints,
+  playBriscolaCard,
+  setBriscolaPremove,
+  sortBriscolaHand,
+  type BriscolaAuctionState,
+  type BriscolaHandHistoryEntry,
+  type BriscolaHandPlayerResult,
+  type BriscolaMatchState,
+  type BriscolaPlayedCard,
+  type BriscolaPlayerRole,
+} from './briscolaEngine';
+
+export type BriscolaHandSortMode = 'deal' | 'suit';
+
+export const BRISCOLA_SORT_CYCLE: readonly BriscolaHandSortMode[] = ['deal', 'suit'];
+
+/** Suit order in Call-Card picker matching BiscaHub fixed order. */
+export const BRISCOLA_CALL_SUITS: readonly EngineSuit[] = [
+  'bastoni',
+  'spade',
+  'coppe',
+  'denari',
+];
+
+/** Ranks in Call-Card picker ordered strongest-to-weakest so high cards are top-row. */
+export const BRISCOLA_CALL_RANKS: readonly EngineRank[] = [
+  1, 3, 10, 9, 8, 7, 6, 5, 4, 2,
+];
+
+export function getNextBriscolaSortMode(
+  current: BriscolaHandSortMode
+): BriscolaHandSortMode {
+  return current === 'deal' ? 'suit' : 'deal';
+}
+
+export function getBriscolaSortLabel(mode: BriscolaHandSortMode): string {
+  return mode === 'suit' ? 'Per seme e forza' : 'Ordine pescata';
+}
+
+export function sortBriscolaDisplayHand(
+  hand: readonly CardInstance[],
+  mode: BriscolaHandSortMode
+): CardInstance[] {
+  if (mode === 'deal' || hand.length <= 1) {
+    return [...hand];
+  }
+  return sortBriscolaHand(hand, 'suit');
+}
+
+export type BriscolaMobileHandRow = MobileHandRow;
+
+/**
+ * Mobile hand layout for 1..8 cards:
+ * - 1..5 cards: single spacious curved fan row
+ * - 6..8 cards: 2 balanced curved rows (3+3, 4+3, 4+4) so every card is easy to tap
+ */
+export function buildBriscolaMobileHandRows(
+  hand: readonly CardInstance[],
+  maxWidthPx: number = 326
+): BriscolaMobileHandRow[] {
+  return buildMobileHandRows(hand, maxWidthPx);
+}
+
+export interface BriscolaDesktopHandLayout {
+  containerClass: string;
+  cardSize: 'md' | 'lg';
+  fanMetrics: DesktopFanItemStyle[];
+}
+
+/**
+ * Desktop hand layout for 1..8 cards:
+ * - 1..5 cards: curved single-row arc with large cards
+ * - 6 cards: 3x2 grid with large cards
+ * - 7..8 cards: 4x2 grid with large cards
+ */
+export function getBriscolaDesktopHandLayout(
+  cardCount: number
+): BriscolaDesktopHandLayout {
+  if (cardCount >= 7) {
+    return {
+      containerClass: 'hidden sm:grid sm:grid-cols-4 gap-2 pt-3 justify-items-center',
+      cardSize: 'lg',
+      fanMetrics: getDesktopFanMetrics(cardCount),
+    };
+  }
+  if (cardCount === 6) {
+    return {
+      containerClass: 'hidden sm:grid sm:grid-cols-3 gap-2 pt-3 justify-items-center',
+      cardSize: 'lg',
+      fanMetrics: getDesktopFanMetrics(cardCount),
+    };
+  }
+  return {
+    containerClass:
+      'hidden sm:flex sm:flex-nowrap items-end justify-center xl:justify-end pt-4 pb-2',
+    cardSize: 'lg',
+    fanMetrics: getDesktopFanMetrics(cardCount),
+  };
+}
+
+export function getBriscolaOpponentMobileOverlapClass(cardCount: number): string {
+  if (cardCount >= 8) return '-space-x-[41px]';
+  if (cardCount >= 6) return '-space-x-10';
+  if (cardCount === 5) return '-space-x-9';
+  return '-space-x-8';
+}
+
+export function getBriscolaOpponentDesktopOverlapClass(
+  cardCount: number,
+  compactDesktop: boolean
+): string {
+  if (compactDesktop) {
+    if (cardCount >= 6) return '-space-x-[54px]';
+    if (cardCount === 5) return '-space-x-12';
+    if (cardCount === 4) return '-space-x-10';
+    return '-space-x-5';
+  }
+  if (cardCount >= 8) return '-space-x-[52px]';
+  if (cardCount >= 6) return '-space-x-12';
+  if (cardCount === 5) return '-space-x-11';
+  if (cardCount === 4) return '-space-x-8';
+  return '-space-x-4';
+}
+
+const SHORT_RANK_LABELS: Readonly<Record<EngineRank, string>> = {
+  1: 'Asso',
+  2: '2',
+  3: '3',
+  4: '4',
+  5: '5',
+  6: '6',
+  7: '7',
+  8: 'Fante',
+  9: 'Cav.',
+  10: 'Re',
+};
+
+export function formatBriscolaCardFullLabel(
+  card: Pick<CardInstance, 'suit' | 'rank'>
+): string {
+  return `${RANK_NAMES[card.rank]} di ${SUIT_LABELS[card.suit]}`;
+}
+
+export function formatBriscolaCardShortLabel(
+  card: Pick<CardInstance, 'suit' | 'rank'>
+): string {
+  return `${SHORT_RANK_LABELS[card.rank]} ${SUIT_LABELS[card.suit]}`;
+}
+
+export function formatBriscolaRankButtonLabel(rank: EngineRank): string {
+  return SHORT_RANK_LABELS[rank];
+}
+
+export function formatBriscolaRoleLabel(
+  role: BriscolaPlayerRole,
+  isSoloCall: boolean = false
+): string {
+  if (role === 'caller') {
+    return isSoloCall ? 'Da solo' : 'Chiamante';
+  }
+  if (role === 'partner') {
+    return 'Socio';
+  }
+  return 'Difesa';
+}
+
+export function formatBriscolaSignedScore(score: number): string {
+  if (score > 0) return `+${score}`;
+  return String(score);
+}
+
+export type BriscolaScoreTone = 'leader' | 'positive' | 'neutral' | 'negative';
+
+export function getBriscolaScoreTone(
+  score: number,
+  targetScore: number
+): BriscolaScoreTone {
+  const safeTarget = Math.max(1, targetScore);
+  if (score >= safeTarget) return 'leader';
+  if (score >= Math.max(1, safeTarget - 1)) return 'positive';
+  if (score < 0) return 'negative';
+  return 'neutral';
+}
+
+export function getBriscolaScoreTextClass(tone: BriscolaScoreTone): string {
+  switch (tone) {
+    case 'leader':
+      return 'text-[#34d399] font-bold';
+    case 'positive':
+      return 'text-[#6ee7b7] font-semibold';
+    case 'negative':
+      return 'text-[#fca5a5]';
+    case 'neutral':
+      return 'text-[#f5d078]';
+  }
+}
+
+export interface BriscolaAuctionQuickRaise {
+  deltaLabel: string;
+  amount: number;
+}
+
+/**
+ * Returns quick-raise presets (+1, +5, +10) relative to the current highest bid
+ * (or relative to 60 on the mandatory opening bid, yielding 61 / 65 / 70),
+ * clamped to 120 and deduplicated cleanly.
+ */
+export function getBriscolaAuctionQuickRaises(
+  auction: Pick<BriscolaAuctionState, 'highestBid'>
+): BriscolaAuctionQuickRaise[] {
+  const bounds = getBriscolaAuctionBidBounds(auction);
+  if (!bounds) return [];
+
+  const base = auction.highestBid ?? BRISCOLA_MIN_BID - 1;
+  const deltas = [1, 5, 10];
+  const seen = new Set<number>();
+  const raises: BriscolaAuctionQuickRaise[] = [];
+
+  for (const delta of deltas) {
+    const amount = Math.max(bounds.minBid, Math.min(BRISCOLA_MAX_BID, base + delta));
+    if (seen.has(amount)) continue;
+    seen.add(amount);
+    const effectiveDelta = amount - base;
+    raises.push({
+      deltaLabel: auction.highestBid === null && amount === BRISCOLA_MIN_BID ? 'Min' : `+${effectiveDelta}`,
+      amount,
+    });
+  }
+
+  return raises;
+}
+
+export interface BriscolaAuctionSeatStatus {
+  kind: 'highest' | 'passed' | 'bidding' | 'waiting';
+  label: string;
+  bid?: number;
+}
+
+export function getBriscolaAuctionSeatStatus(
+  state: Pick<BriscolaMatchState, 'phase' | 'players' | 'turnIndex' | 'auction'>,
+  playerId: string
+): BriscolaAuctionSeatStatus {
+  if (state.auction.passedPlayerIds.includes(playerId)) {
+    return { kind: 'passed', label: 'Passato' };
+  }
+  if (state.auction.highestBidderId === playerId && state.auction.highestBid !== null) {
+    return {
+      kind: 'highest',
+      label: `Asta ${state.auction.highestBid}`,
+      bid: state.auction.highestBid,
+    };
+  }
+  const active = state.players[state.turnIndex];
+  if (state.phase === 'AUCTION' && active?.id === playerId) {
+    return { kind: 'bidding', label: 'All’asta…' };
+  }
+  for (let i = state.auction.actions.length - 1; i >= 0; i--) {
+    const act = state.auction.actions[i];
+    if (act.playerId === playerId && act.type === 'bid' && typeof act.amount === 'number') {
+      return { kind: 'waiting', label: `Offrì ${act.amount}`, bid: act.amount };
+    }
+  }
+  return { kind: 'waiting', label: 'In attesa' };
+}
+
+/**
+ * Picks the suit with the most cards in hand as the initial tab in `CALL_CARD`,
+ * breaking ties by card points and fixed suit order.
+ */
+export function getPreferredBriscolaCallSuit(hand: readonly CardInstance[]): EngineSuit {
+  let bestSuit: EngineSuit = 'bastoni';
+  let bestCount = -1;
+  let bestPoints = -1;
+  for (const suit of BRISCOLA_CALL_SUITS) {
+    const cards = hand.filter((c) => c.suit === suit);
+    const pts = cards.reduce(
+      (sum, c) => sum + (c.rank === 1 ? 11 : c.rank === 3 ? 10 : c.rank === 10 ? 4 : c.rank === 9 ? 3 : c.rank === 8 ? 2 : 0),
+      0
+    );
+    if (cards.length > bestCount || (cards.length === bestCount && pts > bestPoints)) {
+      bestSuit = suit;
+      bestCount = cards.length;
+      bestPoints = pts;
+    }
+  }
+  return bestSuit;
+}
+
+/**
+ * Trick completion timing aligned with server `briscolaAdapter.ts`:
+ * - Normal trick: 800ms collect, 1150ms advance
+ * - Heavy trick (>= 15 card points on the felt): 1250ms collect, 1650ms advance
+ * - Final trick of the hand: >= 1650ms collect, >= 2000ms advance
+ */
+export function getBriscolaTrickTimings(
+  tableTrick: readonly BriscolaPlayedCard[],
+  isFinalTrickOfHand: boolean
+): {
+  trickPoints: number;
+  isHeavyTrick: boolean;
+  collectDelayMs: number;
+  advanceDelayMs: number;
+} {
+  const trickPoints = getBriscolaTrickPoints(tableTrick);
+  const isHeavyTrick = trickPoints >= 15;
+  const baseCollect = isHeavyTrick ? 1250 : 800;
+  const baseAdvance = isHeavyTrick ? 1650 : 1150;
+
+  if (!isFinalTrickOfHand) {
+    return {
+      trickPoints,
+      isHeavyTrick,
+      collectDelayMs: baseCollect,
+      advanceDelayMs: baseAdvance,
+    };
+  }
+
+  return {
+    trickPoints,
+    isHeavyTrick,
+    collectDelayMs: Math.max(1650, baseCollect),
+    advanceDelayMs: Math.max(2000, baseAdvance),
+  };
+}
+
+/**
+ * Resolves offline confirmation of a Briscola premove modal:
+ * - If it is already the player's turn during PLAYING, plays the card immediately.
+ * - Otherwise locks the premove when the player holds > 1 card.
+ */
+export function resolveBriscolaPremoveConfirmationTransition(params: {
+  current: BriscolaMatchState;
+  actorId: string;
+  cardId: string;
+  expectedRound: number;
+  canceled?: boolean;
+  playDirectlyIfMyTurn?: boolean;
+}): { mode: 'played' | 'premoved'; nextState: BriscolaMatchState } | null {
+  const {
+    current,
+    actorId,
+    cardId,
+    expectedRound,
+    canceled = false,
+    playDirectlyIfMyTurn = true,
+  } = params;
+
+  if (canceled) return null;
+  if (
+    (current.phase !== 'PLAYING' && current.phase !== 'TRICK_COMPLETE') ||
+    current.roundIndex !== expectedRound
+  ) {
+    return null;
+  }
+
+  const actor = current.players.find((p) => p.id === actorId);
+  if (!actor || actor.isBot) return null;
+  if (!actor.hand.some((c) => c.id === cardId)) return null;
+
+  const isMyTurnNow =
+    current.phase === 'PLAYING' && current.players[current.turnIndex]?.id === actorId;
+
+  if (isMyTurnNow) {
+    if (!playDirectlyIfMyTurn) return null;
+    return {
+      mode: 'played',
+      nextState: playBriscolaCard(current, actorId, cardId),
+    };
+  }
+
+  if (actor.hand.length <= 1) return null;
+  return {
+    mode: 'premoved',
+    nextState: setBriscolaPremove(current, actorId, cardId),
+  };
+}
+
+export type BriscolaKeyAction =
+  | { type: 'select_card'; cardId: string | null }
+  | { type: 'confirm_card'; cardId: string }
+  | { type: 'close_reactions' }
+  | { type: 'noop' };
+
+export function resolveBriscolaTableKeyAction(params: {
+  key: string;
+  repeat?: boolean;
+  metaKey?: boolean;
+  ctrlKey?: boolean;
+  altKey?: boolean;
+  targetTagName?: string | null;
+  isContentEditable?: boolean;
+  modalBlocked: boolean;
+  canPlayOrPremove: boolean;
+  interactiveCardIds: readonly string[];
+  selectedCardId: string | null;
+  reactionsOpen: boolean;
+}): BriscolaKeyAction {
+  const {
+    key,
+    repeat,
+    metaKey,
+    ctrlKey,
+    altKey,
+    targetTagName,
+    isContentEditable,
+    modalBlocked,
+    canPlayOrPremove,
+    interactiveCardIds,
+    selectedCardId,
+    reactionsOpen,
+  } = params;
+
+  if (repeat || metaKey || ctrlKey || altKey || modalBlocked) {
+    return { type: 'noop' };
+  }
+
+  const tag = (targetTagName ?? '').toUpperCase();
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || isContentEditable) {
+    return { type: 'noop' };
+  }
+  if ((tag === 'BUTTON' || tag === 'A') && (key === 'Enter' || key === ' ')) {
+    return { type: 'noop' };
+  }
+
+  if (canPlayOrPremove && interactiveCardIds.length > 0) {
+    if (key === 'ArrowLeft' || key === 'ArrowRight') {
+      if (!selectedCardId || !interactiveCardIds.includes(selectedCardId)) {
+        return {
+          type: 'select_card',
+          cardId:
+            key === 'ArrowRight'
+              ? interactiveCardIds[0]
+              : interactiveCardIds[interactiveCardIds.length - 1],
+        };
+      }
+      const idx = interactiveCardIds.indexOf(selectedCardId);
+      const nextIdx =
+        key === 'ArrowRight'
+          ? (idx + 1) % interactiveCardIds.length
+          : (idx - 1 + interactiveCardIds.length) % interactiveCardIds.length;
+      return { type: 'select_card', cardId: interactiveCardIds[nextIdx] };
+    }
+    if (key === 'Enter' && selectedCardId && interactiveCardIds.includes(selectedCardId)) {
+      return { type: 'confirm_card', cardId: selectedCardId };
+    }
+    if (key === 'Escape' && selectedCardId) {
+      return { type: 'select_card', cardId: null };
+    }
+  }
+
+  if (key === 'Escape' && reactionsOpen) {
+    return { type: 'close_reactions' };
+  }
+
+  return { type: 'noop' };
+}
+
+export interface RankedBriscolaHandRow {
+  rank: number;
+  result: BriscolaHandPlayerResult;
+}
+
+/**
+ * Orders hand summary rows by cumulative score descending (higher is better),
+ * preserving ties with standard competition ranking (1, 1, 3, 4, 5).
+ */
+export function computeBriscolaHandSummaryRows(
+  entry: Pick<BriscolaHandHistoryEntry, 'results'>
+): RankedBriscolaHandRow[] {
+  const sorted = [...entry.results].sort((a, b) => {
+    if (a.totalScoreAfter !== b.totalScoreAfter) {
+      return b.totalScoreAfter - a.totalScoreAfter;
+    }
+    if (a.scoreDelta !== b.scoreDelta) {
+      return b.scoreDelta - a.scoreDelta;
+    }
+    return b.cardPoints - a.cardPoints;
+  });
+
+  let prevRank = 1;
+  return sorted.map((result, idx) => {
+    const prev = idx > 0 ? sorted[idx - 1] : null;
+    const isTie = Boolean(prev && prev.totalScoreAfter === result.totalScoreAfter);
+    const rank = idx === 0 ? 1 : isTie ? prevRank : idx + 1;
+    prevRank = rank;
+    return { rank, result };
+  });
+}

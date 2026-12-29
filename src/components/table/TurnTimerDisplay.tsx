@@ -60,11 +60,17 @@ export const TurnTimerDisplay: React.FC<TurnTimerDisplayProps> = React.memo(
           ? turnDeadlineAt - serverClockOffsetMs
           : Date.now() + turnTimerSeconds * 1000;
 
+      const isActiveTurnPhase =
+        phase === 'BIDDING' ||
+        phase === 'AUCTION' ||
+        phase === 'CALL_CARD' ||
+        phase === 'PLAYING';
+
       const isPausedOrDisabled =
         turnTimerSeconds <= 0 ||
         isBidPauseActive ||
         isAutoLastCardTurn ||
-        (phase !== 'BIDDING' && phase !== 'PLAYING');
+        !isActiveTurnPhase;
 
       const initialRemaining = isPausedOrDisabled
         ? turnTimerSeconds
