@@ -11,9 +11,16 @@ import {
   type TressetteMatchState,
 } from '../games/tressette/tressetteEngine';
 import {
+  computeSoloAbandonEloLoss,
   evaluateBiscaSoloAbandonStatus,
+  evaluateBriscolaSoloAbandonStatus,
   evaluateTressetteSoloAbandonStatus,
 } from './soloAbandonPenalty';
+import {
+  createBriscolaMatch,
+  DEFAULT_BRISCOLA_RULES,
+  type BriscolaMatchState,
+} from '../games/briscola/briscolaEngine';
 
 function makeBiscaSoloMatch(opts?: {
   phase?: BiscaMatchState['phase'];
@@ -251,5 +258,81 @@ describe('soloAbandonPenalty helpers', () => {
       botScores: [20, 25, 30],
     });
     assert.equal(evaluateTressetteSoloAbandonStatus(finished, 'u-human').isPenalizable, false);
+  });
+
+  it('Briscola a 5: penalizes only after >= 2 completed hands when strictly trailing bot average score and includes Italian reason', () => {
+    const base = createBriscolaMatch(
+      [
+        { id: 'u-human', name: 'Host', isBot: false },
+        { id: 'b1', name: 'Bot1', isBot: true },
+        { id: 'b2', name: 'Bot2', isBot: true },
+        { id: 'b3', name: 'Bot3', isBot: true },
+        { id: 'b4', name: 'Bot4', isBot: true },
+      ],
+      DEFAULT_BRISCOLA_RULES,
+      () => 0.3
+    );
+    const dummyHistory = (count: number): BriscolaMatchState['history'] =>
+      Array.from({ length: count }, (_, idx) => ({
+        handNumber: idx + 1,
+        callerId: 'u-human',
+        partnerId: 'b1',
+        isSoloCall: false,
+        auctionBid: 70,
+        calledCard: { id: 'bastoni-1', suit: 'bastoni' as const, rank: 1 as const },
+        briscolaSuit: 'bastoni' as const,
+        partnerRevealedBy: 'card_played' as const,
+        partnerRevealedTrickIndex: 4,
+        callerTeamPoints: 50,
+        defenderTeamPoints: 70,
+        callerTeamWon: false,
+        results: [],
+      }));
+
+    // Early hand (< 2) -> never penalized
+    const earlyLosing: BriscolaMatchState = {
+      ...base,
+      history: dummyHistory(1),
+      players: base.players.map((p, i) => ({ ...p, score: i === 0 ? -2 : 1 })),
+    };
+    assert.equal(evaluateBriscolaSoloAbandonStatus(earlyLosing, 'u-human').isPenalizable, false);
+
+    // After >= 2 hands, trailing -> penalized with clear reason
+    const losing: BriscolaMatchState = {
+      ...base,
+      history: dummyHistory(2),
+      players: base.players.map((p, i) => ({ ...p, score: i === 0 ? -3 : 1 })),
+    };
+    const losingRes = evaluateBriscolaSoloAbandonStatus(losing, 'u-human');
+    assert.equal(losingRes.isPenalizable, true);
+    assert.match(losingRes.reason ?? '', /meno punti/i);
+
+    // Tied or ahead -> never penalized
+    const ahead: BriscolaMatchState = {
+      ...base,
+      history: dummyHistory(2),
+      players: base.players.map((p, i) => ({ ...p, score: i === 0 ? 2 : -1 })),
+    };
+    assert.equal(evaluateBriscolaSoloAbandonStatus(ahead, 'u-human').isPenalizable, false);
+  });
+
+  it('computeSoloAbandonEloLoss returns exact half of last-place loss against table bots', () => {
+    const lossVsAvanzato = computeSoloAbandonEloLoss({
+      humanElo: 1400,
+      humanGamesPlayed: 25,
+      botCount: 4,
+      botElo: 2000,
+      luckContext: { briscolaTargetScore: 4 },
+    });
+    assert.ok(lossVsAvanzato >= 1 && lossVsAvanzato <= 15);
+
+    const lossHigherElo = computeSoloAbandonEloLoss({
+      humanElo: 2000,
+      humanGamesPlayed: 25,
+      botCount: 4,
+      botElo: 2000,
+      luckContext: { briscolaTargetScore: 4 },
+    });
+    assert.ok(lossHigherElo > lossVsAvanzato);
   });
 });

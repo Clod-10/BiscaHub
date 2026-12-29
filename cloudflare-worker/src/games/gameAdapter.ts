@@ -78,6 +78,8 @@ export interface MatchScheduleState {
   lastManualRoundByBot: Record<string, number>;
   lastTrickAwardCount: number;
   lastTrickReactionKey: string | null;
+  /** Server-private per-seat D1 rating snapshot (`elo` + `gamesPlayed`) captured at match start. */
+  playerRatingsByUid?: Record<string, { elo: number; gamesPlayed: number }>;
   updatedAt: number;
 }
 

@@ -6,6 +6,7 @@ import {
   type GameType,
 } from '../../src/games/gameTypes';
 import {
+  INITIAL_ELO,
   getPirateTitleByCode,
   isPirateTitleCode,
   type PirateTitleCode,
@@ -18,7 +19,10 @@ import {
   type SpecialRuleId,
 } from '../../src/services/accountProtocol';
 import { MAX_REACTIONS_PER_ROUND } from '../../src/utils/handHelpers';
-import { SOLO_ABANDON_ELO_LOSS_SCALE } from '../../src/utils/soloAbandonPenalty';
+import {
+  computeSoloAbandonEloLoss,
+  SOLO_ABANDON_ELO_LOSS_SCALE,
+} from '../../src/utils/soloAbandonPenalty';
 import {
   extractMentionedUids,
   getChatBurstCooldownRemainingMs,
@@ -132,6 +136,8 @@ export interface ServerRoomState {
   playerTitlesByGameByUid?: Record<string, Partial<Record<GameType, PirateTitleCode>>>;
   /** Server-private snapshot of active per-profile special rules by room uid. */
   memberSpecialRulesByUid?: Record<string, SpecialRuleId[]>;
+  /** Server-private per-seat D1 rating snapshot (`elo` + `gamesPlayed`) captured at match start. */
+  playerRatingsByUid?: Record<string, { elo: number; gamesPlayed: number }>;
   /** Ranked-match snapshot captured at match start (decides ELO/leaderboard eligibility). */
   matchRanked?: boolean;
   matchParticipants?: Record<string, { accountUserId?: string; isInitialBot: boolean }>;
@@ -1092,6 +1098,9 @@ export function applyClientAction(params: {
         if (state.memberSpecialRulesByUid) {
           delete state.memberSpecialRulesByUid[targetId];
         }
+        if (state.playerRatingsByUid) {
+          delete state.playerRatingsByUid[targetId];
+        }
         state.pastLobbyMembers = pruneRecordToLimit(
           {
             ...(state.pastLobbyMembers ?? {}),
@@ -1326,6 +1335,9 @@ export function applyClientAction(params: {
       }
       if (state.memberSpecialRulesByUid) {
         delete state.memberSpecialRulesByUid[uid];
+      }
+      if (state.playerRatingsByUid) {
+        delete state.playerRatingsByUid[uid];
       }
       state.rules = adapter.adjustRulesForLobbyCount(state.rules, state.lobbyPlayers.length);
       if (state.hostUid === uid) {
@@ -2063,6 +2075,39 @@ export function buildClientRoomSnapshot(
       ? { ...state.reactionCountsByUid }
       : {};
 
+  let soloAbandonEloLoss: number | undefined;
+  if (
+    state.status === 'PLAYING' &&
+    state.match &&
+    state.matchRanked &&
+    !adapter.isGameOver(state.match) &&
+    viewerUid === state.hostUid
+  ) {
+    const participants = state.matchParticipants ?? {};
+    const humanEntries = Object.entries(participants).filter(([, info]) => !info.isInitialBot);
+    const botCount = Object.values(participants).filter((info) => info.isInitialBot).length;
+    if (
+      humanEntries.length === 1 &&
+      humanEntries[0][0] === viewerUid &&
+      Boolean(humanEntries[0][1].accountUserId) &&
+      botCount >= RANKED_SOLO_MIN_BOTS
+    ) {
+      const rating = state.playerRatingsByUid?.[viewerUid];
+      const botElo = getBotDifficultyElo(state.rules.botDifficulty, adapter.gameType);
+      const luckContext = adapter.getMatchLuckContext?.(state.rules);
+      const loss = computeSoloAbandonEloLoss({
+        humanElo: rating?.elo ?? INITIAL_ELO,
+        humanGamesPlayed: rating?.gamesPlayed ?? 0,
+        botCount,
+        botElo,
+        luckContext,
+      });
+      if (loss > 0) {
+        soloAbandonEloLoss = loss;
+      }
+    }
+  }
+
   return {
     roomCode: state.roomCode,
     hostUid: state.hostUid,
@@ -2081,6 +2126,7 @@ export function buildClientRoomSnapshot(
       ? { playerTitlesByUid: { ...state.playerTitlesByUid } }
       : {}),
     ...(state.status === 'PLAYING' && state.matchRanked ? { isRankedMatch: true } : {}),
+    ...(soloAbandonEloLoss !== undefined ? { soloAbandonEloLoss } : {}),
     ...(state.status === 'PLAYING' &&
     state.matchRanked &&
     state.match &&

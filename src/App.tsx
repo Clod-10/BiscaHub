@@ -2805,6 +2805,7 @@ export default function App() {
               hostUid={onlineRoom?.hostUid}
               offlineUids={onlineRoom?.offlineUids}
               isRankedMatch={Boolean(onlineRoom?.isRankedMatch)}
+              soloAbandonEloLoss={onlineRoom?.soloAbandonEloLoss}
               matchEloUpdates={onlineRoom?.matchEloUpdates}
               verifiedAccountsByUid={activeVerifiedAccountsByUid}
               creatorUids={activeCreatorUids}
@@ -2856,6 +2857,7 @@ export default function App() {
               hostUid={onlineRoom?.hostUid}
               offlineUids={onlineRoom?.offlineUids}
               isRankedMatch={Boolean(onlineRoom?.isRankedMatch)}
+              soloAbandonEloLoss={onlineRoom?.soloAbandonEloLoss}
               matchEloUpdates={onlineRoom?.matchEloUpdates}
               verifiedAccountsByUid={activeVerifiedAccountsByUid}
               creatorUids={activeCreatorUids}

@@ -30,6 +30,8 @@ export interface MatchLuckContext {
   initialCards?: number;
   /** Tressette target score (31 | 51 | 71 | 101, default 71). Higher target = more hands & less variance. */
   tressetteTargetScore?: number;
+  /** Briscola a 5 target score (3 | 4 | 5 | 6, default 4). Higher target = more hands & less variance. */
+  briscolaTargetScore?: number;
 }
 
 export interface EloUpdateResult {
@@ -310,7 +312,19 @@ export function computeMatchLuckWeight(context?: MatchLuckContext | null): numbe
         : Math.min(1.15, 1 + ((target - 71) / 30) * 0.15);
   }
 
-  const raw = livesFactor * cardsFactor * tressetteTargetFactor;
+  let briscolaTargetFactor = 1;
+  if (
+    typeof context.briscolaTargetScore === 'number' &&
+    Number.isFinite(context.briscolaTargetScore)
+  ) {
+    const target = Math.max(3, Math.min(6, Math.round(context.briscolaTargetScore)));
+    briscolaTargetFactor =
+      target <= 4
+        ? 0.85 + (target - 3) * 0.15
+        : Math.min(1.2, 1 + (target - 4) * 0.1);
+  }
+
+  const raw = livesFactor * cardsFactor * tressetteTargetFactor * briscolaTargetFactor;
   return round2(Math.max(MIN_LUCK_WEIGHT, Math.min(MAX_LUCK_WEIGHT, raw)));
 }
 

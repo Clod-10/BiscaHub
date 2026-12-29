@@ -40,6 +40,7 @@ import {
 } from './roomLogic';
 import { parseFcmServiceAccount } from './fcm';
 import { biscaServerAdapter } from './games/biscaAdapter';
+import { briscolaServerAdapter } from './games/briscolaAdapter';
 import { tressetteServerAdapter } from './games/tressetteAdapter';
 import { getServerGameAdapter, isServerGameRegistered } from './games/registry';
 import {
@@ -1575,14 +1576,14 @@ describe('Anti-cheat projection & full server-authoritative match flow', () => {
 });
 
 describe('Server game adapter & registry', () => {
-  it('resolves registered adapters for bisca & tressette_perdere and falls back safely for legacy/unimplemented games', () => {
+  it('resolves registered adapters for bisca, tressette_perdere & briscola_chiamata and falls back safely for legacy rooms', () => {
     assert.equal(getServerGameAdapter('bisca'), biscaServerAdapter);
     assert.equal(getServerGameAdapter(undefined), biscaServerAdapter);
     assert.equal(getServerGameAdapter('tressette_perdere'), tressetteServerAdapter);
-    assert.equal(getServerGameAdapter('briscola_chiamata'), biscaServerAdapter);
+    assert.equal(getServerGameAdapter('briscola_chiamata'), briscolaServerAdapter);
     assert.equal(isServerGameRegistered('bisca'), true);
     assert.equal(isServerGameRegistered('tressette_perdere'), true);
-    assert.equal(isServerGameRegistered('briscola_chiamata'), false);
+    assert.equal(isServerGameRegistered('briscola_chiamata'), true);
   });
 
   it('ignores late game-specific actions in LOBBY and computes /poll status via adapter', () => {
@@ -1699,16 +1700,17 @@ describe('Server game adapter & registry', () => {
     });
     assert.equal(guestAttempt.ok, false);
 
-    // Unimplemented game (Briscola a chiamata) is rejected cleanly
-    const unimplemented = applyClientAction({
+    // Switching to registered Briscola a 5 in LOBBY succeeds (with <= 5 seats) and resets rules to Briscola defaults
+    const toBriscola = applyClientAction({
       state,
       uid: 'pirate_host_0001',
       msg: { type: 'set_game_type', gameType: 'briscola_chiamata' },
       connectedUids: connected,
       nowMs: t0 + 300,
     });
-    assert.equal(unimplemented.ok, false);
-    assert.equal(state.gameType, 'bisca');
+    assert.equal(toBriscola.ok, true);
+    assert.equal(state.gameType, 'briscola_chiamata');
+    assert.equal('allowSelfCall' in state.rules ? state.rules.allowSelfCall : null, false);
 
     // Host switching to registered Tressette in LOBBY succeeds and preserves shared rules
     const toTressette = applyClientAction({

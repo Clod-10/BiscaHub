@@ -137,6 +137,7 @@ export interface TressetteTableProps {
   hostUid?: string;
   offlineUids?: readonly string[];
   isRankedMatch?: boolean;
+  soloAbandonEloLoss?: number;
   matchEloUpdates?: Record<string, RealtimePlayerEloDelta>;
   verifiedAccountsByUid?: Record<string, string>;
   creatorUids?: readonly string[];
@@ -186,6 +187,7 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
   hostUid,
   offlineUids,
   isRankedMatch = false,
+  soloAbandonEloLoss,
   matchEloUpdates,
   verifiedAccountsByUid,
   creatorUids,
@@ -317,19 +319,19 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
     name: string;
   } | null>(null);
   const [confirmLeaveOpen, setConfirmLeaveOpen] = useState(false);
-  const soloAbandonPenaltyWarning = useMemo(() => {
+  const soloAbandonStatus = useMemo(() => {
     if (!isOnline || !isRankedMatch || !isHost || match.phase === 'GAME_OVER') {
-      return false;
+      return { isPenalizable: false as const, reason: undefined };
     }
     const humanPlayers = match.players.filter((p) => !p.isBot);
     const botPlayers = match.players.filter((p) => p.isBot);
     if (humanPlayers.length !== 1 || humanPlayers[0].id !== humanId) {
-      return false;
+      return { isPenalizable: false as const, reason: undefined };
     }
     if (botPlayers.length < RANKED_SOLO_MIN_BOTS) {
-      return false;
+      return { isPenalizable: false as const, reason: undefined };
     }
-    return evaluateTressetteSoloAbandonStatus(match, humanId).isPenalizable;
+    return evaluateTressetteSoloAbandonStatus(match, humanId);
   }, [isOnline, isRankedMatch, isHost, match, humanId]);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [lastCompletedTrick, setLastCompletedTrick] = useState<{
@@ -3725,7 +3727,9 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
         isOpen={confirmLeaveOpen}
         isOnline={isOnline}
         isHost={isHost}
-        soloAbandonPenaltyWarning={soloAbandonPenaltyWarning}
+        soloAbandonPenaltyWarning={soloAbandonStatus.isPenalizable}
+        soloAbandonEloLoss={soloAbandonEloLoss}
+        soloAbandonReason={soloAbandonStatus.reason}
         onCancel={() => setConfirmLeaveOpen(false)}
         onConfirm={() => {
           setConfirmLeaveOpen(false);

@@ -43,6 +43,7 @@ import { sendFcmDataPush } from './fcm';
 import {
   getCreatorUserIds,
   getLifetimeTitlesByGameForUserIds,
+  getPlayerRatingSnapshotsForUserIds,
   getSpecialRulesForUserIds,
 } from './auth/accountStore';
 import {
@@ -780,15 +781,18 @@ export class BiscaRoomDO extends DurableObject<WorkerEnv> {
       try {
         const accountIds = Object.values(state.verifiedAccountsByUid);
         const activeGameType = getServerGameAdapter(state.gameType).gameType;
-        const [rulesByUserId, creatorAccountIds, titlesByGameByUserId] = await Promise.all([
-          getSpecialRulesForUserIds(this.env.DB, accountIds),
-          getCreatorUserIds(this.env.DB, accountIds),
-          getLifetimeTitlesByGameForUserIds(this.env.DB, accountIds),
-        ]);
+        const [rulesByUserId, creatorAccountIds, titlesByGameByUserId, ratingsByUserId] =
+          await Promise.all([
+            getSpecialRulesForUserIds(this.env.DB, accountIds),
+            getCreatorUserIds(this.env.DB, accountIds),
+            getLifetimeTitlesByGameForUserIds(this.env.DB, accountIds),
+            getPlayerRatingSnapshotsForUserIds(this.env.DB, accountIds, activeGameType),
+          ]);
         const refreshed: Record<string, SpecialRuleId[]> = {};
         const refreshedCreatorUids: string[] = [];
         const refreshedTitles: Record<string, PirateTitleCode> = {};
         const refreshedTitlesByGame: Record<string, Partial<Record<GameType, PirateTitleCode>>> = {};
+        const refreshedRatings: Record<string, { elo: number; gamesPlayed: number }> = {};
         for (const [memberUid, accountUserId] of Object.entries(state.verifiedAccountsByUid)) {
           const rules = rulesByUserId[accountUserId];
           if (rules && rules.length > 0) {
@@ -803,11 +807,16 @@ export class BiscaRoomDO extends DurableObject<WorkerEnv> {
           if (titleCode) {
             refreshedTitles[memberUid] = titleCode;
           }
+          const rating = ratingsByUserId[accountUserId];
+          if (rating) {
+            refreshedRatings[memberUid] = rating;
+          }
         }
         state.memberSpecialRulesByUid = refreshed;
         state.creatorUids = refreshedCreatorUids;
         state.playerTitlesByGameByUid = refreshedTitlesByGame;
         state.playerTitlesByUid = refreshedTitles;
+        state.playerRatingsByUid = refreshedRatings;
         state.lobbyPlayers = state.lobbyPlayers.map((p) => {
           if (p.isBot) return p;
           const nextTitle = refreshedTitles[p.id];

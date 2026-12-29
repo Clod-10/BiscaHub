@@ -1,23 +1,41 @@
 import type { AceDenariChoice, BiscaMatchState, BiscaRules } from '../games/bisca/biscaEngine';
+import type { BriscolaMatchState, BriscolaRules } from '../games/briscola/briscolaEngine';
 import type { TressetteMatchState, TressetteRules } from '../games/tressette/tressetteEngine';
 import type { PirateTitleCode } from '../games/elo';
 import type { GameType } from '../games/gameTypes';
 import type { AbandonVerdict } from './accountProtocol';
 import type { RoomChatMetaSnapshot } from '../utils/liveChat';
 
-export type RealtimeGameRules = BiscaRules | TressetteRules;
-export type RealtimeMatchState = BiscaMatchState | TressetteMatchState;
+export type RealtimeGameRules = BiscaRules | TressetteRules | BriscolaRules;
+export type RealtimeMatchState = BiscaMatchState | TressetteMatchState | BriscolaMatchState;
+
+export function isBriscolaRules(
+  rules: RealtimeGameRules | Partial<RealtimeGameRules> | null | undefined
+): rules is BriscolaRules {
+  return Boolean(rules && 'allowSelfCall' in rules && typeof rules.allowSelfCall === 'boolean');
+}
 
 export function isTressetteRules(
   rules: RealtimeGameRules | Partial<RealtimeGameRules> | null | undefined
 ): rules is TressetteRules {
-  return Boolean(rules && 'targetScore' in rules && typeof rules.targetScore === 'number');
+  return Boolean(
+    rules &&
+      'targetScore' in rules &&
+      typeof rules.targetScore === 'number' &&
+      !('allowSelfCall' in rules)
+  );
 }
 
 export function isBiscaRules(
   rules: RealtimeGameRules | Partial<RealtimeGameRules> | null | undefined
 ): rules is BiscaRules {
   return Boolean(rules && 'initialLives' in rules && typeof rules.initialLives === 'number');
+}
+
+export function isBriscolaMatchState(
+  match: RealtimeMatchState | null | undefined
+): match is BriscolaMatchState {
+  return Boolean(match && 'gameType' in match && match.gameType === 'briscola_chiamata');
 }
 
 export function isTressetteMatchState(
@@ -29,7 +47,13 @@ export function isTressetteMatchState(
 export function isBiscaMatchState(
   match: RealtimeMatchState | null | undefined
 ): match is BiscaMatchState {
-  return Boolean(match && !('gameType' in match && match.gameType === 'tressette_perdere'));
+  return Boolean(
+    match &&
+      !(
+        'gameType' in match &&
+        (match.gameType === 'tressette_perdere' || match.gameType === 'briscola_chiamata')
+      )
+  );
 }
 
 export interface LobbyPlayer {
@@ -103,6 +127,8 @@ export interface RealtimeRoomSnapshot {
   playerTitlesByUid?: Record<string, PirateTitleCode>;
   /** True while PLAYING a valid ranked match (decided at match start). */
   isRankedMatch?: boolean;
+  /** Exact ELO loss (positive integer) previewed to the solo host if abandoning a losing ranked bot match. */
+  soloAbandonEloLoss?: number;
   /** Per-seat ELO delta computed once a ranked online match finishes (room uid -> delta). */
   matchEloUpdates?: Record<string, RealtimePlayerEloDelta>;
   rules: RealtimeGameRules;
@@ -141,6 +167,10 @@ export type ClientWsMessage =
   | { type: 'leave_room' }
   | { type: 'leave_game' }
   | { type: 'bid'; value: number; roundIndex: number; turnIndex: number }
+  | { type: 'briscola_bid'; amount: number; roundIndex: number; turnIndex: number }
+  | { type: 'briscola_pass'; roundIndex: number; turnIndex: number }
+  | { type: 'briscola_call_card'; cardId: string; roundIndex: number }
+  | { type: 'briscola_reveal_partner'; roundIndex: number }
   | {
       type: 'play_card';
       cardId: string;

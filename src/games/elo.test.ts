@@ -637,6 +637,21 @@ test('computeMatchLuckWeight scales Tressette targetScore cleanly around default
   );
 });
 
+test('computeMatchLuckWeight scales Briscola targetScore cleanly around default 4 = 1.00', () => {
+  assert.equal(computeMatchLuckWeight({ briscolaTargetScore: 3 }), 0.85);
+  assert.equal(computeMatchLuckWeight({ briscolaTargetScore: 4 }), 1);
+  assert.equal(computeMatchLuckWeight({ briscolaTargetScore: 5 }), 1.1);
+  assert.equal(computeMatchLuckWeight({ briscolaTargetScore: 6 }), 1.2);
+  assert.ok(
+    computeMatchLuckWeight({ briscolaTargetScore: 3 }) <
+      computeMatchLuckWeight({ briscolaTargetScore: 4 }) &&
+      computeMatchLuckWeight({ briscolaTargetScore: 4 }) <
+        computeMatchLuckWeight({ briscolaTargetScore: 5 }) &&
+      computeMatchLuckWeight({ briscolaTargetScore: 5 }) <
+        computeMatchLuckWeight({ briscolaTargetScore: 6 })
+  );
+});
+
 test('Maestro difficulty is ranked-eligible and uses calibrated per-game ELO anchors', () => {
   assert.equal(BOT_DIFFICULTY_ELO.maestro, 2400);
   assert.equal(MAESTRO_BOT_ELO_BY_GAME.bisca, 2400);

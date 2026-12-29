@@ -1,4 +1,5 @@
 import React, { useEffect } from 'react';
+import { AlertTriangle } from 'lucide-react';
 
 export interface ConfirmLeaveModalProps {
   isOpen: boolean;
@@ -6,6 +7,8 @@ export interface ConfirmLeaveModalProps {
   isHost: boolean;
   mode?: 'match' | 'lobby';
   soloAbandonPenaltyWarning?: boolean;
+  soloAbandonEloLoss?: number | null;
+  soloAbandonReason?: string | null;
   onCancel: () => void;
   onConfirm: () => void;
 }
@@ -16,6 +19,8 @@ export const ConfirmLeaveModal: React.FC<ConfirmLeaveModalProps> = ({
   isHost,
   mode = 'match',
   soloAbandonPenaltyWarning = false,
+  soloAbandonEloLoss = null,
+  soloAbandonReason = null,
   onCancel,
   onConfirm,
 }) => {
@@ -43,10 +48,14 @@ export const ConfirmLeaveModal: React.FC<ConfirmLeaveModalProps> = ({
       : 'Stai preparando una partita locale contro i bot: uscendo tornerai alla schermata iniziale.'
     : isOnline
       ? isHost
-        ? 'Sei il capitano della stanza: uscendo riporterai tutta la ciurma in lobby e la partita in corso verrà chiusa.'
+        ? 'Sei il capitano della stanza: uscendo riporterai la ciurma in lobby e la partita in corso verrà chiusa.'
         : 'La partita online è ancora in corso: se esci ora lascerai il tavolo.'
       : 'La partita contro i bot è ancora in corso: uscendo perderai i progressi di questa mano.';
   const stayLabel = isLobby ? 'Resta in lobby' : 'Resta al tavolo';
+  const hasExactLoss =
+    typeof soloAbandonEloLoss === 'number' &&
+    Number.isFinite(soloAbandonEloLoss) &&
+    soloAbandonEloLoss > 0;
 
   return (
     <div
@@ -67,12 +76,29 @@ export const ConfirmLeaveModal: React.FC<ConfirmLeaveModalProps> = ({
         <p className="text-xs sm:text-sm text-[#cbbba0] leading-relaxed">{description}</p>
         {!isLobby && soloAbandonPenaltyWarning && (
           <div
-            className="rounded-lg border border-amber-400/40 bg-amber-500/10 px-3 py-2 text-[11px] sm:text-xs text-amber-200 leading-relaxed"
+            className="rounded-lg border border-red-500/45 bg-red-500/12 px-3 py-2.5 text-left text-[11px] sm:text-xs text-red-100 leading-relaxed flex items-start gap-2.5"
             data-testid="solo-abandon-penalty-warning"
           >
-            <span className="font-semibold text-amber-300">Penalità ELO:</span> stai perdendo
-            questa partita classificata contro i bot. Se esci ora perderai metà dell’ELO previsto
-            per l’ultimo posto.
+            <AlertTriangle className="w-4 h-4 text-red-400 shrink-0 mt-0.5" aria-hidden="true" />
+            <div className="space-y-0.5">
+              <p className="font-semibold text-red-300">Penalità</p>
+              <p className="text-red-100/95">
+                {soloAbandonReason
+                  ? `Stai perdendo questa partita classificata. ${soloAbandonReason}`
+                  : 'Stai perdendo questa partita classificata contro i bot.'}{' '}
+                {hasExactLoss ? (
+                  <>
+                    Se esci ora perderai{' '}
+                    <span className="font-semibold text-red-200">
+                      {Math.round(soloAbandonEloLoss!)} ELO
+                    </span>{' '}
+                    (metà della perdita da ultimo posto).
+                  </>
+                ) : (
+                  'Se esci ora perderai metà dell’ELO previsto per l’ultimo posto.'
+                )}
+              </p>
+            </div>
           </div>
         )}
         <div className="grid grid-cols-2 gap-2.5 pt-1">

@@ -1055,6 +1055,46 @@ export function sendOnlineBid(
   return sendWsPayload(conn, { type: 'bid', value, roundIndex, turnIndex });
 }
 
+export function sendOnlineBriscolaBid(
+  roomCode: string,
+  amount: number,
+  roundIndex: number,
+  turnIndex: number
+): boolean {
+  const conn = getActiveConnForRoom(roomCode);
+  if (!conn) return false;
+  return sendWsPayload(conn, { type: 'briscola_bid', amount, roundIndex, turnIndex });
+}
+
+export function sendOnlineBriscolaPass(
+  roomCode: string,
+  roundIndex: number,
+  turnIndex: number
+): boolean {
+  const conn = getActiveConnForRoom(roomCode);
+  if (!conn) return false;
+  return sendWsPayload(conn, { type: 'briscola_pass', roundIndex, turnIndex });
+}
+
+export function sendOnlineBriscolaCallCard(
+  roomCode: string,
+  cardId: string,
+  roundIndex: number
+): boolean {
+  const conn = getActiveConnForRoom(roomCode);
+  if (!conn) return false;
+  return sendWsPayload(conn, { type: 'briscola_call_card', cardId, roundIndex });
+}
+
+export function sendOnlineBriscolaRevealPartner(
+  roomCode: string,
+  roundIndex: number
+): boolean {
+  const conn = getActiveConnForRoom(roomCode);
+  if (!conn) return false;
+  return sendWsPayload(conn, { type: 'briscola_reveal_partner', roundIndex });
+}
+
 export function sendOnlinePlayCard(
   roomCode: string,
   cardId: string,

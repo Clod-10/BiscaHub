@@ -467,6 +467,48 @@ export async function getLifetimeTitleForUserId(
   return map[userId] ?? null;
 }
 
+/**
+ * Fetches current ELO and ranked games_played for a batch of verified account userIds
+ * for a specific gameType (used for Briscola CALL_CARD ELO-nearest timeout & exact solo abandon preview).
+ */
+export async function getPlayerRatingSnapshotsForUserIds(
+  db: D1Database,
+  userIds: readonly string[],
+  gameType: GameType
+): Promise<Record<string, { elo: number; gamesPlayed: number }>> {
+  const uniqueIds = Array.from(
+    new Set(userIds.filter((id) => typeof id === 'string' && id.trim().length > 0))
+  );
+  if (uniqueIds.length === 0) return {};
+  const placeholders = uniqueIds.map(() => '?').join(', ');
+  const out: Record<string, { elo: number; gamesPlayed: number }> = {};
+  for (const id of uniqueIds) {
+    out[id] = { elo: INITIAL_ELO, gamesPlayed: 0 };
+  }
+  try {
+    const res = await db
+      .prepare(
+        `SELECT user_id, elo, games_played FROM user_game_stats WHERE game_type = ? AND user_id IN (${placeholders})`
+      )
+      .bind(gameType, ...uniqueIds)
+      .all<{ user_id: string; elo: number; games_played: number }>();
+    for (const row of res.results ?? []) {
+      const elo =
+        typeof row.elo === 'number' && Number.isFinite(row.elo)
+          ? Math.round(row.elo)
+          : INITIAL_ELO;
+      const gamesPlayed =
+        typeof row.games_played === 'number' && Number.isFinite(row.games_played)
+          ? Math.max(0, Math.floor(row.games_played))
+          : 0;
+      out[row.user_id] = { elo, gamesPlayed };
+    }
+  } catch {
+    // Fallback safely to default INITIAL_ELO / 0 gamesPlayed
+  }
+  return out;
+}
+
 export async function registerUserPushToken(
   db: D1Database,
   userId: string,

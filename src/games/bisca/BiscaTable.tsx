@@ -163,6 +163,7 @@ interface GameTableProps {
   hostUid?: string;
   offlineUids?: readonly string[];
   isRankedMatch?: boolean;
+  soloAbandonEloLoss?: number;
   matchEloUpdates?: Record<string, RealtimePlayerEloDelta>;
   verifiedAccountsByUid?: Record<string, string>;
   creatorUids?: readonly string[];
@@ -213,6 +214,7 @@ export const GameTable: React.FC<GameTableProps> = ({
   hostUid,
   offlineUids,
   isRankedMatch = false,
+  soloAbandonEloLoss,
   matchEloUpdates,
   verifiedAccountsByUid,
   creatorUids,
@@ -338,19 +340,19 @@ export const GameTable: React.FC<GameTableProps> = ({
     name: string;
   } | null>(null);
   const [confirmLeaveOpen, setConfirmLeaveOpen] = useState(false);
-  const soloAbandonPenaltyWarning = useMemo(() => {
+  const soloAbandonStatus = useMemo(() => {
     if (!isOnline || !isRankedMatch || !isHost || match.phase === 'GAME_OVER') {
-      return false;
+      return { isPenalizable: false as const, reason: undefined };
     }
     const humanPlayers = match.players.filter((p) => !p.isBot);
     const botPlayers = match.players.filter((p) => p.isBot);
     if (humanPlayers.length !== 1 || humanPlayers[0].id !== humanId) {
-      return false;
+      return { isPenalizable: false as const, reason: undefined };
     }
     if (botPlayers.length < RANKED_SOLO_MIN_BOTS) {
-      return false;
+      return { isPenalizable: false as const, reason: undefined };
     }
-    return evaluateBiscaSoloAbandonStatus(match, humanId).isPenalizable;
+    return evaluateBiscaSoloAbandonStatus(match, humanId);
   }, [isOnline, isRankedMatch, isHost, match, humanId]);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [lastCompletedTrick, setLastCompletedTrick] = useState<{
@@ -4282,7 +4284,9 @@ export const GameTable: React.FC<GameTableProps> = ({
         isOpen={confirmLeaveOpen}
         isOnline={isOnline}
         isHost={isHost}
-        soloAbandonPenaltyWarning={soloAbandonPenaltyWarning}
+        soloAbandonPenaltyWarning={soloAbandonStatus.isPenalizable}
+        soloAbandonEloLoss={soloAbandonEloLoss}
+        soloAbandonReason={soloAbandonStatus.reason}
         onCancel={() => setConfirmLeaveOpen(false)}
         onConfirm={() => {
           setConfirmLeaveOpen(false);

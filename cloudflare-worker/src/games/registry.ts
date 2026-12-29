@@ -1,5 +1,6 @@
 import { normalizeGameType, type GameType } from '../../../src/games/gameTypes';
 import { biscaServerAdapter } from './biscaAdapter';
+import { briscolaServerAdapter } from './briscolaAdapter';
 import { tressetteServerAdapter } from './tressetteAdapter';
 import type { RoomMatchState, RoomRules, ServerGameAdapter } from './gameAdapter';
 
@@ -8,6 +9,7 @@ export type RegisteredServerGameAdapter = ServerGameAdapter<RoomRules, RoomMatch
 const REGISTERED_ADAPTERS: Partial<Record<GameType, RegisteredServerGameAdapter>> = {
   bisca: biscaServerAdapter as unknown as RegisteredServerGameAdapter,
   tressette_perdere: tressetteServerAdapter as unknown as RegisteredServerGameAdapter,
+  briscola_chiamata: briscolaServerAdapter as unknown as RegisteredServerGameAdapter,
 };
 
 /**
