@@ -366,6 +366,7 @@ export const BriscolaTable: React.FC<BriscolaTableProps> = ({
         key: string;
         text: string;
         isSolo: boolean;
+        revealedBy: 'manual' | 'card_played' | null;
         expiresAt: number;
       };
   const [decisionBanner, setDecisionBanner] = useState<BriscolaDecisionBanner | null>(null);
@@ -818,6 +819,7 @@ export const BriscolaTable: React.FC<BriscolaTableProps> = ({
         key: `reveal:${match.roundIndex}:${match.isSoloCall ? 'solo' : match.partnerId ?? 'unknown'}`,
         text,
         isSolo: match.isSoloCall,
+        revealedBy: match.partnerRevealedBy ?? null,
         expiresAt,
       };
     };
@@ -884,15 +886,19 @@ export const BriscolaTable: React.FC<BriscolaTableProps> = ({
       prev.roundIndex === match.roundIndex &&
       match.auctionBid !== null
     ) {
-      setNowMs(now);
-      setDecisionBanner({
-        kind: 'auction_won',
-        key: `auction_won:${match.roundIndex}:${match.callerId ?? ''}:${match.auctionBid}`,
-        callerName,
-        auctionBid: match.auctionBid,
-        isHumanCaller: match.callerId === humanPlayer.id,
-        expiresAt: now + BID_BALANCE_BANNER_DURATION_MS,
-      });
+      if (caller?.isBot) {
+        setNowMs(now);
+        setDecisionBanner({
+          kind: 'auction_won',
+          key: `auction_won:${match.roundIndex}:${match.callerId ?? ''}:${match.auctionBid}`,
+          callerName,
+          auctionBid: match.auctionBid,
+          isHumanCaller: false,
+          expiresAt: now + BID_BALANCE_BANNER_DURATION_MS,
+        });
+      } else {
+        setDecisionBanner(null);
+      }
       return;
     }
 
@@ -4504,11 +4510,26 @@ export const BriscolaTable: React.FC<BriscolaTableProps> = ({
             >
               <div className="inline-flex items-center justify-center gap-1.5 text-[11px] uppercase tracking-widest font-bold text-[#d4a74a]">
                 <Sparkles className="w-3.5 h-3.5 shrink-0" />
-                <span>{decisionBanner.isSolo ? '1vsALL' : 'Socio rivelato'}</span>
+                <span>
+                  {decisionBanner.revealedBy === 'manual'
+                    ? decisionBanner.isSolo
+                      ? '1vsALL · Autorivelato'
+                      : 'Socio autorivelato'
+                    : decisionBanner.isSolo
+                      ? '1vsALL · Carta chiamata'
+                      : 'Carta chiamata giocata'}
+                </span>
               </div>
               <div className="font-display text-lg sm:text-xl font-bold text-[#fdf8ec] leading-snug">
                 {decisionBanner.text}
               </div>
+              <p className="text-xs text-[#e7dac2] leading-snug">
+                {decisionBanner.revealedBy === 'manual'
+                  ? decisionBanner.isSolo
+                    ? 'Si è dichiarato volontariamente prima di giocare la carta.'
+                    : 'È uscito allo scoperto premendo "Rivelati".'
+                  : 'Scoperto giocando la carta chiamata:'}
+              </p>
               {match.calledCard && match.briscolaSuit && (
                 <div className="inline-flex items-center justify-center gap-1.5 rounded-full bg-[#271b0d] border border-[#d4a74a]/60 px-3 py-1 text-xs font-semibold text-[#f5d078]">
                   <SuitEmblem suit={match.briscolaSuit} className="w-3.5 h-3.5 shrink-0" />

@@ -131,8 +131,7 @@ test('trick reactions trigger on trump cut over carico, double carico, mystery p
   assert.ok(banter);
   assert.equal(banter.reason, 'mystery_partner_banter');
   assert.equal(banter.reaction.text, 'Fallo cascà!');
-  assert.notEqual(banter.botId, 'p2');
-  assert.notEqual(banter.botId, 'p3');
+  assert.notEqual(banter.botId, 'p2'); // caller never says Fallo cascà!, secret partner p3 can occasionally bluff
 
   // 4) Cotton (opportunista, chatterRate 0.2) stays silent when rng >= 0.2 and botPersonalities is true
   const onlyCotton = [players[0], players[4]];
@@ -311,8 +310,8 @@ test('contextual mid-trick bot reactions: Chiamo!, Carico!, and Fallo cascà!', 
   assert.equal(falloCascaPicked.reason, 'pressure_secret_partner');
   assert.equal(falloCascaPicked.reaction.text, 'Fallo cascà!');
 
-  // Secret partner (p3) does NOT emit Fallo cascà!
-  const partnerNoFallo = evaluateBriscolaBotPlayReaction({
+  // Secret partner (p3) can occasionally bluff Fallo cascà! pre-reveal (low rng passes 0.20)
+  const partnerBluffFallo = evaluateBriscolaBotPlayReaction({
     tableTrick: [{ playerId: 'p3', card: c('coppe', 10) }],
     playedInRound: [c('coppe', 10)],
     briscolaSuit: 'bastoni',
@@ -325,5 +324,81 @@ test('contextual mid-trick bot reactions: Chiamo!, Carico!, and Fallo cascà!', 
     players,
     rng: () => 0.1,
   });
-  assert.equal(partnerNoFallo, null);
+  assert.ok(partnerBluffFallo);
+  assert.equal(partnerBluffFallo.botId, 'p3');
+  assert.equal(partnerBluffFallo.reason, 'pressure_secret_partner');
+  assert.equal(partnerBluffFallo.reaction.text, 'Fallo cascà!');
+
+  // Secret partner stays quiet when rng is above bluff threshold (0.20)
+  const partnerNoBluff = evaluateBriscolaBotPlayReaction({
+    tableTrick: [{ playerId: 'p3', card: c('coppe', 10) }],
+    playedInRound: [c('coppe', 10)],
+    briscolaSuit: 'bastoni',
+    calledCard: c('bastoni', 2),
+    callerId: 'p2',
+    partnerId: 'p3',
+    isSoloCall: false,
+    partnerRevealed: false,
+    trickIndex: 1,
+    players,
+    rng: () => 0.3,
+  });
+  assert.equal(partnerNoBluff, null);
+
+  // 4) Chiamo! works POST-reveal too as long as calledCard hasn't been played yet
+  const chiamoPostReveal = evaluateBriscolaBotPlayReaction({
+    tableTrick: [{ playerId: 'p2', card: c('bastoni', 5) }],
+    playedInRound: [c('bastoni', 5)],
+    briscolaSuit: 'bastoni',
+    calledCard: c('bastoni', 2),
+    callerId: 'p2',
+    partnerId: 'p3',
+    isSoloCall: false,
+    partnerRevealed: true,
+    trickIndex: 2,
+    players,
+    rng: () => 0.1,
+  });
+  assert.ok(chiamoPostReveal);
+  assert.equal(chiamoPostReveal.botId, 'p2');
+  assert.equal(chiamoPostReveal.reason, 'caller_calls_partner');
+  assert.equal(chiamoPostReveal.reaction.text, 'Chiamo!');
+
+  // Once calledCard is already played, Chiamo! must NOT fire
+  const noChiamoAfterCardPlayed = evaluateBriscolaBotPlayReaction({
+    tableTrick: [{ playerId: 'p2', card: c('bastoni', 5) }],
+    playedInRound: [c('bastoni', 5), c('bastoni', 2)],
+    briscolaSuit: 'bastoni',
+    calledCard: c('bastoni', 2),
+    callerId: 'p2',
+    partnerId: 'p3',
+    isSoloCall: false,
+    partnerRevealed: true,
+    trickIndex: 3,
+    players,
+    rng: () => 0.1,
+  });
+  assert.equal(noChiamoAfterCardPlayed, null);
+
+  // 5) Carico! can come from a WAITING bot (p4) holding Asso di briscola when a teammate plays before it
+  const waitingPlayers = players.map((p) =>
+    p.id === 'p4' ? { ...p, hand: [c('bastoni', 1)] } : p
+  );
+  const waitingCarico = evaluateBriscolaBotPlayReaction({
+    tableTrick: [{ playerId: 'p1', card: c('coppe', 2) }],
+    playedInRound: [c('coppe', 2)],
+    briscolaSuit: 'bastoni',
+    calledCard: c('bastoni', 2),
+    callerId: 'p2',
+    partnerId: 'p3',
+    isSoloCall: false,
+    partnerRevealed: true,
+    trickIndex: 1,
+    players: waitingPlayers,
+    rng: () => 0.1,
+  });
+  assert.ok(waitingCarico);
+  assert.equal(waitingCarico.botId, 'p4');
+  assert.equal(waitingCarico.reason, 'ask_teammate_carico');
+  assert.equal(waitingCarico.reaction.text, 'Carico!');
 });

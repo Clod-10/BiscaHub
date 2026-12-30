@@ -27,6 +27,13 @@ import { BRISCOLA_AWARD_DEFINITIONS } from '../games/briscola/briscolaEngine';
 import { getEloTier } from '../games/elo';
 import { soundFx } from '../utils/sound';
 import {
+  fetchLatestApkRelease,
+  formatAppDisplayVersion,
+  isRemoteReleaseNewer,
+  MANUAL_APP_UPDATE_CHECK_EVENT,
+  type ManualAppUpdateEventDetail,
+} from '../utils/appUpdate';
+import {
   ALL_GAME_TYPES,
   GAME_CATALOG,
   isPlayableGameType,
@@ -133,6 +140,11 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
   const [nickSuccess, setNickSuccess] = useState<string | null>(null);
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [checkingUpdates, setCheckingUpdates] = useState(false);
+  const [updateCheckFeedback, setUpdateCheckFeedback] = useState<{
+    tone: 'ok' | 'info' | 'error';
+    text: string;
+  } | null>(null);
 
   // Creator profile visit beer popup state (auto-triggered for non-Creator visitors)
   const [beerPopupOpen, setBeerPopupOpen] = useState(false);
@@ -250,6 +262,8 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
       setNickError(null);
       setNickSuccess(null);
       setDeleteError(null);
+      setCheckingUpdates(false);
+      setUpdateCheckFeedback(null);
       setBeerPopupOpen(false);
       setBeerStatus('idle');
       setLedgerOpen(false);
@@ -383,6 +397,125 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
       height: 128,
     });
   }, [eloChartOpen, profile, selectedGame, gameSection, eloChartRange]);
+
+  const handleCheckUpdates = async () => {
+    if (checkingUpdates) return;
+    setCheckingUpdates(true);
+    setUpdateCheckFeedback(null);
+    const buildVersion =
+      typeof __BISCAHUB_VERSION__ === 'string' && __BISCAHUB_VERSION__ !== '0.0.0'
+        ? __BISCAHUB_VERSION__
+        : null;
+    try {
+      const bridge =
+        typeof window !== 'undefined'
+          ? (
+              window as unknown as {
+                Capacitor?: {
+                  isNativePlatform?: () => boolean;
+                  Plugins?: {
+                    App?: {
+                      getInfo?: () => Promise<{ version?: string; build?: string }>;
+                    };
+                  };
+                };
+              }
+            ).Capacitor
+          : undefined;
+      const isNativeCapacitor = Boolean(bridge?.isNativePlatform?.());
+
+      if (isNativeCapacitor) {
+        if (typeof navigator !== 'undefined' && !navigator.onLine) {
+          setUpdateCheckFeedback({
+            tone: 'error',
+            text: 'Connessione assente: impossibile controllare gli aggiornamenti.',
+          });
+          return;
+        }
+        let currentVersion = buildVersion ?? '1.0.0';
+        let currentBuildCode: number | null = null;
+        if (bridge?.Plugins?.App?.getInfo) {
+          try {
+            const info = await bridge.Plugins.App.getInfo();
+            if (typeof info?.version === 'string' && info.version.trim().length > 0) {
+              currentVersion = info.version.trim();
+            }
+            const parsedBuild = Number(info?.build);
+            if (Number.isInteger(parsedBuild) && parsedBuild > 0) {
+              currentBuildCode = parsedBuild;
+            }
+          } catch {
+            // Fallback to build-time version
+          }
+        }
+        const remote = await fetchLatestApkRelease();
+        if (!remote) {
+          setUpdateCheckFeedback({
+            tone: 'error',
+            text: 'Impossibile contattare il server aggiornamenti. Riprova.',
+          });
+          return;
+        }
+        if (isRemoteReleaseNewer(currentVersion, currentBuildCode, remote)) {
+          try {
+            sessionStorage.removeItem('biscahub_dismissed_update_v1');
+          } catch {
+            // Ignore storage errors
+          }
+          const detail: ManualAppUpdateEventDetail = { currentVersion, remote };
+          window.dispatchEvent(
+            new CustomEvent<ManualAppUpdateEventDetail>(MANUAL_APP_UPDATE_CHECK_EVENT, {
+              detail,
+            })
+          );
+          setUpdateCheckFeedback({
+            tone: 'info',
+            text: `Disponibile v${remote.version}: apri il banner per aggiornare.`,
+          });
+          return;
+        }
+        setUpdateCheckFeedback({
+          tone: 'ok',
+          text: `App già aggiornata (${formatAppDisplayVersion(currentVersion)}).`,
+        });
+        return;
+      }
+
+      // Web / PWA update check via Service Worker
+      if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+        const reg = await navigator.serviceWorker.getRegistration();
+        if (reg) {
+          await reg.update();
+          if (reg.waiting) {
+            reg.waiting.postMessage({ type: 'SKIP_WAITING' });
+            setUpdateCheckFeedback({
+              tone: 'info',
+              text: 'Aggiornamento trovato: ricarica la pagina per applicarlo.',
+            });
+            return;
+          }
+          if (reg.installing) {
+            setUpdateCheckFeedback({
+              tone: 'info',
+              text: 'Aggiornamento trovato: ricarica la pagina per applicarlo.',
+            });
+            return;
+          }
+        }
+      }
+      setUpdateCheckFeedback({
+        tone: 'ok',
+        text: `Versione web aggiornata (${formatAppDisplayVersion(buildVersion)}).`,
+      });
+    } catch {
+      setUpdateCheckFeedback({
+        tone: 'error',
+        text: 'Errore durante il controllo aggiornamenti. Riprova.',
+      });
+    } finally {
+      setCheckingUpdates(false);
+    }
+  };
 
   if (!userId) return null;
 
@@ -1424,7 +1557,7 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
 
                   {isInOnlineRoom && (
                     <div className="rounded-lg bg-[#231910] border border-[#d4a74a]/30 px-3 py-2 text-[11px] text-[#e7c97f]">
-                      Esci dalla stanza online per cambiare nickname, disconnetterti o eliminare l’account.
+                      Esci dalla stanza online per cambiare username, disconnetterti o eliminare l’account.
                     </div>
                   )}
 
@@ -1434,7 +1567,22 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
                     </div>
                   )}
 
-                  {/* Row 1: Nickname trigger (or inline edit form) */}
+                  {updateCheckFeedback && (
+                    <div
+                      data-testid="profile-update-check-feedback"
+                      className={`rounded-lg border px-3 py-2 text-xs ${
+                        updateCheckFeedback.tone === 'ok'
+                          ? 'bg-[#0f2419] border-[#34d399]/40 text-[#6ee7b7]'
+                          : updateCheckFeedback.tone === 'info'
+                            ? 'bg-[#2a1d0d] border-[#d4a74a]/50 text-[#f5d078]'
+                            : 'bg-[#2a1212] border-[#f87171]/40 text-[#fca5a5]'
+                      }`}
+                    >
+                      {updateCheckFeedback.text}
+                    </div>
+                  )}
+
+                  {/* Row 1: Change username + Check updates (or inline edit form) */}
                   {editingNick ? (
                     <form
                       onSubmit={(e) => void handleSubmitNickname(e)}
@@ -1445,7 +1593,7 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
                           htmlFor="profile-nickname-input"
                           className="block text-xs font-medium text-[#cbbba0] mb-1"
                         >
-                          Nuovo nickname ({NICKNAME_MIN_LENGTH}–{NICKNAME_MAX_LENGTH} caratteri)
+                          Nuovo username ({NICKNAME_MIN_LENGTH}–{NICKNAME_MAX_LENGTH} caratteri)
                         </label>
                         <input
                           id="profile-nickname-input"
@@ -1490,36 +1638,45 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
                       </div>
                     </form>
                   ) : (
-                    <button
-                      type="button"
-                      disabled={busy || nickCooldownActive || isInOnlineRoom}
-                      data-testid="profile-change-nickname-btn"
-                      onClick={() => {
-                        setNickDraft(profile.user.nickname);
-                        setNickError(null);
-                        setNickSuccess(null);
-                        setConfirmDeleteOpen(false);
-                        setEditingNick(true);
-                      }}
-                      title={
-                        isInOnlineRoom
-                          ? 'Esci dalla stanza online per cambiare nickname'
-                          : nickCooldownActive && nextNickChangeAt
-                            ? `Prossimo cambio disponibile dal ${formatItalianDate(nextNickChangeAt)}`
-                            : 'Modifica il tuo nickname'
-                      }
-                      className="w-full min-h-[44px] flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl border border-[#d4a74a]/35 bg-[#110c09] text-left hover:bg-[#20160f] hover:border-[#d4a74a]/55 disabled:opacity-45 disabled:cursor-not-allowed transition-colors cursor-pointer"
-                    >
-                      <span className="inline-flex items-center gap-2 text-xs font-semibold text-[#f5d078]">
+                    <div className="grid grid-cols-2 gap-2.5">
+                      <button
+                        type="button"
+                        disabled={busy || nickCooldownActive || isInOnlineRoom}
+                        data-testid="profile-change-nickname-btn"
+                        onClick={() => {
+                          setNickDraft(profile.user.nickname);
+                          setNickError(null);
+                          setNickSuccess(null);
+                          setConfirmDeleteOpen(false);
+                          setEditingNick(true);
+                        }}
+                        title={
+                          isInOnlineRoom
+                            ? 'Esci dalla stanza online per cambiare username'
+                            : nickCooldownActive && nextNickChangeAt
+                              ? `Prossimo cambio disponibile dal ${formatItalianDate(nextNickChangeAt)}`
+                              : 'Modifica il tuo username'
+                        }
+                        className="min-h-[44px] inline-flex items-center justify-center gap-1.5 sm:gap-2 px-2.5 sm:px-3 py-2.5 rounded-xl border border-[#d4a74a]/35 bg-[#110c09] text-[11px] sm:text-xs font-semibold text-[#f5d078] hover:bg-[#20160f] hover:border-[#d4a74a]/55 disabled:opacity-45 disabled:cursor-not-allowed transition-colors cursor-pointer whitespace-nowrap"
+                      >
                         <Edit3 className="w-3.5 h-3.5 shrink-0" />
-                        Cambia nickname
-                      </span>
-                      <span className="text-[11px] font-mono-num text-[#9e8d73] truncate">
-                        {nickCooldownActive && nextNickChangeAt
-                          ? `Dal ${formatItalianDate(nextNickChangeAt)}`
-                          : profile.user.nickname}
-                      </span>
-                    </button>
+                        <span>Cambia username</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={checkingUpdates}
+                        data-testid="profile-check-updates-btn"
+                        onClick={() => void handleCheckUpdates()}
+                        title="Controlla se è disponibile un aggiornamento"
+                        className="min-h-[44px] inline-flex items-center justify-center gap-1.5 sm:gap-2 px-2.5 sm:px-3 py-2.5 rounded-xl border border-white/15 bg-[#110c09] text-[11px] sm:text-xs font-medium text-[#e6dac3] hover:bg-white/10 hover:border-[#d4a74a]/45 disabled:opacity-50 disabled:cursor-wait transition-colors cursor-pointer whitespace-nowrap"
+                      >
+                        <RefreshCw
+                          className={`w-3.5 h-3.5 shrink-0 ${checkingUpdates ? 'animate-spin' : ''}`}
+                        />
+                        <span>{checkingUpdates ? 'Controllo...' : 'Check updates'}</span>
+                      </button>
+                    </div>
                   )}
 
                   {/* Row 2: Symmetric 2-column action bar (Logout + Delete Account) */}

@@ -132,7 +132,7 @@ export const BriscolaHistoryDrawer: React.FC<BriscolaHistoryDrawerProps> = React
                         {entry.partnerRevealedBy === 'manual' &&
                           typeof entry.partnerRevealedTrickIndex === 'number' && (
                             <span className="ml-1 text-[#f5d078]">
-                              · Rivelato alla presa {entry.partnerRevealedTrickIndex + 1}
+                              · Autorivelato alla presa {entry.partnerRevealedTrickIndex + 1}
                             </span>
                           )}
                       </div>

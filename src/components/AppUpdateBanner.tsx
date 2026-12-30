@@ -4,7 +4,9 @@ import {
   fetchLatestApkRelease,
   formatDownloadProgressText,
   isRemoteReleaseNewer,
+  MANUAL_APP_UPDATE_CHECK_EVENT,
   type LatestApkReleaseInfo,
+  type ManualAppUpdateEventDetail,
 } from '../utils/appUpdate';
 
 interface CapacitorAppInfo {
@@ -266,6 +268,36 @@ export const AppUpdateBanner: React.FC = () => {
     };
   }, [isNativeCapacitor, resumeInstallIfPermitted, runCheck, updaterPlugin]);
 
+  useEffect(() => {
+    if (!isNativeCapacitor) return;
+    const onManualUpdate = (ev: Event) => {
+      const detail = (ev as CustomEvent<ManualAppUpdateEventDetail>).detail;
+      if (!detail?.remote) return;
+      try {
+        sessionStorage.removeItem(DISMISSED_UPDATE_SESSION_KEY);
+      } catch {
+        // Ignore storage errors
+      }
+      setDismissedVersion(null);
+      setUpdateInfo({
+        currentVersion: detail.currentVersion,
+        remote: detail.remote,
+      });
+      if (
+        phaseRef.current !== 'downloading' &&
+        phaseRef.current !== 'needs_permission' &&
+        phaseRef.current !== 'installing'
+      ) {
+        setPhase('available');
+        setErrorMessage(null);
+      }
+    };
+    window.addEventListener(MANUAL_APP_UPDATE_CHECK_EVENT, onManualUpdate);
+    return () => {
+      window.removeEventListener(MANUAL_APP_UPDATE_CHECK_EVENT, onManualUpdate);
+    };
+  }, [isNativeCapacitor]);
+
   const handleStartNativeUpdate = async () => {
     if (!updateInfo || !updaterPlugin) return;
     setErrorMessage(null);
@@ -349,7 +381,7 @@ export const AppUpdateBanner: React.FC = () => {
       role="dialog"
       aria-label="Aggiornamento disponibile"
       data-testid="app-update-banner"
-      className="fixed inset-x-3 bottom-3 sm:inset-x-auto sm:right-4 sm:bottom-4 z-40 sm:w-full sm:max-w-sm rounded-xl bg-[#19120d]/95 border border-[#d4a74a]/65 p-4 shadow-2xl backdrop-blur-md"
+      className="fixed inset-x-3 bottom-3 sm:inset-x-auto sm:right-4 sm:bottom-4 z-[70] sm:w-full sm:max-w-sm rounded-xl bg-[#19120d]/95 border border-[#d4a74a]/65 p-4 shadow-2xl backdrop-blur-md"
     >
       <div className="flex items-start gap-3">
         <div className="w-9 h-9 rounded-lg bg-[#261b12] border border-[#d4a74a]/45 flex items-center justify-center text-[#f5d078] shrink-0">

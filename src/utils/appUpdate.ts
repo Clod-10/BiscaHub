@@ -3,6 +3,12 @@ export const GITHUB_LATEST_RELEASE_API_URL =
 export const LATEST_APK_DOWNLOAD_URL =
   'https://github.com/Clod-10/BiscaHub/releases/latest/download/BiscaHub.apk';
 export const APP_DISPLAY_VERSION_FALLBACK = '1.8';
+export const MANUAL_APP_UPDATE_CHECK_EVENT = 'biscahub:manual-update-check';
+
+export interface ManualAppUpdateEventDetail {
+  currentVersion: string;
+  remote: LatestApkReleaseInfo;
+}
 
 export function formatAppDisplayVersion(
   buildVersion?: string | null,

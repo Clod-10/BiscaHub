@@ -238,12 +238,16 @@ function refreshBriscolaMatchSchedules(
     prevPhase === 'AUCTION' &&
     match.phase === 'CALL_CARD' &&
     prevRoundIndex === match.roundIndex;
+  const callerSeatForPause = enteredCallCard
+    ? match.players.find((p) => p.id === match.callerId)
+    : undefined;
+  const enteredCallCardForBot = enteredCallCard && Boolean(callerSeatForPause?.isBot);
   const enteredPlayingFromCall =
     prevPhase === 'CALL_CARD' &&
     match.phase === 'PLAYING' &&
     prevRoundIndex === match.roundIndex;
   const triggerDecisionPause = Boolean(
-    options?.triggerDecisionPause || enteredCallCard || enteredPlayingFromCall
+    options?.triggerDecisionPause || enteredCallCardForBot || enteredPlayingFromCall
   );
 
   if (

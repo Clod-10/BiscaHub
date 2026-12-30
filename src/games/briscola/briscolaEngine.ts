@@ -201,7 +201,7 @@ export const BRISCOLA_AWARD_DEFINITIONS: readonly BriscolaAward[] = [
   {
     id: 'ruba_carico',
     label: 'Lupin',
-    description: 'Conquista almeno 25 punti con una carta non di briscola o con una briscola dal 2 al 7 (escluso il 3).',
+    description: 'Conquista almeno 25 punti con una carta non di briscola o con una briscola inferiore al Fante.',
   },
   {
     id: 'briscola_minima',
@@ -1708,7 +1708,7 @@ export function computeBriscolaStandings(
       awards.push({
         id: 'ruba_carico',
         label: 'Lupin',
-        description: `Conquista almeno 25 punti con una carta non di briscola o con una briscola dal 2 al 7 (${s.rubaCaricoCount}x)`,
+        description: `Conquista almeno 25 punti con una carta non di briscola o con una briscola inferiore al Fante (${s.rubaCaricoCount}x)`,
         count: s.rubaCaricoCount,
       });
     }

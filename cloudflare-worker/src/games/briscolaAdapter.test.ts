@@ -158,23 +158,13 @@ describe('briscolaServerAdapter & online Briscola a 5', () => {
     match = state.match as BriscolaMatchState;
     assert.equal(match.phase, 'CALL_CARD');
     assert.equal(match.callerId, openerId);
-    // 5s auction-won pause is active immediately after AUCTION -> CALL_CARD
-    assert.equal(state.bidPauseUntil, t0 + 200 + BID_PAUSE_DURATION_MS);
+    // Human auction winner goes straight to CALL_CARD with zero 5s delay
+    assert.equal(state.bidPauseUntil, null);
 
-    // 1) Normal 2v3 call: ignored while pause is active, accepted after pause expires
+    // 1) Normal 2v3 call: accepted immediately for human caller
     const otherPlayer = match.players.find((p) => p.id !== openerId)!;
     const calledCardId = otherPlayer.hand[0].id;
-    const blockedCall = applyClientAction({
-      state,
-      uid: openerId,
-      msg: { type: 'briscola_call_card', cardId: calledCardId, roundIndex: match.roundIndex },
-      connectedUids: connected,
-      nowMs: t0 + 300,
-    });
-    assert.equal(blockedCall.ok, true);
-    assert.equal((state.match as BriscolaMatchState).phase, 'CALL_CARD');
-
-    const callNowMs = t0 + 200 + BID_PAUSE_DURATION_MS + 100;
+    const callNowMs = t0 + 300;
     const callRes = applyClientAction({
       state,
       uid: openerId,
@@ -358,8 +348,8 @@ describe('briscolaServerAdapter & online Briscola a 5', () => {
     }
     assert.equal(m.phase, 'CALL_CARD');
     assert.equal(m.callerId, openerId);
-    assert.ok(state.bidPauseUntil !== null && state.turnDeadlineAt !== null);
-    assert.ok(state.turnDeadlineAt! > state.bidPauseUntil!);
+    assert.equal(state.bidPauseUntil, null);
+    assert.ok(state.turnDeadlineAt !== null);
 
     // 3) Timeout on CALL_CARD -> automatically calls a legal non-own card using ELO-nearest AI -> enters PLAYING!
     const callerHandIds = new Set(m.players.find((p) => p.id === openerId)!.hand.map((c) => c.id));
@@ -396,7 +386,7 @@ describe('briscolaServerAdapter & online Briscola a 5', () => {
       connectedUids: connected,
       nowMs: t0 + 200,
     });
-    const callAt = t0 + 200 + BID_PAUSE_DURATION_MS + 10;
+    const callAt = t0 + 250;
     m = state.match as BriscolaMatchState;
     const partner = m.players.find((p) => p.id !== openerId)!;
     const calledCardId = partner.hand[0].id;
@@ -408,6 +398,41 @@ describe('briscolaServerAdapter & online Briscola a 5', () => {
       nowMs: callAt,
     });
     assert.equal(state.bidPauseUntil, callAt + BID_PAUSE_DURATION_MS);
+
+    // Also verify bot auction winner DOES trigger the 5s CALL_CARD pause
+    const botLobby = createFivePlayerBriscolaLobby({
+      humans: 1,
+      allowSelfCall: false,
+      turnTimerSeconds: 15,
+    });
+    applyClientAction({
+      state: botLobby.state,
+      uid: 'pirate_u01',
+      msg: { type: 'start_match' },
+      connectedUids: botLobby.connected,
+      nowMs: t0 + 100,
+    });
+    const botMatch = botLobby.state.match as BriscolaMatchState;
+    const botSeat = botMatch.players.find((p) => p.isBot)!;
+    botMatch.turnIndex = botMatch.players.findIndex((p) => p.id === botSeat.id);
+    botLobby.state.nextBotActionAt = t0 + 150;
+    const botBidTick = processServerAlarmTick(botLobby.state, botLobby.connected, t0 + 160);
+    // Keep advancing bots/passing if needed by forcing auction win with 120 bid
+    void botBidTick;
+    const bmNow = botLobby.state.match as BriscolaMatchState;
+    bmNow.phase = 'AUCTION';
+    bmNow.turnIndex = bmNow.players.findIndex((p) => p.id === botSeat.id);
+    bmNow.auction.highestBid = null;
+    bmNow.auction.highestBidderId = null;
+    bmNow.auction.passedPlayerIds = bmNow.players.filter((p) => p.id !== botSeat.id).map((p) => p.id);
+    bmNow.players[bmNow.turnIndex].isBot = true;
+    botLobby.state.nextBotActionAt = t0 + 500;
+    // Call alarm after bot takes forced win (or bid 120 directly via adapter-equivalent state)
+    const botOpenerPassed = processServerAlarmTick(botLobby.state, botLobby.connected, t0 + 510);
+    assert.equal(botOpenerPassed.changed, true);
+    assert.equal((botLobby.state.match as BriscolaMatchState).phase, 'CALL_CARD');
+    assert.equal((botLobby.state.match as BriscolaMatchState).callerId, botSeat.id);
+    assert.equal(botLobby.state.bidPauseUntil, t0 + 510 + BID_PAUSE_DURATION_MS);
 
     // Clear called-card pause and play 4 cards so the partner plays the called card as the 5th card
     const playStart = callAt + BID_PAUSE_DURATION_MS + 10;
