@@ -1003,8 +1003,8 @@ export function chooseBriscolaBotAuctionAction(
   let maxBid: number;
   if (difficulty === 'principiante') {
     // Beginner: poor hand valuation (frequent overbidding or missing strong hands)
-    const biasOverbid = 16.5;
-    const noise = (rng() - 0.5) * 38;
+    const biasOverbid = 19.5;
+    const noise = (rng() - 0.5) * 40;
     maxBid = Math.round(bestHeuristic.safeMaxBid + biasOverbid + traits.auctionBidBias * 0.6 + noise);
   } else if (difficulty === 'intermedio') {
     // Intermedio: decent heuristic with moderate overbid/noise
@@ -1059,7 +1059,7 @@ export function chooseBriscolaBotAuctionAction(
   let raiseBy = 0;
   if (headroom >= 6 && rng() < traits.jumpRaiseTendency) {
     raiseBy = headroom >= 12 && rng() < 0.35 ? 3 : 2;
-  } else if (difficulty === 'principiante' && headroom >= 3 && rng() < 0.4) {
+  } else if (difficulty === 'principiante' && headroom >= 2 && rng() < 0.5) {
     raiseBy = Math.min(headroom, 1 + Math.floor(rng() * 5));
   }
 
@@ -1092,13 +1092,15 @@ export function chooseBriscolaBotCalledCard(
   const traits = getBriscolaPersonalityTraits(actor.name, state.rules.botPersonalities);
   const callableSet = new Set(callable.map((c) => c.id));
 
-  if (difficulty === 'principiante' && rng() < 0.85) {
+  if (difficulty === 'principiante' && rng() < 0.9) {
     // Beginner often calls a suboptimal suit or weaker rank
     const suitCounts = ALL_SUITS.map((s) => ({
       suit: s,
       count: actor.hand.filter((c) => c.suit === s).length,
     })).sort((a, b) => b.count - a.count);
-    const chosenSuit = rng() < 0.65 ? suitCounts[0].suit : suitCounts[1].suit;
+    const roll = rng();
+    const chosenSuit =
+      roll < 0.5 ? suitCounts[0].suit : roll < 0.82 ? suitCounts[1].suit : suitCounts[2].suit;
     const suitCallable = callable.filter((c) => c.suit === chosenSuit);
     if (suitCallable.length > 0) {
       return suitCallable[Math.floor(rng() * suitCallable.length)].id;
@@ -1673,6 +1675,53 @@ function simulateWorldFromMove(params: {
 // MAIN CARD PLAY ENTRYPOINT (3 TIERS + MAESTRO PLACEHOLDER)
 // ============================================================================
 
+function filterNonGiftCandidatesForLowTier(
+  state: BriscolaMatchState,
+  knowledge: BriscolaPublicKnowledge,
+  hand: readonly CardInstance[]
+): readonly CardInstance[] {
+  if (hand.length <= 1) return hand;
+
+  const { viewerId, briscolaSuit, belief, unseenTrumps } = knowledge;
+  const trick = state.tableTrick;
+
+  // When leading: avoid leading a bare off-suit carico while trumps are still unseen
+  if (trick.length === 0) {
+    if (unseenTrumps.length > 0) {
+      const safeLeads = hand.filter(
+        (card) => !(card.suit !== briscolaSuit && isBriscolaCarico(card))
+      );
+      if (safeLeads.length > 0) return safeLeads;
+    }
+    return hand;
+  }
+
+  // When following: never throw a losing carico onto an enemy or uncertain trick
+  const winnerBefore = resolveBriscolaTrickWinner(trick, briscolaSuit);
+  const probWinnerTeammate = belief.teammateProbByPlayerId[winnerBefore.playerId] ?? 0;
+  const isLast = trick.length === BRISCOLA_PLAYER_COUNT - 1;
+  const winnerIsSafeTeammate =
+    probWinnerTeammate >= 0.75 &&
+    (isLast ||
+      (winnerBefore.card.suit === briscolaSuit &&
+        (winnerBefore.card.rank === 1 || winnerBefore.card.rank === 3)));
+
+  if (winnerIsSafeTeammate) {
+    return hand;
+  }
+
+  const safeCards = hand.filter((card) => {
+    if (!isBriscolaCarico(card)) return true;
+    const winnerAfter = resolveBriscolaTrickWinner(
+      [...trick, { playerId: viewerId, card }],
+      briscolaSuit
+    );
+    return winnerAfter.playerId === viewerId;
+  });
+
+  return safeCards.length > 0 ? safeCards : hand;
+}
+
 /**
  * Selects a legal card to play during `PLAYING` for `playerId`.
  * Strictly 100% non-clairvoyant across ALL difficulty levels and personalities.
@@ -1697,34 +1746,49 @@ export function chooseBriscolaBotPlay(
   }
   const traits = getBriscolaPersonalityTraits(actor.name, state.rules.botPersonalities);
 
-  // Principiante (~1000 ELO): weak belief and classic beginner mistakes
+  // Principiante (~1000 ELO): weak belief and clumsy play, but never gifts carichi to the caller
   if (difficulty === 'principiante') {
-    if (rng() < 0.15) {
-      return actor.hand[Math.floor(rng() * actor.hand.length)];
-    }
     const knowledge = buildBriscolaPublicKnowledge(state, playerId, 0.0);
-    let bestCard = actor.hand[0];
-    let bestScore = -Infinity;
-    for (const card of actor.hand) {
-      const h = scoreBriscolaCardHeuristic({ state, knowledge, card, traits });
-      const score = -h * 0.75 + (rng() - 0.5) * 18;
-      if (score > bestScore) {
-        bestScore = score;
-        bestCard = card;
+    const candidates = filterNonGiftCandidatesForLowTier(state, knowledge, actor.hand);
+    if (candidates.length === 1) {
+      return candidates[0];
+    }
+    const { briscolaSuit } = knowledge;
+    const ptsOnTable = getBriscolaTrickPoints(state.tableTrick);
+    // Realistic rookie mistake: needlessly wasting a non-carico trump on an empty/tiny trick
+    if (state.tableTrick.length > 0 && ptsOnTable <= 4 && rng() < 0.28) {
+      const lowTrumps = candidates.filter(
+        (c) => c.suit === briscolaSuit && !isBriscolaCarico(c)
+      );
+      if (lowTrumps.length > 0) {
+        return lowTrumps[Math.floor(rng() * lowTrumps.length)];
       }
     }
-    return bestCard;
+    // Realistic rookie mistake: leading a non-carico trump unnecessarily
+    if (state.tableTrick.length === 0 && rng() < 0.22) {
+      const lowTrumps = candidates.filter(
+        (c) => c.suit === briscolaSuit && !isBriscolaCarico(c)
+      );
+      if (lowTrumps.length > 0) {
+        return lowTrumps[Math.floor(rng() * lowTrumps.length)];
+      }
+    }
+    return candidates[Math.floor(rng() * candidates.length)];
   }
 
-  // Intermedio (~1500 ELO): imperfect heuristic + weak Bayesian belief
+  // Intermedio (~1500 ELO): imperfect heuristic + weak Bayesian belief, never gifts carichi
   if (difficulty === 'intermedio') {
-    if (rng() < 0.75) {
-      return actor.hand[Math.floor(rng() * actor.hand.length)];
-    }
     const knowledge = buildBriscolaPublicKnowledge(state, playerId, 0.12);
-    let bestCard = actor.hand[0];
+    const candidates = filterNonGiftCandidatesForLowTier(state, knowledge, actor.hand);
+    if (candidates.length === 1) {
+      return candidates[0];
+    }
+    if (rng() < 0.75) {
+      return candidates[Math.floor(rng() * candidates.length)];
+    }
+    let bestCard = candidates[0];
     let bestScore = -Infinity;
-    for (const card of actor.hand) {
+    for (const card of candidates) {
       const h = scoreBriscolaCardHeuristic({ state, knowledge, card, traits });
       const score = h * 0.10 + (rng() - 0.5) * (30 + traits.closeCallVariance * 4);
       if (score > bestScore) {

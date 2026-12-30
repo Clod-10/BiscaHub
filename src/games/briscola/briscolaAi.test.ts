@@ -423,3 +423,69 @@ test('empirical 5-player strength & latency: difficile outperforms principiante 
   );
   assert.ok(avgMs < 8, `Expected difficile avg latency < 8ms, got ${avgMs.toFixed(2)}ms (p95=${p95Ms.toFixed(2)}ms)`);
 });
+
+test('principiante and intermedio defenders never gift carichi to a winning caller when holding non-carichi, while partner can still feed', () => {
+  const base = createBriscolaMatch(makePlayers(), { allowSelfCall: false }, makeSeededRng(303));
+  const callerTrumpTrick: BriscolaMatchState = {
+    ...base,
+    phase: 'PLAYING',
+    trickIndex: 2,
+    callerId: 'p1',
+    partnerId: 'p5',
+    isSoloCall: false,
+    partnerRevealed: false,
+    auctionBid: 70,
+    calledCard: c('bastoni', 3),
+    briscolaSuit: 'bastoni',
+    tableTrick: [
+      { playerId: 'p1', card: c('bastoni', 1) },
+      { playerId: 'p2', card: c('coppe', 4) },
+    ],
+    playedInRound: [c('bastoni', 1), c('coppe', 4)],
+    players: [
+      { ...base.players[0], hand: [c('bastoni', 10), c('coppe', 2), c('spade', 2), c('denari', 2), c('spade', 5), c('denari', 5)] },
+      { ...base.players[1], hand: [c('coppe', 6), c('coppe', 7), c('spade', 6), c('spade', 7), c('denari', 6), c('denari', 7)] },
+      { ...base.players[2], hand: [c('coppe', 1), c('spade', 3), c('denari', 4), c('coppe', 5), c('spade', 4), c('denari', 7)] },
+      { ...base.players[3], hand: [c('coppe', 8), c('coppe', 9), c('spade', 8), c('spade', 9), c('denari', 8), c('denari', 9)] },
+      { ...base.players[4], hand: [c('bastoni', 3), c('coppe', 1), c('denari', 5), c('spade', 5), c('coppe', 9), c('denari', 9)] },
+    ],
+  };
+
+  const callerNonTrumpTrick: BriscolaMatchState = {
+    ...callerTrumpTrick,
+    tableTrick: [
+      { playerId: 'p1', card: c('spade', 1) },
+      { playerId: 'p2', card: c('spade', 4) },
+    ],
+    playedInRound: [c('spade', 1), c('spade', 4)],
+  };
+
+  for (const diff of ['principiante', 'intermedio'] as BotDifficulty[]) {
+    for (let i = 0; i < 200; i++) {
+      const rng1 = makeSeededRng(1000 + i * 17);
+      const pick1 = chooseBriscolaBotPlay(callerTrumpTrick, 'p3', diff, rng1);
+      assert.ok(
+        pick1.id !== 'coppe-1' && pick1.id !== 'spade-3',
+        `${diff} defender gifted carico ${pick1.id} onto caller trump trick on trial ${i}`
+      );
+
+      const rng2 = makeSeededRng(5000 + i * 19);
+      const pick2 = chooseBriscolaBotPlay(callerNonTrumpTrick, 'p3', diff, rng2);
+      assert.ok(
+        pick2.id !== 'coppe-1' && pick2.id !== 'spade-3',
+        `${diff} defender gifted carico ${pick2.id} onto caller non-trump trick on trial ${i}`
+      );
+    }
+  }
+
+  // Secret partner (p5) holding bastoni-3 (called card) and coppe-1 CAN still feed coppe-1 when caller leads bastoni-1
+  let partnerFed = false;
+  for (let i = 0; i < 60; i++) {
+    const pick = chooseBriscolaBotPlay(callerTrumpTrick, 'p5', 'principiante', makeSeededRng(9000 + i * 7));
+    if (pick.id === 'coppe-1') {
+      partnerFed = true;
+      break;
+    }
+  }
+  assert.equal(partnerFed, true, 'Secret partner should still be allowed to feed a carico onto caller trump Ace');
+});

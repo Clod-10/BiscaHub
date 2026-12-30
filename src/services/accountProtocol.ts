@@ -167,6 +167,7 @@ export interface BriscolaStatsDetails {
   avgAuctionBid: number;
   timesPartner: number;
   soloWins: number;
+  timesLast: number;
 }
 
 export interface EloHistoryPoint {
@@ -353,6 +354,7 @@ export interface OfflineMatchStatsRequest {
     auctionBidSum: number;
     timesPartner: number;
     soloWins: number;
+    isLast?: boolean;
   };
   badges?: Record<string, number>;
 }

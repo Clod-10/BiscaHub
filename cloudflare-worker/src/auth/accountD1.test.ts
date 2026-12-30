@@ -16,7 +16,7 @@ import {
   setUserNickname,
   upsertUserByGoogleSub,
 } from './accountStore';
-import { recordRankedOnlineMatch } from './statsStore';
+import { recordOfflineMatchStats, recordRankedOnlineMatch } from './statsStore';
 import { handleAccountHttpRequest, resetAccountHttpRateLimitsForTest } from './authRouter';
 import { resolveFcmAndroidTtl } from '../fcm';
 import type { WorkerEnv } from '../BiscaRoomDO';
@@ -72,6 +72,7 @@ interface MockBadgeRow {
 function createMockD1() {
   const users = new Map<string, MockUserRow>();
   const stats = new Map<string, MockStatsRow>();
+  const offlineStats = new Map<string, MockStatsRow & { bot_difficulty: string }>();
   const badges = new Map<string, MockBadgeRow>();
   const recordedMatches = new Set<string>();
   const profileRules: Array<{ google_sub: string; rule_id: string; enabled: number }> = [];
@@ -682,7 +683,82 @@ function createMockD1() {
         prev.bisca_rounds_played += Number(args[7 + offset]);
         prev.bisca_exact_bids += Number(args[8 + offset]);
         prev.bisca_lives_lost += Number(args[9 + offset]);
+        prev.tressette_hands_played += Number(args[10 + offset]);
+        prev.tressette_points_total += Number(args[11 + offset]);
+        prev.tressette_cappotti_made += Number(args[12 + offset]);
+        prev.tressette_cappotti_suffered += Number(args[13 + offset]);
+        prev.tressette_times_last += Number(args[14 + offset]);
+        prev.briscola_auctions_won += Number(args[15 + offset]);
+        prev.briscola_auctions_succeeded += Number(args[16 + offset]);
+        prev.briscola_auction_bid_sum += Number(args[17 + offset]);
+        prev.briscola_times_partner += Number(args[18 + offset]);
+        prev.briscola_solo_wins += Number(args[19 + offset]);
         prev.updated_at = Number(args[20 + offset]);
+      }
+      return { results: [] };
+    }
+    if (q.startsWith('SELECT current_win_streak, best_win_streak FROM user_offline_stats')) {
+      const key = `${String(args[0])}:${String(args[1])}:${String(args[2])}`;
+      const row = offlineStats.get(key);
+      return {
+        results: row
+          ? [{ current_win_streak: row.current_win_streak, best_win_streak: row.best_win_streak }]
+          : [],
+      };
+    }
+    if (q.startsWith('INSERT INTO user_offline_stats')) {
+      const userId = String(args[0]);
+      if (!users.has(userId)) {
+        throw new Error(`FOREIGN KEY constraint failed: users(${userId})`);
+      }
+      const gameType = String(args[1]);
+      const botDifficulty = String(args[2]);
+      const key = `${userId}:${gameType}:${botDifficulty}`;
+      const prev = offlineStats.get(key);
+      if (!prev) {
+        offlineStats.set(key, {
+          user_id: userId,
+          game_type: gameType,
+          bot_difficulty: botDifficulty,
+          elo: 0,
+          games_played: 1,
+          wins: Number(args[3]),
+          current_win_streak: Number(args[4]),
+          best_win_streak: Number(args[5]),
+          bisca_rounds_played: Number(args[6]),
+          bisca_exact_bids: Number(args[7]),
+          bisca_lives_lost: Number(args[8]),
+          tressette_hands_played: Number(args[9]),
+          tressette_points_total: Number(args[10]),
+          tressette_cappotti_made: Number(args[11]),
+          tressette_cappotti_suffered: Number(args[12]),
+          tressette_times_last: Number(args[13]),
+          briscola_auctions_won: Number(args[14]),
+          briscola_auctions_succeeded: Number(args[15]),
+          briscola_auction_bid_sum: Number(args[16]),
+          briscola_times_partner: Number(args[17]),
+          briscola_solo_wins: Number(args[18]),
+          updated_at: Number(args[19]),
+        });
+      } else {
+        prev.games_played += 1;
+        prev.wins += Number(args[3]);
+        prev.current_win_streak = Number(args[4]);
+        prev.best_win_streak = Math.max(prev.best_win_streak, Number(args[5]));
+        prev.bisca_rounds_played += Number(args[6]);
+        prev.bisca_exact_bids += Number(args[7]);
+        prev.bisca_lives_lost += Number(args[8]);
+        prev.tressette_hands_played += Number(args[9]);
+        prev.tressette_points_total += Number(args[10]);
+        prev.tressette_cappotti_made += Number(args[11]);
+        prev.tressette_cappotti_suffered += Number(args[12]);
+        prev.tressette_times_last += Number(args[13]);
+        prev.briscola_auctions_won += Number(args[14]);
+        prev.briscola_auctions_succeeded += Number(args[15]);
+        prev.briscola_auction_bid_sum += Number(args[16]);
+        prev.briscola_times_partner += Number(args[17]);
+        prev.briscola_solo_wins += Number(args[18]);
+        prev.updated_at = Number(args[19]);
       }
       return { results: [] };
     }
@@ -705,7 +781,8 @@ function createMockD1() {
       return { results: Array.from(stats.values()).filter((s) => s.user_id === uid) };
     }
     if (q.startsWith('SELECT * FROM user_offline_stats WHERE user_id = ?')) {
-      return { results: [] };
+      const uid = String(args[0]);
+      return { results: Array.from(offlineStats.values()).filter((s) => s.user_id === uid) };
     }
     if (q.startsWith('SELECT * FROM user_badges WHERE user_id = ?')) {
       const uid = String(args[0]);
@@ -2392,5 +2469,128 @@ describe('D1 account, stats, ranking parity, and HTTP rate-limit regressions', (
       now + 3000
     );
     assert.equal(dup.recorded, false);
+  });
+
+  it('tracks Briscola timesLast online and offline using shared per-game column without affecting Tressette', async () => {
+    const { db } = createMockD1();
+    const now = 1_750_000_000_000;
+    const pirate = await upsertUserByGoogleSub(db, 'sub_briscola_last', now);
+    await setUserNickname(db, pirate.id, 'CapBriscola', now);
+
+    await recordRankedOnlineMatch(
+      db,
+      {
+        matchKey: 'BRIS:1:1',
+        gameType: 'briscola_chiamata',
+        humans: [
+          {
+            accountUserId: pirate.id,
+            rank: 5,
+            isWinner: false,
+            briscola: {
+              auctionsWon: 2,
+              auctionsSucceeded: 1,
+              auctionBidSum: 145,
+              timesPartner: 1,
+              soloWins: 0,
+              isLast: true,
+            },
+          },
+        ],
+        bots: [
+          { id: 'b1', rank: 1, elo: 2000 },
+          { id: 'b2', rank: 2, elo: 2000 },
+          { id: 'b3', rank: 3, elo: 2000 },
+          { id: 'b4', rank: 4, elo: 2000 },
+        ],
+      },
+      now + 100
+    );
+
+    await recordRankedOnlineMatch(
+      db,
+      {
+        matchKey: 'BRIS:2:1',
+        gameType: 'briscola_chiamata',
+        humans: [
+          {
+            accountUserId: pirate.id,
+            rank: 2,
+            isWinner: false,
+            briscola: {
+              auctionsWon: 1,
+              auctionsSucceeded: 0,
+              auctionBidSum: 72,
+              timesPartner: 0,
+              soloWins: 0,
+              isLast: false,
+            },
+          },
+        ],
+        bots: [
+          { id: 'b1', rank: 1, elo: 2000 },
+          { id: 'b2', rank: 3, elo: 2000 },
+          { id: 'b3', rank: 4, elo: 2000 },
+          { id: 'b4', rank: 5, elo: 2000 },
+        ],
+      },
+      now + 200
+    );
+
+    await recordOfflineMatchStats(
+      db,
+      pirate.id,
+      {
+        gameType: 'briscola_chiamata',
+        botDifficulty: 'principiante',
+        won: false,
+        briscola: {
+          auctionsWon: 1,
+          auctionsSucceeded: 0,
+          auctionBidSum: 75,
+          timesPartner: 1,
+          soloWins: 0,
+          isLast: true,
+        },
+      },
+      now + 300
+    );
+
+    await recordOfflineMatchStats(
+      db,
+      pirate.id,
+      {
+        gameType: 'briscola_chiamata',
+        botDifficulty: 'principiante',
+        won: true,
+        briscola: {
+          auctionsWon: 1,
+          auctionsSucceeded: 1,
+          auctionBidSum: 65,
+          timesPartner: 0,
+          soloWins: 0,
+          isLast: false,
+        },
+      },
+      now + 400
+    );
+
+    const profile = await getPlayerProfile(db, pirate.id, pirate.id);
+    assert.ok(profile);
+    assert.equal(profile.games.briscola_chiamata.online.briscola?.timesLast, 1);
+    assert.equal(profile.games.briscola_chiamata.online.briscola?.auctionsWon, 3);
+    assert.equal(
+      profile.games.briscola_chiamata.offlineByDifficulty.principiante.briscola?.timesLast,
+      1
+    );
+    assert.equal(
+      profile.games.briscola_chiamata.offlineByDifficulty.principiante.briscola?.avgAuctionBid,
+      70
+    );
+    assert.equal(profile.games.tressette_perdere.online.tressette?.timesLast, 0);
+    assert.equal(
+      profile.games.tressette_perdere.offlineByDifficulty.principiante.tressette?.timesLast,
+      0
+    );
   });
 });

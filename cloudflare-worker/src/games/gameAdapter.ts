@@ -129,6 +129,7 @@ export interface MatchPlayerScoreSummary {
     auctionBidSum: number;
     timesPartner: number;
     soloWins: number;
+    isLast: boolean;
   };
   badges?: Record<string, number>;
 }

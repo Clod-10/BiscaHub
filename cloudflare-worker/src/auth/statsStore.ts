@@ -42,6 +42,7 @@ export interface RankedHumanScoreInput {
     auctionBidSum: number;
     timesPartner: number;
     soloWins: number;
+    isLast?: boolean;
   };
   badges?: Record<string, number>;
 }
@@ -132,6 +133,7 @@ export function validateOfflineStatsRequest(
       auctionBidSum: clampNonNegInt(br.auctionBidSum, 30000),
       timesPartner: clampNonNegInt(br.timesPartner, 200),
       soloWins: clampNonNegInt(br.soloWins, 200),
+      isLast: Boolean(br.isLast),
     };
   }
 
@@ -333,7 +335,8 @@ export async function recordRankedOnlineMatch(
       const tresPts = clampNonNegInt(h.tressette?.pointsTotal, 10000);
       const tresCapMade = clampNonNegInt(h.tressette?.cappottiMade, 100);
       const tresCapSuf = clampNonNegInt(h.tressette?.cappottiSuffered, 100);
-      const tresLast = h.tressette?.isLast ? 1 : 0;
+      // Shared per-(user_id, game_type) `tressette_times_last` column stores "Sconfitte" (last or tied last)
+      const tresLast = h.tressette?.isLast || h.briscola?.isLast ? 1 : 0;
 
       const brisAuctWon = clampNonNegInt(h.briscola?.auctionsWon, 500);
       const brisAuctOk = Math.min(brisAuctWon, clampNonNegInt(h.briscola?.auctionsSucceeded, 500));
@@ -547,7 +550,8 @@ export async function recordOfflineMatchStats(
   const tresPts = clampNonNegInt(payload.tressette?.pointsTotal, 5000);
   const tresCapMade = clampNonNegInt(payload.tressette?.cappottiMade, 50);
   const tresCapSuf = clampNonNegInt(payload.tressette?.cappottiSuffered, 50);
-  const tresLast = payload.tressette?.isLast ? 1 : 0;
+  // Shared per-(user_id, game_type, bot_difficulty) `tressette_times_last` column stores "Sconfitte" (last or tied last)
+  const tresLast = payload.tressette?.isLast || payload.briscola?.isLast ? 1 : 0;
 
   const brisAuctWon = clampNonNegInt(payload.briscola?.auctionsWon, 200);
   const brisAuctOk = Math.min(brisAuctWon, clampNonNegInt(payload.briscola?.auctionsSucceeded, 200));
@@ -700,7 +704,8 @@ export async function recordUnrankedOnlineBotMatchAsOffline(
     const tresPts = clampNonNegInt(req.tressette?.pointsTotal, 5000);
     const tresCapMade = clampNonNegInt(req.tressette?.cappottiMade, 50);
     const tresCapSuf = clampNonNegInt(req.tressette?.cappottiSuffered, 50);
-    const tresLast = req.tressette?.isLast ? 1 : 0;
+    // Shared per-(user_id, game_type, bot_difficulty) `tressette_times_last` column stores "Sconfitte" (last or tied last)
+    const tresLast = req.tressette?.isLast || req.briscola?.isLast ? 1 : 0;
 
     const brisAuctWon = clampNonNegInt(req.briscola?.auctionsWon, 200);
     const brisAuctOk = Math.min(brisAuctWon, clampNonNegInt(req.briscola?.auctionsSucceeded, 200));

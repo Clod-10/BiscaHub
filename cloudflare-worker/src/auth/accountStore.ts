@@ -179,7 +179,7 @@ function buildTressetteDetails(row?: Pick<GameStatsRow, 'tressette_hands_played'
   };
 }
 
-function buildBriscolaDetails(row?: Pick<GameStatsRow, 'briscola_auctions_won' | 'briscola_auctions_succeeded' | 'briscola_auction_bid_sum' | 'briscola_times_partner' | 'briscola_solo_wins'>): BriscolaStatsDetails {
+function buildBriscolaDetails(row?: Pick<GameStatsRow, 'briscola_auctions_won' | 'briscola_auctions_succeeded' | 'briscola_auction_bid_sum' | 'briscola_times_partner' | 'briscola_solo_wins' | 'tressette_times_last'>): BriscolaStatsDetails {
   const won = row?.briscola_auctions_won ?? 0;
   const ok = row?.briscola_auctions_succeeded ?? 0;
   const bidSum = row?.briscola_auction_bid_sum ?? 0;
@@ -190,6 +190,7 @@ function buildBriscolaDetails(row?: Pick<GameStatsRow, 'briscola_auctions_won' |
     avgAuctionBid: won > 0 ? round1(bidSum / won) : 0,
     timesPartner: row?.briscola_times_partner ?? 0,
     soloWins: row?.briscola_solo_wins ?? 0,
+    timesLast: row?.tressette_times_last ?? 0,
   };
 }
 
@@ -1259,7 +1260,7 @@ function getEntrySortValue(entry: LeaderboardEntry, sortBy: string): number {
     case 'cappottiSuffered':
       return entry.tressette?.cappottiSuffered ?? 0;
     case 'timesLast':
-      return entry.tressette?.timesLast ?? 0;
+      return entry.tressette?.timesLast ?? entry.briscola?.timesLast ?? 0;
     case 'auctionsWon':
       return entry.briscola?.auctionsWon ?? 0;
     case 'auctionSuccessRate':

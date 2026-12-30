@@ -879,6 +879,7 @@ test('all 12 Briscola a 5 official badges are mathematically reachable via real 
     auctionBidSum: 95 + 92 + 80 + 100,
     timesPartner: 0,
     soloWins: 1,
+    isLast: false,
   });
   assert.equal(p1Stats.badges.asta_audace, 2);
   assert.equal(p1Stats.badges.divinita, 3);
@@ -1203,4 +1204,42 @@ test('decision pause helpers allow active-turn premove during 5s pause and exten
   );
   assert.equal(revealedTimings.advanceDelayMs, 5000);
   assert.equal(revealedTimings.collectDelayMs, 4350);
+});
+
+test('computeBriscolaStandings and buildBriscolaMatchPlayerStats mark sole last and tied last only at GAME_OVER', () => {
+  const base = createBriscolaMatch(makePlayers(5), { targetScore: 4 }, makeSeededRng(1601));
+
+  // Before GAME_OVER: isLast is always false even if one player trails
+  const midGame: BriscolaMatchState = {
+    ...base,
+    phase: 'ROUND_SUMMARY',
+    players: base.players.map((p, i) => ({ ...p, score: i === 4 ? -3 : i === 0 ? 2 : 0 })),
+  };
+  for (const row of computeBriscolaStandings(midGame)) {
+    assert.equal(row.isLast, false);
+  }
+
+  // Sole last at GAME_OVER
+  const soleLast: BriscolaMatchState = {
+    ...midGame,
+    phase: 'GAME_OVER',
+    winnerIds: ['p1'],
+    players: base.players.map((p, i) => ({ ...p, score: i === 0 ? 4 : i === 4 ? -4 : 0 })),
+  };
+  const soleStats = buildBriscolaMatchPlayerStats(soleLast);
+  assert.equal(soleStats.find((s) => s.playerId === 'p5')?.briscola.isLast, true);
+  assert.equal(soleStats.filter((s) => s.briscola.isLast).length, 1);
+
+  // Tied last at GAME_OVER
+  const tiedLast: BriscolaMatchState = {
+    ...midGame,
+    phase: 'GAME_OVER',
+    winnerIds: ['p1'],
+    players: base.players.map((p, i) => ({ ...p, score: i === 0 ? 4 : i >= 3 ? -2 : 0 })),
+  };
+  const tiedStats = buildBriscolaMatchPlayerStats(tiedLast);
+  assert.equal(tiedStats.find((s) => s.playerId === 'p4')?.briscola.isLast, true);
+  assert.equal(tiedStats.find((s) => s.playerId === 'p5')?.briscola.isLast, true);
+  assert.equal(tiedStats.find((s) => s.playerId === 'p1')?.briscola.isLast, false);
+  assert.equal(tiedStats.filter((s) => s.briscola.isLast).length, 2);
 });

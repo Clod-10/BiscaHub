@@ -281,6 +281,7 @@ export interface BriscolaStandingRow {
   isBot: boolean;
   score: number;
   isWinner: boolean;
+  isLast: boolean;
   handsPlayed: number;
   auctionsWon: number;
   auctionsSucceeded: number;
@@ -301,6 +302,7 @@ export interface BriscolaMatchPlayerStatsRow {
     auctionBidSum: number;
     timesPartner: number;
     soloWins: number;
+    isLast: boolean;
   };
   badges: Record<string, number>;
 }
@@ -1628,6 +1630,7 @@ export function computeBriscolaStandings(
   const winnerSet = new Set(state.winnerIds);
   const isOver = state.phase === 'GAME_OVER';
   const sorted = [...state.players].sort((a, b) => b.score - a.score);
+  const minScore = sorted.length > 0 ? sorted[sorted.length - 1].score : 0;
 
   let prevRank = 1;
   return sorted.map((p, idx) => {
@@ -1638,6 +1641,7 @@ export function computeBriscolaStandings(
 
     const s = statsById.get(p.id)!;
     const isWinner = isOver && winnerSet.has(p.id);
+    const isLast = isOver && p.score === minScore;
     const isSoleWinner = isWinner && state.winnerIds.length === 1;
     const awards: BriscolaAward[] = [];
 
@@ -1742,6 +1746,7 @@ export function computeBriscolaStandings(
       isBot: p.isBot,
       score: p.score,
       isWinner,
+      isLast,
       handsPlayed,
       auctionsWon: s.auctionsWon,
       auctionsSucceeded: s.auctionsSucceeded,
@@ -1797,6 +1802,7 @@ export function buildBriscolaMatchPlayerStats(
         auctionBidSum: row.auctionBidSum,
         timesPartner: row.timesPartner,
         soloWins: row.soloWins,
+        isLast: row.isLast,
       },
       badges,
     };

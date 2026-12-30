@@ -1839,6 +1839,7 @@ export const BriscolaTable: React.FC<BriscolaTableProps> = ({
     return () => clearTimeout(timer);
   }, [
     isOnline,
+    isDecisionPauseActive,
     match.phase,
     match.roundIndex,
     match.trickIndex,

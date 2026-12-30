@@ -587,4 +587,75 @@ describe('briscolaServerAdapter & online Briscola a 5', () => {
     assert.ok(scoring.humans[0].briscola);
     assert.equal(scoring.humans[0].briscola.auctionsWon, 1);
   });
+
+  it('executes human caller 1st-move premove automatically after the 5s card_called pause expires', () => {
+    const { state, connected, t0 } = createFivePlayerBriscolaLobby({
+      humans: 5,
+      allowSelfCall: false,
+      turnTimerSeconds: 15,
+    });
+    applyClientAction({
+      state,
+      uid: 'pirate_u01',
+      msg: { type: 'start_match' },
+      connectedUids: connected,
+      nowMs: t0 + 100,
+    });
+
+    let m = state.match as BriscolaMatchState;
+    const callerId = m.players[m.turnIndex].id;
+    applyClientAction({
+      state,
+      uid: callerId,
+      msg: { type: 'briscola_bid', amount: 120, roundIndex: m.roundIndex, turnIndex: m.turnIndex },
+      connectedUids: connected,
+      nowMs: t0 + 200,
+    });
+
+    m = state.match as BriscolaMatchState;
+    const otherPlayer = m.players.find((p) => p.id !== callerId)!;
+    const callAt = t0 + 300;
+    applyClientAction({
+      state,
+      uid: callerId,
+      msg: { type: 'briscola_call_card', cardId: otherPlayer.hand[0].id, roundIndex: m.roundIndex },
+      connectedUids: connected,
+      nowMs: callAt,
+    });
+
+    m = state.match as BriscolaMatchState;
+    assert.equal(m.phase, 'PLAYING');
+    assert.equal(m.players[m.turnIndex].id, callerId);
+    assert.equal(state.bidPauseUntil, callAt + BID_PAUSE_DURATION_MS);
+
+    // Caller locks a premove during the 5s card_called pause
+    const premoveCardId = m.players[m.turnIndex].hand[0].id;
+    const pmRes = applyClientAction({
+      state,
+      uid: callerId,
+      msg: { type: 'set_premove', cardId: premoveCardId, roundIndex: m.roundIndex },
+      connectedUids: connected,
+      nowMs: callAt + 400,
+    });
+    assert.equal(pmRes.ok, true);
+    m = state.match as BriscolaMatchState;
+    assert.equal(m.premoves.length, 1);
+    assert.equal(m.premoves[0].cardId, premoveCardId);
+    assert.equal(m.tableTrick.length, 0);
+
+    // At bidPauseUntil, pause clears and nextBotActionAt is scheduled shortly after
+    const unpauseTick = processServerAlarmTick(state, connected, callAt + BID_PAUSE_DURATION_MS);
+    assert.equal(unpauseTick.changed, true);
+    assert.equal(state.bidPauseUntil, null);
+    assert.ok(state.nextBotActionAt !== null);
+
+    // Once alarm fires at nextBotActionAt, the premoved 1st card plays automatically!
+    const execTick = processServerAlarmTick(state, connected, state.nextBotActionAt!);
+    assert.equal(execTick.changed, true);
+    m = state.match as BriscolaMatchState;
+    assert.equal(m.tableTrick.length, 1);
+    assert.equal(m.tableTrick[0].playerId, callerId);
+    assert.equal(m.tableTrick[0].card.id, premoveCardId);
+    assert.equal(m.premoves.length, 0);
+  });
 });

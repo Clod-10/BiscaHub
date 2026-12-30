@@ -175,6 +175,8 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
   const ledgerRequestSeqRef = useRef(0);
   const openVisitSeqRef = useRef(0);
   const autoBeerTriggeredVisitSeqRef = useRef(0);
+  const isModalOpenRef = useRef(Boolean(userId));
+  isModalOpenRef.current = Boolean(userId);
 
   const loadProfile = useCallback(async (targetId: string) => {
     const seq = ++profileRequestSeqRef.current;
@@ -400,12 +402,19 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
 
   const handleCheckUpdates = async () => {
     if (checkingUpdates) return;
+    const startedAt = Date.now();
+    const visitSeq = openVisitSeqRef.current;
     setCheckingUpdates(true);
     setUpdateCheckFeedback(null);
     const buildVersion =
       typeof __BISCAHUB_VERSION__ === 'string' && __BISCAHUB_VERSION__ !== '0.0.0'
         ? __BISCAHUB_VERSION__
         : null;
+    let feedback: { tone: 'ok' | 'info' | 'error'; text: string } = {
+      tone: 'ok',
+      text: `Versione web aggiornata (${formatAppDisplayVersion(buildVersion)}).`,
+    };
+    let pendingUpdateEvent: ManualAppUpdateEventDetail | null = null;
     try {
       const bridge =
         typeof window !== 'undefined'
@@ -426,94 +435,91 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
 
       if (isNativeCapacitor) {
         if (typeof navigator !== 'undefined' && !navigator.onLine) {
-          setUpdateCheckFeedback({
+          feedback = {
             tone: 'error',
             text: 'Connessione assente: impossibile controllare gli aggiornamenti.',
-          });
-          return;
-        }
-        let currentVersion = buildVersion ?? '1.0.0';
-        let currentBuildCode: number | null = null;
-        if (bridge?.Plugins?.App?.getInfo) {
-          try {
-            const info = await bridge.Plugins.App.getInfo();
-            if (typeof info?.version === 'string' && info.version.trim().length > 0) {
-              currentVersion = info.version.trim();
+          };
+        } else {
+          let currentVersion = buildVersion ?? '1.0.0';
+          let currentBuildCode: number | null = null;
+          if (bridge?.Plugins?.App?.getInfo) {
+            try {
+              const info = await bridge.Plugins.App.getInfo();
+              if (typeof info?.version === 'string' && info.version.trim().length > 0) {
+                currentVersion = info.version.trim();
+              }
+              const parsedBuild = Number(info?.build);
+              if (Number.isInteger(parsedBuild) && parsedBuild > 0) {
+                currentBuildCode = parsedBuild;
+              }
+            } catch {
+              // Fallback to build-time version
             }
-            const parsedBuild = Number(info?.build);
-            if (Number.isInteger(parsedBuild) && parsedBuild > 0) {
-              currentBuildCode = parsedBuild;
+          }
+          const remote = await fetchLatestApkRelease();
+          if (!remote) {
+            feedback = {
+              tone: 'error',
+              text: 'Impossibile contattare il server aggiornamenti. Riprova.',
+            };
+          } else if (isRemoteReleaseNewer(currentVersion, currentBuildCode, remote)) {
+            try {
+              sessionStorage.removeItem('biscahub_dismissed_update_v1');
+            } catch {
+              // Ignore storage errors
             }
-          } catch {
-            // Fallback to build-time version
+            pendingUpdateEvent = { currentVersion, remote };
+            feedback = {
+              tone: 'info',
+              text: `Disponibile v${remote.version}: apri il banner per aggiornare.`,
+            };
+          } else {
+            feedback = {
+              tone: 'ok',
+              text: `App già aggiornata (${formatAppDisplayVersion(currentVersion)}).`,
+            };
           }
         }
-        const remote = await fetchLatestApkRelease();
-        if (!remote) {
-          setUpdateCheckFeedback({
-            tone: 'error',
-            text: 'Impossibile contattare il server aggiornamenti. Riprova.',
-          });
-          return;
-        }
-        if (isRemoteReleaseNewer(currentVersion, currentBuildCode, remote)) {
-          try {
-            sessionStorage.removeItem('biscahub_dismissed_update_v1');
-          } catch {
-            // Ignore storage errors
-          }
-          const detail: ManualAppUpdateEventDetail = { currentVersion, remote };
-          window.dispatchEvent(
-            new CustomEvent<ManualAppUpdateEventDetail>(MANUAL_APP_UPDATE_CHECK_EVENT, {
-              detail,
-            })
-          );
-          setUpdateCheckFeedback({
-            tone: 'info',
-            text: `Disponibile v${remote.version}: apri il banner per aggiornare.`,
-          });
-          return;
-        }
-        setUpdateCheckFeedback({
-          tone: 'ok',
-          text: `App già aggiornata (${formatAppDisplayVersion(currentVersion)}).`,
-        });
-        return;
-      }
-
-      // Web / PWA update check via Service Worker
-      if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+      } else if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+        // Web / PWA update check via Service Worker
         const reg = await navigator.serviceWorker.getRegistration();
         if (reg) {
           await reg.update();
           if (reg.waiting) {
             reg.waiting.postMessage({ type: 'SKIP_WAITING' });
-            setUpdateCheckFeedback({
+            feedback = {
               tone: 'info',
               text: 'Aggiornamento trovato: ricarica la pagina per applicarlo.',
-            });
-            return;
-          }
-          if (reg.installing) {
-            setUpdateCheckFeedback({
+            };
+          } else if (reg.installing) {
+            feedback = {
               tone: 'info',
               text: 'Aggiornamento trovato: ricarica la pagina per applicarlo.',
-            });
-            return;
+            };
           }
         }
       }
-      setUpdateCheckFeedback({
-        tone: 'ok',
-        text: `Versione web aggiornata (${formatAppDisplayVersion(buildVersion)}).`,
-      });
     } catch {
-      setUpdateCheckFeedback({
+      feedback = {
         tone: 'error',
         text: 'Errore durante il controllo aggiornamenti. Riprova.',
-      });
+      };
     } finally {
-      setCheckingUpdates(false);
+      const remainingMs = 1000 - (Date.now() - startedAt);
+      if (remainingMs > 0) {
+        await new Promise<void>((resolve) => setTimeout(resolve, remainingMs));
+      }
+      if (isModalOpenRef.current && openVisitSeqRef.current === visitSeq) {
+        if (pendingUpdateEvent) {
+          window.dispatchEvent(
+            new CustomEvent<ManualAppUpdateEventDetail>(MANUAL_APP_UPDATE_CHECK_EVENT, {
+              detail: pendingUpdateEvent,
+            })
+          );
+        }
+        setUpdateCheckFeedback(feedback);
+        setCheckingUpdates(false);
+      }
     }
   };
 
@@ -1322,7 +1328,9 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
                     </div>
                     <div
                       className={`grid grid-cols-2 ${
-                        selectedGame === 'bisca' || selectedGame === 'tressette_perdere'
+                        selectedGame === 'bisca' ||
+                        selectedGame === 'tressette_perdere' ||
+                        selectedGame === 'briscola_chiamata'
                           ? 'sm:grid-cols-4'
                           : 'sm:grid-cols-3'
                       } gap-2.5`}
@@ -1332,7 +1340,8 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
                         label="Vittorie"
                         value={`${gameSection.online.wins} (${gameSection.online.winRate}%)`}
                       />
-                      {selectedGame !== 'tressette_perdere' && (
+                      {selectedGame !== 'tressette_perdere' &&
+                        selectedGame !== 'briscola_chiamata' && (
                         <StatTile
                           label="Serie vittorie max"
                           value={String(gameSection.online.bestWinStreak)}
@@ -1373,18 +1382,8 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
                             sub={`${gameSection.online.briscola.auctionsSucceeded}/${gameSection.online.briscola.auctionsWon} aste`}
                           />
                           <StatTile
-                            label="Asta media"
-                            value={
-                              gameSection.online.briscola.auctionsWon > 0
-                                ? `${gameSection.online.briscola.avgAuctionBid} pt`
-                                : '—'
-                            }
-                            sub={`Volte socio: ${gameSection.online.briscola.timesPartner}`}
-                          />
-                          <StatTile
-                            label="Da solo (1v4)"
-                            value={String(gameSection.online.briscola.soloWins)}
-                            sub="Vittorie in solitaria"
+                            label="Sconfitte"
+                            value={String(gameSection.online.briscola.timesLast)}
                           />
                         </>
                       )}
@@ -1423,7 +1422,8 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
                                   {off.wins} ({off.winRate}%)
                                 </span>
                               </div>
-                              {selectedGame !== 'tressette_perdere' && (
+                              {selectedGame !== 'tressette_perdere' &&
+                                selectedGame !== 'briscola_chiamata' && (
                                 <div className="flex justify-between">
                                   <span className="text-[#9e8d73]">Serie max</span>
                                   <span className="text-[#fdf8ec]">{off.bestWinStreak}</span>
@@ -1452,16 +1452,16 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
                               {selectedGame === 'briscola_chiamata' && off.briscola && (
                                 <>
                                   <div className="flex justify-between">
-                                    <span className="text-[#9e8d73]">Aste riuscite</span>
+                                    <span className="text-[#9e8d73]">Asta media</span>
                                     <span className="text-[#fdf8ec]">
-                                      {off.briscola.auctionSuccessRate}% ({off.briscola.auctionsSucceeded}/{off.briscola.auctionsWon})
+                                      {off.briscola.auctionsWon > 0
+                                        ? `${off.briscola.avgAuctionBid} pt`
+                                        : '—'}
                                     </span>
                                   </div>
                                   <div className="flex justify-between">
-                                    <span className="text-[#9e8d73]">Socio / 1v4</span>
-                                    <span className="text-[#fdf8ec]">
-                                      {off.briscola.timesPartner} / {off.briscola.soloWins}
-                                    </span>
+                                    <span className="text-[#9e8d73]">Sconfitte</span>
+                                    <span className="text-[#fdf8ec]">{off.briscola.timesLast}</span>
                                   </div>
                                 </>
                               )}
