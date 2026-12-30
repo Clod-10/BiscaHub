@@ -113,6 +113,8 @@ export interface BriscolaHandHistoryEntry {
   partnerRevealedTrickIndex: number | null;
   /** Number of cards already on the table when revealed (0 = start of trick). */
   partnerRevealedTableLength?: number | null;
+  /** True when the partner played a carico (Asso or 3) on a trick won by the caller before the last trick. */
+  partnerPassedCaricoToCallerBeforeLastTrick?: boolean;
   callerTeamPoints: number;
   defenderTeamPoints: number;
   callerTeamWon: boolean;
@@ -184,7 +186,7 @@ export const BRISCOLA_AWARD_DEFINITIONS: readonly BriscolaAward[] = [
   {
     id: 'socio_fantasma',
     label: '007',
-    description: 'Resta socio segreto fino all’ultima presa e vince la mano.',
+    description: 'Resta socio segreto fino all’ultima presa senza passare carichi al Chiamante e vince la mano.',
   },
   {
     id: 'colpo_di_scena',
@@ -1169,6 +1171,29 @@ function collectHandNapoliEvents(params: {
   return events;
 }
 
+function didPartnerPassCaricoToCallerBeforeLastTrick(params: {
+  tricks: readonly (readonly BriscolaPlayedCard[])[];
+  briscolaSuit: EngineSuit;
+  callerId: string;
+  partnerId: string | null;
+  isSoloCall: boolean;
+}): boolean {
+  const { tricks, briscolaSuit, callerId, partnerId, isSoloCall } = params;
+  if (isSoloCall || !partnerId) return false;
+  const lastTrickIdx = BRISCOLA_TRICKS_PER_HAND - 1;
+  for (let trickIndex = 0; trickIndex < Math.min(tricks.length, lastTrickIdx); trickIndex++) {
+    const trick = tricks[trickIndex];
+    if (trick.length === 0) continue;
+    const winnerPlay = resolveBriscolaTrickWinner(trick, briscolaSuit);
+    if (winnerPlay.playerId !== callerId) continue;
+    const partnerPlay = trick.find((p) => p.playerId === partnerId);
+    if (partnerPlay && isBriscolaCarico(partnerPlay.card)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export function advanceAfterBriscolaTrick(
   state: BriscolaMatchState
 ): BriscolaMatchState {
@@ -1262,6 +1287,13 @@ export function advanceAfterBriscolaTrick(
     partnerRevealedBy: state.partnerRevealedBy,
     partnerRevealedTrickIndex: state.partnerRevealedTrickIndex,
     partnerRevealedTableLength: state.partnerRevealedTableLength ?? null,
+    partnerPassedCaricoToCallerBeforeLastTrick: didPartnerPassCaricoToCallerBeforeLastTrick({
+      tricks: completedTrickHistory,
+      briscolaSuit: state.briscolaSuit,
+      callerId: state.callerId,
+      partnerId: state.partnerId,
+      isSoloCall: state.isSoloCall,
+    }),
     callerTeamPoints,
     defenderTeamPoints,
     callerTeamWon,
@@ -1501,7 +1533,11 @@ export function computeBriscolaStandings(
       const partnerStats = statsById.get(h.partnerId);
       if (partnerStats) {
         partnerStats.timesPartner += 1;
-        if (h.callerTeamWon && h.partnerRevealedTrickIndex === BRISCOLA_TRICKS_PER_HAND - 1) {
+        if (
+          h.callerTeamWon &&
+          h.partnerRevealedTrickIndex === BRISCOLA_TRICKS_PER_HAND - 1 &&
+          !h.partnerPassedCaricoToCallerBeforeLastTrick
+        ) {
           partnerStats.socioFantasmaCount += 1;
         }
       }
@@ -1611,7 +1647,7 @@ export function computeBriscolaStandings(
       awards.push({
         id: 'socio_fantasma',
         label: '007',
-        description: `Resta socio segreto fino all’ultima presa e vince (${s.socioFantasmaCount}x)`,
+        description: `Resta socio segreto fino all’ultima presa senza passare carichi al Chiamante (${s.socioFantasmaCount}x)`,
         count: s.socioFantasmaCount,
       });
     }

@@ -742,10 +742,10 @@ test('all 12 Briscola a 5 official badges are mathematically reachable via real 
   matchA = startNextBriscolaHand(matchA, makeSeededRng(902));
   const hand2Dealt: Record<string, CardInstance[]> = {
     p1: [c('bastoni', 1), c('bastoni', 3), c('bastoni', 10), c('bastoni', 9), c('bastoni', 8), c('bastoni', 7), c('bastoni', 6), c('bastoni', 5)],
-    p2: [c('coppe', 1), c('coppe', 3), c('spade', 1), c('spade', 3), c('denari', 1), c('denari', 3), c('bastoni', 4), c('bastoni', 2)],
-    p3: [c('coppe', 10), c('coppe', 9), c('coppe', 8), c('coppe', 7), c('coppe', 6), c('coppe', 5), c('coppe', 4), c('coppe', 2)],
-    p4: [c('spade', 10), c('spade', 9), c('spade', 8), c('spade', 7), c('spade', 6), c('spade', 5), c('spade', 4), c('spade', 2)],
-    p5: [c('denari', 10), c('denari', 9), c('denari', 8), c('denari', 7), c('denari', 6), c('denari', 5), c('denari', 4), c('denari', 2)],
+    p2: [c('coppe', 10), c('coppe', 9), c('coppe', 8), c('spade', 10), c('spade', 9), c('denari', 10), c('bastoni', 4), c('bastoni', 2)],
+    p3: [c('coppe', 1), c('coppe', 3), c('coppe', 7), c('coppe', 6), c('coppe', 5), c('coppe', 4), c('coppe', 2), c('spade', 8)],
+    p4: [c('spade', 1), c('spade', 3), c('spade', 7), c('spade', 6), c('spade', 5), c('spade', 4), c('spade', 2), c('denari', 9)],
+    p5: [c('denari', 1), c('denari', 3), c('denari', 8), c('denari', 7), c('denari', 6), c('denari', 5), c('denari', 4), c('denari', 2)],
   };
   matchA = playCustomHand(matchA, hand2Dealt, 'p1', 92, 'bastoni-2');
   assert.equal(matchA.phase, 'ROUND_SUMMARY');
@@ -753,6 +753,7 @@ test('all 12 Briscola a 5 official badges are mathematically reachable via real 
   assert.equal(matchA.history[1].callerTeamPoints, 120);
   assert.equal(matchA.history[1].partnerRevealedBy, 'card_played');
   assert.equal(matchA.history[1].partnerRevealedTrickIndex, 7);
+  assert.equal(matchA.history[1].partnerPassedCaricoToCallerBeforeLastTrick, false);
 
   // Hand 3: p1 bids 80, calls bastoni-10 (held by p3); p3 presses Rivelati manually at trick 2 ->
   // p3 gets colpo_di_scena; p1 goes 0 -> +2 (2nd succeeded auction -> re_d_asta!)
@@ -969,6 +970,58 @@ test('Re dei Pirati excludes ties, Surprise! cuts off after trick 3, GOAT checks
     0,
     'Napoli requires Asso, Tre AND Re of briscola in the same player hand (3+Re alone is not Napoli)'
   );
+
+  // 4) 007 (socio_fantasma) Option 2: passing a carico to caller before trick 7 disqualifies 007;
+  //    playing a called carico on the 8th/last trick (trickIndex=7) does NOT disqualify 007.
+  const playZeroZeroSevenHand = (
+    hands: Record<string, CardInstance[]>,
+    calledCardId: string
+  ): BriscolaMatchState => {
+    const base = createBriscolaMatch(
+      makePlayers(5),
+      { targetScore: 4, allowSelfCall: false },
+      makeSeededRng(1203)
+    );
+    let st: BriscolaMatchState = {
+      ...base,
+      players: base.players.map((p) => ({ ...p, hand: [...hands[p.id]], tricksWon: 0, handPoints: 0 })),
+    };
+    st = callBriscolaCard(runSimpleAuction(st, 'p1', 70), 'p1', calledCardId);
+    for (let t = 0; t < 8; t++) {
+      const plan: Record<string, string> = {};
+      for (const p of st.players) plan[p.id] = p.hand[0].id;
+      st = advanceAfterBriscolaTrick(playControlledTrick(st, plan, false));
+    }
+    return st;
+  };
+
+  // 4a) Negative: p2 passes coppe-1 (carico) to caller p1 on trick 0 -> MUST NOT award 007
+  const fail007Match = playZeroZeroSevenHand(
+    {
+      p1: [c('bastoni', 1), c('bastoni', 3), c('bastoni', 10), c('bastoni', 9), c('bastoni', 8), c('bastoni', 7), c('bastoni', 6), c('bastoni', 5)],
+      p2: [c('coppe', 1), c('coppe', 9), c('coppe', 8), c('spade', 10), c('spade', 9), c('denari', 10), c('bastoni', 4), c('bastoni', 2)],
+      p3: [c('coppe', 10), c('coppe', 3), c('coppe', 7), c('coppe', 6), c('coppe', 5), c('coppe', 4), c('coppe', 2), c('spade', 8)],
+      p4: [c('spade', 1), c('spade', 3), c('spade', 7), c('spade', 6), c('spade', 5), c('spade', 4), c('spade', 2), c('denari', 9)],
+      p5: [c('denari', 1), c('denari', 3), c('denari', 8), c('denari', 7), c('denari', 6), c('denari', 5), c('denari', 4), c('denari', 2)],
+    },
+    'bastoni-2'
+  );
+  assert.equal(fail007Match.history[0].partnerPassedCaricoToCallerBeforeLastTrick, true);
+  assert.ok(!computeBriscolaStandings(fail007Match).find((r) => r.playerId === 'p2')!.awards.some((a) => a.id === 'socio_fantasma'));
+
+  // 4b) Positive: p1 calls bastoni-3 (carico held by p2 until trick 7), zero carichi passed in tricks 0..6 -> MUST award 007
+  const ok007Match = playZeroZeroSevenHand(
+    {
+      p1: [c('bastoni', 10), c('bastoni', 9), c('bastoni', 8), c('bastoni', 7), c('bastoni', 6), c('bastoni', 5), c('bastoni', 4), c('bastoni', 1)],
+      p2: [c('coppe', 10), c('coppe', 9), c('coppe', 8), c('spade', 10), c('spade', 9), c('denari', 10), c('bastoni', 2), c('bastoni', 3)],
+      p3: [c('coppe', 1), c('coppe', 3), c('coppe', 7), c('coppe', 6), c('coppe', 5), c('coppe', 4), c('coppe', 2), c('spade', 8)],
+      p4: [c('spade', 1), c('spade', 3), c('spade', 7), c('spade', 6), c('spade', 5), c('spade', 4), c('spade', 2), c('denari', 9)],
+      p5: [c('denari', 1), c('denari', 3), c('denari', 8), c('denari', 7), c('denari', 6), c('denari', 5), c('denari', 4), c('denari', 2)],
+    },
+    'bastoni-3'
+  );
+  assert.equal(ok007Match.history[0].partnerPassedCaricoToCallerBeforeLastTrick, false);
+  assert.ok(computeBriscolaStandings(ok007Match).find((r) => r.playerId === 'p2')!.awards.some((a) => a.id === 'socio_fantasma'));
 });
 
 test('simulateBriscolaBotsToEnd executes real engine to GAME_OVER across all targetScore values and preserves all invariants', () => {
