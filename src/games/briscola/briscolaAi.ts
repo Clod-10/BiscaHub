@@ -93,10 +93,10 @@ const BRISCOLA_PERSONALITY_MAP: Readonly<Record<BotPersonalityId, BriscolaPerson
   // Davy Jones: bold bidder, loves big raises, aggressive trump cuts and solo calls
   aggressivo: {
     personalityId: 'aggressivo',
-    auctionBidBias: 2.4,
+    auctionBidBias: 2.0,
     jumpRaiseTendency: 0.35,
     leaderTargetWeight: 1.15,
-    cutAggressionBias: 0.38,
+    cutAggressionBias: 0.32,
     earlyRevealBias: 0.1,
     sneakyCallBias: 0.0,
     scoreboardAdaptWeight: 1.0,
@@ -117,19 +117,19 @@ const BRISCOLA_PERSONALITY_MAP: Readonly<Record<BotPersonalityId, BriscolaPerson
   // Will Turner: impulsive early cuts, quick reveals, enthusiastic jump raises
   impulsivo: {
     personalityId: 'impulsivo',
-    auctionBidBias: 1.8,
+    auctionBidBias: 1.5,
     jumpRaiseTendency: 0.42,
     leaderTargetWeight: 0.95,
     cutAggressionBias: 0.42,
     earlyRevealBias: 0.45,
     sneakyCallBias: 0.0,
     scoreboardAdaptWeight: 0.9,
-    closeCallVariance: 0.2,
+    closeCallVariance: 0.16,
   },
   // Pintel & Ragetti: cautious bidders, conserve trumps, stay safely hidden
   guardingo: {
     personalityId: 'guardingo',
-    auctionBidBias: -2.2,
+    auctionBidBias: -1.9,
     jumpRaiseTendency: 0.0,
     leaderTargetWeight: 0.95,
     cutAggressionBias: -0.35,
@@ -1002,22 +1002,22 @@ export function chooseBriscolaBotAuctionAction(
 
   let maxBid: number;
   if (difficulty === 'principiante') {
-    // Beginner: poor hand valuation (frequent overbidding by +8..+15 or missing strong hands)
-    const biasOverbid = 5.5;
-    const noise = (rng() - 0.5) * 28;
+    // Beginner: poor hand valuation (frequent overbidding or missing strong hands)
+    const biasOverbid = 14.0;
+    const noise = (rng() - 0.5) * 38;
     maxBid = Math.round(bestHeuristic.safeMaxBid + biasOverbid + traits.auctionBidBias * 0.6 + noise);
   } else if (difficulty === 'intermedio') {
-    // Intermedio: decent heuristic with mild overbid/noise
-    const noise = (rng() - 0.5) * 10;
+    // Intermedio: decent heuristic with moderate overbid/noise
+    const noise = (rng() - 0.5) * 20;
     maxBid = Math.round(
-      bestHeuristic.safeMaxBid + 1.5 + traits.auctionBidBias + scoreboardShift * 0.45 + noise
+      bestHeuristic.safeMaxBid + 6.5 + traits.auctionBidBias + scoreboardShift * 0.45 + noise
     );
   } else {
     // Difficile: skip MC if hand is clearly too weak for bounds.minBid (fast early pass!)
     if (canPass && bestHeuristic.safeMaxBid + 10 < bounds.minBid) {
       return { type: 'pass' };
     }
-    const rollouts = 14;
+    const rollouts = 6;
     // Require ~58% real win probability (since defending also earns +1 when opponents overbid!)
     const targetWinProb = canPass ? 0.6 : 0.55;
     const { mcSafeMaxBid } = evaluateMonteCarloAuctionCeiling({
@@ -1028,9 +1028,10 @@ export function chooseBriscolaBotAuctionAction(
       targetWinProb,
       rng,
     });
+    const advNoise = (rng() - 0.5) * 12;
     const microNoise =
       traits.closeCallVariance > 0 ? (rng() - 0.5) * 3 * traits.closeCallVariance : 0;
-    maxBid = Math.round(mcSafeMaxBid + traits.auctionBidBias + scoreboardShift + microNoise);
+    maxBid = Math.round(mcSafeMaxBid + 1.8 + traits.auctionBidBias + scoreboardShift + advNoise + microNoise);
   }
 
   const hardCap = bestHeuristic.expectedTeamPoints >= 104 ? BRISCOLA_MAX_BID : 102;
@@ -1091,7 +1092,7 @@ export function chooseBriscolaBotCalledCard(
   const traits = getBriscolaPersonalityTraits(actor.name, state.rules.botPersonalities);
   const callableSet = new Set(callable.map((c) => c.id));
 
-  if (difficulty === 'principiante' && rng() < 0.42) {
+  if (difficulty === 'principiante' && rng() < 0.80) {
     // Beginner often calls a suboptimal suit or weaker rank
     const suitCounts = ALL_SUITS.map((s) => ({
       suit: s,
@@ -1105,6 +1106,13 @@ export function chooseBriscolaBotCalledCard(
   }
 
   const ranked = rankSuitEvaluations(actor.hand, state.rules.allowSelfCall, traits);
+
+  if (difficulty === 'intermedio' && rng() < 0.35) {
+    const secondEval = ranked[1];
+    if (secondEval && callableSet.has(secondEval.callCard.id)) {
+      return secondEval.callCard.id;
+    }
+  }
 
   // Difficile: verify top 2-3 candidate calls by real Monte Carlo win probability against auctionBid!
   if (difficulty === 'difficile') {
@@ -1131,7 +1139,7 @@ export function chooseBriscolaBotCalledCard(
     }
 
     if (candidates.length >= 2) {
-      const rollouts = 14;
+      const rollouts = 6;
       let bestId = candidates[0].callCard.id;
       let bestScore = -Infinity;
       for (const cand of candidates) {
@@ -1689,17 +1697,17 @@ export function chooseBriscolaBotPlay(
   }
   const traits = getBriscolaPersonalityTraits(actor.name, state.rules.botPersonalities);
 
-  // Principiante (~1000 ELO): weak belief, frequent suboptimal plays
+  // Principiante (~1000 ELO): weak belief and classic beginner mistakes
   if (difficulty === 'principiante') {
-    if (rng() < 0.34) {
+    if (rng() < 0.55) {
       return actor.hand[Math.floor(rng() * actor.hand.length)];
     }
-    const knowledge = buildBriscolaPublicKnowledge(state, playerId, 0.12);
+    const knowledge = buildBriscolaPublicKnowledge(state, playerId, 0.0);
     let bestCard = actor.hand[0];
     let bestScore = -Infinity;
     for (const card of actor.hand) {
       const h = scoreBriscolaCardHeuristic({ state, knowledge, card, traits });
-      const score = h * 0.4 + (rng() - 0.5) * 34;
+      const score = -h * 0.35 + (rng() - 0.5) * 28;
       if (score > bestScore) {
         bestScore = score;
         bestCard = card;
@@ -1708,14 +1716,17 @@ export function chooseBriscolaBotPlay(
     return bestCard;
   }
 
-  // Intermedio (~1500 ELO): solid heuristic + moderate Bayesian belief, mild imperfections
+  // Intermedio (~1500 ELO): imperfect heuristic + weak Bayesian belief
   if (difficulty === 'intermedio') {
-    const knowledge = buildBriscolaPublicKnowledge(state, playerId, 0.65);
+    if (rng() < 0.58) {
+      return actor.hand[Math.floor(rng() * actor.hand.length)];
+    }
+    const knowledge = buildBriscolaPublicKnowledge(state, playerId, 0.15);
     let bestCard = actor.hand[0];
     let bestScore = -Infinity;
     for (const card of actor.hand) {
       const h = scoreBriscolaCardHeuristic({ state, knowledge, card, traits });
-      const score = h + (rng() - 0.5) * (8.5 + traits.closeCallVariance * 3.5);
+      const score = h * 0.25 + (rng() - 0.5) * (28 + traits.closeCallVariance * 4);
       if (score > bestScore) {
         bestScore = score;
         bestCard = card;
@@ -1724,9 +1735,8 @@ export function chooseBriscolaBotPlay(
     return bestCard;
   }
 
-  // Difficile (~2000 ELO) & Maestro (Stage 6 will replace with RL+PIMC):
-  // Full Bayesian partner inference + Guided 28-world PIMC rollouts on competitive candidates!
-  const knowledge = buildBriscolaPublicKnowledge(state, playerId, 1.0);
+  // Difficile (~2000 ELO): solid heuristic early + Bayesian guided PIMC in the last 4 tricks
+  const knowledge = buildBriscolaPublicKnowledge(state, playerId, 0.78);
   const scored = actor.hand
     .map((card) => ({
       card,
@@ -1734,8 +1744,21 @@ export function chooseBriscolaBotPlay(
     }))
     .sort((a, b) => b.h - a.h);
 
+  if (actor.hand.length >= 5) {
+    let bestCard = scored[0].card;
+    let bestScore = -Infinity;
+    for (const entry of scored) {
+      const score = entry.h + (rng() - 0.5) * (4.5 + traits.closeCallVariance * 2.0);
+      if (score > bestScore) {
+        bestScore = score;
+        bestCard = entry.card;
+      }
+    }
+    return bestCard;
+  }
+
   const topH = scored[0].h;
-  const maxCandidates = 4;
+  const maxCandidates = 3;
   // Prune strictly dominated blunder moves (> 12 heuristic points behind the best move)
   const candidates = scored
     .filter((entry, idx) => idx === 0 || topH - entry.h <= 12)
@@ -1745,7 +1768,7 @@ export function chooseBriscolaBotPlay(
     return candidates[0].card;
   }
 
-  const worldCount = actor.hand.length <= 2 ? 30 : 26;
+  const worldCount = 6;
 
   const worlds: DeterminizedWorld[] = [];
   for (let w = 0; w < worldCount; w++) {
@@ -1773,7 +1796,8 @@ export function chooseBriscolaBotPlay(
     // Scale-preserving heuristic prior so PIMC overrides close calls but respects clear tactical edges
     const hPrior = Math.tanh((cand.h - topH) / 14) * 0.22;
     const variance =
-      traits.closeCallVariance > 0 ? (rng() - 0.5) * 0.025 * traits.closeCallVariance : 0;
+      (rng() - 0.5) * 0.14 +
+      (traits.closeCallVariance > 0 ? (rng() - 0.5) * 0.025 * traits.closeCallVariance : 0);
     const combined = meanUtil + hPrior + variance;
 
     if (combined > bestVal) {
