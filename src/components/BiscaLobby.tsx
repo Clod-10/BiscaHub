@@ -636,11 +636,17 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
 
           {!canStart && (
             <p className="text-xs text-[#e7c97f]">
-              {players.length > gameMeta.maxPlayers
-                ? `Massimo ${gameMeta.maxPlayers} giocatori o bot al tavolo per iniziare una partita di ${gameMeta.fullTitle}.`
-                : gameMeta.minPlayers === gameMeta.maxPlayers
-                  ? `Servono esattamente ${gameMeta.minPlayers} giocatori o bot al tavolo per iniziare una partita di ${gameMeta.fullTitle}.`
-                  : `Servono almeno ${gameMeta.minPlayers} giocatori o bot al tavolo per iniziare una partita di ${gameMeta.fullTitle}.`}
+              {(() => {
+                const startGameTitle =
+                  gameType === 'briscola_chiamata' ? gameMeta.label : gameMeta.fullTitle;
+                if (players.length > gameMeta.maxPlayers) {
+                  return `Massimo ${gameMeta.maxPlayers} giocatori o bot al tavolo per iniziare una partita di ${startGameTitle}.`;
+                }
+                if (gameMeta.minPlayers === gameMeta.maxPlayers) {
+                  return `Servono esattamente ${gameMeta.minPlayers} giocatori o bot al tavolo per iniziare una partita di ${startGameTitle}.`;
+                }
+                return `Servono almeno ${gameMeta.minPlayers} giocatori o bot al tavolo per iniziare una partita di ${startGameTitle}.`;
+              })()}
             </p>
           )}
         </section>
@@ -820,7 +826,7 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
                   ))}
                 </div>
                 <p className="text-[11px] text-[#9e8d73] mt-1.5 leading-snug">
-                  Tavolo fisso a 5 giocatori (8 carte a testa). Vince chi chiude con il punteggio più alto al raggiungimento della soglia.
+                  Tavolo fisso a 5 giocatori (8 carte a testa). Vince chi raggiunge prima la soglia.
                 </p>
               </div>
             ) : (
@@ -1060,7 +1066,7 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
                 <div className="rounded-lg bg-[#110c09] border border-white/10 px-3.5 py-2.5 flex items-center justify-between gap-3">
                   <div className="min-w-0">
                     <div className="text-xs font-medium text-[#f5ecd8]">
-                      Chiamarsi da solo (1 contro 4)
+                      Chiamarsi da solo
                     </div>
                     <p className="text-[11px] text-[#9e8d73] leading-snug mt-0.5">
                       Consente al vincitore dell’asta di chiamare una propria carta per sfidare da solo i 4 avversari (±4 pt).
@@ -1101,7 +1107,7 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
                       Mostra punti live
                     </div>
                     <p className="text-[11px] text-[#9e8d73] leading-snug mt-0.5">
-                      Mostra i punti carte catturati durante la mano; la somma della squadra Chiamante appare solo dopo la rivelazione del socio.
+                      Mostra i punti ottenuti presa dopo presa.
                     </p>
                   </div>
                   <button
