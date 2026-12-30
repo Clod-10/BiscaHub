@@ -1003,14 +1003,14 @@ export function chooseBriscolaBotAuctionAction(
   let maxBid: number;
   if (difficulty === 'principiante') {
     // Beginner: poor hand valuation (frequent overbidding or missing strong hands)
-    const biasOverbid = 14.0;
+    const biasOverbid = 16.5;
     const noise = (rng() - 0.5) * 38;
     maxBid = Math.round(bestHeuristic.safeMaxBid + biasOverbid + traits.auctionBidBias * 0.6 + noise);
   } else if (difficulty === 'intermedio') {
     // Intermedio: decent heuristic with moderate overbid/noise
     const noise = (rng() - 0.5) * 20;
     maxBid = Math.round(
-      bestHeuristic.safeMaxBid + 6.5 + traits.auctionBidBias + scoreboardShift * 0.45 + noise
+      bestHeuristic.safeMaxBid + 9.8 + traits.auctionBidBias + scoreboardShift * 0.45 + noise
     );
   } else {
     // Difficile: skip MC if hand is clearly too weak for bounds.minBid (fast early pass!)
@@ -1092,7 +1092,7 @@ export function chooseBriscolaBotCalledCard(
   const traits = getBriscolaPersonalityTraits(actor.name, state.rules.botPersonalities);
   const callableSet = new Set(callable.map((c) => c.id));
 
-  if (difficulty === 'principiante' && rng() < 0.80) {
+  if (difficulty === 'principiante' && rng() < 0.85) {
     // Beginner often calls a suboptimal suit or weaker rank
     const suitCounts = ALL_SUITS.map((s) => ({
       suit: s,
@@ -1107,7 +1107,7 @@ export function chooseBriscolaBotCalledCard(
 
   const ranked = rankSuitEvaluations(actor.hand, state.rules.allowSelfCall, traits);
 
-  if (difficulty === 'intermedio' && rng() < 0.35) {
+  if (difficulty === 'intermedio' && rng() < 0.45) {
     const secondEval = ranked[1];
     if (secondEval && callableSet.has(secondEval.callCard.id)) {
       return secondEval.callCard.id;
@@ -1699,7 +1699,7 @@ export function chooseBriscolaBotPlay(
 
   // Principiante (~1000 ELO): weak belief and classic beginner mistakes
   if (difficulty === 'principiante') {
-    if (rng() < 0.55) {
+    if (rng() < 0.15) {
       return actor.hand[Math.floor(rng() * actor.hand.length)];
     }
     const knowledge = buildBriscolaPublicKnowledge(state, playerId, 0.0);
@@ -1707,7 +1707,7 @@ export function chooseBriscolaBotPlay(
     let bestScore = -Infinity;
     for (const card of actor.hand) {
       const h = scoreBriscolaCardHeuristic({ state, knowledge, card, traits });
-      const score = -h * 0.35 + (rng() - 0.5) * 28;
+      const score = -h * 0.75 + (rng() - 0.5) * 18;
       if (score > bestScore) {
         bestScore = score;
         bestCard = card;
@@ -1718,15 +1718,15 @@ export function chooseBriscolaBotPlay(
 
   // Intermedio (~1500 ELO): imperfect heuristic + weak Bayesian belief
   if (difficulty === 'intermedio') {
-    if (rng() < 0.58) {
+    if (rng() < 0.75) {
       return actor.hand[Math.floor(rng() * actor.hand.length)];
     }
-    const knowledge = buildBriscolaPublicKnowledge(state, playerId, 0.15);
+    const knowledge = buildBriscolaPublicKnowledge(state, playerId, 0.12);
     let bestCard = actor.hand[0];
     let bestScore = -Infinity;
     for (const card of actor.hand) {
       const h = scoreBriscolaCardHeuristic({ state, knowledge, card, traits });
-      const score = h * 0.25 + (rng() - 0.5) * (28 + traits.closeCallVariance * 4);
+      const score = h * 0.10 + (rng() - 0.5) * (30 + traits.closeCallVariance * 4);
       if (score > bestScore) {
         bestScore = score;
         bestCard = card;
