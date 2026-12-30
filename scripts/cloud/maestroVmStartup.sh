@@ -148,6 +148,8 @@ for g in "${GAME_ARR[@]}"; do
     SCRIPT="scripts/trainTressetteMaestroRl.ts"
   elif [[ "$g" == "bisca" ]]; then
     SCRIPT="scripts/trainBiscaMaestroRl.ts"
+  elif [[ "$g" == "briscola" ]]; then
+    SCRIPT="scripts/trainBriscolaMaestroRl.ts"
   else
     echo "Gioco non supportato: ${g}"
     false
@@ -181,34 +183,61 @@ fi
 
 for g in "${GAME_ARR[@]}"; do
   echo "[$(date -Is)] Avvio evaluation ${g} (workers=${NPROC}, profile=${PROFILE})..."
-  node node_modules/tsx/dist/cli.mjs scripts/maestroEvalAll.ts \
-    --game="$g" \
-    --checkpointDir="/opt/ck/${g}" \
-    --workers="$NPROC" \
-    --profile="$PROFILE" >> "/opt/ck/${g}/eval.log" 2>&1
+  if [[ "$g" == "briscola" ]]; then
+    node node_modules/tsx/dist/cli.mjs scripts/benchBriscolaMaestro.ts \
+      --mode=evalAll \
+      --checkpointDir="/opt/ck/${g}" \
+      --workers="$NPROC" \
+      --profile="$PROFILE" >> "/opt/ck/${g}/eval.log" 2>&1
+  else
+    node node_modules/tsx/dist/cli.mjs scripts/maestroEvalAll.ts \
+      --game="$g" \
+      --checkpointDir="/opt/ck/${g}" \
+      --workers="$NPROC" \
+      --profile="$PROFILE" >> "/opt/ck/${g}/eval.log" 2>&1
+  fi
   echo "[$(date -Is)] Evaluation ${g} completata."
 done
 
 for g in "${GAME_ARR[@]}"; do
   echo "[$(date -Is)] Avvio tuning ${g} (workers=${NPROC}, profile=${PROFILE})..."
-  node node_modules/tsx/dist/cli.mjs scripts/tuneMaestroParams.ts \
-    --game="$g" \
-    --checkpointDir="/opt/ck/${g}" \
-    --outDir="/opt/ck/tuning" \
-    --workers="$NPROC" \
-    --profile="$PROFILE" >> "/opt/ck/tuning/${g}.log" 2>&1
+  if [[ "$g" == "briscola" ]]; then
+    node node_modules/tsx/dist/cli.mjs scripts/benchBriscolaMaestro.ts \
+      --mode=tune \
+      --checkpointDir="/opt/ck/${g}" \
+      --outDir="/opt/ck/tuning" \
+      --workers="$NPROC" \
+      --profile="$PROFILE" >> "/opt/ck/tuning/${g}.log" 2>&1
+  else
+    node node_modules/tsx/dist/cli.mjs scripts/tuneMaestroParams.ts \
+      --game="$g" \
+      --checkpointDir="/opt/ck/${g}" \
+      --outDir="/opt/ck/tuning" \
+      --workers="$NPROC" \
+      --profile="$PROFILE" >> "/opt/ck/tuning/${g}.log" 2>&1
+  fi
   echo "[$(date -Is)] Tuning ${g} completato."
 done
 
 for g in "${GAME_ARR[@]}"; do
   echo "[$(date -Is)] Avvio calibrazione ELO/personalità ${g} (workers=${NPROC}, profile=${PROFILE})..."
-  node node_modules/tsx/dist/cli.mjs scripts/calibrateEloPersonalities.ts \
-    --game="$g" \
-    --checkpointDir="/opt/ck/${g}" \
-    --tuneFile="/opt/ck/tuning/${g}_tune.json" \
-    --outDir="/opt/ck/calibration" \
-    --workers="$NPROC" \
-    --profile="$PROFILE" >> "/opt/ck/calibration/${g}.log" 2>&1
+  if [[ "$g" == "briscola" ]]; then
+    node node_modules/tsx/dist/cli.mjs scripts/benchBriscolaMaestro.ts \
+      --mode=calibrate \
+      --checkpointDir="/opt/ck/${g}" \
+      --tuneFile="/opt/ck/tuning/${g}_tune.json" \
+      --outDir="/opt/ck/calibration" \
+      --workers="$NPROC" \
+      --profile="$PROFILE" >> "/opt/ck/calibration/${g}.log" 2>&1
+  else
+    node node_modules/tsx/dist/cli.mjs scripts/calibrateEloPersonalities.ts \
+      --game="$g" \
+      --checkpointDir="/opt/ck/${g}" \
+      --tuneFile="/opt/ck/tuning/${g}_tune.json" \
+      --outDir="/opt/ck/calibration" \
+      --workers="$NPROC" \
+      --profile="$PROFILE" >> "/opt/ck/calibration/${g}.log" 2>&1
+  fi
   echo "[$(date -Is)] Calibrazione ${g} completata."
 done
 

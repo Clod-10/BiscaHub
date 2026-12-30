@@ -9,7 +9,13 @@ GAMES="${GAMES:-tressette:bisca}"
 PROFILE="${PROFILE:-cloud}"
 MAX_HOURS="${MAX_HOURS:-36}"
 TRAIN_ARGS="${TRAIN_ARGS:-}"
-RUN_ID="${RUN_ID:-r5}"
+if [[ -z "${RUN_ID:-}" ]]; then
+  if [[ "$GAMES" == "briscola" ]]; then
+    RUN_ID="briscola_r1"
+  else
+    RUN_ID="r5"
+  fi
+fi
 DUAL_VM="${DUAL_VM:-1}"
 MACHINE_OVERRIDE="${MACHINE:-}"
 BRANCH="${BRANCH:-$(git rev-parse --abbrev-ref HEAD)}"
@@ -137,6 +143,8 @@ fi
 if [[ "$DUAL_VM" == "1" && "$GAMES" == "tressette:bisca" ]]; then
   launch_one "maestro-tressette" "tressette" "us-central1-a us-central1-b us-central1-c us-central1-f" "$DEFAULT_MACHINES"
   launch_one "maestro-bisca" "bisca" "us-east1-b us-east1-c us-east1-d" "$DEFAULT_MACHINES"
+elif [[ "$GAMES" == "briscola" ]]; then
+  launch_one "maestro-briscola" "briscola" "us-central1-a us-central1-b us-central1-c us-central1-f us-east1-b us-east1-c" "$DEFAULT_MACHINES"
 else
   launch_one "maestro-train" "$GAMES" "us-central1-a us-central1-b us-central1-c us-central1-f" "$DEFAULT_MACHINES"
 fi
@@ -145,4 +153,8 @@ echo ""
 echo "=== AVVIO COMPLETATO ==="
 echo "Run ID:        ${RUN_ID}"
 echo "Commit:        ${COMMIT}"
-echo "Monitora con:  bash scripts/cloud/maestroStatus.sh"
+if [[ "$GAMES" == "briscola" ]]; then
+  echo "Monitora con:  bash scripts/cloud/briscolaStatus.sh"
+else
+  echo "Monitora con:  bash scripts/cloud/maestroStatus.sh"
+fi

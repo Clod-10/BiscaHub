@@ -21,7 +21,7 @@ if ! gcloud storage buckets describe "gs://${PUB_BUCKET}" >/dev/null 2>&1; then
 fi
 
 echo "Copia candidates, eval, tuning e calibration da ${GCS_BASE} in gs://${PUB_BUCKET}..."
-for g in tressette bisca; do
+for g in tressette bisca briscola; do
   if gcloud storage ls "${GCS_BASE}/checkpoints/${g}/candidates/" >/dev/null 2>&1; then
     gcloud storage cp -r "${GCS_BASE}/checkpoints/${g}/candidates" "gs://${PUB_BUCKET}/${g}/"
   fi

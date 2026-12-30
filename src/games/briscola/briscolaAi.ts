@@ -30,6 +30,13 @@ import {
   type BriscolaPlayedCard,
 } from './briscolaEngine';
 
+import {
+  chooseBriscolaMaestroAuctionAction,
+  chooseBriscolaMaestroCalledCard,
+  chooseBriscolaMaestroPlay,
+  shouldBriscolaMaestroRevealPartner,
+} from './briscolaMaestroAi';
+
 const ALL_SUITS: readonly EngineSuit[] = ['bastoni', 'spade', 'coppe', 'denari'];
 const CALL_RANK_PRIORITY: readonly EngineRank[] = [1, 3, 10, 9, 8, 7, 6, 5, 4, 2];
 const FULL_DECK: readonly CardInstance[] = buildBriscolaFullDeck();
@@ -746,7 +753,7 @@ function simulateFullHandFromCall(
 // CALIBRATED HAND EVALUATION FOR AUCTION & CALL_CARD (100% NON-CLAIRVOYANT)
 // ============================================================================
 
-interface SuitCallEvaluation {
+export interface SuitCallEvaluation {
   suit: EngineSuit;
   callCard: CardInstance;
   isSolo: boolean;
@@ -892,7 +899,7 @@ function evaluateSuitAndCallHeuristic(
   return bestEval;
 }
 
-function rankSuitEvaluations(
+export function rankSuitEvaluations(
   hand: readonly CardInstance[],
   allowSelfCall: boolean,
   traits: BriscolaPersonalityTraits
@@ -963,6 +970,9 @@ export function chooseBriscolaBotAuctionAction(
   }
 
   const difficulty = difficultyOverride ?? state.rules.botDifficulty;
+  if (difficulty === 'maestro') {
+    return chooseBriscolaMaestroAuctionAction(state, playerId, rng);
+  }
   const traits = getBriscolaPersonalityTraits(actor.name, state.rules.botPersonalities);
   const ranked = rankSuitEvaluations(actor.hand, state.rules.allowSelfCall, traits);
   const bestHeuristic = ranked[0];
@@ -1003,11 +1013,11 @@ export function chooseBriscolaBotAuctionAction(
       bestHeuristic.safeMaxBid + 1.5 + traits.auctionBidBias + scoreboardShift * 0.45 + noise
     );
   } else {
-    // Difficile & Maestro: skip MC if hand is clearly too weak for bounds.minBid (fast early pass!)
+    // Difficile: skip MC if hand is clearly too weak for bounds.minBid (fast early pass!)
     if (canPass && bestHeuristic.safeMaxBid + 10 < bounds.minBid) {
       return { type: 'pass' };
     }
-    const rollouts = difficulty === 'maestro' ? 20 : 14;
+    const rollouts = 14;
     // Require ~58% real win probability (since defending also earns +1 when opponents overbid!)
     const targetWinProb = canPass ? 0.6 : 0.55;
     const { mcSafeMaxBid } = evaluateMonteCarloAuctionCeiling({
@@ -1075,6 +1085,9 @@ export function chooseBriscolaBotCalledCard(
   }
 
   const difficulty = difficultyOverride ?? state.rules.botDifficulty;
+  if (difficulty === 'maestro') {
+    return chooseBriscolaMaestroCalledCard(state, playerId, rng);
+  }
   const traits = getBriscolaPersonalityTraits(actor.name, state.rules.botPersonalities);
   const callableSet = new Set(callable.map((c) => c.id));
 
@@ -1093,8 +1106,8 @@ export function chooseBriscolaBotCalledCard(
 
   const ranked = rankSuitEvaluations(actor.hand, state.rules.allowSelfCall, traits);
 
-  // Difficile / Maestro: verify top 2-3 candidate calls by real Monte Carlo win probability against auctionBid!
-  if (difficulty === 'difficile' || difficulty === 'maestro') {
+  // Difficile: verify top 2-3 candidate calls by real Monte Carlo win probability against auctionBid!
+  if (difficulty === 'difficile') {
     const bid = state.auctionBid ?? BRISCOLA_MIN_BID;
     const candidates: SuitCallEvaluation[] = [];
     for (const ev of ranked.slice(0, 2)) {
@@ -1118,7 +1131,7 @@ export function chooseBriscolaBotCalledCard(
     }
 
     if (candidates.length >= 2) {
-      const rollouts = difficulty === 'maestro' ? 20 : 14;
+      const rollouts = 14;
       let bestId = candidates[0].callCard.id;
       let bestScore = -Infinity;
       for (const cand of candidates) {
@@ -1182,6 +1195,9 @@ export function shouldBriscolaBotRevealPartner(
   }
 
   const difficulty = difficultyOverride ?? state.rules.botDifficulty;
+  if (difficulty === 'maestro') {
+    return shouldBriscolaMaestroRevealPartner(state, playerId, rng);
+  }
   const traits = getBriscolaPersonalityTraits(actor.name, state.rules.botPersonalities);
   const isSoloCaller = state.callerId === playerId;
 
@@ -1262,7 +1278,7 @@ function countUnseenStrongerInSuit(
   return count;
 }
 
-function scoreBriscolaCardHeuristic(params: {
+export function scoreBriscolaCardHeuristic(params: {
   state: BriscolaMatchState;
   knowledge: BriscolaPublicKnowledge;
   card: CardInstance;
@@ -1668,6 +1684,9 @@ export function chooseBriscolaBotPlay(
   }
 
   const difficulty = difficultyOverride ?? state.rules.botDifficulty;
+  if (difficulty === 'maestro') {
+    return chooseBriscolaMaestroPlay(state, playerId, rng);
+  }
   const traits = getBriscolaPersonalityTraits(actor.name, state.rules.botPersonalities);
 
   // Principiante (~1000 ELO): weak belief, frequent suboptimal plays
@@ -1716,7 +1735,7 @@ export function chooseBriscolaBotPlay(
     .sort((a, b) => b.h - a.h);
 
   const topH = scored[0].h;
-  const maxCandidates = difficulty === 'maestro' ? 5 : 4;
+  const maxCandidates = 4;
   // Prune strictly dominated blunder moves (> 12 heuristic points behind the best move)
   const candidates = scored
     .filter((entry, idx) => idx === 0 || topH - entry.h <= 12)
@@ -1726,12 +1745,7 @@ export function chooseBriscolaBotPlay(
     return candidates[0].card;
   }
 
-  const worldCount =
-    difficulty === 'maestro'
-      ? 40
-      : actor.hand.length <= 2
-        ? 30
-        : 26;
+  const worldCount = actor.hand.length <= 2 ? 30 : 26;
 
   const worlds: DeterminizedWorld[] = [];
   for (let w = 0; w < worldCount; w++) {
