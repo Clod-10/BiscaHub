@@ -1378,6 +1378,25 @@ export const RulesModal: React.FC<RulesModalProps> = ({
                   in caso di punteggio massimo identico.
                 </p>
               </section>
+
+              <hr className="border-white/10" />
+
+              <section>
+                <h3 className="font-display text-base font-semibold text-[#e7c97f] mb-1.5">
+                  1.6 Timer di Turno e Timeout
+                </h3>
+                <p className="text-[#cbbba0]">
+                  Quando il timer di turno scade durante l’
+                  <span className="font-semibold text-[#f5d078]">asta</span>, il sistema offre
+                  automaticamente <span className="font-semibold text-[#f5d078]">61</span> se sei il
+                  primo di mano obbligato ad aprire, oppure{' '}
+                  <span className="font-semibold text-[#f5d078]">Passa</span> in tutti gli altri
+                  casi. Se invece il timer scade durante la{' '}
+                  <span className="font-semibold text-[#f5d078]">scelta della carta chiamata</span> o
+                  il gioco di una carta, interviene automaticamente il motore AI del livello più
+                  vicino al tuo ELO (Principiante per gli ospiti anonimi).
+                </p>
+              </section>
             </>
           )}
 
@@ -1423,26 +1442,7 @@ export const RulesModal: React.FC<RulesModalProps> = ({
 
               <section>
                 <h3 className="font-display text-base font-semibold text-[#e7c97f] mb-1.5">
-                  2.3 Gestione dei Timeout
-                </h3>
-                <p className="text-[#cbbba0]">
-                  Quando il timer di turno scade durante l’
-                  <span className="font-semibold text-[#f5d078]">asta</span>, il sistema offre
-                  automaticamente <span className="font-semibold text-[#f5d078]">61</span> se sei il
-                  primo di mano obbligato ad aprire, oppure{' '}
-                  <span className="font-semibold text-[#f5d078]">Passa</span> in tutti gli altri
-                  casi. Se invece il timer scade durante la{' '}
-                  <span className="font-semibold text-[#f5d078]">scelta della carta chiamata</span> o
-                  il gioco di una carta, interviene automaticamente il motore AI del livello più
-                  vicino al tuo ELO (Principiante per gli ospiti anonimi).
-                </p>
-              </section>
-
-              <hr className="border-white/10" />
-
-              <section>
-                <h3 className="font-display text-base font-semibold text-[#e7c97f] mb-1.5">
-                  2.4 Personalità dei Bot
+                  2.3 Personalità dei Bot
                 </h3>
                 <p className="text-[#cbbba0] mb-2.5">
                   Quando attiva nelle opzioni della stanza, ogni pirata della ciurma AI gioca con

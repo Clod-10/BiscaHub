@@ -111,7 +111,7 @@ export const BriscolaHistoryDrawer: React.FC<BriscolaHistoryDrawerProps> = React
                       <div className="flex flex-wrap items-center justify-between gap-1">
                         <strong>
                           {entry.callerTeamWon ? 'Chiamata riuscita!' : 'Chiamata fallita!'}
-                          {isCappotto120 ? ' · Cappotto 120' : ''}
+                          {isCappotto120 ? ' · Cappotto' : ''}
                         </strong>
                         <span className="font-mono-num font-semibold">
                           {entry.callerTeamPoints} vs {entry.defenderTeamPoints} pt

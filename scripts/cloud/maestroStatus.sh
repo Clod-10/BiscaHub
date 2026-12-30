@@ -81,18 +81,18 @@ while [[ $# -gt 0 ]]; do
       shift
       ;;
     --vs)
-      if [[ $# -ge 2 && ( "$2" == "both" || "$2" == "v3" || "$2" == "prevm" ) ]]; then
+      if [[ $# -ge 2 && "$2" == "v3" ]]; then
         VS_TARGET="$2"
         shift 2
       else
-        echo "Errore: --vs richiede 'both', 'v3' oppure 'prevm'." >&2
+        echo "Errore: --vs richiede 'v3'." >&2
         exit 2
       fi
       ;;
     --vs=*)
       VS_TARGET="${1#--vs=}"
-      if [[ "$VS_TARGET" != "both" && "$VS_TARGET" != "v3" && "$VS_TARGET" != "prevm" ]]; then
-        echo "Errore: --vs richiede 'both', 'v3' oppure 'prevm'." >&2
+      if [[ "$VS_TARGET" != "v3" ]]; then
+        echo "Errore: --vs richiede 'v3'." >&2
         exit 2
       fi
       shift
@@ -142,15 +142,15 @@ Uso: bash scripts/cloud/maestroStatus.sh [opzioni]
 
 Opzioni:
   (nessuna)       Mostra dashboard compatta colorata con %, storico gen-per-gen ed ETA
-  --prod          Sfida dal vivo solo le nuove generazioni (nel Round 2: sia vs v3 sia vs pre-VM)
-                  (alias: --vs-prod; usa la cache locale)
+  --prod          Sfida dal vivo solo le nuove generazioni (vs v3; usa la cache locale)
+                  (alias: --vs-prod)
   --prodsum       Aggiunge nuove partite e le SOMMA alla cache esistente riducendo il margine
                   (alias: --vs-prod-sum)
   --prodeven      Simula e somma solo i board mancanti per portare tutte le gen a parità
                   (alias: --vs-prod-even; usa il max attuale o --boards=N)
   --prodall       Risimula da zero baseline e tutte le generazioni senza cache
                   (alias: --vs-prod-all)
-  --vs=MODO       Seleziona l'avversario nei test live: both (default Round 2), v3, prevm
+  --vs=MODO       Seleziona l'avversario nei test live: v3 (default)
   --6p            Testa/accumula sfide su tavoli da 6 giocatori
                   (combinabile con --prod, --prodsum, --prodeven, --prodall, --game, --vs)
   --game=GIOCO    Filtra i test live solo su 'tressette' oppure 'bisca'
@@ -180,7 +180,7 @@ if [[ -n "$RUN_ID" ]]; then
   GCS_BASE="gs://${BUCKET}/runs/${RUN_ID}"
   CACHE_DIR="${HOME}/.cache/biscahub-maestro-vsprod-${RUN_ID}"
   if [[ -z "$VS_TARGET" ]]; then
-    VS_TARGET="both"
+    VS_TARGET="v3"
   fi
 else
   GCS_BASE="gs://${BUCKET}"
@@ -236,12 +236,7 @@ run_vs_prod_sync() {
     games_to_run=("$GAME_FILTER")
   fi
 
-  local opponents=()
-  if [[ "$VS_TARGET" == "both" ]]; then
-    opponents=("v3" "prevm")
-  else
-    opponents=("$VS_TARGET")
-  fi
+  local opponents=("v3")
 
   local has_v3=0
   for o in "${opponents[@]}"; do

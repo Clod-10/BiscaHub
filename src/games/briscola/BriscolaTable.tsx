@@ -3801,7 +3801,7 @@ export const BriscolaTable: React.FC<BriscolaTableProps> = ({
                           {latestSummaryEntry.callerTeamWon
                             ? 'Chiamata riuscita!'
                             : 'Chiamata fallita!'}
-                          {isSummaryCappotto120 ? ' · Cappotto 120!' : ''}
+                          {isSummaryCappotto120 ? ' · Cappotto!' : ''}
                           {isSummarySoloWin ? ' · Lupo Solitario!' : ''}
                         </span>
                       </div>

@@ -643,6 +643,23 @@ test('premove, convertBriscolaPlayerToBot, reaction scope key, and counterclockw
 test('all 12 Briscola a 5 official badges are mathematically reachable via real engine play and align with D1 stats', () => {
   assert.equal(BRISCOLA_AWARD_DEFINITIONS.length, 12);
   assert.equal(new Set(BRISCOLA_AWARD_DEFINITIONS.map((d) => d.id)).size, 12);
+  assert.deepEqual(
+    BRISCOLA_AWARD_DEFINITIONS.map((d) => d.label),
+    [
+      'Re dei Pirati',
+      'Divinità',
+      'Lupo Solitario',
+      'Cappotto',
+      'Miliardario',
+      '007',
+      'Surprise!',
+      'Maldini',
+      'Lupin',
+      'GOAT',
+      'Remuntada',
+      'Re d’Asta',
+    ]
+  );
 
   const unlocked = new Set<BriscolaAwardId>();
 
@@ -689,21 +706,29 @@ test('all 12 Briscola a 5 official badges are mathematically reachable via real 
     return cur;
   };
 
-  // Hand 1: p1 bids 95, calls bastoni-2 (held by p2), loses (defenders win -> p1 drops to -2, defenders get difesa_di_ferro!)
-  // Defenders also cut an opponent carico with briscola -> ruba_carico!
+  // Hand 1: p1 bids 95, calls bastoni-2 (held by p2), loses (defenders win -> p1 drops to -2, defenders get Maldini!)
+  // Trick 0: p1 leads denari-1 (11pt) + p4 coppe-10 (4pt) + p5 spade-1 (11pt) = 26pt, p3 cuts with bastoni-5 (< Fante) -> 1 Lupin!
+  // Trick 1: p3 plays bastoni-1 (Asso >= Fante) capturing coppe-3 (10pt) + spade-3 (10pt) = 20pt -> MUST NOT award Lupin!
   const hand1Dealt: Record<string, CardInstance[]> = {
     p1: [c('denari', 1), c('coppe', 2), c('coppe', 4), c('coppe', 5), c('coppe', 6), c('spade', 2), c('spade', 4), c('spade', 5)],
     p2: [c('coppe', 7), c('spade', 6), c('spade', 7), c('denari', 2), c('denari', 4), c('denari', 5), c('denari', 6), c('bastoni', 2)],
-    p3: [c('bastoni', 1), c('bastoni', 3), c('bastoni', 10), c('bastoni', 9), c('bastoni', 8), c('bastoni', 7), c('bastoni', 6), c('bastoni', 5)],
-    p4: [c('coppe', 1), c('coppe', 3), c('coppe', 10), c('coppe', 9), c('coppe', 8), c('denari', 7), c('bastoni', 4), c('spade', 8)],
+    p3: [c('bastoni', 5), c('bastoni', 1), c('bastoni', 3), c('bastoni', 10), c('bastoni', 9), c('bastoni', 8), c('bastoni', 7), c('bastoni', 6)],
+    p4: [c('coppe', 10), c('coppe', 3), c('coppe', 1), c('coppe', 9), c('coppe', 8), c('denari', 7), c('bastoni', 4), c('spade', 8)],
     p5: [c('spade', 1), c('spade', 3), c('spade', 10), c('spade', 9), c('denari', 3), c('denari', 10), c('denari', 9), c('denari', 8)],
   };
-  // Trick 0: p1 leads denari-1 (11pt carico!), p3 cuts with bastoni-1 (trump!) -> p3 wins and gets ruba_carico!
-  // Defenders capture all 120 points -> difesa_di_ferro + cappotto_120 for defenders!
+  // Defenders capture all 120 points -> Maldini (difesa_di_ferro) + Cappotto (cappotto_120) for defenders!
   let matchA = playCustomHand(baseA, hand1Dealt, 'p1', 95, 'bastoni-2');
   assert.equal(matchA.phase, 'ROUND_SUMMARY');
-  assert.equal(matchA.players[0].score, -2); // p1 dropped to -2 (setup for rimonta!)
-  assert.ok(matchA.awardEvents.some((ev) => ev.kind === 'ruba_carico' && ev.playerId === 'p3'));
+  assert.equal(matchA.players[0].score, -2); // p1 dropped to -2 (setup for Remuntada!)
+  assert.equal(
+    matchA.awardEvents.filter((ev) => ev.kind === 'ruba_carico' && ev.playerId === 'p3').length,
+    1,
+    'Only the <Fante trump trick >=15pt should count for Lupin (not the Asso trump trick)'
+  );
+  assert.equal(
+    matchA.awardEvents.find((ev) => ev.kind === 'ruba_carico' && ev.playerId === 'p3')?.trickIndex,
+    0
+  );
 
   // Hand 2: p1 bids 92, calls bastoni-2 (held by p2); p2 stays hidden until trick 7 (last trick) and wins ->
   // p1 gets asta_audace + briscola_minima, p2 gets socio_fantasma!
@@ -743,10 +768,11 @@ test('all 12 Briscola a 5 official badges are mathematically reachable via real 
   assert.equal(matchA.history[2].partnerRevealedTrickIndex, 2);
 
   // Hand 4: p1 calls SELF (bastoni-1 in own hand) at 100 and wins 1 vs 4 -> +4 -> score = 6 (>= targetScore 6 -> GAME_OVER!)
+  // Putting bastoni-7 and bastoni-6 first wins 33pt and 30pt tricks with trump < Fante -> 2 Lupin (beats p3's 1)!
   // Unlocks lupo_solitario + re_dei_pirati + rimonta + re_d_asta (3 succeeded auctions)!
   matchA = startNextBriscolaHand(matchA, makeSeededRng(904));
   const hand4Dealt: Record<string, CardInstance[]> = {
-    p1: [c('bastoni', 1), c('bastoni', 3), c('bastoni', 10), c('bastoni', 9), c('bastoni', 8), c('bastoni', 7), c('bastoni', 6), c('bastoni', 5)],
+    p1: [c('bastoni', 7), c('bastoni', 6), c('bastoni', 5), c('bastoni', 8), c('bastoni', 9), c('bastoni', 10), c('bastoni', 3), c('bastoni', 1)],
     p2: [c('coppe', 1), c('coppe', 3), c('coppe', 10), c('coppe', 9), c('coppe', 8), c('coppe', 7), c('coppe', 6), c('coppe', 5)],
     p3: [c('spade', 1), c('spade', 3), c('spade', 10), c('spade', 9), c('spade', 8), c('spade', 7), c('spade', 6), c('spade', 5)],
     p4: [c('denari', 1), c('denari', 3), c('denari', 10), c('denari', 9), c('denari', 8), c('denari', 7), c('denari', 6), c('denari', 5)],
@@ -831,6 +857,104 @@ test('all 12 Briscola a 5 official badges are mathematically reachable via real 
       .filter((id) => !unlocked.has(id))
       .join(', ')}`
   );
+});
+
+test('Re dei Pirati excludes ties, Surprise! cuts off at start of trick 4, and Lupin checks <Fante and >=15pt', () => {
+  // 1) Ex aequo at targetScore=4 -> NO Re dei Pirati for tied winners
+  const baseTie = createBriscolaMatch(
+    makePlayers(5),
+    { targetScore: 4, allowSelfCall: false },
+    makeSeededRng(1201)
+  );
+  const tiedState: BriscolaMatchState = {
+    ...baseTie,
+    phase: 'GAME_OVER',
+    winnerIds: ['p1', 'p2'],
+    players: baseTie.players.map((p, i) => ({
+      ...p,
+      score: i === 0 || i === 1 ? 4 : i === 2 ? -2 : -3,
+    })),
+  };
+  const tiedStandings = computeBriscolaStandings(tiedState);
+  for (const row of tiedStandings) {
+    assert.ok(
+      !row.awards.some((a) => a.id === 're_dei_pirati'),
+      'Tied winners must NOT earn Re dei Pirati'
+    );
+  }
+
+  // 2) Surprise! (colpo_di_scena) boundary: start of trick 4 (trickIndex=3, tableLen=0) PASSES;
+  //    mid trick 4 (trickIndex=3, tableLen>=1) and trick 5 (trickIndex=4) FAIL.
+  const makeSurpriseState = (trickIndex: number, tableLen: number): BriscolaMatchState => ({
+    ...baseTie,
+    phase: 'GAME_OVER',
+    winnerIds: ['p1'],
+    players: baseTie.players.map((p, i) => ({ ...p, score: i === 0 ? 4 : -1 })),
+    history: [
+      {
+        handNumber: 1,
+        callerId: 'p1',
+        partnerId: 'p2',
+        isSoloCall: false,
+        auctionBid: 70,
+        calledCard: c('bastoni', 1),
+        briscolaSuit: 'bastoni',
+        partnerRevealedBy: 'manual',
+        partnerRevealedTrickIndex: trickIndex,
+        partnerRevealedTableLength: tableLen,
+        callerTeamPoints: 80,
+        defenderTeamPoints: 40,
+        callerTeamWon: true,
+        results: baseTie.players.map((p, i) => ({
+          playerId: p.id,
+          name: p.name,
+          role: i === 0 ? 'caller' : i === 1 ? 'partner' : 'defender',
+          tricksWon: i === 0 ? 5 : 1,
+          cardPoints: i === 0 ? 80 : 10,
+          scoreDelta: i === 0 ? 2 : i === 1 ? 1 : -1,
+          totalScoreAfter: i === 0 ? 2 : i === 1 ? 1 : -1,
+        })),
+      },
+    ],
+  });
+  const okStartTrick4 = computeBriscolaStandings(makeSurpriseState(3, 0)).find((r) => r.playerId === 'p2')!;
+  const failMidTrick4 = computeBriscolaStandings(makeSurpriseState(3, 1)).find((r) => r.playerId === 'p2')!;
+  const failTrick5 = computeBriscolaStandings(makeSurpriseState(4, 0)).find((r) => r.playerId === 'p2')!;
+  assert.ok(okStartTrick4.awards.some((a) => a.id === 'colpo_di_scena'));
+  assert.ok(!failMidTrick4.awards.some((a) => a.id === 'colpo_di_scena'));
+  assert.ok(!failTrick5.awards.some((a) => a.id === 'colpo_di_scena'));
+
+  // 3) Lupin (ruba_carico): trump Fante (8) or 14pt with trump 7 MUST NOT trigger; trump 7 with 15pt MUST trigger
+  const lupinBase = createBriscolaMatch(
+    makePlayers(5),
+    { targetScore: 6, allowSelfCall: false },
+    makeSeededRng(1202)
+  );
+  const lupinHands: Record<string, CardInstance[]> = {
+    // Trick 0: p3 cuts with bastoni-8 (Fante) on 26pt -> MUST NOT count
+    // Trick 1: p3 cuts with bastoni-7 (<Fante) on 14pt (coppe-3=10 + spade-10=4) -> MUST NOT count
+    // Trick 2: p3 cuts with bastoni-6 (<Fante) on 15pt (denari-1=11 + coppe-10=4) -> MUST count!
+    p1: [c('coppe', 1), c('coppe', 3), c('denari', 1), c('coppe', 4), c('coppe', 5), c('coppe', 6), c('coppe', 7), c('coppe', 9)],
+    p2: [c('spade', 1), c('spade', 10), c('coppe', 10), c('spade', 8), c('spade', 5), c('spade', 6), c('spade', 7), c('bastoni', 2)],
+    p3: [c('bastoni', 8), c('bastoni', 7), c('bastoni', 6), c('bastoni', 5), c('bastoni', 4), c('bastoni', 9), c('bastoni', 10), c('bastoni', 3)],
+    p4: [c('denari', 10), c('denari', 2), c('denari', 4), c('denari', 5), c('denari', 6), c('denari', 7), c('denari', 8), c('denari', 9)],
+    p5: [c('spade', 2), c('coppe', 2), c('spade', 4), c('spade', 9), c('spade', 3), c('denari', 3), c('bastoni', 1), c('coppe', 8)],
+  };
+  let cur: BriscolaMatchState = {
+    ...lupinBase,
+    players: lupinBase.players.map((p) => ({ ...p, hand: [...lupinHands[p.id]], tricksWon: 0, handPoints: 0 })),
+  };
+  cur = callBriscolaCard(runSimpleAuction(cur, 'p1', 70), 'p1', 'bastoni-2');
+  for (let t = 0; t < 8; t++) {
+    const plan: Record<string, string> = {};
+    for (const p of cur.players) plan[p.id] = p.hand[0].id;
+    cur = advanceAfterBriscolaTrick(playControlledTrick(cur, plan, false));
+  }
+  const lupinEvents = cur.awardEvents.filter((ev) => ev.kind === 'ruba_carico');
+  assert.equal(lupinEvents.length, 1);
+  assert.equal(lupinEvents[0].playerId, 'p3');
+  assert.equal(lupinEvents[0].trickIndex, 2);
+  assert.equal(lupinEvents[0].capturedPoints, 15);
 });
 
 test('simulateBriscolaBotsToEnd executes real engine to GAME_OVER across all targetScore values and preserves all invariants', () => {

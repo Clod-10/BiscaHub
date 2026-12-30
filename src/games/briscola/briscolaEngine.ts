@@ -111,6 +111,8 @@ export interface BriscolaHandHistoryEntry {
   partnerRevealedBy: BriscolaPartnerRevealReason | null;
   /** 0-based trick index (0..7) at which the partner/solo role was revealed. */
   partnerRevealedTrickIndex: number | null;
+  /** Number of cards already on the table when revealed (0 = start of trick). */
+  partnerRevealedTableLength?: number | null;
   callerTeamPoints: number;
   defenderTeamPoints: number;
   callerTeamWon: boolean;
@@ -150,7 +152,7 @@ export const BRISCOLA_AWARD_DEFINITIONS: readonly BriscolaAward[] = [
   {
     id: 're_dei_pirati',
     label: 'Re dei Pirati',
-    description: 'Vince la partita di Briscola a chiamata a 5.',
+    description: 'Vince la partita senza ex aequo.',
   },
   {
     id: 'divinita',
@@ -160,46 +162,46 @@ export const BRISCOLA_AWARD_DEFINITIONS: readonly BriscolaAward[] = [
   {
     id: 'lupo_solitario',
     label: 'Lupo Solitario',
-    description: 'Vince una mano chiamandosi da solo (1 contro 4).',
+    description: 'Vince una mano chiamandosi da solo.',
   },
   {
     id: 'cappotto_120',
-    label: 'Cappotto 120',
-    description: 'Conquista tutti i 120 punti della mano con la propria squadra (o da solo).',
+    label: 'Cappotto',
+    description: 'Conquista tutti i 120 punti della mano.',
   },
   {
     id: 'asta_audace',
-    label: 'Asta Audace',
+    label: 'Miliardario',
     description: 'Vince un’asta da 90 o più punti e mantiene la chiamata.',
   },
   {
     id: 'socio_fantasma',
-    label: 'Socio Fantasma',
+    label: '007',
     description: 'Resta socio segreto fino all’ultima presa e vince la mano.',
   },
   {
     id: 'colpo_di_scena',
-    label: 'Colpo di Scena',
-    description: 'Si rivela con il tasto "Rivelati" prima dell’ultima presa e vince la mano.',
+    label: 'Surprise!',
+    description: 'Si rivela con il tasto "Rivelati" entro l’inizio della 4ª presa e vince la mano.',
   },
   {
     id: 'difesa_di_ferro',
-    label: 'Difesa di Ferro',
+    label: 'Maldini',
     description: 'Da difensore fa cadere una chiamata da 90 o più punti.',
   },
   {
     id: 'ruba_carico',
-    label: 'Ruba-Carico',
-    description: 'Conquista con una briscola almeno un carico (Asso o 3) avversario.',
+    label: 'Lupin',
+    description: 'Conquista con una briscola inferiore al Fante almeno 15 punti.',
   },
   {
     id: 'briscola_minima',
-    label: 'Briscola Minima',
+    label: 'GOAT',
     description: 'Vince la mano da chiamante avendo chiamato un 2.',
   },
   {
     id: 'rimonta',
-    label: 'Rimonta',
+    label: 'Remuntada',
     description: 'Vince la partita dopo essere sceso a -2 o meno in classifica.',
   },
   {
@@ -244,6 +246,7 @@ export interface BriscolaMatchState {
   partnerRevealed: boolean;
   partnerRevealedBy: BriscolaPartnerRevealReason | null;
   partnerRevealedTrickIndex: number | null;
+  partnerRevealedTableLength?: number | null;
   tableTrick: BriscolaPlayedCard[];
   lastTrick: BriscolaPlayedCard[];
   trickHistory: BriscolaPlayedCard[][];
@@ -655,6 +658,7 @@ export function dealBriscolaHand(
     partnerRevealed: false,
     partnerRevealedBy: null,
     partnerRevealedTrickIndex: null,
+    partnerRevealedTableLength: null,
     tableTrick: [],
     lastTrick: [],
     trickHistory: [],
@@ -723,6 +727,7 @@ export function createBriscolaMatch(
     partnerRevealed: false,
     partnerRevealedBy: null,
     partnerRevealedTrickIndex: null,
+    partnerRevealedTableLength: null,
     tableTrick: [],
     lastTrick: [],
     trickHistory: [],
@@ -898,6 +903,7 @@ export function callBriscolaCard(
     partnerRevealed: false,
     partnerRevealedBy: null,
     partnerRevealedTrickIndex: null,
+    partnerRevealedTableLength: null,
     phase: 'PLAYING',
     trickIndex: 0,
     // Auction winner always leads Trick 1
@@ -921,6 +927,7 @@ export function revealBriscolaPartner(
     partnerRevealed: true,
     partnerRevealedBy: 'manual',
     partnerRevealedTrickIndex: state.trickIndex,
+    partnerRevealedTableLength: state.tableTrick.length,
   };
 }
 
@@ -960,6 +967,9 @@ export function playBriscolaCard(
   const partnerRevealedTrickIndex = triggeredCardReveal
     ? state.trickIndex
     : state.partnerRevealedTrickIndex;
+  const partnerRevealedTableLength = triggeredCardReveal
+    ? state.tableTrick.length
+    : (state.partnerRevealedTableLength ?? null);
 
   if (tableTrick.length < players.length) {
     const nextTurn = getNextBriscolaPlayerIndex(players.length, state.turnIndex);
@@ -971,6 +981,7 @@ export function playBriscolaCard(
       partnerRevealed,
       partnerRevealedBy,
       partnerRevealedTrickIndex,
+      partnerRevealedTableLength,
       turnIndex: nextTurn,
       premoves,
     };
@@ -994,6 +1005,7 @@ export function playBriscolaCard(
     partnerRevealed,
     partnerRevealedBy,
     partnerRevealedTrickIndex,
+    partnerRevealedTableLength,
     phase: 'TRICK_COMPLETE',
     leadPlayerIndex: winnerIndex,
     turnIndex: winnerIndex,
@@ -1090,14 +1102,10 @@ export function scoreBriscolaHand(params: {
 function collectHandRubaCaricoEvents(params: {
   tricks: readonly (readonly BriscolaPlayedCard[])[];
   briscolaSuit: EngineSuit;
-  callerId: string;
-  partnerId: string | null;
-  isSoloCall: boolean;
   roundNumber: number;
 }): BriscolaAwardEvent[] {
-  const { tricks, briscolaSuit, callerId, partnerId, isSoloCall, roundNumber } = params;
-  const isCallerTeam = (uid: string): boolean =>
-    uid === callerId || (!isSoloCall && partnerId !== null && uid === partnerId);
+  const { tricks, briscolaSuit, roundNumber } = params;
+  const fantePower = getBriscolaRankPower(8);
 
   const events: BriscolaAwardEvent[] = [];
   for (let trickIndex = 0; trickIndex < tricks.length; trickIndex++) {
@@ -1105,23 +1113,16 @@ function collectHandRubaCaricoEvents(params: {
     if (trick.length === 0) continue;
     const winnerPlay = resolveBriscolaTrickWinner(trick, briscolaSuit);
     if (winnerPlay.card.suit !== briscolaSuit) continue;
+    if (getBriscolaRankPower(winnerPlay.card.rank) >= fantePower) continue;
 
-    const winnerCallerTeam = isCallerTeam(winnerPlay.playerId);
-    let opponentCaricoPoints = 0;
-    for (const play of trick) {
-      if (play.playerId === winnerPlay.playerId) continue;
-      if (isCallerTeam(play.playerId) === winnerCallerTeam) continue;
-      if (isBriscolaCarico(play.card)) {
-        opponentCaricoPoints += getBriscolaCardPoints(play.card);
-      }
-    }
-    if (opponentCaricoPoints > 0) {
+    const trickPoints = getBriscolaTrickPoints(trick);
+    if (trickPoints >= 15) {
       events.push({
         kind: 'ruba_carico',
         playerId: winnerPlay.playerId,
         roundNumber,
         trickIndex,
-        capturedPoints: opponentCaricoPoints,
+        capturedPoints: trickPoints,
       });
     }
   }
@@ -1196,13 +1197,10 @@ export function advanceAfterBriscolaTrick(
     : [];
 
   const handNumber = state.roundIndex + 1;
-  // Evaluate trick-level opponent carico captures ONLY after hand completion (zero anti-cheat leaks during PLAYING).
+  // Evaluate trick-level Lupin captures ONLY after hand completion (zero anti-cheat leaks during PLAYING).
   const handAwardEvents = collectHandRubaCaricoEvents({
     tricks: completedTrickHistory,
     briscolaSuit: state.briscolaSuit,
-    callerId: state.callerId,
-    partnerId: state.partnerId,
-    isSoloCall: state.isSoloCall,
     roundNumber: handNumber,
   });
 
@@ -1216,6 +1214,7 @@ export function advanceAfterBriscolaTrick(
     briscolaSuit: state.briscolaSuit,
     partnerRevealedBy: state.partnerRevealedBy,
     partnerRevealedTrickIndex: state.partnerRevealedTrickIndex,
+    partnerRevealedTableLength: state.partnerRevealedTableLength ?? null,
     callerTeamPoints,
     defenderTeamPoints,
     callerTeamWon,
@@ -1458,12 +1457,15 @@ export function computeBriscolaStandings(
       }
     }
 
-    // Colpo di Scena: manual reveal BEFORE the final trick leading to a hand win
+    // Surprise! (colpo_di_scena): manual reveal by the start of trick 4 (trickIndex 0..2, or trickIndex 3 with 0 cards on table) leading to a hand win
+    const revealedByStartOfTrick4 =
+      h.partnerRevealedTrickIndex !== null &&
+      (h.partnerRevealedTrickIndex < 3 ||
+        (h.partnerRevealedTrickIndex === 3 && (h.partnerRevealedTableLength ?? 0) === 0));
     if (
       h.callerTeamWon &&
       h.partnerRevealedBy === 'manual' &&
-      h.partnerRevealedTrickIndex !== null &&
-      h.partnerRevealedTrickIndex < BRISCOLA_TRICKS_PER_HAND - 1
+      revealedByStartOfTrick4
     ) {
       const revealerId = h.isSoloCall ? h.callerId : h.partnerId;
       if (revealerId) {
@@ -1518,13 +1520,14 @@ export function computeBriscolaStandings(
 
     const s = statsById.get(p.id)!;
     const isWinner = isOver && winnerSet.has(p.id);
+    const isSoleWinner = isWinner && state.winnerIds.length === 1;
     const awards: BriscolaAward[] = [];
 
-    if (isWinner) {
+    if (isSoleWinner) {
       awards.push({
         id: 're_dei_pirati',
         label: 'Re dei Pirati',
-        description: 'Vince la partita di Briscola a chiamata a 5',
+        description: 'Vince la partita senza ex aequo',
       });
     }
     if (isWinner && handsPlayed >= 1 && !s.everLostHand) {
@@ -1538,22 +1541,22 @@ export function computeBriscolaStandings(
       awards.push({
         id: 'lupo_solitario',
         label: 'Lupo Solitario',
-        description: `Vince chiamandosi da solo 1 contro 4 (${s.soloWins}x)`,
+        description: `Vince una mano chiamandosi da solo (${s.soloWins}x)`,
         count: s.soloWins,
       });
     }
     if (s.cappotto120Count > 0) {
       awards.push({
         id: 'cappotto_120',
-        label: 'Cappotto 120',
-        description: `Chiude una mano conquistando tutti i 120 punti (${s.cappotto120Count}x)`,
+        label: 'Cappotto',
+        description: `Conquista tutti i 120 punti della mano (${s.cappotto120Count}x)`,
         count: s.cappotto120Count,
       });
     }
     if (maxAstaAudace >= 1 && s.astaAudaceCount === maxAstaAudace) {
       awards.push({
         id: 'asta_audace',
-        label: 'Asta Audace',
+        label: 'Miliardario',
         description: `Vince e mantiene una chiamata da 90+ punti (${s.astaAudaceCount}x)`,
         count: s.astaAudaceCount,
       });
@@ -1561,7 +1564,7 @@ export function computeBriscolaStandings(
     if (maxSocioFantasma >= 1 && s.socioFantasmaCount === maxSocioFantasma) {
       awards.push({
         id: 'socio_fantasma',
-        label: 'Socio Fantasma',
+        label: '007',
         description: `Resta socio segreto fino all’ultima presa e vince (${s.socioFantasmaCount}x)`,
         count: s.socioFantasmaCount,
       });
@@ -1569,15 +1572,15 @@ export function computeBriscolaStandings(
     if (maxColpoDiScena >= 1 && s.colpoDiScenaCount === maxColpoDiScena) {
       awards.push({
         id: 'colpo_di_scena',
-        label: 'Colpo di Scena',
-        description: `Si rivela manualmente prima dell’ultima presa e vince (${s.colpoDiScenaCount}x)`,
+        label: 'Surprise!',
+        description: `Si rivela manualmente entro l’inizio della 4ª presa e vince (${s.colpoDiScenaCount}x)`,
         count: s.colpoDiScenaCount,
       });
     }
     if (maxDifesaDiFerro >= 1 && s.difesaDiFerroCount === maxDifesaDiFerro) {
       awards.push({
         id: 'difesa_di_ferro',
-        label: 'Difesa di Ferro',
+        label: 'Maldini',
         description: `Da difensore fa cadere una chiamata da 90+ punti (${s.difesaDiFerroCount}x)`,
         count: s.difesaDiFerroCount,
       });
@@ -1585,15 +1588,15 @@ export function computeBriscolaStandings(
     if (maxRubaCarico >= 1 && s.rubaCaricoCount === maxRubaCarico) {
       awards.push({
         id: 'ruba_carico',
-        label: 'Ruba-Carico',
-        description: `Cattura un carico avversario con una briscola (${s.rubaCaricoCount}x)`,
+        label: 'Lupin',
+        description: `Conquista almeno 15 punti con una briscola inferiore al Fante (${s.rubaCaricoCount}x)`,
         count: s.rubaCaricoCount,
       });
     }
     if (maxBriscolaMinima >= 1 && s.briscolaMinimaCount === maxBriscolaMinima) {
       awards.push({
         id: 'briscola_minima',
-        label: 'Briscola Minima',
+        label: 'GOAT',
         description: `Vince da chiamante chiamando un 2 (${s.briscolaMinimaCount}x)`,
         count: s.briscolaMinimaCount,
       });
@@ -1601,7 +1604,7 @@ export function computeBriscolaStandings(
     if (isWinner && s.reachedDeepNegative) {
       awards.push({
         id: 'rimonta',
-        label: 'Rimonta',
+        label: 'Remuntada',
         description: 'Vince la partita dopo essere sceso a -2 o meno in classifica',
       });
     }
