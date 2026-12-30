@@ -61,7 +61,7 @@ const BADGE_SHORT_LABELS: Record<string, string> = {
   spazzino: 'Spazzino',
   intoccabile: 'Intocc.',
   lupo_solitario: 'Lupo Sol.',
-  cappotto_120: 'Cappotto',
+  napoli: 'Napoli',
   asta_audace: 'Miliard.',
   socio_fantasma: '007',
   colpo_di_scena: 'Surprise!',

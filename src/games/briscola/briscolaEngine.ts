@@ -123,7 +123,7 @@ export type BriscolaAwardId =
   | 're_dei_pirati'
   | 'divinita'
   | 'lupo_solitario'
-  | 'cappotto_120'
+  | 'napoli'
   | 'asta_audace'
   | 'socio_fantasma'
   | 'colpo_di_scena'
@@ -140,13 +140,20 @@ export interface BriscolaAward {
   count?: number;
 }
 
-export interface BriscolaAwardEvent {
-  kind: 'ruba_carico';
-  playerId: string;
-  roundNumber: number; // 1-based hand number
-  trickIndex: number; // 0-based trick index (0..7)
-  capturedPoints: number;
-}
+export type BriscolaAwardEvent =
+  | {
+      kind: 'ruba_carico';
+      playerId: string;
+      roundNumber: number; // 1-based hand number
+      trickIndex: number; // 0-based trick index (0..7)
+      capturedPoints: number;
+    }
+  | {
+      kind: 'napoli';
+      playerId: string;
+      roundNumber: number; // 1-based hand number
+      suit: EngineSuit;
+    };
 
 export const BRISCOLA_AWARD_DEFINITIONS: readonly BriscolaAward[] = [
   {
@@ -157,7 +164,7 @@ export const BRISCOLA_AWARD_DEFINITIONS: readonly BriscolaAward[] = [
   {
     id: 'divinita',
     label: 'Divinità',
-    description: 'Vince la partita chiudendo in positivo ogni singola mano giocata.',
+    description: 'Conquista tutti i 120 punti della mano.',
   },
   {
     id: 'lupo_solitario',
@@ -165,9 +172,9 @@ export const BRISCOLA_AWARD_DEFINITIONS: readonly BriscolaAward[] = [
     description: 'Vince una mano chiamandosi da solo.',
   },
   {
-    id: 'cappotto_120',
-    label: 'Cappotto',
-    description: 'Conquista tutti i 120 punti della mano.',
+    id: 'napoli',
+    label: 'Napoli',
+    description: 'Asso, Tre e Re di briscola in una singola mano.',
   },
   {
     id: 'asta_audace',
@@ -182,7 +189,7 @@ export const BRISCOLA_AWARD_DEFINITIONS: readonly BriscolaAward[] = [
   {
     id: 'colpo_di_scena',
     label: 'Surprise!',
-    description: 'Si rivela con il tasto "Rivelati" entro l’inizio della 4ª presa e vince la mano.',
+    description: 'Si rivela con il tasto "Rivelati" entro la 3ª presa e vince la mano.',
   },
   {
     id: 'difesa_di_ferro',
@@ -197,7 +204,7 @@ export const BRISCOLA_AWARD_DEFINITIONS: readonly BriscolaAward[] = [
   {
     id: 'briscola_minima',
     label: 'GOAT',
-    description: 'Vince la mano da chiamante avendo chiamato un 2.',
+    description: 'Vince la mano da chiamante avendo chiamato una carta inferiore al Fante.',
   },
   {
     id: 'rimonta',
@@ -1129,6 +1136,39 @@ function collectHandRubaCaricoEvents(params: {
   return events;
 }
 
+function collectHandNapoliEvents(params: {
+  tricks: readonly (readonly BriscolaPlayedCard[])[];
+  briscolaSuit: EngineSuit;
+  roundNumber: number;
+}): BriscolaAwardEvent[] {
+  const { tricks, briscolaSuit, roundNumber } = params;
+  const trumpRanksByPlayer = new Map<string, Set<EngineRank>>();
+  for (const trick of tricks) {
+    for (const play of trick) {
+      if (play.card.suit !== briscolaSuit) continue;
+      let ranks = trumpRanksByPlayer.get(play.playerId);
+      if (!ranks) {
+        ranks = new Set<EngineRank>();
+        trumpRanksByPlayer.set(play.playerId, ranks);
+      }
+      ranks.add(play.card.rank);
+    }
+  }
+
+  const events: BriscolaAwardEvent[] = [];
+  for (const [playerId, ranks] of trumpRanksByPlayer) {
+    if (ranks.has(1) && ranks.has(3) && ranks.has(10)) {
+      events.push({
+        kind: 'napoli',
+        playerId,
+        roundNumber,
+        suit: briscolaSuit,
+      });
+    }
+  }
+  return events;
+}
+
 export function advanceAfterBriscolaTrick(
   state: BriscolaMatchState
 ): BriscolaMatchState {
@@ -1197,12 +1237,19 @@ export function advanceAfterBriscolaTrick(
     : [];
 
   const handNumber = state.roundIndex + 1;
-  // Evaluate trick-level Lupin captures ONLY after hand completion (zero anti-cheat leaks during PLAYING).
-  const handAwardEvents = collectHandRubaCaricoEvents({
-    tricks: completedTrickHistory,
-    briscolaSuit: state.briscolaSuit,
-    roundNumber: handNumber,
-  });
+  // Evaluate trick-level Lupin & hand-level Napoli events ONLY after hand completion (zero anti-cheat leaks during PLAYING).
+  const handAwardEvents: BriscolaAwardEvent[] = [
+    ...collectHandRubaCaricoEvents({
+      tricks: completedTrickHistory,
+      briscolaSuit: state.briscolaSuit,
+      roundNumber: handNumber,
+    }),
+    ...collectHandNapoliEvents({
+      tricks: completedTrickHistory,
+      briscolaSuit: state.briscolaSuit,
+      roundNumber: handNumber,
+    }),
+  ];
 
   const entry: BriscolaHandHistoryEntry = {
     handNumber,
@@ -1386,9 +1433,9 @@ export function computeBriscolaStandings(
       auctionBidSum: number;
       timesPartner: number;
       soloWins: number;
-      everLostHand: boolean;
       reachedDeepNegative: boolean;
       cappotto120Count: number;
+      napoliCount: number;
       astaAudaceCount: number;
       socioFantasmaCount: number;
       colpoDiScenaCount: number;
@@ -1405,9 +1452,9 @@ export function computeBriscolaStandings(
       auctionBidSum: 0,
       timesPartner: 0,
       soloWins: 0,
-      everLostHand: false,
       reachedDeepNegative: false,
       cappotto120Count: 0,
+      napoliCount: 0,
       astaAudaceCount: 0,
       socioFantasmaCount: 0,
       colpoDiScenaCount: 0,
@@ -1422,9 +1469,12 @@ export function computeBriscolaStandings(
     if (!s) continue;
     if (ev.kind === 'ruba_carico') {
       s.rubaCaricoCount += 1;
+    } else if (ev.kind === 'napoli') {
+      s.napoliCount += 1;
     }
   }
 
+  const fantePower = getBriscolaRankPower(8);
   for (let hIdx = 0; hIdx < state.history.length; hIdx++) {
     const h = state.history[hIdx];
     const isBeforeFinalHand = hIdx < state.history.length - 1;
@@ -1441,7 +1491,7 @@ export function computeBriscolaStandings(
         if (h.auctionBid >= 90) {
           callerStats.astaAudaceCount += 1;
         }
-        if (h.calledCard.rank === 2) {
+        if (getBriscolaRankPower(h.calledCard.rank) < fantePower) {
           callerStats.briscolaMinimaCount += 1;
         }
       }
@@ -1457,15 +1507,12 @@ export function computeBriscolaStandings(
       }
     }
 
-    // Surprise! (colpo_di_scena): manual reveal by the start of trick 4 (trickIndex 0..2, or trickIndex 3 with 0 cards on table) leading to a hand win
-    const revealedByStartOfTrick4 =
-      h.partnerRevealedTrickIndex !== null &&
-      (h.partnerRevealedTrickIndex < 3 ||
-        (h.partnerRevealedTrickIndex === 3 && (h.partnerRevealedTableLength ?? 0) === 0));
+    // Surprise! (colpo_di_scena): manual reveal within the first 3 tricks (trickIndex 0..2) leading to a hand win
     if (
       h.callerTeamWon &&
       h.partnerRevealedBy === 'manual' &&
-      revealedByStartOfTrick4
+      h.partnerRevealedTrickIndex !== null &&
+      h.partnerRevealedTrickIndex < 3
     ) {
       const revealerId = h.isSoloCall ? h.callerId : h.partnerId;
       if (revealerId) {
@@ -1479,9 +1526,6 @@ export function computeBriscolaStandings(
     for (const r of h.results) {
       const s = statsById.get(r.playerId);
       if (!s) continue;
-      if (r.scoreDelta <= 0) {
-        s.everLostHand = true;
-      }
       if (isBeforeFinalHand && r.totalScoreAfter <= -2) {
         s.reachedDeepNegative = true;
       }
@@ -1499,6 +1543,7 @@ export function computeBriscolaStandings(
   }
 
   const allStats = Array.from(statsById.values());
+  const maxNapoli = Math.max(0, ...allStats.map((s) => s.napoliCount));
   const maxAstaAudace = Math.max(0, ...allStats.map((s) => s.astaAudaceCount));
   const maxSocioFantasma = Math.max(0, ...allStats.map((s) => s.socioFantasmaCount));
   const maxColpoDiScena = Math.max(0, ...allStats.map((s) => s.colpoDiScenaCount));
@@ -1530,11 +1575,12 @@ export function computeBriscolaStandings(
         description: 'Vince la partita senza ex aequo',
       });
     }
-    if (isWinner && handsPlayed >= 1 && !s.everLostHand) {
+    if (s.cappotto120Count > 0) {
       awards.push({
         id: 'divinita',
         label: 'Divinità',
-        description: 'Vince chiudendo in positivo ogni singola mano giocata',
+        description: `Conquista tutti i 120 punti della mano (${s.cappotto120Count}x)`,
+        count: s.cappotto120Count,
       });
     }
     if (s.soloWins > 0) {
@@ -1545,12 +1591,12 @@ export function computeBriscolaStandings(
         count: s.soloWins,
       });
     }
-    if (s.cappotto120Count > 0) {
+    if (maxNapoli >= 1 && s.napoliCount === maxNapoli) {
       awards.push({
-        id: 'cappotto_120',
-        label: 'Cappotto',
-        description: `Conquista tutti i 120 punti della mano (${s.cappotto120Count}x)`,
-        count: s.cappotto120Count,
+        id: 'napoli',
+        label: 'Napoli',
+        description: `Asso, Tre e Re di briscola in una singola mano (${s.napoliCount}x)`,
+        count: s.napoliCount,
       });
     }
     if (maxAstaAudace >= 1 && s.astaAudaceCount === maxAstaAudace) {
@@ -1573,7 +1619,7 @@ export function computeBriscolaStandings(
       awards.push({
         id: 'colpo_di_scena',
         label: 'Surprise!',
-        description: `Si rivela manualmente entro l’inizio della 4ª presa e vince (${s.colpoDiScenaCount}x)`,
+        description: `Si rivela manualmente entro la 3ª presa e vince (${s.colpoDiScenaCount}x)`,
         count: s.colpoDiScenaCount,
       });
     }
@@ -1597,7 +1643,7 @@ export function computeBriscolaStandings(
       awards.push({
         id: 'briscola_minima',
         label: 'GOAT',
-        description: `Vince da chiamante chiamando un 2 (${s.briscolaMinimaCount}x)`,
+        description: `Vince da chiamante chiamando una carta inferiore al Fante (${s.briscolaMinimaCount}x)`,
         count: s.briscolaMinimaCount,
       });
     }
@@ -1639,7 +1685,8 @@ export function computeBriscolaStandings(
 export function getBriscolaFinalStandingsAwardSuffix(award: BriscolaAward): string | null {
   if (
     (award.id === 'lupo_solitario' ||
-      award.id === 'cappotto_120' ||
+      award.id === 'divinita' ||
+      award.id === 'napoli' ||
       award.id === 'asta_audace' ||
       award.id === 'socio_fantasma' ||
       award.id === 'colpo_di_scena' ||

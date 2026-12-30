@@ -174,9 +174,10 @@ describe('briscolaServerAdapter & online Briscola a 5', () => {
     assert.equal(match.partnerId, otherPlayer.id);
     assert.equal(match.partnerRevealed, false);
 
-    // Inject a synthetic awardEvent and a premove to verify sanitization
+    // Inject synthetic awardEvents (including secret hand-based napoli) and a premove to verify sanitization
     match.awardEvents = [
       { kind: 'ruba_carico', playerId: otherPlayer.id, roundNumber: 1, trickIndex: 0, capturedPoints: 11 },
+      { kind: 'napoli', playerId: otherPlayer.id, roundNumber: 1, suit: 'bastoni' },
     ];
     const defender = match.players.find((p) => p.id !== openerId && p.id !== otherPlayer.id)!;
     applyClientAction({
@@ -259,7 +260,7 @@ describe('briscolaServerAdapter & online Briscola a 5', () => {
       { ...soloMatch, phase: 'GAME_OVER', partnerRevealed: true },
       defender.id
     );
-    assert.equal(gameOverView.awardEvents.length, 1);
+    assert.equal(gameOverView.awardEvents.length, 2);
     assert.equal(gameOverView.isSoloCall, true);
   });
 
