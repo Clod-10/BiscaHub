@@ -12,6 +12,8 @@ import {
 export interface LobbyGameSelectorProps {
   selectedGame: GameType;
   playerCount: number;
+  humanCount?: number;
+  botCount?: number;
   canEdit: boolean;
   onSelectGame: (next: GameType) => void;
   /** Override for tests/previews; defaults to PLAYABLE_GAME_TYPES (only Bisca in Phase 1). */
@@ -26,6 +28,8 @@ export interface LobbyGameSelectorProps {
 export const LobbyGameSelector: React.FC<LobbyGameSelectorProps> = ({
   selectedGame,
   playerCount,
+  humanCount,
+  botCount,
   canEdit,
   onSelectGame,
   playableGames = PLAYABLE_GAME_TYPES,
@@ -53,14 +57,20 @@ export const LobbyGameSelector: React.FC<LobbyGameSelectorProps> = ({
           const entry = GAME_CATALOG[id];
           const playable = isPlayableGameType(id, playableGames);
           const eligibility = getGameSeatEligibility(id, playerCount);
-          const exceedsMaxSeats = playerCount > entry.maxPlayers;
+          const canAutoTrimBots =
+            typeof humanCount === 'number' &&
+            typeof botCount === 'number' &&
+            humanCount === 1 &&
+            botCount > 0 &&
+            humanCount <= entry.maxPlayers;
+          const exceedsMaxSeats = playerCount > entry.maxPlayers && !canAutoTrimBots;
           const isSelected = selectedGame === id;
           const isDisabled = !canEdit || !playable || exceedsMaxSeats;
           const isTressette = id === 'tressette_perdere';
           const displayName = isTressette ? entry.fullTitle : entry.label;
           const disabledReason = !playable
             ? `${displayName}: in arrivo`
-            : !eligibility.eligible
+            : !eligibility.eligible && !canAutoTrimBots
               ? eligibility.reason
               : undefined;
 

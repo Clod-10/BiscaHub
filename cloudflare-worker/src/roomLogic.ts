@@ -988,12 +988,19 @@ export function applyClientAction(params: {
       }
       const nextAdapter = getServerGameAdapter(msg.gameType);
       if (state.lobbyPlayers.length > nextAdapter.maxPlayers) {
-        const seatCheck = getGameSeatEligibility(msg.gameType, state.lobbyPlayers.length);
-        return {
-          ok: false,
-          code: 'INVALID_ACTION',
-          message: seatCheck.reason ?? 'Numero di giocatori non compatibile con questo gioco.',
-        };
+        const humans = state.lobbyPlayers.filter((p) => !p.isBot);
+        const bots = state.lobbyPlayers.filter((p) => p.isBot);
+        if (humans.length === 1 && bots.length > 0 && humans.length <= nextAdapter.maxPlayers) {
+          const targetBots = Math.max(0, nextAdapter.maxPlayers - humans.length);
+          state.lobbyPlayers = [...humans, ...bots.slice(0, targetBots)];
+        } else {
+          const seatCheck = getGameSeatEligibility(msg.gameType, state.lobbyPlayers.length);
+          return {
+            ok: false,
+            code: 'INVALID_ACTION',
+            message: seatCheck.reason ?? 'Numero di giocatori non compatibile con questo gioco.',
+          };
+        }
       }
       if (state.gameType === nextAdapter.gameType) {
         return { ok: true, state, broadcastState: false };

@@ -111,10 +111,11 @@ import {
   shouldBriscolaBotRevealPartner,
 } from './briscolaAi';
 import {
+  BRISCOLA_BOT_PHRASE_PAUSE_MS,
   chooseBriscolaAnytimeBeersBotReaction,
   chooseBriscolaImpatientBotReaction,
   evaluateBriscolaBotHandSummaryReaction,
-  evaluateBriscolaBotPlayReaction,
+  evaluateBriscolaBotPrePlayReaction,
   evaluateBriscolaBotRevealReaction,
   evaluateBriscolaBotTrickReaction,
 } from './briscolaBotReactions';
@@ -122,6 +123,7 @@ import { BriscolaHistoryDrawer } from './BriscolaHistoryDrawer';
 import {
   BRISCOLA_CALL_RANKS,
   BRISCOLA_CALL_SUITS,
+  BRISCOLA_REVEAL_PAUSE_DURATION_MS,
   buildBriscolaMobileHandRows,
   computeBriscolaHandSummaryRows,
   formatBriscolaCardFullLabel,
@@ -410,6 +412,7 @@ export const BriscolaTable: React.FC<BriscolaTableProps> = ({
   const initializedFreshMatchRef = useRef<boolean>(false);
   const lastBotImpatientTurnKeyRef = useRef<string>('');
   const lastBotPlayReactionKeyRef = useRef<string>('');
+  const pendingBotPlayTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastBotTrickReactionKeyRef = useRef<string>('');
   const lastBotRevealReactionRoundRef = useRef<number | null>(null);
   const lastBotSummaryReactionHandRef = useRef<number | null>(null);
@@ -428,6 +431,10 @@ export const BriscolaTable: React.FC<BriscolaTableProps> = ({
     const timers = pendingBotTimersRef.current;
     return () => {
       unmountedRef.current = true;
+      if (pendingBotPlayTimerRef.current !== null) {
+        clearTimeout(pendingBotPlayTimerRef.current);
+        pendingBotPlayTimerRef.current = null;
+      }
       timers.forEach(clearTimeout);
       timers.clear();
     };
@@ -930,7 +937,7 @@ export const BriscolaTable: React.FC<BriscolaTableProps> = ({
       match.partnerRevealed
     ) {
       setNowMs(now);
-      setDecisionBanner(buildRevealBanner(now + BID_BALANCE_BANNER_DURATION_MS));
+      setDecisionBanner(buildRevealBanner(now + BRISCOLA_REVEAL_PAUSE_DURATION_MS));
     }
   }, [
     match.phase,
@@ -1375,23 +1382,25 @@ export const BriscolaTable: React.FC<BriscolaTableProps> = ({
     consumeBotReactionForRound,
   ]);
 
-  // Offline contextual mid-trick bot reactions: Chiamo!, Carico!, Fallo cascà!
+  // Offline waiting-bot pre-play `Carica!` reaction when it becomes the human's turn
   useEffect(() => {
     if (isOnline || isDecisionPauseActive) return;
     if (
       match.phase !== 'PLAYING' ||
       !match.briscolaSuit ||
-      match.tableTrick.length < 1 ||
+      !activePlayerId ||
+      activePlayerId !== humanPlayer.id ||
+      isAutoLastCardTurn ||
       match.tableTrick.length >= match.players.length
     ) {
       return;
     }
-    const playKey = `${match.roundIndex}-${match.trickIndex}-${match.tableTrick.length}-${match.tableTrick[match.tableTrick.length - 1].card.id}`;
-    if (lastBotPlayReactionKeyRef.current === playKey) return;
-    lastBotPlayReactionKeyRef.current = playKey;
+    const turnPhraseKey = `pre:${match.roundIndex}-${match.trickIndex}-${match.tableTrick.length}-${activePlayerId}`;
+    if (lastBotPlayReactionKeyRef.current === turnPhraseKey) return;
+    lastBotPlayReactionKeyRef.current = turnPhraseKey;
 
     const roundKey = String(match.roundIndex);
-    const decision = evaluateBriscolaBotPlayReaction({
+    const decision = evaluateBriscolaBotPrePlayReaction({
       tableTrick: match.tableTrick,
       playedInRound: match.playedInRound,
       briscolaSuit: match.briscolaSuit,
@@ -1402,6 +1411,8 @@ export const BriscolaTable: React.FC<BriscolaTableProps> = ({
       partnerRevealed: match.partnerRevealed,
       trickIndex: match.trickIndex,
       players: match.players,
+      actorId: activePlayerId,
+      plannedCard: null,
       botPersonalities: Boolean(match.rules.botPersonalities),
       reactionCountsThisRound: getBotReactionCountsForRound(roundKey),
     });
@@ -1412,6 +1423,9 @@ export const BriscolaTable: React.FC<BriscolaTableProps> = ({
   }, [
     isOnline,
     isDecisionPauseActive,
+    isAutoLastCardTurn,
+    activePlayerId,
+    humanPlayer.id,
     match.phase,
     match.roundIndex,
     match.trickIndex,
@@ -1725,6 +1739,11 @@ export const BriscolaTable: React.FC<BriscolaTableProps> = ({
       const actorId = activePlayerId;
 
       const timer = setTimeout(() => {
+        if (pendingBotPlayTimerRef.current !== null) {
+          clearTimeout(pendingBotPlayTimerRef.current);
+          pendingBotPlayTimerRef.current = null;
+        }
+        let queuedPhraseCardId: string | null = null;
         void Promise.resolve(
           onMatchTransition((current) => {
             if (
@@ -1740,7 +1759,7 @@ export const BriscolaTable: React.FC<BriscolaTableProps> = ({
             const currentActor = current.players[current.turnIndex];
             if (!currentActor || currentActor.hand.length === 0) return null;
 
-            // Tactical bot reveal runs alone first so the 5s reveal pause plays before the next card!
+            // Tactical bot reveal runs alone first so the 3s reveal pause plays before the next card!
             if (!current.partnerRevealed) {
               for (const bot of current.players) {
                 if (
@@ -1758,6 +1777,44 @@ export const BriscolaTable: React.FC<BriscolaTableProps> = ({
                 ? currentActor.hand[0]
                 : chooseBriscolaBotPlay(current, actorId);
 
+            // Calibrated pre-play bot phrase: emit bubble FIRST, pause 1.5s, then play the card!
+            const turnPhraseKey = `pre:${current.roundIndex}-${current.trickIndex}-${current.tableTrick.length}-${actorId}`;
+            if (
+              activePlayerIsBot &&
+              current.briscolaSuit &&
+              lastBotPlayReactionKeyRef.current !== turnPhraseKey
+            ) {
+              lastBotPlayReactionKeyRef.current = turnPhraseKey;
+              const roundKey = String(current.roundIndex);
+              const decision = evaluateBriscolaBotPrePlayReaction({
+                tableTrick: current.tableTrick,
+                playedInRound: current.playedInRound,
+                briscolaSuit: current.briscolaSuit,
+                calledCard: current.calledCard,
+                callerId: current.callerId,
+                partnerId: current.partnerId,
+                isSoloCall: current.isSoloCall,
+                partnerRevealed: current.partnerRevealed,
+                trickIndex: current.trickIndex,
+                players: current.players,
+                actorId,
+                plannedCard: chosenCard,
+                botPersonalities: Boolean(current.rules.botPersonalities),
+                reactionCountsThisRound: getBotReactionCountsForRound(roundKey),
+              });
+              if (decision && consumeBotReactionForRound(roundKey, decision.botId)) {
+                lastManualRoundByBotRef.current[decision.botId] = current.roundIndex;
+                queuedPhraseCardId = chosenCard.id;
+                scheduleBotReaction(
+                  decision.botId,
+                  decision.reaction.emoji,
+                  decision.reaction.text,
+                  0
+                );
+                return null;
+              }
+            }
+
             soundFx.playCardSnap();
             const next = playBriscolaCard(current, actorId, chosenCard.id);
             if (next.phase === 'TRICK_COMPLETE') {
@@ -1766,10 +1823,46 @@ export const BriscolaTable: React.FC<BriscolaTableProps> = ({
             return next;
           })
         ).then((ok) => {
+          if (queuedPhraseCardId) {
+            const cardIdToPlay = queuedPhraseCardId;
+            pendingBotPlayTimerRef.current = setTimeout(() => {
+              pendingBotPlayTimerRef.current = null;
+              if (unmountedRef.current) return;
+              void Promise.resolve(
+                onMatchTransition((curr) => {
+                  if (
+                    curr.phase !== 'PLAYING' ||
+                    curr.roundIndex !== expectedRound ||
+                    curr.trickIndex !== expectedTrick ||
+                    curr.turnIndex !== expectedTurn ||
+                    curr.tableTrick.length !== expectedTrickLen ||
+                    curr.players[curr.turnIndex]?.id !== actorId
+                  ) {
+                    return null;
+                  }
+                  const actorSeat = curr.players[curr.turnIndex];
+                  if (!actorSeat || !actorSeat.hand.some((c) => c.id === cardIdToPlay)) {
+                    return null;
+                  }
+                  soundFx.playCardSnap();
+                  const next = playBriscolaCard(curr, actorId, cardIdToPlay);
+                  if (next.phase === 'TRICK_COMPLETE') {
+                    soundFx.playTrickWin();
+                  }
+                  return next;
+                })
+              ).then((playOk) => {
+                if (playOk === false) scheduleDriverRetry();
+              });
+            }, BRISCOLA_BOT_PHRASE_PAUSE_MS);
+            return;
+          }
           if (ok === false) scheduleDriverRetry();
         });
       }, 650);
-      return () => clearTimeout(timer);
+      return () => {
+        clearTimeout(timer);
+      };
     }
   }, [
     isOnline,
@@ -3014,29 +3107,21 @@ export const BriscolaTable: React.FC<BriscolaTableProps> = ({
 
               {/* PHASE: CALL_CARD */}
               {match.phase === 'CALL_CARD' && (
-                <div
-                  data-testid="briscola-call-card-panel"
-                  className="w-full max-w-lg rounded-2xl bg-[#140e0a]/94 border border-[#d4a74a]/50 p-3 sm:p-4 shadow-2xl space-y-2.5 text-center"
-                  onClick={(e) => e.stopPropagation()}
-                >
-                  <div className="flex items-center justify-center gap-1.5 text-xs sm:text-sm font-display font-bold text-[#f5d078]">
-                    <Crown className="w-4 h-4 shrink-0" />
-                    <span>
-                      {isHumanTurnCallCard ? (
-                        <>
-                          Hai vinto l&apos;asta a{' '}
-                          <span className="font-mono-num">{match.auctionBid}</span> pt
-                        </>
-                      ) : (
-                        <>
-                          {callerPlayer?.name ?? 'Il chiamante'} ha vinto l&apos;asta a{' '}
-                          <span className="font-mono-num">{match.auctionBid}</span> pt
-                        </>
-                      )}
-                    </span>
-                  </div>
+                isHumanTurnCallCard ? (
+                  <div
+                    data-testid="briscola-call-card-panel"
+                    className="w-full max-w-lg rounded-2xl bg-[#140e0a]/95 border border-[#d4a74a]/55 p-3 sm:p-4 shadow-[0_18px_46px_rgba(0,0,0,0.85)] space-y-2.5 text-center relative overflow-hidden"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <div className="pointer-events-none absolute inset-x-8 top-0 h-px bg-gradient-to-r from-transparent via-[#f5d078]/75 to-transparent" />
+                    <div className="inline-flex items-center justify-center gap-1.5 rounded-full bg-[#2a1d0d] border border-[#f5d078]/55 px-3 py-1 text-xs sm:text-sm font-display font-bold text-[#f5d078] shadow-inner">
+                      <Crown className="w-4 h-4 shrink-0" />
+                      <span>
+                        Hai vinto l&apos;asta a{' '}
+                        <span className="font-mono-num text-[#fde68a]">{match.auctionBid}</span> pt
+                      </span>
+                    </div>
 
-                  {isHumanTurnCallCard ? (
                     <div className="space-y-2.5">
                       <p className="text-[11px] text-[#cbbba0]">
                         Scegli la carta da chiamare: il suo seme sarà{' '}
@@ -3146,21 +3231,50 @@ export const BriscolaTable: React.FC<BriscolaTableProps> = ({
                         </span>
                       </button>
                     </div>
-                  ) : (
-                    <div className="space-y-1.5 py-2">
+                  </div>
+                ) : (
+                  <div
+                    data-testid="briscola-call-card-panel"
+                    className="w-full max-w-sm sm:max-w-md rounded-2xl bg-gradient-to-b from-[#24190d]/96 via-[#17100b]/96 to-[#110c08]/96 border border-[#d4a74a]/70 p-4 sm:p-5 shadow-[0_18px_48px_rgba(0,0,0,0.88),0_0_28px_rgba(212,167,74,0.18)] text-center relative overflow-hidden animate-card-enter space-y-3"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <div className="pointer-events-none absolute inset-x-6 top-0 h-px bg-gradient-to-r from-transparent via-[#f5d078]/85 to-transparent" />
+                    <div className="space-y-1.5">
+                      <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-full bg-[#2c1e0e] border border-[#f5d078]/75 shadow-[0_0_18px_rgba(245,208,120,0.28)] flex items-center justify-center mx-auto">
+                        <Crown className="w-5 h-5 text-[#f5d078]" />
+                      </div>
+                      <div className="text-[10px] font-bold uppercase tracking-[0.18em] text-[#d4a74a]">
+                        Asta vinta
+                      </div>
+                      <div className="font-display text-lg sm:text-xl font-bold text-[#fdf8ec] leading-tight truncate px-1">
+                        {callerPlayer?.name ?? 'Il chiamante'}
+                      </div>
+                    </div>
+
+                    <div className="inline-flex items-center justify-center gap-2 rounded-full bg-[#2a1d0d] border border-[#f5d078]/65 px-3.5 py-1 shadow-inner">
+                      <Gavel className="w-3.5 h-3.5 text-[#d4a74a] shrink-0" />
+                      <span className="text-[11px] uppercase tracking-wider text-[#cbbba0] font-semibold">
+                        Obiettivo
+                      </span>
+                      <span className="font-mono-num text-sm sm:text-base font-bold text-[#fde68a]">
+                        {match.auctionBid} pt
+                      </span>
+                    </div>
+
+                    <div className="space-y-1.5 pt-0.5">
                       {isDecisionPauseActive ? (
-                        <p
+                        <div
                           data-testid="briscola-auction-won-banner"
-                          className="text-xs sm:text-sm text-[#e7dac2]"
+                          className="inline-flex items-center justify-center gap-1.5 rounded-full bg-black/35 border border-white/10 px-3 py-1 text-[11px] sm:text-xs text-[#e7dac2]"
                         >
                           Scelta della carta tra{' '}
                           <strong className="font-mono-num text-[#f5d078]">
                             {decisionPauseSecondsLeft}s
                           </strong>
-                        </p>
+                        </div>
                       ) : (
                         <p className="text-xs sm:text-sm text-[#e7dac2]">
-                          Sta scegliendo la briscola…
+                          Sta scegliendo la carta da chiamare…
                         </p>
                       )}
                       {showShipBellButton && activePlayer && (
@@ -3171,8 +3285,8 @@ export const BriscolaTable: React.FC<BriscolaTableProps> = ({
                         />
                       )}
                     </div>
-                  )}
-                </div>
+                  </div>
+                )
               )}
 
               {/* PHASE: PLAYING & TRICK_COMPLETE */}

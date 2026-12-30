@@ -305,11 +305,15 @@ export function getPreferredBriscolaCallSuit(hand: readonly CardInstance[]): Eng
   return bestSuit;
 }
 
+/** Duration of the brief modal pause when the Socio or 1vsALL caller is revealed (3s). */
+export const BRISCOLA_REVEAL_PAUSE_DURATION_MS = 3000;
+
 /**
  * Trick completion timing aligned with server `briscolaAdapter.ts`:
  * - Normal trick: 800ms collect, 1150ms advance
  * - Heavy trick (>= 15 card points on the felt): 1250ms collect, 1650ms advance
  * - Final trick of the hand: >= 1650ms collect, >= 2000ms advance
+ * - Revealed partner/solo on trick: 3000ms (2350ms collect)
  */
 export function getBriscolaTrickTimings(
   tableTrick: readonly BriscolaPlayedCard[],
@@ -327,8 +331,8 @@ export function getBriscolaTrickTimings(
     return {
       trickPoints,
       isHeavyTrick,
-      collectDelayMs: BID_BALANCE_BANNER_DURATION_MS - 650,
-      advanceDelayMs: BID_BALANCE_BANNER_DURATION_MS,
+      collectDelayMs: BRISCOLA_REVEAL_PAUSE_DURATION_MS - 650,
+      advanceDelayMs: BRISCOLA_REVEAL_PAUSE_DURATION_MS,
     };
   }
   const baseCollect = isHeavyTrick ? 1250 : 800;

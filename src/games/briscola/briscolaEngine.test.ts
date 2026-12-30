@@ -1196,14 +1196,14 @@ test('decision pause helpers allow active-turn premove during 5s pause and exten
   assert.equal(resolvedPaused?.nextState.tableTrick.length, 0);
   assert.equal(resolvedPaused?.nextState.premoves[0]?.cardId, activeCardId);
 
-  // TRICK_COMPLETE with 5th-card reveal uses full 5000ms pause (4350ms collect)
+  // TRICK_COMPLETE with 5th-card reveal uses 3000ms pause (2350ms collect)
   const revealedTimings = getBriscolaTrickTimings(
     [{ playerId: 'p1', card: c('coppe', 2) }],
     false,
     true
   );
-  assert.equal(revealedTimings.advanceDelayMs, 5000);
-  assert.equal(revealedTimings.collectDelayMs, 4350);
+  assert.equal(revealedTimings.advanceDelayMs, 3000);
+  assert.equal(revealedTimings.collectDelayMs, 2350);
 });
 
 test('computeBriscolaStandings and buildBriscolaMatchPlayerStats mark sole last and tied last only at GAME_OVER', () => {

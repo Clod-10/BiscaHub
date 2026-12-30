@@ -18,6 +18,9 @@ import {
   type BriscolaPlayerState,
 } from './briscolaEngine';
 
+/** Pause after a bot emits a pre-play tactical phrase (`Chiamo!`, `Carica!`, `Fallo cascà!`) before playing its card. */
+export const BRISCOLA_BOT_PHRASE_PAUSE_MS = 1500;
+
 export function getBriscolaReactionByText(text: string): PirateQuickReaction {
   const found = BRISCOLA_QUICK_REACTIONS.find((r) => r.text === text);
   return found ?? BRISCOLA_QUICK_REACTIONS[0];
@@ -132,10 +135,255 @@ function cardBeatsCurrentWinner(
 }
 
 /**
+ * Evaluates calibrated PRE-PLAY tactical quick reactions right BEFORE `actorId` plays:
+ * - `Chiamo!` (acting caller bot only): invites the partner while `calledCard` hasn't been played yet.
+ * - `Carica!` (acting commanding bot OR a waiting bot clearly able to win): urges teammate(s) to load points.
+ * - `Fallo cascà!` (acting pre-reveal defender bot, or secret partner bluffing): pressures to load points.
+ * Strictly anti-cheat: each bot only inspects its own hand + own known role + public table state.
+ */
+export function evaluateBriscolaBotPrePlayReaction(params: {
+  tableTrick: readonly BriscolaPlayedCard[];
+  playedInRound: readonly CardInstance[];
+  briscolaSuit: EngineSuit;
+  calledCard: CardInstance | null;
+  callerId: string | null;
+  partnerId: string | null;
+  isSoloCall: boolean;
+  partnerRevealed: boolean;
+  trickIndex: number;
+  players: readonly BriscolaPlayerState[];
+  actorId: string;
+  plannedCard: CardInstance | null;
+  botPersonalities?: boolean;
+  reactionCountsThisRound?: Readonly<Record<string, number>>;
+  maxReactionsPerRound?: number;
+  rng?: () => number;
+}): BriscolaBotPlayReactionDecision | null {
+  const {
+    tableTrick,
+    playedInRound,
+    briscolaSuit,
+    calledCard,
+    callerId,
+    partnerId,
+    isSoloCall,
+    partnerRevealed,
+    trickIndex,
+    players,
+    actorId,
+    plannedCard,
+    botPersonalities = false,
+    reactionCountsThisRound,
+    maxReactionsPerRound = MAX_REACTIONS_PER_ROUND,
+    rng = Math.random,
+  } = params;
+
+  if (players.length === 0 || tableTrick.length >= players.length) return null;
+
+  const actorIdx = players.findIndex((p) => p.id === actorId);
+  if (actorIdx === -1) return null;
+  const actor = players[actorIdx];
+
+  const playedIds = new Set(tableTrick.map((p) => p.playerId));
+  const remainingAfterActorIds: string[] = [];
+  let cursor = actorIdx;
+  for (let step = 0; step < players.length - 1; step++) {
+    cursor = getNextBriscolaPlayerIndex(players.length, cursor);
+    const id = players[cursor].id;
+    if (id !== actorId && !playedIds.has(id)) {
+      remainingAfterActorIds.push(id);
+    }
+  }
+
+  const leadSuit = tableTrick.length > 0 ? tableTrick[0].card.suit : plannedCard?.suit ?? null;
+  const hasTrumpOnTable = tableTrick.some((p) => p.card.suit === briscolaSuit);
+  const trumpAceAlreadyPlayed = playedInRound.some(
+    (c) => c.suit === briscolaSuit && c.rank === 1
+  );
+  const trumpAceOnTable = tableTrick.some(
+    (p) => p.card.suit === briscolaSuit && p.card.rank === 1
+  );
+  const calledCardAlreadyPlayed =
+    calledCard !== null &&
+    (playedInRound.some((c) => c.id === calledCard.id) ||
+      tableTrick.some((p) => p.card.id === calledCard.id));
+
+  const canBotAct = (bot: BriscolaPlayerState | undefined): boolean =>
+    Boolean(
+      bot &&
+        bot.isBot &&
+        hasRemainingRoundReactionQuota(reactionCountsThisRound, bot.id, maxReactionsPerRound) &&
+        shouldBriscolaBotSpeak(bot, botPersonalities, rng)
+    );
+
+  // 1. Acting-bot tactical phrases (`Chiamo!`, `Carica!`, `Fallo cascà!`) before dropping `plannedCard`
+  if (plannedCard && remainingAfterActorIds.length >= 1 && canBotAct(actor)) {
+    const actorIsCaller = callerId !== null && actor.id === callerId;
+    const actorIsPartner = !isSoloCall && partnerId !== null && actor.id === partnerId;
+    const hypotheticalTrick = [...tableTrick, { playerId: actor.id, card: plannedCard }];
+    const winnerAfterPlay = resolveBriscolaTrickWinner(hypotheticalTrick, briscolaSuit);
+    const actorWinsNow = winnerAfterPlay.playerId === actor.id;
+
+    // 1A. `Chiamo!`: Caller (pre- or post-reveal, non-solo) while calledCard hasn't been played yet
+    const partnerStillToPlay =
+      !partnerRevealed || (partnerId !== null && remainingAfterActorIds.includes(partnerId));
+    if (
+      actorIsCaller &&
+      !isSoloCall &&
+      calledCard !== null &&
+      !calledCardAlreadyPlayed &&
+      plannedCard.id !== calledCard.id &&
+      partnerStillToPlay
+    ) {
+      const callingWithTrump = plannedCard.suit === briscolaSuit;
+      const callingWithLead =
+        tableTrick.length === 0 &&
+        trickIndex >= 1 &&
+        trickIndex <= 5 &&
+        getBriscolaCardPoints(plannedCard) <= 4;
+      if ((callingWithTrump && rng() < 0.58) || (!callingWithTrump && callingWithLead && rng() < 0.24)) {
+        return {
+          botId: actor.id,
+          reaction: getBriscolaReactionByText('Chiamo!'),
+          reason: 'caller_calls_partner',
+        };
+      }
+    }
+
+    // 1B. `Carica!`: Acting bot is about to play a commanding card and a teammate acts after it
+    if (actorWinsNow && !(actorIsCaller && isSoloCall)) {
+      const isTrumpCommand =
+        plannedCard.suit === briscolaSuit &&
+        (plannedCard.rank === 1 ||
+          (plannedCard.rank === 3 && trumpAceAlreadyPlayed) ||
+          (getBriscolaRankPower(plannedCard.rank) >= getBriscolaRankPower(8) &&
+            remainingAfterActorIds.length <= 2));
+      const isLeadSuitAceCommand =
+        plannedCard.rank === 1 &&
+        plannedCard.suit === leadSuit &&
+        !hasTrumpOnTable;
+
+      const hasTeammateBehind = partnerRevealed
+        ? actorIsCaller
+          ? !isSoloCall && partnerId !== null && remainingAfterActorIds.includes(partnerId)
+          : actorIsPartner
+            ? callerId !== null && remainingAfterActorIds.includes(callerId)
+            : remainingAfterActorIds.some((id) => id !== callerId && id !== partnerId)
+        : actorIsCaller
+          ? !isSoloCall && remainingAfterActorIds.length >= 1
+          : actorIsPartner
+            ? callerId !== null && remainingAfterActorIds.includes(callerId)
+            : remainingAfterActorIds.some((id) => id !== callerId);
+
+      if (
+        hasTeammateBehind &&
+        ((isTrumpCommand && rng() < 0.62) || (isLeadSuitAceCommand && rng() < 0.4))
+      ) {
+        return {
+          botId: actor.id,
+          reaction: getBriscolaReactionByText('Carica!'),
+          reason: 'ask_teammate_carico',
+        };
+      }
+    }
+
+    // 1C. `Fallo cascà!`: Pre-reveal defender (or occasional secret partner bluffing) pressures points
+    if (!partnerRevealed && !actorIsCaller) {
+      const tablePtsAfter = getBriscolaTrickPoints(hypotheticalTrick);
+      const playedPts = getBriscolaCardPoints(plannedCard);
+      const callerWinningUnbeatableTrump =
+        winnerAfterPlay.playerId === callerId &&
+        winnerAfterPlay.card.suit === briscolaSuit &&
+        (winnerAfterPlay.card.rank === 1 || winnerAfterPlay.card.rank === 3);
+      const triggerProb = actorIsPartner ? 0.18 : 0.45;
+      if ((playedPts >= 4 || tablePtsAfter >= 10) && !callerWinningUnbeatableTrump && rng() < triggerProb) {
+        return {
+          botId: actor.id,
+          reaction: getBriscolaReactionByText('Fallo cascà!'),
+          reason: 'pressure_secret_partner',
+        };
+      }
+    }
+  }
+
+  // 2. Waiting bot `Carica!`: tells the currently acting teammate (`actorId`) to load points
+  if (remainingAfterActorIds.length >= 1) {
+    const tablePtsNow = tableTrick.length > 0 ? getBriscolaTrickPoints(tableTrick) : 0;
+    const currentWinner =
+      tableTrick.length > 0 ? resolveBriscolaTrickWinner(tableTrick, briscolaSuit) : null;
+
+    for (let pos = 0; pos < remainingAfterActorIds.length; pos++) {
+      const candId = remainingAfterActorIds[pos];
+      const cand = players.find((p) => p.id === candId);
+      if (!canBotAct(cand)) continue;
+      const candIsCaller = callerId !== null && cand!.id === callerId;
+      const candIsPartner = !isSoloCall && partnerId !== null && cand!.id === partnerId;
+      if (candIsCaller && isSoloCall) continue;
+
+      const actorIsTeammateOfCand = partnerRevealed
+        ? candIsCaller
+          ? !isSoloCall && actorId === partnerId
+          : candIsPartner
+            ? actorId === callerId
+            : actorId !== callerId && actorId !== partnerId
+        : candIsCaller
+          ? true
+          : candIsPartner
+            ? actorId === callerId
+            : actorId !== callerId;
+      if (!actorIsTeammateOfCand) continue;
+
+      const candWinnerIsTeam =
+        currentWinner !== null &&
+        (partnerRevealed
+          ? candIsCaller || candIsPartner
+            ? currentWinner.playerId === callerId || currentWinner.playerId === partnerId
+            : currentWinner.playerId !== callerId && currentWinner.playerId !== partnerId
+          : candIsPartner
+            ? currentWinner.playerId === callerId
+            : false);
+      if (candWinnerIsTeam && tablePtsNow >= 20) continue;
+
+      const waitingIsLastSeat = pos === remainingAfterActorIds.length - 1;
+      const holdsTrumpAce = cand!.hand.some((c) => c.suit === briscolaSuit && c.rank === 1);
+      const holdsMasterTrumpThree =
+        trumpAceAlreadyPlayed &&
+        !trumpAceOnTable &&
+        cand!.hand.some((c) => c.suit === briscolaSuit && c.rank === 3);
+      const canGuaranteeLastSeatWin =
+        waitingIsLastSeat &&
+        currentWinner !== null &&
+        leadSuit !== null &&
+        cand!.hand.some((c) =>
+          cardBeatsCurrentWinner(c, currentWinner.card, leadSuit, briscolaSuit)
+        );
+
+      if (holdsTrumpAce || holdsMasterTrumpThree) {
+        if (rng() < 0.45) {
+          return {
+            botId: cand!.id,
+            reaction: getBriscolaReactionByText('Carica!'),
+            reason: 'ask_teammate_carico',
+          };
+        }
+      } else if (canGuaranteeLastSeatWin && rng() < 0.38) {
+        return {
+          botId: cand!.id,
+          reaction: getBriscolaReactionByText('Carica!'),
+          reason: 'ask_teammate_carico',
+        };
+      }
+    }
+  }
+
+  return null;
+}
+
+/**
  * Evaluates contextual mid-trick quick reactions right after a card is played:
  * - `Chiamo!`: Caller (pre- or post-reveal, non-solo) invites the partner to drop the called card
  *   as long as the called card hasn't been played yet.
- * - `Carico!`: Either the current commanding winner OR a waiting bot clearly able to take the trick
+ * - `Carica!`: Either the current commanding winner OR a waiting bot clearly able to take the trick
  *   asks teammate(s) to load points.
  * - `Fallo cascà!`: Pre-reveal defender (or occasionally the secret partner bluffing to throw others off)
  *   encourages loading points on the felt to smoke out the socio.
@@ -249,7 +497,7 @@ export function evaluateBriscolaBotPlayReaction(params: {
       }
     }
 
-    // 2A. `Carico!`: Current commanding trick winner asks a teammate behind to throw a carico
+    // 2A. `Carica!`: Current commanding trick winner asks a teammate behind to throw a carico
     if (actorIsWinning) {
       const isTrumpCommand =
         lastPlay.card.suit === briscolaSuit &&
@@ -288,7 +536,7 @@ export function evaluateBriscolaBotPlayReaction(params: {
       ) {
         return {
           botId: actor!.id,
-          reaction: getBriscolaReactionByText('Carico!'),
+          reaction: getBriscolaReactionByText('Carica!'),
           reason: 'ask_teammate_carico',
         };
       }
@@ -311,7 +559,7 @@ export function evaluateBriscolaBotPlayReaction(params: {
     }
   }
 
-  // 2B. `Carico!`: A bot still waiting to play that clearly can win the trick asks teammate(s) before it to load points
+  // 2B. `Carica!`: A bot still waiting to play that clearly can win the trick asks teammate(s) before it to load points
   for (let pos = 1; pos < remainingOrderedIds.length; pos++) {
     const candId = remainingOrderedIds[pos];
     const cand = players.find((p) => p.id === candId);

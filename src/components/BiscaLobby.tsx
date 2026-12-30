@@ -715,6 +715,8 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
             <LobbyGameSelector
               selectedGame={gameType}
               playerCount={players.length}
+              humanCount={players.filter((p) => !p.isBot).length}
+              botCount={players.filter((p) => p.isBot).length}
               canEdit={canEdit}
               onSelectGame={onSelectGameType}
             />

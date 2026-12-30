@@ -19,7 +19,12 @@ import {
   type ServerRoomState,
 } from '../roomLogic';
 import { BID_PAUSE_DURATION_MS } from './biscaAdapter';
-import { briscolaServerAdapter, sanitizeBriscolaMatchForViewer } from './briscolaAdapter';
+import {
+  briscolaServerAdapter,
+  BRISCOLA_REVEAL_PAUSE_DURATION_MS,
+  sanitizeBriscolaMatchForViewer,
+} from './briscolaAdapter';
+import { BRISCOLA_BOT_PHRASE_PAUSE_MS } from '../../../src/games/briscola/briscolaBotReactions';
 import { getServerGameAdapter, isServerGameRegistered } from './registry';
 
 function createFivePlayerBriscolaLobby(options?: {
@@ -272,8 +277,8 @@ describe('briscolaServerAdapter & online Briscola a 5', () => {
       nowMs: revealNowMs,
     });
     assert.equal(revealRes.ok, true);
-    // Revealing triggers a fresh 5s pause!
-    assert.equal(state.bidPauseUntil, revealNowMs + BID_PAUSE_DURATION_MS);
+    // Revealing triggers a fresh 3s pause!
+    assert.equal(state.bidPauseUntil, revealNowMs + BRISCOLA_REVEAL_PAUSE_DURATION_MS);
     const postRevealDefenderView = sanitizeBriscolaMatchForViewer(
       state.match as BriscolaMatchState,
       defender.id
@@ -481,9 +486,10 @@ describe('briscolaServerAdapter & online Briscola a 5', () => {
     m = state.match as BriscolaMatchState;
     assert.equal(m.phase, 'TRICK_COMPLETE');
     assert.equal(m.partnerRevealed, true);
-    // Extended to full 5s pause on TRICK_COMPLETE because the 5th card revealed the partner!
-    assert.equal(state.trickAdvanceAt, fifthAt + BID_PAUSE_DURATION_MS);
-    assert.equal(state.bidPauseUntil, fifthAt + BID_PAUSE_DURATION_MS);
+    // Extended to 3s pause on TRICK_COMPLETE when the 5th card reveals the partner!
+    assert.equal(state.trickAdvanceAt, fifthAt + BRISCOLA_REVEAL_PAUSE_DURATION_MS);
+    assert.equal(state.bidPauseUntil, fifthAt + BRISCOLA_REVEAL_PAUSE_DURATION_MS);
+    assert.equal(BRISCOLA_REVEAL_PAUSE_DURATION_MS, 3000);
   });
 
   it('computes exact soloAbandonEloLoss preview, emits half-loss abandon penalty, and produces valid ranked scoring payload + push alerts', () => {
@@ -657,5 +663,139 @@ describe('briscolaServerAdapter & online Briscola a 5', () => {
     assert.equal(m.tableTrick[0].playerId, callerId);
     assert.equal(m.tableTrick[0].card.id, premoveCardId);
     assert.equal(m.premoves.length, 0);
+  });
+
+  it('auto-trims bots to 5 when solo human switches an 8-seat Bisca lobby to Briscola a 5, but rejects multi-human >5 lobbies', () => {
+    // 1) Solo human + 7 bots on Bisca -> switching to Briscola succeeds and trims to 1 human + 4 bots (5)
+    const { state: solo } = createInitialRoomState({
+      roomCode: 'SOLO5',
+      hostUid: 'pirate_u01',
+      hostName: 'CapSol',
+      gameType: 'bisca',
+      nowMs: 1000,
+    });
+    solo.lobbyPlayers = [
+      { id: 'pirate_u01', name: 'CapSol', isBot: false },
+      ...Array.from({ length: 7 }, (_, i) => ({
+        id: `bot-${i + 1}`,
+        name: `Bot${i + 1}`,
+        isBot: true,
+      })),
+    ];
+    const soloRes = applyClientAction({
+      state: solo,
+      uid: 'pirate_u01',
+      msg: { type: 'set_game_type', gameType: 'briscola_chiamata' },
+      connectedUids: new Set(['pirate_u01']),
+      nowMs: 1100,
+    });
+    assert.equal(soloRes.ok, true);
+    assert.equal(solo.gameType, 'briscola_chiamata');
+    assert.equal(solo.lobbyPlayers.length, 5);
+    assert.equal(solo.lobbyPlayers.filter((p) => !p.isBot).length, 1);
+    assert.equal(solo.lobbyPlayers.filter((p) => p.isBot).length, 4);
+
+    // 2) 2 humans + 6 bots on Bisca -> switching to Briscola is still rejected and keeps 8 players
+    const { state: multi } = createInitialRoomState({
+      roomCode: 'MULT8',
+      hostUid: 'pirate_u01',
+      hostName: 'Cap1',
+      gameType: 'bisca',
+      nowMs: 1000,
+    });
+    multi.lobbyPlayers = [
+      { id: 'pirate_u01', name: 'Cap1', isBot: false },
+      { id: 'pirate_u02', name: 'Cap2', isBot: false },
+      ...Array.from({ length: 6 }, (_, i) => ({
+        id: `bot-${i + 1}`,
+        name: `Bot${i + 1}`,
+        isBot: true,
+      })),
+    ];
+    const multiRes = applyClientAction({
+      state: multi,
+      uid: 'pirate_u01',
+      msg: { type: 'set_game_type', gameType: 'briscola_chiamata' },
+      connectedUids: new Set(['pirate_u01', 'pirate_u02']),
+      nowMs: 1200,
+    });
+    assert.equal(multiRes.ok, false);
+    if (!multiRes.ok) {
+      assert.equal(multiRes.code, 'INVALID_ACTION');
+    }
+    assert.equal(multi.gameType, 'bisca');
+    assert.equal(multi.lobbyPlayers.length, 8);
+  });
+
+  it('pauses 1.5s after a bot emits a pre-play tactical phrase before playing its queued card online', () => {
+    const { state, connected, t0 } = createFivePlayerBriscolaLobby({
+      humans: 1,
+      allowSelfCall: false,
+      botDifficulty: 'principiante',
+      turnTimerSeconds: 15,
+    });
+    applyClientAction({
+      state,
+      uid: 'pirate_u01',
+      msg: { type: 'start_match' },
+      connectedUids: connected,
+      nowMs: t0 + 100,
+    });
+    const m = state.match as BriscolaMatchState;
+    // Set up a guaranteed waiting/acting `Carica!` or `Chiamo!` scenario on bot turn 0:
+    const bot0 = m.players[1];
+    m.phase = 'PLAYING';
+    m.turnIndex = 1;
+    m.callerId = bot0.id;
+    m.partnerId = m.players[2].id;
+    m.isSoloCall = false;
+    m.partnerRevealed = true;
+    m.auctionBid = 70;
+    m.briscolaSuit = 'bastoni';
+    m.calledCard = { id: 'bastoni-2', suit: 'bastoni', rank: 2 };
+    m.playedInRound = [];
+    m.tableTrick = [];
+    // Give bot0 bastoni-1 (Asso di briscola) & a liscio, so either Chiamo! or Carica! fires probabilistically
+    m.players[1].hand = [
+      { id: 'bastoni-1', suit: 'bastoni', rank: 1 },
+      { id: 'bastoni-5', suit: 'bastoni', rank: 5 },
+    ];
+    m.players[2].hand = [
+      { id: 'bastoni-2', suit: 'bastoni', rank: 2 },
+      { id: 'coppe-4', suit: 'coppe', rank: 4 },
+    ];
+    m.players[3].hand = [{ id: 'spade-4', suit: 'spade', rank: 4 }, { id: 'denari-4', suit: 'denari', rank: 4 }];
+    m.players[4].hand = [{ id: 'spade-5', suit: 'spade', rank: 5 }, { id: 'denari-5', suit: 'denari', rank: 5 }];
+    m.players[0].hand = [{ id: 'spade-6', suit: 'spade', rank: 6 }, { id: 'denari-6', suit: 'denari', rank: 6 }];
+
+    let paused = false;
+    const origRandom = Math.random;
+    Math.random = () => 0.05;
+    try {
+      state.bidPauseUntil = null;
+      state.pendingBriscolaBotPlay = null;
+      state.lastBriscolaPrePlayKey = null;
+      state.botReaction = undefined;
+      state.nextBotActionAt = t0 + 1000;
+
+      const tick1 = processServerAlarmTick(state, connected, t0 + 1000);
+      assert.equal(tick1.changed, true);
+      if (state.pendingBriscolaBotPlay) {
+        paused = true;
+        assert.ok(state.botReaction);
+        assert.equal(m.tableTrick.length, 0);
+        assert.equal(state.nextBotActionAt, t0 + 1000 + BRISCOLA_BOT_PHRASE_PAUSE_MS);
+        const queuedCardId = state.pendingBriscolaBotPlay.cardId;
+
+        const tick2 = processServerAlarmTick(state, connected, t0 + 1000 + BRISCOLA_BOT_PHRASE_PAUSE_MS);
+        assert.equal(tick2.changed, true);
+        assert.equal((state.match as BriscolaMatchState).tableTrick.length, 1);
+        assert.equal((state.match as BriscolaMatchState).tableTrick[0].card.id, queuedCardId);
+        assert.equal(state.pendingBriscolaBotPlay, null);
+      }
+    } finally {
+      Math.random = origRandom;
+    }
+    assert.equal(paused, true, 'Expected bot to emit pre-play phrase and pause 1.5s before dropping card');
   });
 });
