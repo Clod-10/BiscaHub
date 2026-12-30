@@ -732,14 +732,15 @@ export const TRESSETTE_QUICK_REACTIONS: readonly PirateQuickReaction[] = [
 ];
 
 export const BRISCOLA_QUICK_REACTIONS: readonly PirateQuickReaction[] = [
-  { emoji: '🎭', text: 'Chi è il socio?!' },
   { emoji: '💰', text: 'Carico!' },
-  { emoji: '⚔️', text: 'Taglia!' },
+  { emoji: '📢', text: 'Chiamo!' },
+  { emoji: '💥', text: 'Fallo cascà!' },
   { emoji: '😊', text: 'Godo!' },
   { emoji: '😏', text: 'Lo zì...' },
   { emoji: '😭', text: 'Stai a fa il bambino' },
   { emoji: '🤬', text: 'JAMOOOO' },
   { emoji: '🍺', text: 'Beers?' },
+  { emoji: '🐍', text: 'Serpiente!' },
   { emoji: '😢', text: 'Gni gni gni' },
 ];
 

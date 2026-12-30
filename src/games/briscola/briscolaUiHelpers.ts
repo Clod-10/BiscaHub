@@ -265,7 +265,13 @@ export function getBriscolaAuctionSeatStatus(
   }
   const active = state.players[state.turnIndex];
   if (state.phase === 'AUCTION' && active?.id === playerId) {
-    return { kind: 'bidding', label: 'Decide…' };
+    for (let i = state.auction.actions.length - 1; i >= 0; i--) {
+      const act = state.auction.actions[i];
+      if (act.playerId === playerId && act.type === 'bid' && typeof act.amount === 'number') {
+        return { kind: 'bidding', label: `Offre ${act.amount}`, bid: act.amount };
+      }
+    }
+    return { kind: 'bidding', label: '' };
   }
   for (let i = state.auction.actions.length - 1; i >= 0; i--) {
     const act = state.auction.actions[i];

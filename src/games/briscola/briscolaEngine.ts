@@ -201,7 +201,7 @@ export const BRISCOLA_AWARD_DEFINITIONS: readonly BriscolaAward[] = [
   {
     id: 'ruba_carico',
     label: 'Lupin',
-    description: 'Conquista con una briscola inferiore al Fante almeno 15 punti.',
+    description: 'Conquista almeno 25 punti con una carta inferiore al Fante.',
   },
   {
     id: 'briscola_minima',
@@ -1121,11 +1121,10 @@ function collectHandRubaCaricoEvents(params: {
     const trick = tricks[trickIndex];
     if (trick.length === 0) continue;
     const winnerPlay = resolveBriscolaTrickWinner(trick, briscolaSuit);
-    if (winnerPlay.card.suit !== briscolaSuit) continue;
     if (getBriscolaRankPower(winnerPlay.card.rank) >= fantePower) continue;
 
     const trickPoints = getBriscolaTrickPoints(trick);
-    if (trickPoints >= 15) {
+    if (trickPoints >= 25) {
       events.push({
         kind: 'ruba_carico',
         playerId: winnerPlay.playerId,
@@ -1674,7 +1673,7 @@ export function computeBriscolaStandings(
       awards.push({
         id: 'ruba_carico',
         label: 'Lupin',
-        description: `Conquista almeno 15 punti con una briscola inferiore al Fante (${s.rubaCaricoCount}x)`,
+        description: `Conquista almeno 25 punti con una carta inferiore al Fante (${s.rubaCaricoCount}x)`,
         count: s.rubaCaricoCount,
       });
     }

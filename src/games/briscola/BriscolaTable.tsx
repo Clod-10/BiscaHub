@@ -5,7 +5,6 @@ import {
   Check,
   Crown,
   Eye,
-  Flame,
   Gavel,
   Lock,
   Minus,
@@ -129,7 +128,6 @@ import {
   formatBriscolaRankButtonLabel,
   formatBriscolaRoleLabel,
   formatBriscolaSignedScore,
-  getBriscolaAuctionQuickRaises,
   getBriscolaAuctionSeatStatus,
   getBriscolaDesktopHandLayout,
   getBriscolaOpponentDesktopOverlapClass,
@@ -501,10 +499,6 @@ export const BriscolaTable: React.FC<BriscolaTableProps> = ({
 
   const auctionBounds = useMemo(
     () => getBriscolaAuctionBidBounds(match.auction),
-    [match.auction]
-  );
-  const auctionQuickRaises = useMemo(
-    () => getBriscolaAuctionQuickRaises(match.auction),
     [match.auction]
   );
   const canHumanPassAuction = useMemo(
@@ -2318,10 +2312,6 @@ export const BriscolaTable: React.FC<BriscolaTableProps> = ({
     () => (match.callerId ? match.players.find((p) => p.id === match.callerId) ?? null : null),
     [match.callerId, match.players]
   );
-  const revealedPartnerPlayer = useMemo(
-    () => (publicPartnerId ? match.players.find((p) => p.id === publicPartnerId) ?? null : null),
-    [publicPartnerId, match.players]
-  );
 
   const humanScoreTone = getBriscolaScoreTone(humanPlayer.score, match.rules.targetScore);
   const humanAuctionStatus = useMemo(
@@ -2639,20 +2629,22 @@ export const BriscolaTable: React.FC<BriscolaTableProps> = ({
                           </span>
 
                           {match.phase === 'AUCTION' && oppAuctionStatus ? (
-                            <span
-                              data-testid={`opp-auction-status-${opp.id}`}
-                              className={`truncate text-[9.5px] sm:text-[10.5px] font-semibold ${
-                                oppAuctionStatus.kind === 'highest'
-                                  ? 'text-[#f5d078]'
-                                  : oppAuctionStatus.kind === 'bidding'
-                                    ? 'text-[#6ee7b7]'
-                                    : oppAuctionStatus.kind === 'passed'
-                                      ? 'text-[#9e8d73] line-through'
-                                      : 'text-[#cbbba0]'
-                              }`}
-                            >
-                              {oppAuctionStatus.label}
-                            </span>
+                            oppAuctionStatus.label ? (
+                              <span
+                                data-testid={`opp-auction-status-${opp.id}`}
+                                className={`truncate text-[9.5px] sm:text-[10.5px] font-semibold ${
+                                  oppAuctionStatus.kind === 'highest'
+                                    ? 'text-[#f5d078]'
+                                    : oppAuctionStatus.kind === 'bidding'
+                                      ? 'text-[#6ee7b7]'
+                                      : oppAuctionStatus.kind === 'passed'
+                                        ? 'text-[#9e8d73] line-through'
+                                        : 'text-[#cbbba0]'
+                                }`}
+                              >
+                                {oppAuctionStatus.label}
+                              </span>
+                            ) : null
                           ) : (
                             <span className="flex items-center gap-1 min-w-0">
                               {isOppCaller && (
@@ -2856,33 +2848,6 @@ export const BriscolaTable: React.FC<BriscolaTableProps> = ({
                           <Plus className="w-4 h-4" />
                         </button>
                       </div>
-
-                      {/* Quick Raises (+1, +5, +10) */}
-                      {auctionQuickRaises.length > 0 && (
-                        <div className="flex flex-wrap items-center justify-center gap-1.5">
-                          {auctionQuickRaises.map((preset) => {
-                            const active = bidDraft === preset.amount;
-                            return (
-                              <button
-                                key={preset.amount}
-                                type="button"
-                                data-testid={`briscola-quick-raise-${preset.amount}`}
-                                onClick={() => {
-                                  soundFx.playCardSelect();
-                                  setBidDraft(preset.amount);
-                                }}
-                                className={`rounded-lg border px-2.5 py-1 text-[11px] sm:text-xs font-mono-num font-semibold transition-colors cursor-pointer touch-manipulation ${
-                                  active
-                                    ? 'bg-[#2f220f] border-[#f5d078] text-[#fdf8ec]'
-                                    : 'bg-[#1a130e] border-white/15 text-[#e7c97f] hover:border-[#d4a74a]/60'
-                                }`}
-                              >
-                                {preset.deltaLabel} · {preset.amount}
-                              </button>
-                            );
-                          })}
-                        </div>
-                      )}
 
                       {/* Direct slider on >= sm screens */}
                       <div className="hidden sm:flex items-center gap-2 px-1">
@@ -3132,62 +3097,23 @@ export const BriscolaTable: React.FC<BriscolaTableProps> = ({
                         </span>
                       </span>
 
-                      <span
-                        data-testid="briscola-team-status-chip"
-                        className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 shadow-md ${
-                          match.partnerRevealed
-                            ? 'bg-[#271b0d]/95 border-[#d4a74a]/70 text-[#f5d078]'
-                            : 'bg-[#120d0a]/85 border-white/15 text-[#cbbba0]'
-                        }`}
-                      >
-                        {match.partnerRevealed ? (
-                          match.isSoloCall ? (
-                            <>
-                              <Flame className="w-3 h-3 shrink-0" />
-                              <span>{callerPlayer?.name} da solo</span>
-                            </>
-                          ) : (
-                            <span>
-                              {callerPlayer?.name} + <strong>{revealedPartnerPlayer?.name}</strong>
-                            </span>
-                          )
-                        ) : (
-                          <span>
-                            Chiamante: <strong className="text-[#fdf8ec]">{callerPlayer?.name}</strong>
-                            <span className="hidden sm:inline text-[#9e8d73]"> · Socio ?</span>
+                      {match.rules.showLivePoints &&
+                        publicLivePoints &&
+                        publicLivePoints.callerTeamPoints !== null && (
+                          <span
+                            data-testid="briscola-live-points-chip"
+                            className="inline-flex items-center gap-1 rounded-full bg-[#120d0a]/90 border border-[#d4a74a]/40 px-2.5 py-0.5 text-[#e7c97f]"
+                          >
+                            Squadra{' '}
+                            <strong className="font-mono-num text-[#f5d078]">
+                              {publicLivePoints.callerTeamPoints}
+                            </strong>
+                            /<span className="font-mono-num">{match.auctionBid}</span> · Difesa{' '}
+                            <strong className="font-mono-num text-[#fdf8ec]">
+                              {publicLivePoints.defenderTeamPoints}
+                            </strong>
                           </span>
                         )}
-                      </span>
-
-                      {match.rules.showLivePoints && publicLivePoints && (
-                        <span
-                          data-testid="briscola-live-points-chip"
-                          className="inline-flex items-center gap-1 rounded-full bg-[#120d0a]/90 border border-[#d4a74a]/40 px-2.5 py-0.5 text-[#e7c97f]"
-                        >
-                          {publicLivePoints.callerTeamPoints !== null ? (
-                            <>
-                              Squadra{' '}
-                              <strong className="font-mono-num text-[#f5d078]">
-                                {publicLivePoints.callerTeamPoints}
-                              </strong>
-                              /<span className="font-mono-num">{match.auctionBid}</span> · Difesa{' '}
-                              <strong className="font-mono-num text-[#fdf8ec]">
-                                {publicLivePoints.defenderTeamPoints}
-                              </strong>
-                            </>
-                          ) : (
-                            <>
-                              {callerPlayer?.name}:{' '}
-                              <strong className="text-[#fdf8ec]">
-                                <span className="font-mono-num">
-                                  {publicLivePoints.callerPoints ?? 0}
-                                </span>{' '}
-                                pt
-                              </strong>
-                            </>
-                          )}
-                        </span>
-                      )}
                     </div>
                   )}
 

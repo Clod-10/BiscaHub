@@ -27,11 +27,14 @@ function makeBotPlayers(): BriscolaPlayerState[] {
 }
 
 test('BRISCOLA_QUICK_REACTIONS contains dedicated Briscola phrases and lookup works cleanly', () => {
-  assert.ok(BRISCOLA_QUICK_REACTIONS.some((r) => r.text === 'Chi è il socio?!'));
   assert.ok(BRISCOLA_QUICK_REACTIONS.some((r) => r.text === 'Carico!'));
-  assert.ok(BRISCOLA_QUICK_REACTIONS.some((r) => r.text === 'Taglia!'));
-  assert.equal(getBriscolaReactionByText('Taglia!').emoji, '⚔️');
-  assert.equal(getBriscolaReactionByText('Chi è il socio?!').emoji, '🎭');
+  assert.ok(BRISCOLA_QUICK_REACTIONS.some((r) => r.text === 'Chiamo!'));
+  assert.ok(BRISCOLA_QUICK_REACTIONS.some((r) => r.text === 'Fallo cascà!'));
+  assert.ok(BRISCOLA_QUICK_REACTIONS.some((r) => r.text === 'Serpiente!'));
+  assert.equal(getBriscolaReactionByText('Carico!').emoji, '💰');
+  assert.equal(getBriscolaReactionByText('Chiamo!').emoji, '📢');
+  assert.equal(getBriscolaReactionByText('Fallo cascà!').emoji, '💥');
+  assert.equal(getBriscolaReactionByText('Serpiente!').emoji, '🐍');
 });
 
 test('trick reactions trigger on trump cut over carico, double carico, mystery partner banter, and respect 3/hand quota + Cotton chatter rate', () => {
@@ -99,7 +102,7 @@ test('trick reactions trigger on trump cut over carico, double carico, mystery p
   });
   assert.ok(banter);
   assert.equal(banter.reason, 'mystery_partner_banter');
-  assert.equal(banter.reaction.text, 'Chi è il socio?!');
+  assert.equal(banter.reaction.text, 'Fallo cascà!');
 
   // 4) Cotton (opportunista, chatterRate 0.2) stays silent when rng >= 0.2 and botPersonalities is true
   const onlyCotton = [players[0], players[4]];

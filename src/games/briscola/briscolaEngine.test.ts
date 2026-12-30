@@ -733,7 +733,7 @@ test('all 12 Briscola a 5 official badges are mathematically reachable via real 
   assert.equal(
     matchA.awardEvents.filter((ev) => ev.kind === 'ruba_carico' && ev.playerId === 'p3').length,
     1,
-    'Only the <Fante trump trick >=15pt should count for Lupin (not the Asso trump trick)'
+    'Only the <Fante trick >=25pt should count for Lupin (not the Asso trump trick)'
   );
   const p3LupinEvent = matchA.awardEvents.find(
     (ev) => ev.kind === 'ruba_carico' && ev.playerId === 'p3'
@@ -937,43 +937,70 @@ test('Re dei Pirati excludes ties, Surprise! cuts off after trick 3, GOAT checks
   assert.ok(!computeBriscolaStandings(makeSurpriseState(2, 0, 3)).find((r) => r.playerId === 'p1')!.awards.some((a) => a.id === 'briscola_minima'));
   assert.ok(!computeBriscolaStandings(makeSurpriseState(2, 0, 1)).find((r) => r.playerId === 'p1')!.awards.some((a) => a.id === 'briscola_minima'));
 
-  // 3) Lupin (ruba_carico): trump Fante (8) or 14pt with trump 7 MUST NOT trigger; trump 7 with 15pt MUST trigger
-  //    Also verify Napoli does NOT trigger for non-trump A+3+Re (p1 holds coppe-1,3,10? No, p4 has denari-10..; let's check p1 holds only bastoni? No, in lupinHands p5 has bastoni-1, p3 has bastoni-3,10 -> ZERO Napoli!)
-  const lupinBase = createBriscolaMatch(
-    makePlayers(5),
-    { targetScore: 6, allowSelfCall: false },
-    makeSeededRng(1202)
+  // 3) Lupin (ruba_carico): >=25pt with ANY card < Fante (trump OR non-trump).
+  //    3a: Fante (8) on 28pt MUST NOT count; trump 7 on 24pt MUST NOT count; trump 6 on 25pt MUST count.
+  //    Also verify Napoli does NOT trigger without A+3+Re of briscola in the same hand.
+  const runLupinHand = (hands: Record<string, CardInstance[]>, seed: number): BriscolaMatchState => {
+    const base = createBriscolaMatch(
+      makePlayers(5),
+      { targetScore: 6, allowSelfCall: false },
+      makeSeededRng(seed)
+    );
+    let st: BriscolaMatchState = {
+      ...base,
+      players: base.players.map((p) => ({ ...p, hand: [...hands[p.id]], tricksWon: 0, handPoints: 0 })),
+    };
+    st = callBriscolaCard(runSimpleAuction(st, 'p1', 70), 'p1', 'bastoni-2');
+    for (let t = 0; t < 8; t++) {
+      const plan: Record<string, string> = {};
+      for (const p of st.players) plan[p.id] = p.hand[0].id;
+      st = advanceAfterBriscolaTrick(playControlledTrick(st, plan, false));
+    }
+    return st;
+  };
+
+  const lupinTrumpCur = runLupinHand(
+    {
+      // Trick 0: p3 cuts with bastoni-8 (Fante, 2pt) on coppe-1 (11) + spade-1 (11) + denari-10 (4) = 28pt -> MUST NOT count
+      // Trick 1: p3 cuts with bastoni-7 (<Fante) on coppe-3 (10) + spade-10 (4) + denari-3 (10) = 24pt -> MUST NOT count
+      // Trick 2: p3 cuts with bastoni-6 (<Fante) on denari-1 (11) + coppe-10 (4) + spade-3 (10) = 25pt -> MUST count!
+      p1: [c('coppe', 1), c('coppe', 3), c('denari', 1), c('coppe', 4), c('coppe', 5), c('coppe', 6), c('coppe', 7), c('coppe', 9)],
+      p2: [c('spade', 1), c('spade', 10), c('coppe', 10), c('spade', 8), c('spade', 5), c('spade', 6), c('spade', 7), c('bastoni', 2)],
+      p3: [c('bastoni', 8), c('bastoni', 7), c('bastoni', 6), c('bastoni', 5), c('bastoni', 4), c('bastoni', 9), c('bastoni', 10), c('bastoni', 3)],
+      p4: [c('denari', 10), c('denari', 3), c('denari', 4), c('denari', 5), c('denari', 6), c('denari', 7), c('denari', 8), c('denari', 9)],
+      p5: [c('spade', 2), c('coppe', 2), c('spade', 3), c('spade', 9), c('spade', 4), c('denari', 2), c('bastoni', 1), c('coppe', 8)],
+    },
+    1202
   );
-  const lupinHands: Record<string, CardInstance[]> = {
-    // Trick 0: p3 cuts with bastoni-8 (Fante) on 26pt -> MUST NOT count
-    // Trick 1: p3 cuts with bastoni-7 (<Fante) on 14pt (coppe-3=10 + spade-10=4) -> MUST NOT count
-    // Trick 2: p3 cuts with bastoni-6 (<Fante) on 15pt (denari-1=11 + coppe-10=4) -> MUST count!
-    p1: [c('coppe', 1), c('coppe', 3), c('denari', 1), c('coppe', 4), c('coppe', 5), c('coppe', 6), c('coppe', 7), c('coppe', 9)],
-    p2: [c('spade', 1), c('spade', 10), c('coppe', 10), c('spade', 8), c('spade', 5), c('spade', 6), c('spade', 7), c('bastoni', 2)],
-    p3: [c('bastoni', 8), c('bastoni', 7), c('bastoni', 6), c('bastoni', 5), c('bastoni', 4), c('bastoni', 9), c('bastoni', 10), c('bastoni', 3)],
-    p4: [c('denari', 10), c('denari', 2), c('denari', 4), c('denari', 5), c('denari', 6), c('denari', 7), c('denari', 8), c('denari', 9)],
-    p5: [c('spade', 2), c('coppe', 2), c('spade', 4), c('spade', 9), c('spade', 3), c('denari', 3), c('bastoni', 1), c('coppe', 8)],
-  };
-  let cur: BriscolaMatchState = {
-    ...lupinBase,
-    players: lupinBase.players.map((p) => ({ ...p, hand: [...lupinHands[p.id]], tricksWon: 0, handPoints: 0 })),
-  };
-  cur = callBriscolaCard(runSimpleAuction(cur, 'p1', 70), 'p1', 'bastoni-2');
-  for (let t = 0; t < 8; t++) {
-    const plan: Record<string, string> = {};
-    for (const p of cur.players) plan[p.id] = p.hand[0].id;
-    cur = advanceAfterBriscolaTrick(playControlledTrick(cur, plan, false));
-  }
-  const lupinEvents = cur.awardEvents.filter((ev) => ev.kind === 'ruba_carico');
-  assert.equal(lupinEvents.length, 1);
-  assert.equal(lupinEvents[0].playerId, 'p3');
-  assert.equal(lupinEvents[0].trickIndex, 2);
-  assert.equal(lupinEvents[0].capturedPoints, 15);
+  const lupinTrumpEvents = lupinTrumpCur.awardEvents.filter((ev) => ev.kind === 'ruba_carico');
+  assert.equal(lupinTrumpEvents.length, 1);
+  assert.equal(lupinTrumpEvents[0].playerId, 'p3');
+  assert.equal(lupinTrumpEvents[0].trickIndex, 2);
+  assert.equal(lupinTrumpEvents[0].capturedPoints, 25);
   assert.equal(
-    cur.awardEvents.filter((ev) => ev.kind === 'napoli').length,
+    lupinTrumpCur.awardEvents.filter((ev) => ev.kind === 'napoli').length,
     0,
     'Napoli requires Asso, Tre AND Re of briscola in the same player hand (3+Re alone is not Napoli)'
   );
+
+  // 3b: NON-trump < Fante on 25pt MUST count; NON-trump < Fante on 24pt MUST NOT count.
+  const lupinNonTrumpCur = runLupinHand(
+    {
+      // Trick 0: p1 leads coppe-5 (<Fante, non-trump) vs spade-1 (11) + denari-3 (10) + spade-10 (4) + coppe-2 (0) = 25pt -> MUST count!
+      // Trick 1: p1 leads coppe-6 (<Fante, non-trump) vs denari-1 (11) + spade-3 (10) + denari-9 (3) + coppe-4 (0) = 24pt -> MUST NOT count!
+      p1: [c('coppe', 5), c('coppe', 6), c('coppe', 7), c('coppe', 8), c('coppe', 9), c('coppe', 10), c('coppe', 3), c('coppe', 1)],
+      p2: [c('spade', 1), c('denari', 1), c('bastoni', 3), c('bastoni', 10), c('bastoni', 9), c('bastoni', 8), c('bastoni', 7), c('bastoni', 2)],
+      p3: [c('denari', 3), c('spade', 3), c('bastoni', 6), c('bastoni', 5), c('bastoni', 4), c('bastoni', 1), c('spade', 8), c('spade', 9)],
+      p4: [c('spade', 10), c('denari', 9), c('denari', 8), c('denari', 7), c('denari', 6), c('denari', 5), c('denari', 4), c('denari', 2)],
+      p5: [c('coppe', 2), c('coppe', 4), c('spade', 7), c('spade', 6), c('spade', 5), c('spade', 4), c('spade', 2), c('denari', 10)],
+    },
+    1204
+  );
+  const lupinNonTrumpEvents = lupinNonTrumpCur.awardEvents.filter((ev) => ev.kind === 'ruba_carico');
+  assert.equal(lupinNonTrumpEvents.length, 1);
+  assert.equal(lupinNonTrumpEvents[0].playerId, 'p1');
+  assert.equal(lupinNonTrumpEvents[0].trickIndex, 0);
+  assert.equal(lupinNonTrumpEvents[0].capturedPoints, 25);
 
   // 4) 007 (socio_fantasma) Option 2: passing a carico to caller before trick 7 disqualifies 007;
   //    playing a called carico on the 8th/last trick (trickIndex=7) does NOT disqualify 007.

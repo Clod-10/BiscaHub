@@ -71,9 +71,9 @@ export interface BriscolaBotSummaryReactionDecision {
 }
 
 export const BRISCOLA_TRUMP_CUT_WINNER_PHRASES = [
-  'Taglia!',
   'Carico!',
   'Godo!',
+  'Serpiente!',
 ] as const;
 
 export const BRISCOLA_CARICO_VICTIM_PHRASES = [
@@ -88,6 +88,7 @@ export const BRISCOLA_CELEBRATION_PHRASES = [
 ] as const;
 
 export const BRISCOLA_DEFENDER_MOCK_PHRASES = [
+  'Fallo cascà!',
   'Godo!',
   'Stai a fa il bambino',
   'Gni gni gni',
@@ -214,7 +215,7 @@ export function evaluateBriscolaBotTrickReaction(params: {
     if (willingIds.length > 0) {
       return {
         botId: pickRandom(willingIds, rng),
-        reaction: getBriscolaReactionByText('Chi è il socio?!'),
+        reaction: getBriscolaReactionByText('Fallo cascà!'),
         reason: 'mystery_partner_banter',
       };
     }
@@ -273,7 +274,7 @@ export function evaluateBriscolaBotRevealReaction(params: {
     return {
       botId: speaker.id,
       reaction: getBriscolaReactionByText(
-        rng() < 0.55 ? 'Lo zì...' : 'Taglia!'
+        rng() < 0.55 ? 'Lo zì...' : 'Fallo cascà!'
       ),
       reason: 'solo_revealed',
     };
@@ -281,7 +282,7 @@ export function evaluateBriscolaBotRevealReaction(params: {
   return {
     botId: speaker.id,
     reaction: getBriscolaReactionByText(
-      rng() < 0.5 ? 'Lo zì...' : 'Chi è il socio?!'
+      rng() < 0.5 ? 'Lo zì...' : 'Serpiente!'
     ),
     reason: 'partner_revealed',
   };

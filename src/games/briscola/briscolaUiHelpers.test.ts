@@ -178,7 +178,7 @@ describe('briscolaUiHelpers — sorting, labels, score tones, and auction quick 
     const openerId = st.players[st.turnIndex].id;
     assert.deepEqual(getBriscolaAuctionSeatStatus(st, openerId), {
       kind: 'bidding',
-      label: 'Decide…',
+      label: '',
     });
 
     st = submitBriscolaBid(st, openerId, 66);
