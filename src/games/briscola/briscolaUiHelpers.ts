@@ -1,5 +1,6 @@
 import { RANK_NAMES, SUIT_LABELS } from '../../data/deck';
 import {
+  BID_BALANCE_BANNER_DURATION_MS,
   buildMobileHandRows,
   getDesktopFanMetrics,
   type DesktopFanItemStyle,
@@ -306,7 +307,8 @@ export function getPreferredBriscolaCallSuit(hand: readonly CardInstance[]): Eng
  */
 export function getBriscolaTrickTimings(
   tableTrick: readonly BriscolaPlayedCard[],
-  isFinalTrickOfHand: boolean
+  isFinalTrickOfHand: boolean,
+  revealedOnThisTrick: boolean = false
 ): {
   trickPoints: number;
   isHeavyTrick: boolean;
@@ -315,6 +317,14 @@ export function getBriscolaTrickTimings(
 } {
   const trickPoints = getBriscolaTrickPoints(tableTrick);
   const isHeavyTrick = trickPoints >= 15;
+  if (revealedOnThisTrick) {
+    return {
+      trickPoints,
+      isHeavyTrick,
+      collectDelayMs: BID_BALANCE_BANNER_DURATION_MS - 650,
+      advanceDelayMs: BID_BALANCE_BANNER_DURATION_MS,
+    };
+  }
   const baseCollect = isHeavyTrick ? 1250 : 800;
   const baseAdvance = isHeavyTrick ? 1650 : 1150;
 
@@ -337,7 +347,7 @@ export function getBriscolaTrickTimings(
 
 /**
  * Resolves offline confirmation of a Briscola premove modal:
- * - If it is already the player's turn during PLAYING, plays the card immediately.
+ * - If it is already the player's turn during PLAYING and no decision pause is active, plays immediately.
  * - Otherwise locks the premove when the player holds > 1 card.
  */
 export function resolveBriscolaPremoveConfirmationTransition(params: {
@@ -347,6 +357,7 @@ export function resolveBriscolaPremoveConfirmationTransition(params: {
   expectedRound: number;
   canceled?: boolean;
   playDirectlyIfMyTurn?: boolean;
+  isDecisionPauseActive?: boolean;
 }): { mode: 'played' | 'premoved'; nextState: BriscolaMatchState } | null {
   const {
     current,
@@ -355,6 +366,7 @@ export function resolveBriscolaPremoveConfirmationTransition(params: {
     expectedRound,
     canceled = false,
     playDirectlyIfMyTurn = true,
+    isDecisionPauseActive = false,
   } = params;
 
   if (canceled) return null;
@@ -372,7 +384,7 @@ export function resolveBriscolaPremoveConfirmationTransition(params: {
   const isMyTurnNow =
     current.phase === 'PLAYING' && current.players[current.turnIndex]?.id === actorId;
 
-  if (isMyTurnNow) {
+  if (isMyTurnNow && !isDecisionPauseActive) {
     if (!playDirectlyIfMyTurn) return null;
     return {
       mode: 'played',
@@ -383,7 +395,9 @@ export function resolveBriscolaPremoveConfirmationTransition(params: {
   if (actor.hand.length <= 1) return null;
   return {
     mode: 'premoved',
-    nextState: setBriscolaPremove(current, actorId, cardId),
+    nextState: setBriscolaPremove(current, actorId, cardId, {
+      allowActiveTurn: isMyTurnNow && isDecisionPauseActive,
+    }),
   };
 }
 

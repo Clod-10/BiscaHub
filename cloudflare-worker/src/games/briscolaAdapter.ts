@@ -44,7 +44,11 @@ import {
   evaluateBriscolaBotTrickReaction,
 } from '../../../src/games/briscola/briscolaBotReactions';
 import type { ClientWsMessage, LobbyPlayer } from '../../../src/services/realtimeProtocol';
-import { BOT_ACTION_DELAY_MS, PREMOVE_ACTION_DELAY_MS } from './biscaAdapter';
+import {
+  BID_PAUSE_DURATION_MS,
+  BOT_ACTION_DELAY_MS,
+  PREMOVE_ACTION_DELAY_MS,
+} from './biscaAdapter';
 import {
   consumeBotReactionQuota,
   syncRoundReactionCounts,
@@ -187,10 +191,44 @@ function refreshBriscolaMatchSchedules(
   schedule: MatchScheduleState,
   nowMs: number,
   prevPhase?: string,
-  _prevRoundIndex?: number
+  prevRoundIndex?: number,
+  options?: { triggerDecisionPause?: boolean }
 ): void {
-  schedule.bidPauseUntil = null;
+  const enteredCallCard =
+    prevPhase === 'AUCTION' &&
+    match.phase === 'CALL_CARD' &&
+    prevRoundIndex === match.roundIndex;
+  const enteredPlayingFromCall =
+    prevPhase === 'CALL_CARD' &&
+    match.phase === 'PLAYING' &&
+    prevRoundIndex === match.roundIndex;
+  const triggerDecisionPause = Boolean(
+    options?.triggerDecisionPause || enteredCallCard || enteredPlayingFromCall
+  );
+
+  if (
+    triggerDecisionPause &&
+    (match.phase === 'CALL_CARD' || match.phase === 'PLAYING' || match.phase === 'TRICK_COMPLETE')
+  ) {
+    schedule.bidPauseUntil = nowMs + BID_PAUSE_DURATION_MS;
+  } else if (
+    match.phase === 'AUCTION' ||
+    match.phase === 'ROUND_SUMMARY' ||
+    match.phase === 'GAME_OVER'
+  ) {
+    schedule.bidPauseUntil = null;
+  } else if (match.phase === 'TRICK_COMPLETE' && schedule.trickAdvanceAt === null) {
+    schedule.bidPauseUntil = null;
+  } else if (schedule.bidPauseUntil !== null && nowMs >= schedule.bidPauseUntil) {
+    schedule.bidPauseUntil = null;
+  }
+
   schedule.roundSummaryLockedUntil = null;
+
+  const effectiveStartMs =
+    schedule.bidPauseUntil !== null && schedule.bidPauseUntil > nowMs
+      ? schedule.bidPauseUntil
+      : nowMs;
 
   if (match.phase === 'TRICK_COMPLETE') {
     schedule.turnStartedAt = null;
@@ -201,8 +239,10 @@ function refreshBriscolaMatchSchedules(
 
     const trickPoints = getBriscolaTrickPoints(match.tableTrick);
     const isFinalTrickOfHand = match.players.every((p) => p.hand.length === 0);
-    const advanceDelayMs = getTrickCompleteAdvanceMs(trickPoints, isFinalTrickOfHand);
-    if (schedule.trickAdvanceAt === null) {
+    const advanceDelayMs = triggerDecisionPause
+      ? BID_PAUSE_DURATION_MS
+      : getTrickCompleteAdvanceMs(trickPoints, isFinalTrickOfHand);
+    if (schedule.trickAdvanceAt === null || triggerDecisionPause) {
       schedule.trickAdvanceAt = nowMs + advanceDelayMs;
     }
 
@@ -285,8 +325,8 @@ function refreshBriscolaMatchSchedules(
   }
 
   const hasBots = match.players.some((p) => p.isBot);
-  if (match.phase === 'PLAYING' && hasBots && schedule.nextBeersAt === null) {
-    schedule.nextBeersAt = nowMs + 4_000 + Math.round(Math.random() * 8_000);
+  if (match.phase === 'PLAYING' && hasBots && (schedule.nextBeersAt === null || triggerDecisionPause)) {
+    schedule.nextBeersAt = effectiveStartMs + 4_000 + Math.round(Math.random() * 8_000);
   } else if (match.phase !== 'PLAYING' || !hasBots) {
     schedule.nextBeersAt = null;
   }
@@ -298,7 +338,7 @@ function refreshBriscolaMatchSchedules(
       : null;
 
   if (executablePremove) {
-    schedule.nextBotActionAt = nowMs + PREMOVE_ACTION_DELAY_MS;
+    schedule.nextBotActionAt = effectiveStartMs + PREMOVE_ACTION_DELAY_MS;
     schedule.turnStartedAt = null;
     schedule.turnDeadlineAt = null;
     schedule.impatientReactionAt = null;
@@ -307,7 +347,7 @@ function refreshBriscolaMatchSchedules(
   }
 
   if (activePlayer.isBot || isAutoLastCard) {
-    schedule.nextBotActionAt = nowMs + BOT_ACTION_DELAY_MS;
+    schedule.nextBotActionAt = effectiveStartMs + BOT_ACTION_DELAY_MS;
     schedule.turnStartedAt = null;
     schedule.turnDeadlineAt = null;
     schedule.impatientReactionAt = null;
@@ -319,28 +359,28 @@ function refreshBriscolaMatchSchedules(
   schedule.nextBotActionAt = null;
   const tKey = computeBriscolaTurnKey(match);
   const isNewHumanTurn = schedule.activeTurnKey !== tKey;
-  if (isNewHumanTurn) {
+  if (isNewHumanTurn || triggerDecisionPause) {
     schedule.activeTurnKey = tKey;
-    schedule.turnStartedAt = nowMs;
+    schedule.turnStartedAt = effectiveStartMs;
   } else if (schedule.turnStartedAt == null) {
-    schedule.turnStartedAt = nowMs;
+    schedule.turnStartedAt = effectiveStartMs;
   }
 
   if (match.rules.turnTimerSeconds > 0) {
-    if (isNewHumanTurn || schedule.turnDeadlineAt === null) {
-      schedule.turnDeadlineAt = nowMs + match.rules.turnTimerSeconds * 1000;
+    if (isNewHumanTurn || triggerDecisionPause || schedule.turnDeadlineAt === null) {
+      schedule.turnDeadlineAt = effectiveStartMs + match.rules.turnTimerSeconds * 1000;
     }
   } else {
     schedule.turnDeadlineAt = null;
   }
 
-  if (hasBots && schedule.impatientTurnKey !== tKey) {
+  if (hasBots && (schedule.impatientTurnKey !== tKey || triggerDecisionPause)) {
     schedule.impatientTurnKey = tKey;
     const impatientDelayMs =
       match.rules.turnTimerSeconds > 0
         ? Math.min(11_000, Math.max(7_000, Math.round(match.rules.turnTimerSeconds * 550)))
         : 11_000;
-    schedule.impatientReactionAt = nowMs + impatientDelayMs;
+    schedule.impatientReactionAt = effectiveStartMs + impatientDelayMs;
   } else if (!hasBots) {
     schedule.impatientReactionAt = null;
   }
@@ -461,16 +501,35 @@ export const briscolaServerAdapter: ServerGameAdapter<BriscolaRules, BriscolaMat
 
   getActiveHumanTurnUid(
     match: BriscolaMatchState,
-    _schedule: Readonly<MatchScheduleState>
+    schedule: Readonly<MatchScheduleState>,
+    options?: { checkBidPauseExpiryAtMs?: number }
   ): string | null {
-    return getActiveHumanSeat(match)?.id ?? null;
+    const bidPauseActive =
+      options?.checkBidPauseExpiryAtMs !== undefined
+        ? Boolean(schedule.bidPauseUntil && options.checkBidPauseExpiryAtMs < schedule.bidPauseUntil)
+        : schedule.bidPauseUntil !== null;
+    if ((match.phase === 'CALL_CARD' || match.phase === 'PLAYING') && bidPauseActive) {
+      return null;
+    }
+    const active = getActiveHumanSeat(match);
+    if (!active) return null;
+    if (match.phase === 'PLAYING' && active.hand.length > 1) {
+      if (getExecutableBriscolaPremove(match, active.id)) {
+        return null;
+      }
+    }
+    return active.id;
   },
 
   getNudgeTarget(
     match: BriscolaMatchState,
-    _schedule: Readonly<MatchScheduleState>,
-    _nowMs: number
+    schedule: Readonly<MatchScheduleState>,
+    nowMs: number
   ): GameNudgeTarget | null {
+    const bidPauseActive = schedule.bidPauseUntil !== null && nowMs < schedule.bidPauseUntil;
+    if ((match.phase === 'CALL_CARD' || match.phase === 'PLAYING') && bidPauseActive) {
+      return null;
+    }
     const active = getActiveHumanSeat(match);
     if (!active) return null;
     return { playerId: active.id, playerName: active.name };
@@ -591,6 +650,9 @@ export const briscolaServerAdapter: ServerGameAdapter<BriscolaRules, BriscolaMat
         if (match.phase !== 'CALL_CARD') {
           return { handled: true, ok: true, match, broadcastState: false };
         }
+        if (schedule.bidPauseUntil !== null && nowMs < schedule.bidPauseUntil) {
+          return { handled: true, ok: true, match, broadcastState: false };
+        }
         if (match.roundIndex !== msg.roundIndex) {
           return { handled: true, ok: true, match, broadcastState: false };
         }
@@ -635,11 +697,17 @@ export const briscolaServerAdapter: ServerGameAdapter<BriscolaRules, BriscolaMat
         }
         const nextMatch = revealBriscolaPartner(match, uid);
         maybeTriggerBotRevealReaction(nextMatch, uid, schedule, nowMs);
+        refreshBriscolaMatchSchedules(nextMatch, schedule, nowMs, match.phase, match.roundIndex, {
+          triggerDecisionPause: true,
+        });
         return { handled: true, ok: true, match: nextMatch, broadcastState: true };
       }
 
       case 'play_card': {
         if (match.phase !== 'PLAYING') {
+          return { handled: true, ok: true, match, broadcastState: false };
+        }
+        if (schedule.bidPauseUntil !== null && nowMs < schedule.bidPauseUntil) {
           return { handled: true, ok: true, match, broadcastState: false };
         }
         if (match.roundIndex !== msg.roundIndex || match.turnIndex !== msg.turnIndex) {
@@ -667,10 +735,13 @@ export const briscolaServerAdapter: ServerGameAdapter<BriscolaRules, BriscolaMat
         const prevPhase = match.phase;
         const prevRound = match.roundIndex;
         const nextMatch = playBriscolaCard(match, uid, card.id);
-        if (!wasRevealed && nextMatch.partnerRevealed && nextMatch.phase === 'PLAYING') {
+        const revealedNow = !wasRevealed && nextMatch.partnerRevealed;
+        if (revealedNow && nextMatch.phase === 'PLAYING') {
           maybeTriggerBotRevealReaction(nextMatch, uid, schedule, nowMs);
         }
-        refreshBriscolaMatchSchedules(nextMatch, schedule, nowMs, prevPhase, prevRound);
+        refreshBriscolaMatchSchedules(nextMatch, schedule, nowMs, prevPhase, prevRound, {
+          triggerDecisionPause: revealedNow,
+        });
         return { handled: true, ok: true, match: nextMatch, broadcastState: true };
       }
 
@@ -689,11 +760,29 @@ export const briscolaServerAdapter: ServerGameAdapter<BriscolaRules, BriscolaMat
         if (!card) {
           return { handled: true, ok: true, match, broadcastState: false };
         }
+        const bidPauseActive = schedule.bidPauseUntil !== null && nowMs < schedule.bidPauseUntil;
         if (match.phase === 'PLAYING' && match.players[match.turnIndex]?.id === uid) {
+          if (bidPauseActive) {
+            if (actor.hand.length <= 1) {
+              return { handled: true, ok: true, match, broadcastState: false };
+            }
+            const nextMatch = setBriscolaPremove(match, uid, card.id, {
+              allowActiveTurn: true,
+            });
+            refreshBriscolaMatchSchedules(nextMatch, schedule, nowMs);
+            return { handled: true, ok: true, match: nextMatch, broadcastState: true };
+          }
+          const wasRevealed = match.partnerRevealed;
           const prevPhase = match.phase;
           const prevRound = match.roundIndex;
           const nextMatch = playBriscolaCard(match, uid, card.id);
-          refreshBriscolaMatchSchedules(nextMatch, schedule, nowMs, prevPhase, prevRound);
+          const revealedNow = !wasRevealed && nextMatch.partnerRevealed;
+          if (revealedNow && nextMatch.phase === 'PLAYING') {
+            maybeTriggerBotRevealReaction(nextMatch, uid, schedule, nowMs);
+          }
+          refreshBriscolaMatchSchedules(nextMatch, schedule, nowMs, prevPhase, prevRound, {
+            triggerDecisionPause: revealedNow,
+          });
           return { handled: true, ok: true, match: nextMatch, broadcastState: true };
         }
         if (actor.hand.length <= 1) {
@@ -752,6 +841,17 @@ export const briscolaServerAdapter: ServerGameAdapter<BriscolaRules, BriscolaMat
   ): { match: BriscolaMatchState; changed: boolean } {
     let changed = false;
 
+    // 0. Clear expired decision pause banner
+    if (
+      match.phase !== 'TRICK_COMPLETE' &&
+      schedule.bidPauseUntil !== null &&
+      nowMs >= schedule.bidPauseUntil
+    ) {
+      schedule.bidPauseUntil = null;
+      refreshBriscolaMatchSchedules(match, schedule, nowMs);
+      changed = true;
+    }
+
     // 1. Advance TRICK_COMPLETE
     if (
       match.phase === 'TRICK_COMPLETE' &&
@@ -770,6 +870,7 @@ export const briscolaServerAdapter: ServerGameAdapter<BriscolaRules, BriscolaMat
     // 2. Bot turns (AUCTION, CALL_CARD, PLAYING), single-card auto-play & locked premoves
     if (
       (match.phase === 'AUCTION' || match.phase === 'CALL_CARD' || match.phase === 'PLAYING') &&
+      (schedule.bidPauseUntil === null || nowMs >= schedule.bidPauseUntil) &&
       schedule.nextBotActionAt !== null &&
       nowMs >= schedule.nextBotActionAt
     ) {
@@ -798,53 +899,73 @@ export const briscolaServerAdapter: ServerGameAdapter<BriscolaRules, BriscolaMat
           return { match: nextMatch, changed: true };
         }
       } else if (match.phase === 'PLAYING') {
-        let working = match;
-
-        // Tactical bot reveal check before bot plays (only when revealer seat is a bot)
-        if (!working.partnerRevealed) {
-          const revealerId = working.isSoloCall ? working.callerId : working.partnerId;
+        // Tactical bot reveal runs as its own step so the 5s reveal pause plays before the next card!
+        if (!match.partnerRevealed) {
+          const revealerId = match.isSoloCall ? match.callerId : match.partnerId;
           const revealerSeat = revealerId
-            ? working.players.find((p) => p.id === revealerId)
+            ? match.players.find((p) => p.id === revealerId)
             : undefined;
           if (
             revealerSeat &&
             revealerSeat.isBot &&
-            canRevealBriscolaPartner(working, revealerSeat.id) &&
-            shouldBriscolaBotRevealPartner(working, revealerSeat.id)
+            canRevealBriscolaPartner(match, revealerSeat.id) &&
+            shouldBriscolaBotRevealPartner(match, revealerSeat.id)
           ) {
-            working = revealBriscolaPartner(working, revealerSeat.id);
-            maybeTriggerBotRevealReaction(working, revealerSeat.id, schedule, nowMs);
+            const nextMatch = revealBriscolaPartner(match, revealerSeat.id);
+            maybeTriggerBotRevealReaction(nextMatch, revealerSeat.id, schedule, nowMs);
+            refreshBriscolaMatchSchedules(nextMatch, schedule, nowMs, prevPhase, prevRound, {
+              triggerDecisionPause: true,
+            });
+            schedule.updatedAt = nowMs;
+            return { match: nextMatch, changed: true };
           }
         }
 
-        const active = working.players[working.turnIndex];
+        const active = match.players[match.turnIndex];
         if (active) {
           const executablePremove =
             !active.isBot && active.hand.length > 1
-              ? getExecutableBriscolaPremove(working, active.id)
+              ? getExecutableBriscolaPremove(match, active.id)
               : null;
           if (executablePremove) {
-            const nextMatch = playBriscolaCard(working, active.id, executablePremove.cardId);
-            refreshBriscolaMatchSchedules(nextMatch, schedule, nowMs, prevPhase, prevRound);
+            const wasRevealed = match.partnerRevealed;
+            const nextMatch = playBriscolaCard(match, active.id, executablePremove.cardId);
+            const revealedNow = !wasRevealed && nextMatch.partnerRevealed;
+            if (revealedNow && nextMatch.phase === 'PLAYING') {
+              maybeTriggerBotRevealReaction(nextMatch, active.id, schedule, nowMs);
+            }
+            refreshBriscolaMatchSchedules(nextMatch, schedule, nowMs, prevPhase, prevRound, {
+              triggerDecisionPause: revealedNow,
+            });
             schedule.updatedAt = nowMs;
             return { match: nextMatch, changed: true };
           }
 
           if (active.hand.length === 1) {
-            const nextMatch = playBriscolaCard(working, active.id, active.hand[0].id);
-            refreshBriscolaMatchSchedules(nextMatch, schedule, nowMs, prevPhase, prevRound);
+            const wasRevealed = match.partnerRevealed;
+            const nextMatch = playBriscolaCard(match, active.id, active.hand[0].id);
+            const revealedNow = !wasRevealed && nextMatch.partnerRevealed;
+            if (revealedNow && nextMatch.phase === 'PLAYING') {
+              maybeTriggerBotRevealReaction(nextMatch, active.id, schedule, nowMs);
+            }
+            refreshBriscolaMatchSchedules(nextMatch, schedule, nowMs, prevPhase, prevRound, {
+              triggerDecisionPause: revealedNow,
+            });
             schedule.updatedAt = nowMs;
             return { match: nextMatch, changed: true };
           }
 
           if (active.isBot && active.hand.length > 0) {
-            const wasRevealed = working.partnerRevealed;
-            const move = chooseBriscolaBotPlay(working, active.id);
-            const nextMatch = playBriscolaCard(working, active.id, move.id);
-            if (!wasRevealed && nextMatch.partnerRevealed && nextMatch.phase === 'PLAYING') {
+            const wasRevealed = match.partnerRevealed;
+            const move = chooseBriscolaBotPlay(match, active.id);
+            const nextMatch = playBriscolaCard(match, active.id, move.id);
+            const revealedNow = !wasRevealed && nextMatch.partnerRevealed;
+            if (revealedNow && nextMatch.phase === 'PLAYING') {
               maybeTriggerBotRevealReaction(nextMatch, active.id, schedule, nowMs);
             }
-            refreshBriscolaMatchSchedules(nextMatch, schedule, nowMs, prevPhase, prevRound);
+            refreshBriscolaMatchSchedules(nextMatch, schedule, nowMs, prevPhase, prevRound, {
+              triggerDecisionPause: revealedNow,
+            });
             schedule.updatedAt = nowMs;
             return { match: nextMatch, changed: true };
           }
@@ -859,6 +980,7 @@ export const briscolaServerAdapter: ServerGameAdapter<BriscolaRules, BriscolaMat
     // 3. Human decision timeout enforcement
     if (
       (match.phase === 'AUCTION' || match.phase === 'CALL_CARD' || match.phase === 'PLAYING') &&
+      (schedule.bidPauseUntil === null || nowMs >= schedule.bidPauseUntil) &&
       schedule.turnDeadlineAt !== null &&
       nowMs >= schedule.turnDeadlineAt
     ) {
@@ -895,8 +1017,15 @@ export const briscolaServerAdapter: ServerGameAdapter<BriscolaRules, BriscolaMat
           const humanElo = schedule.playerRatingsByUid?.[active.id]?.elo ?? null;
           const timeoutTier = getBriscolaTimeoutDifficultyForElo(humanElo);
           const move = chooseBriscolaBotPlay(match, active.id, timeoutTier);
+          const wasRevealed = match.partnerRevealed;
           const nextMatch = playBriscolaCard(match, active.id, move.id);
-          refreshBriscolaMatchSchedules(nextMatch, schedule, nowMs, prevPhase, prevRound);
+          const revealedNow = !wasRevealed && nextMatch.partnerRevealed;
+          if (revealedNow && nextMatch.phase === 'PLAYING') {
+            maybeTriggerBotRevealReaction(nextMatch, active.id, schedule, nowMs);
+          }
+          refreshBriscolaMatchSchedules(nextMatch, schedule, nowMs, prevPhase, prevRound, {
+            triggerDecisionPause: revealedNow,
+          });
           schedule.updatedAt = nowMs;
           return { match: nextMatch, changed: true };
         }

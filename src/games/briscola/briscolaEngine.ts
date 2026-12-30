@@ -1337,7 +1337,8 @@ export function startNextBriscolaHand(
 export function setBriscolaPremove(
   state: BriscolaMatchState,
   playerId: string,
-  cardId: string
+  cardId: string,
+  options?: { allowActiveTurn?: boolean }
 ): BriscolaMatchState {
   if (state.phase !== 'PLAYING' && state.phase !== 'TRICK_COMPLETE') {
     return state;
@@ -1346,7 +1347,9 @@ export function setBriscolaPremove(
   if (playerIdx === -1) return state;
   const player = state.players[playerIdx];
   if (player.isBot || player.hand.length <= 1) return state;
-  if (state.phase === 'PLAYING' && state.turnIndex === playerIdx) return state;
+  if (!options?.allowActiveTurn && state.phase === 'PLAYING' && state.turnIndex === playerIdx) {
+    return state;
+  }
   if (!player.hand.some((c) => c.id === cardId)) return state;
 
   const filtered = (state.premoves ?? []).filter((pm) => pm.playerId !== playerId);

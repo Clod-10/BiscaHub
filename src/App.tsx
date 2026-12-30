@@ -1002,7 +1002,7 @@ export default function App() {
             matchState &&
               (matchState.phase === 'BIDDING' ||
                 matchState.phase === 'AUCTION' ||
-                matchState.phase === 'CALL_CARD' ||
+                (matchState.phase === 'CALL_CARD' && !bidPauseActive) ||
                 (matchState.phase === 'PLAYING' && !bidPauseActive)) &&
               activeSeat?.id === playerUid
           );
@@ -1273,7 +1273,7 @@ export default function App() {
         matchState &&
           (matchState.phase === 'BIDDING' ||
             matchState.phase === 'AUCTION' ||
-            matchState.phase === 'CALL_CARD' ||
+            (matchState.phase === 'CALL_CARD' && !bidPauseActive) ||
             (matchState.phase === 'PLAYING' && !bidPauseActive)) &&
           activeSeat?.id === playerUid
       );
@@ -2983,6 +2983,7 @@ export default function App() {
               serverClockOffsetMs={serverClockOffsetMs}
               turnStartedAt={onlineRoom?.turnStartedAt ?? null}
               turnDeadlineAt={onlineRoom?.turnDeadlineAt ?? null}
+              bidPauseUntil={onlineRoom?.bidPauseUntil ?? null}
               lastNudgeAt={onlineRoom?.lastNudgeAt ?? null}
               reactionCountsThisHand={
                 onlineRoom?.reactionCountsThisHand ?? onlineRoom?.reactionCountsThisRound

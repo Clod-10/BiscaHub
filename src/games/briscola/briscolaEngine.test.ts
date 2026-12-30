@@ -51,6 +51,10 @@ import {
   canSimulateBriscolaBotsToEnd,
   simulateBriscolaBotsToEnd,
 } from './briscolaSimulation';
+import {
+  getBriscolaTrickTimings,
+  resolveBriscolaPremoveConfirmationTransition,
+} from './briscolaUiHelpers';
 
 function c(suit: EngineSuit, rank: EngineRank): CardInstance {
   return { id: `${suit}-${rank}`, suit, rank };
@@ -1095,4 +1099,43 @@ test('simulateBriscolaBotsToEnd executes real engine to GAME_OVER across all tar
     const totalAuctionsWon = stats.reduce((acc, s) => acc + s.briscola.auctionsWon, 0);
     assert.equal(totalAuctionsWon, finished.history.length);
   }
+});
+
+test('decision pause helpers allow active-turn premove during 5s pause and extend revealed TRICK_COMPLETE to 5s', () => {
+  const base = createBriscolaMatch(makePlayers(5, false), DEFAULT_BRISCOLA_RULES, makeSeededRng(1501));
+  const afterAuction = runSimpleAuction(base, 'p1', 70);
+  const partner = afterAuction.players.find((p) => p.id !== 'p1')!;
+  const playing = callBriscolaCard(afterAuction, 'p1', partner.hand[0].id);
+  const activeCardId = playing.players[0].hand[0].id;
+
+  // Without allowActiveTurn -> ignored on active turn
+  const blocked = setBriscolaPremove(playing, 'p1', activeCardId);
+  assert.equal(blocked.premoves.length, 0);
+
+  // With allowActiveTurn -> allowed during 5s decision pause
+  const allowed = setBriscolaPremove(playing, 'p1', activeCardId, { allowActiveTurn: true });
+  assert.equal(allowed.premoves[0]?.playerId, 'p1');
+  assert.equal(allowed.premoves[0]?.cardId, activeCardId);
+
+  // resolveBriscolaPremoveConfirmationTransition queues premove instead of playing when pause is active
+  const resolvedPaused = resolveBriscolaPremoveConfirmationTransition({
+    current: playing,
+    actorId: 'p1',
+    cardId: activeCardId,
+    expectedRound: playing.roundIndex,
+    playDirectlyIfMyTurn: true,
+    isDecisionPauseActive: true,
+  });
+  assert.equal(resolvedPaused?.mode, 'premoved');
+  assert.equal(resolvedPaused?.nextState.tableTrick.length, 0);
+  assert.equal(resolvedPaused?.nextState.premoves[0]?.cardId, activeCardId);
+
+  // TRICK_COMPLETE with 5th-card reveal uses full 5000ms pause (4350ms collect)
+  const revealedTimings = getBriscolaTrickTimings(
+    [{ playerId: 'p1', card: c('coppe', 2) }],
+    false,
+    true
+  );
+  assert.equal(revealedTimings.advanceDelayMs, 5000);
+  assert.equal(revealedTimings.collectDelayMs, 4350);
 });

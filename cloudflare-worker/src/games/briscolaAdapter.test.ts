@@ -18,6 +18,7 @@ import {
   processServerAlarmTick,
   type ServerRoomState,
 } from '../roomLogic';
+import { BID_PAUSE_DURATION_MS } from './biscaAdapter';
 import { briscolaServerAdapter, sanitizeBriscolaMatchForViewer } from './briscolaAdapter';
 import { getServerGameAdapter, isServerGameRegistered } from './registry';
 
@@ -157,25 +158,67 @@ describe('briscolaServerAdapter & online Briscola a 5', () => {
     match = state.match as BriscolaMatchState;
     assert.equal(match.phase, 'CALL_CARD');
     assert.equal(match.callerId, openerId);
+    // 5s auction-won pause is active immediately after AUCTION -> CALL_CARD
+    assert.equal(state.bidPauseUntil, t0 + 200 + BID_PAUSE_DURATION_MS);
 
-    // 1) Normal 2v3 call: pick a card held by another player
+    // 1) Normal 2v3 call: ignored while pause is active, accepted after pause expires
     const otherPlayer = match.players.find((p) => p.id !== openerId)!;
     const calledCardId = otherPlayer.hand[0].id;
-    const callRes = applyClientAction({
+    const blockedCall = applyClientAction({
       state,
       uid: openerId,
       msg: { type: 'briscola_call_card', cardId: calledCardId, roundIndex: match.roundIndex },
       connectedUids: connected,
       nowMs: t0 + 300,
     });
+    assert.equal(blockedCall.ok, true);
+    assert.equal((state.match as BriscolaMatchState).phase, 'CALL_CARD');
+
+    const callNowMs = t0 + 200 + BID_PAUSE_DURATION_MS + 100;
+    const callRes = applyClientAction({
+      state,
+      uid: openerId,
+      msg: { type: 'briscola_call_card', cardId: calledCardId, roundIndex: match.roundIndex },
+      connectedUids: connected,
+      nowMs: callNowMs,
+    });
     assert.equal(callRes.ok, true);
     match = state.match as BriscolaMatchState;
     assert.equal(match.phase, 'PLAYING');
     assert.equal(match.partnerId, otherPlayer.id);
     assert.equal(match.partnerRevealed, false);
+    // 5s called-card pause is active immediately after CALL_CARD -> PLAYING
+    assert.equal(state.bidPauseUntil, callNowMs + BID_PAUSE_DURATION_MS);
+
+    // During called-card pause, play_card is ignored while set_premove is allowed for caller (1st-to-act)
+    const callerFirstCardId = match.players.find((p) => p.id === openerId)!.hand[0].id;
+    const blockedPlay = applyClientAction({
+      state,
+      uid: openerId,
+      msg: {
+        type: 'play_card',
+        cardId: callerFirstCardId,
+        roundIndex: match.roundIndex,
+        turnIndex: match.turnIndex,
+      },
+      connectedUids: connected,
+      nowMs: callNowMs + 50,
+    });
+    assert.equal(blockedPlay.ok, true);
+    assert.equal((state.match as BriscolaMatchState).tableTrick.length, 0);
+
+    const callerPremoveRes = applyClientAction({
+      state,
+      uid: openerId,
+      msg: { type: 'set_premove', cardId: callerFirstCardId, roundIndex: match.roundIndex },
+      connectedUids: connected,
+      nowMs: callNowMs + 60,
+    });
+    assert.equal(callerPremoveRes.ok, true);
+    assert.equal((state.match as BriscolaMatchState).premoves[0]?.cardId, callerFirstCardId);
 
     // Inject synthetic awardEvents (including secret hand-based napoli) and a premove to verify sanitization
-    match.awardEvents = [
+    (state.match as BriscolaMatchState).awardEvents = [
       { kind: 'ruba_carico', playerId: otherPlayer.id, roundNumber: 1, trickIndex: 0, capturedPoints: 11 },
       { kind: 'napoli', playerId: otherPlayer.id, roundNumber: 1, suit: 'bastoni' },
     ];
@@ -185,7 +228,7 @@ describe('briscolaServerAdapter & online Briscola a 5', () => {
       uid: defender.id,
       msg: { type: 'set_premove', cardId: defender.hand[0].id, roundIndex: match.roundIndex },
       connectedUids: connected,
-      nowMs: t0 + 350,
+      nowMs: callNowMs + 70,
     });
 
     // Check caller view (MUST NOT see partnerId, opponent hands, defender premove, or awardEvents!)
@@ -200,13 +243,19 @@ describe('briscolaServerAdapter & online Briscola a 5', () => {
         assert.equal(seat.hand.every((c) => c.id.startsWith('hidden-')), true);
       }
     }
-    assert.equal(callerView.premoves[0]?.cardId, 'hidden-premove');
+    assert.equal(
+      callerView.premoves.find((pm) => pm.playerId === defender.id)?.cardId,
+      'hidden-premove'
+    );
 
     // Check defender view (MUST NOT see partnerId or isSoloCall!)
     const defenderView = sanitizeBriscolaMatchForViewer(state.match as BriscolaMatchState, defender.id);
     assert.equal(defenderView.partnerId, null);
     assert.equal(defenderView.isSoloCall, false);
-    assert.equal(defenderView.premoves[0]?.cardId, defender.hand[0].id);
+    assert.equal(
+      defenderView.premoves.find((pm) => pm.playerId === defender.id)?.cardId,
+      defender.hand[0].id
+    );
 
     // Check secret partner view (knows their own partnerId, still cannot see others' hands)
     const partnerView = sanitizeBriscolaMatchForViewer(state.match as BriscolaMatchState, otherPlayer.id);
@@ -220,18 +269,21 @@ describe('briscolaServerAdapter & online Briscola a 5', () => {
       uid: defender.id,
       msg: { type: 'briscola_reveal_partner', roundIndex: match.roundIndex },
       connectedUids: connected,
-      nowMs: t0 + 400,
+      nowMs: callNowMs + 80,
     });
     assert.equal(nonPartnerReveal.ok, false);
 
+    const revealNowMs = callNowMs + 90;
     const revealRes = applyClientAction({
       state,
       uid: otherPlayer.id,
       msg: { type: 'briscola_reveal_partner', roundIndex: match.roundIndex },
       connectedUids: connected,
-      nowMs: t0 + 410,
+      nowMs: revealNowMs,
     });
     assert.equal(revealRes.ok, true);
+    // Revealing triggers a fresh 5s pause!
+    assert.equal(state.bidPauseUntil, revealNowMs + BID_PAUSE_DURATION_MS);
     const postRevealDefenderView = sanitizeBriscolaMatchForViewer(
       state.match as BriscolaMatchState,
       defender.id
@@ -296,7 +348,7 @@ describe('briscolaServerAdapter & online Briscola a 5', () => {
     assert.equal(m.auction.highestBid, BRISCOLA_MIN_BID);
     assert.equal(m.auction.highestBidderId, openerId);
 
-    // 2) Timeout on all 4 subsequent players -> each passes automatically -> opener enters CALL_CARD!
+    // 2) Timeout on all 4 subsequent players -> each passes automatically -> opener enters CALL_CARD with 5s pause!
     for (let i = 0; i < 4; i++) {
       assert.equal(m.phase, 'AUCTION');
       const deadline = state.turnDeadlineAt!;
@@ -306,6 +358,8 @@ describe('briscolaServerAdapter & online Briscola a 5', () => {
     }
     assert.equal(m.phase, 'CALL_CARD');
     assert.equal(m.callerId, openerId);
+    assert.ok(state.bidPauseUntil !== null && state.turnDeadlineAt !== null);
+    assert.ok(state.turnDeadlineAt! > state.bidPauseUntil!);
 
     // 3) Timeout on CALL_CARD -> automatically calls a legal non-own card using ELO-nearest AI -> enters PLAYING!
     const callerHandIds = new Set(m.players.find((p) => p.id === openerId)!.hand.map((c) => c.id));
@@ -316,6 +370,95 @@ describe('briscolaServerAdapter & online Briscola a 5', () => {
     assert.equal(m.phase, 'PLAYING');
     assert.ok(m.calledCard && !callerHandIds.has(m.calledCard.id));
     assert.equal(m.briscolaSuit, m.calledCard.suit);
+    assert.ok(state.bidPauseUntil !== null);
+  });
+
+  it('holds 5s server pause on CALL_CARD, PLAYING, and 5th-card TRICK_COMPLETE reveals', () => {
+    const { state, connected, t0 } = createFivePlayerBriscolaLobby({
+      humans: 5,
+      allowSelfCall: false,
+      turnTimerSeconds: 15,
+    });
+    applyClientAction({
+      state,
+      uid: 'pirate_u01',
+      msg: { type: 'start_match' },
+      connectedUids: connected,
+      nowMs: t0 + 100,
+    });
+
+    let m = state.match as BriscolaMatchState;
+    const openerId = m.players[m.turnIndex].id;
+    applyClientAction({
+      state,
+      uid: openerId,
+      msg: { type: 'briscola_bid', amount: 120, roundIndex: m.roundIndex, turnIndex: m.turnIndex },
+      connectedUids: connected,
+      nowMs: t0 + 200,
+    });
+    const callAt = t0 + 200 + BID_PAUSE_DURATION_MS + 10;
+    m = state.match as BriscolaMatchState;
+    const partner = m.players.find((p) => p.id !== openerId)!;
+    const calledCardId = partner.hand[0].id;
+    applyClientAction({
+      state,
+      uid: openerId,
+      msg: { type: 'briscola_call_card', cardId: calledCardId, roundIndex: m.roundIndex },
+      connectedUids: connected,
+      nowMs: callAt,
+    });
+    assert.equal(state.bidPauseUntil, callAt + BID_PAUSE_DURATION_MS);
+
+    // Clear called-card pause and play 4 cards so the partner plays the called card as the 5th card
+    const playStart = callAt + BID_PAUSE_DURATION_MS + 10;
+    const clearTick = processServerAlarmTick(state, connected, playStart);
+    assert.equal(clearTick.changed, true);
+    assert.equal(state.bidPauseUntil, null);
+
+    // Reorder current trick so partner is strictly the 5th player to play the called card
+    m = state.match as BriscolaMatchState;
+    const nonPartnerOrder = m.players.filter((p) => p.id !== partner.id);
+    for (let i = 0; i < 4; i++) {
+      const pIdx = m.players.findIndex((p) => p.id === nonPartnerOrder[i].id);
+      m.turnIndex = pIdx;
+      const playRes = applyClientAction({
+        state,
+        uid: nonPartnerOrder[i].id,
+        msg: {
+          type: 'play_card',
+          cardId: m.players[pIdx].hand[0].id,
+          roundIndex: m.roundIndex,
+          turnIndex: pIdx,
+        },
+        connectedUids: connected,
+        nowMs: playStart + 100 + i * 50,
+      });
+      assert.equal(playRes.ok, true);
+      m = state.match as BriscolaMatchState;
+    }
+
+    const partnerIdx = m.players.findIndex((p) => p.id === partner.id);
+    m.turnIndex = partnerIdx;
+    const fifthAt = playStart + 500;
+    const fifthRes = applyClientAction({
+      state,
+      uid: partner.id,
+      msg: {
+        type: 'play_card',
+        cardId: calledCardId,
+        roundIndex: m.roundIndex,
+        turnIndex: partnerIdx,
+      },
+      connectedUids: connected,
+      nowMs: fifthAt,
+    });
+    assert.equal(fifthRes.ok, true);
+    m = state.match as BriscolaMatchState;
+    assert.equal(m.phase, 'TRICK_COMPLETE');
+    assert.equal(m.partnerRevealed, true);
+    // Extended to full 5s pause on TRICK_COMPLETE because the 5th card revealed the partner!
+    assert.equal(state.trickAdvanceAt, fifthAt + BID_PAUSE_DURATION_MS);
+    assert.equal(state.bidPauseUntil, fifthAt + BID_PAUSE_DURATION_MS);
   });
 
   it('computes exact soloAbandonEloLoss preview, emits half-loss abandon penalty, and produces valid ranked scoring payload + push alerts', () => {
