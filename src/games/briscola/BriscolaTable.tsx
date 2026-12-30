@@ -39,7 +39,6 @@ import {
   OnlineRematchControls,
   OnlineStatusDot,
   OpponentReactionBubble,
-  OpponentTurnBadge,
   ReactionsDrawer,
   ReactionsToggleButton,
   SeatBotBadge,
@@ -813,7 +812,7 @@ export const BriscolaTable: React.FC<BriscolaTableProps> = ({
           ? match.players.find((p) => p.id === match.partnerId)
           : null;
       const text = match.isSoloCall
-        ? `${callerName} gioca da solo (1 contro 4)!`
+        ? `${callerName} gioca da solo!`
         : `${partner?.name ?? 'Il socio'} è il Socio di ${callerName}!`;
       return {
         kind: 'partner_revealed',
@@ -989,12 +988,7 @@ export const BriscolaTable: React.FC<BriscolaTableProps> = ({
         soundFx.playTrickWin();
       }
     } else if (prev.phase === 'PLAYING' && match.phase === 'TRICK_COMPLETE') {
-      const pts = getBriscolaTrickPoints(match.tableTrick);
-      if (pts >= 20) {
-        soundFx.playSteccoImpact();
-      } else {
-        soundFx.playTrickWin();
-      }
+      soundFx.playTrickWin();
     } else if (
       prev.roundIndex === match.roundIndex &&
       match.tableTrick.length > prev.tableTrick.length
@@ -1518,12 +1512,7 @@ export const BriscolaTable: React.FC<BriscolaTableProps> = ({
           soundFx.playCardSnap();
           const next = playBriscolaCard(current, targetId, card.id);
           if (next.phase === 'TRICK_COMPLETE') {
-            const pts = getBriscolaTrickPoints(next.tableTrick);
-            if (pts >= 20) {
-              soundFx.playSteccoImpact();
-            } else {
-              soundFx.playTrickWin();
-            }
+            soundFx.playTrickWin();
           }
           return next;
         }
@@ -1699,12 +1688,7 @@ export const BriscolaTable: React.FC<BriscolaTableProps> = ({
             soundFx.playCardSnap();
             const next = playBriscolaCard(current, actorId, chosenCard.id);
             if (next.phase === 'TRICK_COMPLETE') {
-              const pts = getBriscolaTrickPoints(next.tableTrick);
-              if (pts >= 20) {
-                soundFx.playSteccoImpact();
-              } else {
-                soundFx.playTrickWin();
-              }
+              soundFx.playTrickWin();
             }
             return next;
           })
@@ -1770,12 +1754,7 @@ export const BriscolaTable: React.FC<BriscolaTableProps> = ({
           soundFx.playCardSnap();
           const next = playBriscolaCard(current, actorId, executable.cardId);
           if (next.phase === 'TRICK_COMPLETE') {
-            const pts = getBriscolaTrickPoints(next.tableTrick);
-            if (pts >= 20) {
-              soundFx.playSteccoImpact();
-            } else {
-              soundFx.playTrickWin();
-            }
+            soundFx.playTrickWin();
           }
           return next;
         })
@@ -1957,12 +1936,7 @@ export const BriscolaTable: React.FC<BriscolaTableProps> = ({
         }
         const next = playBriscolaCard(current, actorId, cardId);
         if (next.phase === 'TRICK_COMPLETE') {
-          const pts = getBriscolaTrickPoints(next.tableTrick);
-          if (pts >= 20) {
-            soundFx.playSteccoImpact();
-          } else {
-            soundFx.playTrickWin();
-          }
+          soundFx.playTrickWin();
         }
         return next;
       });
@@ -2649,7 +2623,6 @@ export const BriscolaTable: React.FC<BriscolaTableProps> = ({
                                   size="xs"
                                 />
                               ))}
-                            {isTurn && <OpponentTurnBadge playerId={opp.id} />}
                           </div>
                           {isDealer && <DealerCompassBadge />}
                         </div>
@@ -2685,19 +2658,15 @@ export const BriscolaTable: React.FC<BriscolaTableProps> = ({
                               {isOppCaller && (
                                 <span
                                   data-testid={`opp-role-caller-${opp.id}`}
-                                  className={`inline-flex items-center gap-0.5 rounded px-1 py-0.2 text-[9px] sm:text-[10px] font-bold border ${
-                                    isOppRevealedSolo
-                                      ? 'bg-[#2c1a0a] border-[#f59e0b]/70 text-[#fcd34d]'
-                                      : 'bg-[#271b0d] border-[#d4a74a]/60 text-[#f5d078]'
-                                  }`}
+                                  className="inline-flex items-center gap-0.5 rounded px-1 py-0.2 text-[9px] sm:text-[10px] font-bold border bg-[#271b0d] border-[#d4a74a]/60 text-[#f5d078]"
                                 >
-                                  {isOppRevealedSolo ? '1v4' : 'Chiam.'}
+                                  {isOppRevealedSolo ? 'Da solo' : 'Chiam.'}
                                 </span>
                               )}
                               {isOppPublicPartner && (
                                 <span
                                   data-testid={`opp-role-partner-${opp.id}`}
-                                  className="inline-flex items-center rounded px-1 py-0.2 text-[9px] sm:text-[10px] font-bold border bg-[#0f291c] border-[#34d399]/70 text-[#6ee7b7]"
+                                  className="inline-flex items-center rounded px-1 py-0.2 text-[9px] sm:text-[10px] font-bold border bg-[#271b0d] border-[#d4a74a]/60 text-[#f5d078]"
                                 >
                                   Socio
                                 </span>
@@ -2824,15 +2793,15 @@ export const BriscolaTable: React.FC<BriscolaTableProps> = ({
                 >
                   <div className="flex items-center justify-center gap-1.5 text-xs sm:text-sm font-display font-bold text-[#f5d078]">
                     <Gavel className="w-4 h-4 shrink-0" />
-                    <span>Asta Briscola a 5 · Mano {match.roundIndex + 1}</span>
+                    <span>Asta</span>
                   </div>
 
                   <div className="rounded-xl bg-[#1c140e] border border-white/10 px-3 py-2 flex items-center justify-between gap-2 text-xs">
                     <span className="text-[#cbbba0]">Offerta attuale</span>
                     {match.auction.highestBid !== null ? (
-                      <span className="font-mono-num font-bold text-[#fdf8ec]">
+                      <span className="font-bold text-[#fdf8ec]">
                         <strong className="text-[#f5d078] text-sm">
-                          {match.auction.highestBid} pt
+                          <span className="font-mono-num">{match.auction.highestBid}</span> pt
                         </strong>{' '}
                         <span className="text-[#cbbba0] font-normal">
                           ·{' '}
@@ -2841,8 +2810,8 @@ export const BriscolaTable: React.FC<BriscolaTableProps> = ({
                         </span>
                       </span>
                     ) : (
-                      <span className="font-mono-num font-semibold text-[#e7c97f]">
-                        Apertura min. {BRISCOLA_MIN_BID} pt
+                      <span className="font-semibold text-[#e7c97f]">
+                        Apertura min. <span className="font-mono-num">{BRISCOLA_MIN_BID}</span> pt
                       </span>
                     )}
                   </div>
@@ -2851,8 +2820,8 @@ export const BriscolaTable: React.FC<BriscolaTableProps> = ({
                     <div className="space-y-2.5">
                       <div className="text-[11px] sm:text-xs font-semibold text-[#6ee7b7]">
                         {canHumanPassAuction
-                          ? 'Tocca a te: rilancia o passa'
-                          : 'Sei il primo di mano: apertura obbligatoria (almeno 61)'}
+                          ? 'Rilancia o folda'
+                          : 'Apertura obbligatoria (min. 61)'}
                       </div>
 
                       {/* Stepper row */}
@@ -2870,9 +2839,10 @@ export const BriscolaTable: React.FC<BriscolaTableProps> = ({
                         </button>
                         <div
                           data-testid="briscola-bid-draft"
-                          className="min-w-[5.5rem] rounded-xl bg-[#0f0a07] border border-[#d4a74a]/50 px-3 py-1.5 font-mono-num text-xl font-bold text-[#f5d078]"
+                          className="min-w-[5.5rem] inline-flex items-baseline justify-center gap-1 rounded-xl bg-[#0f0a07] border border-[#d4a74a]/50 px-3 py-1.5 text-xl font-bold text-[#f5d078]"
                         >
-                          {bidDraft} <span className="text-xs font-normal text-[#cbbba0]">pt</span>
+                          <span className="font-mono-num">{bidDraft}</span>
+                          <span className="text-xs font-normal text-[#cbbba0]">pt</span>
                         </div>
                         <button
                           type="button"
@@ -2947,7 +2917,7 @@ export const BriscolaTable: React.FC<BriscolaTableProps> = ({
                           }
                           className="h-11 rounded-xl border border-white/15 bg-[#1b140f] text-xs sm:text-sm font-semibold text-[#e6dac3] hover:bg-white/10 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer touch-manipulation"
                         >
-                          Passa
+                          Folda
                         </button>
                         <button
                           type="button"
@@ -2962,8 +2932,8 @@ export const BriscolaTable: React.FC<BriscolaTableProps> = ({
                   ) : (
                     <div className="space-y-1.5 py-1">
                       <div className="text-xs sm:text-sm text-[#e7dac2]">
-                        All&apos;asta: tocca a{' '}
-                        <strong className="text-[#f5d078]">{activePlayer?.name}</strong>...
+                        Tocca a{' '}
+                        <strong className="text-[#f5d078]">{activePlayer?.name}</strong>
                       </div>
                       {showShipBellButton && activePlayer && (
                         <ShipBellNudgeButton
@@ -2987,39 +2957,28 @@ export const BriscolaTable: React.FC<BriscolaTableProps> = ({
                   <div className="flex items-center justify-center gap-1.5 text-xs sm:text-sm font-display font-bold text-[#f5d078]">
                     <Crown className="w-4 h-4 shrink-0" />
                     <span>
-                      {isHumanTurnCallCard
-                        ? `Hai vinto l'asta a ${match.auctionBid} pt! Chiama la carta`
-                        : `${callerPlayer?.name ?? 'Il chiamante'} ha vinto l'asta a ${match.auctionBid} pt`}
+                      {isHumanTurnCallCard ? (
+                        <>
+                          Hai vinto l&apos;asta a{' '}
+                          <span className="font-mono-num">{match.auctionBid}</span> pt
+                        </>
+                      ) : (
+                        <>
+                          {callerPlayer?.name ?? 'Il chiamante'} ha vinto l&apos;asta a{' '}
+                          <span className="font-mono-num">{match.auctionBid}</span> pt
+                        </>
+                      )}
                     </span>
                   </div>
-
-                  {decisionBanner?.kind === 'auction_won' && (
-                    <div
-                      data-testid="briscola-auction-won-banner"
-                      className="pointer-events-none mx-auto animate-card-enter inline-flex flex-wrap items-center justify-center gap-1.5 rounded-xl bg-[#19120d] border border-[#d4a74a]/85 px-2.5 py-1.5 text-[11px] sm:text-xs shadow-[0_12px_32px_rgba(0,0,0,0.92)]"
-                    >
-                      <span className="font-mono-num font-bold px-2 py-0.5 rounded bg-[#2c2010] text-[#fde68a] border border-[#f5d078]/60">
-                        Asta {decisionBanner.auctionBid} pt
-                      </span>
-                      <span className="text-[#fdf8ec] font-medium">
-                        {decisionBanner.isHumanCaller
-                          ? 'Hai vinto l’asta!'
-                          : `Vinta da ${decisionBanner.callerName}`}
-                      </span>
-                      <span className="text-[#e7c97f] font-mono-num font-semibold">
-                        · {decisionPauseSecondsLeft}s
-                      </span>
-                    </div>
-                  )}
 
                   {isHumanTurnCallCard ? (
                     <div className="space-y-2.5">
                       <p className="text-[11px] text-[#cbbba0]">
-                        Il seme della carta chiamata diventa la{' '}
+                        Scegli la carta da chiamare: il suo seme sarà{' '}
                         <strong className="text-[#f5d078]">Briscola</strong>.
                         {match.rules.allowSelfCall
-                          ? ' Puoi chiamare anche una tua carta per giocare da solo (1v4).'
-                          : ' Le carte nella tua mano non sono chiamabili.'}
+                          ? ' Puoi chiamare una tua carta per giocare da solo.'
+                          : ' Le carte in mano non sono chiamabili.'}
                       </p>
 
                       {/* 4 Suit tabs with count in human's hand */}
@@ -3085,14 +3044,18 @@ export const BriscolaTable: React.FC<BriscolaTableProps> = ({
                               <span className="text-xs sm:text-sm font-bold">
                                 {formatBriscolaRankButtonLabel(rank)}
                               </span>
-                              <span className="text-[9px] font-mono-num text-[#a6957a] mt-0.5">
-                                {inOwnHand
-                                  ? isBlocked
-                                    ? 'In mano'
-                                    : 'Da solo'
-                                  : cardPts > 0
-                                    ? `${cardPts} pt`
-                                    : '0 pt'}
+                              <span className="text-[9px] text-[#a6957a] mt-0.5">
+                                {inOwnHand ? (
+                                  isBlocked ? (
+                                    'In mano'
+                                  ) : (
+                                    'Da solo'
+                                  )
+                                ) : (
+                                  <>
+                                    <span className="font-mono-num">{cardPts}</span> pt
+                                  </>
+                                )}
                               </span>
                             </button>
                           );
@@ -3109,39 +3072,32 @@ export const BriscolaTable: React.FC<BriscolaTableProps> = ({
                         <Check className="w-4 h-4 shrink-0" />
                         <span>
                           {isDecisionPauseActive
-                            ? `Attendi ${decisionPauseSecondsLeft}s...`
+                            ? `Chiamata attiva tra ${decisionPauseSecondsLeft}s`
                             : draftCallCardObj
                               ? `Chiama ${formatBriscolaCardFullLabel(draftCallCardObj)}${
-                                  draftCallIsSolo ? ' · Da solo (1v4)' : ''
+                                  draftCallIsSolo ? ' · Da solo' : ''
                                 }`
-                              : 'Seleziona una carta da chiamare'}
+                              : 'Seleziona una carta'}
                         </span>
                       </button>
                     </div>
                   ) : (
                     <div className="space-y-1.5 py-2">
-                      <p className="text-xs sm:text-sm text-[#e7dac2]">
-                        {isDecisionPauseActive ? (
-                          <>
-                            Attendi{' '}
-                            <strong className="font-mono-num text-[#f5d078]">
-                              {decisionPauseSecondsLeft}s
-                            </strong>{' '}
-                            ·{' '}
-                            <strong className="text-[#f5d078]">
-                              {callerPlayer?.name ?? 'Il chiamante'}
-                            </strong>{' '}
-                            chiamerà la carta...
-                          </>
-                        ) : (
-                          <>
-                            <strong className="text-[#f5d078]">
-                              {callerPlayer?.name ?? 'Il chiamante'}
-                            </strong>{' '}
-                            sta scegliendo la carta di briscola...
-                          </>
-                        )}
-                      </p>
+                      {isDecisionPauseActive ? (
+                        <p
+                          data-testid="briscola-auction-won-banner"
+                          className="text-xs sm:text-sm text-[#e7dac2]"
+                        >
+                          Scelta della carta tra{' '}
+                          <strong className="font-mono-num text-[#f5d078]">
+                            {decisionPauseSecondsLeft}s
+                          </strong>
+                        </p>
+                      ) : (
+                        <p className="text-xs sm:text-sm text-[#e7dac2]">
+                          Sta scegliendo la briscola…
+                        </p>
+                      )}
                       {showShipBellButton && activePlayer && (
                         <ShipBellNudgeButton
                           targetPlayerName={activePlayer.name}
@@ -3180,9 +3136,7 @@ export const BriscolaTable: React.FC<BriscolaTableProps> = ({
                         data-testid="briscola-team-status-chip"
                         className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 shadow-md ${
                           match.partnerRevealed
-                            ? match.isSoloCall
-                              ? 'bg-[#2a190a]/90 border-[#f59e0b]/70 text-[#fcd34d]'
-                              : 'bg-[#0f2419]/90 border-[#34d399]/60 text-[#6ee7b7]'
+                            ? 'bg-[#271b0d]/95 border-[#d4a74a]/70 text-[#f5d078]'
                             : 'bg-[#120d0a]/85 border-white/15 text-[#cbbba0]'
                         }`}
                       >
@@ -3190,7 +3144,7 @@ export const BriscolaTable: React.FC<BriscolaTableProps> = ({
                           match.isSoloCall ? (
                             <>
                               <Flame className="w-3 h-3 shrink-0" />
-                              <span>{callerPlayer?.name} da solo (1v4)</span>
+                              <span>{callerPlayer?.name} da solo</span>
                             </>
                           ) : (
                             <span>
@@ -3213,11 +3167,11 @@ export const BriscolaTable: React.FC<BriscolaTableProps> = ({
                           {publicLivePoints.callerTeamPoints !== null ? (
                             <>
                               Squadra{' '}
-                              <strong className="text-[#6ee7b7]">
+                              <strong className="font-mono-num text-[#f5d078]">
                                 {publicLivePoints.callerTeamPoints}
                               </strong>
-                              /{match.auctionBid} · Difesa{' '}
-                              <strong className="text-[#fdf8ec]">
+                              /<span className="font-mono-num">{match.auctionBid}</span> · Difesa{' '}
+                              <strong className="font-mono-num text-[#fdf8ec]">
                                 {publicLivePoints.defenderTeamPoints}
                               </strong>
                             </>
@@ -3225,7 +3179,10 @@ export const BriscolaTable: React.FC<BriscolaTableProps> = ({
                             <>
                               {callerPlayer?.name}:{' '}
                               <strong className="text-[#fdf8ec]">
-                                {publicLivePoints.callerPoints ?? 0} pt
+                                <span className="font-mono-num">
+                                  {publicLivePoints.callerPoints ?? 0}
+                                </span>{' '}
+                                pt
                               </strong>
                             </>
                           )}
@@ -3243,9 +3200,9 @@ export const BriscolaTable: React.FC<BriscolaTableProps> = ({
                         : ''
                     }`}
                   >
-                    {match.phase === 'PLAYING' && (
-                      <div className="text-xs sm:text-base font-semibold text-[#fdf8ec] drop-shadow-[0_1px_3px_rgba(0,0,0,0.8)]">
-                        {centerDragUi.isActive && centerDragUi.promptText ? (
+                    {match.phase === 'PLAYING' &&
+                      (centerDragUi.isActive && centerDragUi.promptText ? (
+                        <div className="text-xs sm:text-base font-semibold text-[#fdf8ec] drop-shadow-[0_1px_3px_rgba(0,0,0,0.8)]">
                           <span
                             className={
                               cardDragState.readyToPlay ? 'text-[#f5d078]' : 'text-[#e7c97f]'
@@ -3253,19 +3210,18 @@ export const BriscolaTable: React.FC<BriscolaTableProps> = ({
                           >
                             {centerDragUi.promptText}
                           </span>
-                        ) : isDecisionPauseActive ? (
-                          `Attendi ${decisionPauseSecondsLeft}s · ${
-                            decisionBanner?.kind === 'card_called' ? 'inizierà' : 'turno di'
-                          } ${activePlayer?.name}`
-                        ) : isAutoLastCardTurn ? (
-                          `Giocata automatica di ${activePlayer?.name}...`
-                        ) : canHumanPlayNow ? (
-                          'Tocca a te giocare una carta'
-                        ) : (
-                          `Turno di ${activePlayer?.name}...`
-                        )}
-                      </div>
-                    )}
+                        </div>
+                      ) : isDecisionPauseActive && decisionBanner ? null : (
+                        <div className="text-xs sm:text-base font-semibold text-[#fdf8ec] drop-shadow-[0_1px_3px_rgba(0,0,0,0.8)]">
+                          {isDecisionPauseActive
+                            ? `Attendi ${decisionPauseSecondsLeft}s`
+                            : isAutoLastCardTurn
+                              ? `Giocata automatica di ${activePlayer?.name}...`
+                              : canHumanPlayNow
+                                ? 'Tocca a te'
+                                : `Turno di ${activePlayer?.name}`}
+                        </div>
+                      ))}
 
                     {/* 5s Decision Pause Banners: Called Card & Reveal */}
                     {decisionBanner?.kind === 'card_called' && (
@@ -3273,12 +3229,12 @@ export const BriscolaTable: React.FC<BriscolaTableProps> = ({
                         data-testid="briscola-called-card-banner"
                         className="pointer-events-none max-w-[calc(100vw-2rem)] sm:max-w-none animate-card-enter inline-flex flex-wrap items-center justify-center gap-1.5 sm:gap-2 rounded-xl bg-[#19120d] border border-[#d4a74a]/85 px-2.5 py-1.5 sm:px-3.5 sm:py-2 text-[11px] sm:text-xs shadow-[0_12px_32px_rgba(0,0,0,0.92)]"
                       >
+                        <span className="text-[#fdf8ec] font-medium">
+                          {decisionBanner.callerName} chiama
+                        </span>
                         <span className="inline-flex items-center gap-1 font-bold px-2 py-0.5 rounded bg-[#2c2010] text-[#fde68a] border border-[#f5d078]/60">
                           <SuitEmblem suit={decisionBanner.briscolaSuit} className="w-3.5 h-3.5 shrink-0" />
                           <span>{formatBriscolaCardFullLabel(decisionBanner.calledCard)}</span>
-                        </span>
-                        <span className="text-[#fdf8ec] font-medium">
-                          Chiamata da {decisionBanner.callerName} (Asta {decisionBanner.auctionBid} pt)
                         </span>
                         <span className="text-[#e7c97f] font-mono-num font-semibold">
                           · {decisionPauseSecondsLeft}s
@@ -3289,11 +3245,7 @@ export const BriscolaTable: React.FC<BriscolaTableProps> = ({
                     {decisionBanner?.kind === 'partner_revealed' && (
                       <div
                         data-testid="briscola-reveal-banner"
-                        className={`pointer-events-none max-w-[calc(100vw-2rem)] sm:max-w-none animate-event-stamp inline-flex flex-wrap items-center justify-center gap-1.5 rounded-xl border px-3 py-1.5 text-[11px] sm:text-xs font-bold shadow-[0_12px_32px_rgba(0,0,0,0.92)] ${
-                          decisionBanner.isSolo
-                            ? 'bg-[#2c1908]/95 border-[#f59e0b]/85 text-[#fde68a]'
-                            : 'bg-[#0f291c]/95 border-[#34d399]/85 text-[#6ee7b7]'
-                        }`}
+                        className="pointer-events-none max-w-[calc(100vw-2rem)] sm:max-w-none animate-event-stamp inline-flex flex-wrap items-center justify-center gap-1.5 rounded-xl border px-3 py-1.5 text-[11px] sm:text-xs font-bold shadow-[0_12px_32px_rgba(0,0,0,0.92)] bg-[#271b0d]/95 border-[#d4a74a]/85 text-[#fde68a]"
                       >
                         <Sparkles className="w-3.5 h-3.5 shrink-0" />
                         <span>{decisionBanner.text}</span>
@@ -3387,7 +3339,7 @@ export const BriscolaTable: React.FC<BriscolaTableProps> = ({
                               {isCalledOnFelt && (
                                 <span
                                   data-testid="called-card-badge-on-felt"
-                                  className="absolute -top-2 left-1/2 -translate-x-1/2 z-30 rounded-full bg-[#0f291c] border border-[#34d399] px-1.5 py-0.2 text-[8.5px] font-bold uppercase tracking-wider text-[#6ee7b7] whitespace-nowrap shadow-md"
+                                  className="absolute -top-2 left-1/2 -translate-x-1/2 z-30 rounded-full bg-[#271b0d] border border-[#d4a74a] px-1.5 py-0.2 text-[8.5px] font-bold uppercase tracking-wider text-[#f5d078] whitespace-nowrap shadow-md"
                                 >
                                   Chiamata!
                                 </span>
@@ -3439,9 +3391,9 @@ export const BriscolaTable: React.FC<BriscolaTableProps> = ({
                           <span>
                             Ultima presa: <strong>{lastCompletedTrick.winnerName}</strong>
                             {lastCompletedTrick.trickPoints > 0 && (
-                              <span className="font-mono-num text-[#f5d078]">
+                              <span className="text-[#f5d078]">
                                 {' '}
-                                (+{lastCompletedTrick.trickPoints} pt)
+                                (+<span className="font-mono-num">{lastCompletedTrick.trickPoints}</span> pt)
                               </span>
                             )}
                           </span>
@@ -3578,11 +3530,13 @@ export const BriscolaTable: React.FC<BriscolaTableProps> = ({
                       </span>
                     </span>
 
-                    {match.phase === 'AUCTION' && humanAuctionStatus && (
-                      <span className="text-[10px] sm:text-xs font-semibold text-[#e7c97f] whitespace-nowrap">
-                        {humanAuctionStatus.label}
-                      </span>
-                    )}
+                    {match.phase === 'AUCTION' &&
+                      humanAuctionStatus &&
+                      humanAuctionStatus.kind !== 'bidding' && (
+                        <span className="text-[10px] sm:text-xs font-semibold text-[#e7c97f] whitespace-nowrap">
+                          {humanAuctionStatus.label}
+                        </span>
+                      )}
 
                     {(match.phase === 'PLAYING' || match.phase === 'TRICK_COMPLETE') &&
                       (match.rules.showLivePoints ? (
@@ -3591,9 +3545,11 @@ export const BriscolaTable: React.FC<BriscolaTableProps> = ({
                           title={`Punti carte catturati in questa mano (${humanPlayer.tricksWon} prese)`}
                           className="text-[#cbbba0] whitespace-nowrap"
                         >
-                          <strong className="text-[#f5d078]">{humanPlayer.handPoints} pt</strong>
+                          <strong className="text-[#f5d078]">
+                            <span className="font-mono-num">{humanPlayer.handPoints}</span> pt
+                          </strong>
                           <span className="hidden min-[390px]:inline text-[#8f7f67] ml-1 text-[10px]">
-                            ({humanPlayer.tricksWon}p)
+                            (<span className="font-mono-num">{humanPlayer.tricksWon}</span>p)
                           </span>
                         </span>
                       ) : (
@@ -3669,7 +3625,7 @@ export const BriscolaTable: React.FC<BriscolaTableProps> = ({
                           <span>
                             {viewerKnowsSolo
                               ? match.partnerRevealed
-                                ? 'Chiamante · Da solo (1v4)'
+                                ? 'Chiamante · Da solo'
                                 : 'Chiamante · Da solo (coperto)'
                               : 'Chiamante'}
                           </span>
@@ -3678,7 +3634,7 @@ export const BriscolaTable: React.FC<BriscolaTableProps> = ({
                       {viewerIsSecretPartner && (
                         <span
                           data-testid="human-role-badge"
-                          className="inline-flex items-center gap-1 rounded-full bg-[#0f2419] border border-[#34d399]/60 px-2 py-0.5 font-semibold text-[#6ee7b7]"
+                          className="inline-flex items-center gap-1 rounded-full bg-[#271b0d] border border-[#d4a74a]/60 px-2 py-0.5 font-semibold text-[#f5d078]"
                         >
                           <Eye className="w-3 h-3 shrink-0" />
                           <span>{match.partnerRevealed ? 'Socio rivelato' : 'Socio segreto'}</span>
@@ -3691,11 +3647,7 @@ export const BriscolaTable: React.FC<BriscolaTableProps> = ({
                         type="button"
                         data-testid="briscola-reveal-partner-btn"
                         onClick={handleHumanRevealPartner}
-                        className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold shadow-md transition-all cursor-pointer touch-manipulation ${
-                          viewerKnowsSolo
-                            ? 'bg-gradient-to-r from-[#b45309] to-[#d97706] border-[#fcd34d] text-[#fffbeb] hover:brightness-110'
-                            : 'bg-gradient-to-r from-[#0f5132] to-[#157347] border-[#6ee7b7] text-[#ecfdf5] hover:brightness-110'
-                        }`}
+                        className="inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold shadow-md transition-all cursor-pointer touch-manipulation bg-gradient-to-r from-[#b45309] to-[#d97706] border-[#fcd34d] text-[#fffbeb] hover:brightness-110"
                       >
                         <Sparkles className="w-3.5 h-3.5 shrink-0" />
                         <span>{viewerKnowsSolo ? 'Sono da solo!' : 'Rivelati'}</span>
@@ -3807,7 +3759,7 @@ export const BriscolaTable: React.FC<BriscolaTableProps> = ({
                               }
                             >
                               {isOwnCalledCard && (
-                                <span className="pointer-events-none absolute -top-2 left-1/2 -translate-x-1/2 z-40 rounded-full bg-[#0f291c] border border-[#34d399] px-1.5 py-0.2 text-[8px] font-bold uppercase tracking-wider text-[#6ee7b7] whitespace-nowrap shadow">
+                                <span className="pointer-events-none absolute -top-2 left-1/2 -translate-x-1/2 z-40 rounded-full bg-[#271b0d] border border-[#d4a74a] px-1.5 py-0.2 text-[8px] font-bold uppercase tracking-wider text-[#f5d078] whitespace-nowrap shadow">
                                   Chiamata
                                 </span>
                               )}
@@ -3877,7 +3829,7 @@ export const BriscolaTable: React.FC<BriscolaTableProps> = ({
                         }
                       >
                         {isOwnCalledCard && (
-                          <span className="pointer-events-none absolute -top-2 left-1/2 -translate-x-1/2 z-40 rounded-full bg-[#0f291c] border border-[#34d399] px-1.5 py-0.2 text-[8.5px] font-bold uppercase tracking-wider text-[#6ee7b7] whitespace-nowrap shadow">
+                          <span className="pointer-events-none absolute -top-2 left-1/2 -translate-x-1/2 z-40 rounded-full bg-[#271b0d] border border-[#d4a74a] px-1.5 py-0.2 text-[8.5px] font-bold uppercase tracking-wider text-[#f5d078] whitespace-nowrap shadow">
                             Chiamata
                           </span>
                         )}
@@ -4013,7 +3965,7 @@ export const BriscolaTable: React.FC<BriscolaTableProps> = ({
                     Riepilogo mano
                   </h2>
                   <p className="text-xs text-[#cbbba0] mt-0.5">
-                    Mano {latestSummaryEntry.handNumber} · Soglia {match.rules.targetScore} pt
+                    Mano {latestSummaryEntry.handNumber} · Obiettivo {match.rules.targetScore} pt
                   </p>
                 </div>
                 <span className="inline-flex items-center gap-1.5 rounded-md bg-[#120d0a] border border-[#d4a74a]/40 px-2.5 py-1 text-[11px] font-mono-num text-[#e7c97f]">
@@ -4067,8 +4019,11 @@ export const BriscolaTable: React.FC<BriscolaTableProps> = ({
                           {isSummarySoloWin ? ' · Lupo Solitario!' : ''}
                         </span>
                       </div>
-                      <span className="font-mono-num text-xs sm:text-sm font-bold">
-                        {latestSummaryEntry.callerTeamPoints} / {latestSummaryEntry.auctionBid} pt
+                      <span className="text-xs sm:text-sm font-bold">
+                        <span className="font-mono-num">
+                          {latestSummaryEntry.callerTeamPoints}/{latestSummaryEntry.auctionBid}
+                        </span>{' '}
+                        pt
                       </span>
                     </div>
 
@@ -4076,13 +4031,19 @@ export const BriscolaTable: React.FC<BriscolaTableProps> = ({
                       {latestSummaryEntry.isSoloCall ? (
                         <>
                           <strong className="text-white">{callerRow?.name ?? 'Chiamante'}</strong> ha
-                          giocato da solo (1 contro 4):{' '}
-                          <strong className="font-mono-num">
-                            {latestSummaryEntry.callerTeamPoints} pt
+                          giocato da solo:{' '}
+                          <strong>
+                            <span className="font-mono-num">
+                              {latestSummaryEntry.callerTeamPoints}
+                            </span>{' '}
+                            pt
                           </strong>{' '}
                           contro{' '}
-                          <strong className="font-mono-num">
-                            {latestSummaryEntry.defenderTeamPoints} pt
+                          <strong>
+                            <span className="font-mono-num">
+                              {latestSummaryEntry.defenderTeamPoints}
+                            </span>{' '}
+                            pt
                           </strong>{' '}
                           della Difesa.
                         </>
@@ -4090,12 +4051,18 @@ export const BriscolaTable: React.FC<BriscolaTableProps> = ({
                         <>
                           <strong className="text-white">{callerRow?.name ?? 'Chiamante'}</strong> +{' '}
                           <strong className="text-white">{partnerRow?.name ?? 'Socio'}</strong>:{' '}
-                          <strong className="font-mono-num">
-                            {latestSummaryEntry.callerTeamPoints} pt
+                          <strong>
+                            <span className="font-mono-num">
+                              {latestSummaryEntry.callerTeamPoints}
+                            </span>{' '}
+                            pt
                           </strong>{' '}
                           contro{' '}
-                          <strong className="font-mono-num">
-                            {latestSummaryEntry.defenderTeamPoints} pt
+                          <strong>
+                            <span className="font-mono-num">
+                              {latestSummaryEntry.defenderTeamPoints}
+                            </span>{' '}
+                            pt
                           </strong>{' '}
                           della Difesa.
                         </>
@@ -4137,11 +4104,9 @@ export const BriscolaTable: React.FC<BriscolaTableProps> = ({
                         latestSummaryEntry.isSoloCall
                       );
                       const roleChipClass =
-                        r.role === 'caller'
+                        r.role === 'caller' || r.role === 'partner'
                           ? 'bg-[#2d210f] border-[#d4a74a]/60 text-[#f5d078]'
-                          : r.role === 'partner'
-                            ? 'bg-[#0f2419] border-[#34d399]/55 text-[#6ee7b7]'
-                            : 'bg-white/5 border-white/10 text-[#cbbba0]';
+                          : 'bg-white/5 border-white/10 text-[#cbbba0]';
                       const rowBubble = getActiveReaction(r.playerId);
                       return (
                         <div
@@ -4186,9 +4151,9 @@ export const BriscolaTable: React.FC<BriscolaTableProps> = ({
 
                           <span
                             title="Punti carte presi nella mano"
-                            className="font-mono-num text-[11px] text-[#a6957a] whitespace-nowrap"
+                            className="text-[11px] text-[#a6957a] whitespace-nowrap"
                           >
-                            {r.cardPoints} pt
+                            <span className="font-mono-num">{r.cardPoints}</span> pt
                           </span>
 
                           <span
@@ -4429,7 +4394,7 @@ export const BriscolaTable: React.FC<BriscolaTableProps> = ({
 
                           <span
                             data-testid={`final-score-${s.playerId}`}
-                            className={`font-mono-num tabular-nums font-bold min-w-[3.25rem] text-right ${
+                            className={`tabular-nums font-bold min-w-[3.25rem] text-right ${
                               s.isWinner
                                 ? 'text-[#34d399]'
                                 : s.score < 0
@@ -4437,18 +4402,13 @@ export const BriscolaTable: React.FC<BriscolaTableProps> = ({
                                   : 'text-[#f5d078]'
                             }`}
                           >
-                            {formatBriscolaSignedScore(s.score)} pt
+                            <span className="font-mono-num">
+                              {formatBriscolaSignedScore(s.score)}
+                            </span>{' '}
+                            pt
                           </span>
                         </div>
                       </div>
-
-                      {s.auctionsWon > 0 && (
-                        <div className="mt-1 pl-6 text-[10.5px] font-mono-num text-[#a6957a]">
-                          Aste vinte: {s.auctionsSucceeded}/{s.auctionsWon} (media {s.avgAuctionBid}{' '}
-                          pt)
-                          {s.timesPartner > 0 ? ` · Socio: ${s.timesPartner}x` : ''}
-                        </div>
-                      )}
 
                       {standingBubble && (
                         <div

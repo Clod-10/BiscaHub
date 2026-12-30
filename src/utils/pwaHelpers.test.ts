@@ -11,7 +11,9 @@ import {
   resolveShareableOrigin,
 } from './pwaHelpers';
 import {
+  APP_DISPLAY_VERSION_FALLBACK,
   compareAppVersions,
+  formatAppDisplayVersion,
   formatDownloadProgressText,
   formatUpdateBytes,
   isRemoteReleaseNewer,
@@ -139,6 +141,12 @@ test('appUpdate compares versions, parses GitHub release metadata, and gates new
     formatDownloadProgressText(6 * 1024 * 1024, 12 * 1024 * 1024, 50),
     '50% · 6.0 MB / 12.0 MB'
   );
+
+  assert.equal(formatAppDisplayVersion(null, null), `v${APP_DISPLAY_VERSION_FALLBACK}`);
+  assert.equal(formatAppDisplayVersion('0.0.0', null), `v${APP_DISPLAY_VERSION_FALLBACK}`);
+  assert.equal(formatAppDisplayVersion('1.8.42', null), 'v1.8.42');
+  assert.equal(formatAppDisplayVersion('1.8.42', 'v1.8.45'), 'v1.8.45');
+  assert.equal(formatAppDisplayVersion('v1.8.10', '0.0.0'), 'v1.8.10');
 });
 
 

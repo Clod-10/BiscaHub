@@ -1,5 +1,17 @@
 import React, { useEffect, useRef, useState } from 'react';
 import appIconImg from '../assets/images/00_icona_app_biscahub.webp';
+import { formatAppDisplayVersion } from '../utils/appUpdate';
+
+interface SplashCapacitorWindow {
+  Capacitor?: {
+    isNativePlatform?: () => boolean;
+    Plugins?: {
+      App?: {
+        getInfo?: () => Promise<{ version?: string }>;
+      };
+    };
+  };
+}
 
 const SPLASH_SESSION_KEY = 'biscahub_launch_splash_seen';
 const SPLASH_HOLD_MS = 3050;
@@ -25,6 +37,40 @@ export const LaunchSplash: React.FC<LaunchSplashProps> = ({ onDone }) => {
     return 'enter';
   });
   const clickDoneTimerRef = useRef<number | null>(null);
+  const [displayVersion, setDisplayVersion] = useState<string>(() =>
+    formatAppDisplayVersion(
+      typeof __BISCAHUB_VERSION__ === 'string' ? __BISCAHUB_VERSION__ : null
+    )
+  );
+
+  useEffect(() => {
+    if (phase === 'done') return;
+    let cancelled = false;
+    try {
+      const cap =
+        typeof window !== 'undefined'
+          ? (window as unknown as SplashCapacitorWindow).Capacitor
+          : undefined;
+      if (cap?.isNativePlatform?.() && cap.Plugins?.App?.getInfo) {
+        void Promise.resolve(cap.Plugins.App.getInfo())
+          .then((info) => {
+            if (cancelled || !info?.version) return;
+            setDisplayVersion(
+              formatAppDisplayVersion(
+                typeof __BISCAHUB_VERSION__ === 'string' ? __BISCAHUB_VERSION__ : null,
+                info.version
+              )
+            );
+          })
+          .catch(() => {});
+      }
+    } catch {
+      // Ignore native bridge errors on web
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [phase]);
 
   useEffect(() => {
     if (phase === 'done') return;
@@ -179,6 +225,15 @@ export const LaunchSplash: React.FC<LaunchSplashProps> = ({ onDone }) => {
             Pirates of the Technopole
           </div>
         </div>
+      </div>
+
+      <div
+        data-testid="launch-splash-version"
+        className="pointer-events-none absolute inset-x-0 bottom-5 sm:bottom-7 pb-[env(safe-area-inset-bottom)] flex justify-center animate-splash-text"
+      >
+        <span className="font-mono-num text-[10px] sm:text-[11px] tracking-[0.2em] text-[#cbbba0]/65">
+          {displayVersion}
+        </span>
       </div>
     </div>
   );

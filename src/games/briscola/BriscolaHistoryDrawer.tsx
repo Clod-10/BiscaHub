@@ -51,7 +51,7 @@ export const BriscolaHistoryDrawer: React.FC<BriscolaHistoryDrawerProps> = React
             <div>
               <h2 className="font-display text-xl font-bold text-[#fdf8ec]">Diario di Bordo</h2>
               <p className="text-[11px] text-[#a6957a] mt-0.5">
-                Briscola a 5 · Soglia {targetScore} pt
+                Briscola a 5 · Obiettivo {targetScore} pt
               </p>
             </div>
             <button
@@ -113,14 +113,15 @@ export const BriscolaHistoryDrawer: React.FC<BriscolaHistoryDrawerProps> = React
                           {entry.callerTeamWon ? 'Chiamata riuscita!' : 'Chiamata fallita!'}
                           {isCappotto120 ? ' · Cappotto' : ''}
                         </strong>
-                        <span className="font-mono-num font-semibold">
-                          {entry.callerTeamPoints} vs {entry.defenderTeamPoints} pt
+                        <span className="font-semibold">
+                          <span className="font-mono-num">{entry.callerTeamPoints}</span> vs{' '}
+                          <span className="font-mono-num">{entry.defenderTeamPoints}</span> pt
                         </span>
                       </div>
                       <div className="text-[10.5px] opacity-90">
                         {entry.isSoloCall ? (
                           <>
-                            <strong>{callerRow?.name ?? 'Chiamante'}</strong> da solo (1 contro 4)
+                            <strong>{callerRow?.name ?? 'Chiamante'}</strong> da solo
                           </>
                         ) : (
                           <>
@@ -143,11 +144,9 @@ export const BriscolaHistoryDrawer: React.FC<BriscolaHistoryDrawerProps> = React
                         const scoreColorClass = getBriscolaScoreTextClass(scoreTone);
                         const roleLabel = formatBriscolaRoleLabel(r.role, entry.isSoloCall);
                         const roleChipClass =
-                          r.role === 'caller'
+                          r.role === 'caller' || r.role === 'partner'
                             ? 'bg-[#2d210f] border-[#d4a74a]/60 text-[#f5d078]'
-                            : r.role === 'partner'
-                              ? 'bg-[#0f2419] border-[#34d399]/55 text-[#6ee7b7]'
-                              : 'bg-white/5 border-white/10 text-[#cbbba0]';
+                            : 'bg-white/5 border-white/10 text-[#cbbba0]';
                         return (
                           <div
                             key={r.playerId}

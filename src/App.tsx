@@ -1978,6 +1978,28 @@ export default function App() {
     setBiscaRules(DEFAULT_BISCA_RULES);
     setTressetteRules(DEFAULT_TRESSETTE_RULES);
     setBriscolaRules(DEFAULT_BRISCOLA_RULES);
+    if (nextGameType === 'briscola_chiamata') {
+      setLobbyPlayers((prev) => {
+        const humans = prev.filter((p) => !p.isBot);
+        const existingBots = prev.filter((p) => p.isBot);
+        const targetBots = Math.max(0, 5 - humans.length);
+        if (existingBots.length === targetBots) return prev;
+        if (existingBots.length > targetBots) {
+          return [...humans, ...existingBots.slice(0, targetBots)];
+        }
+        const nextList = [...humans, ...existingBots];
+        const needed = targetBots - existingBots.length;
+        for (let i = 0; i < needed; i++) {
+          const nextBot = pickNextCrewBot(nextList, botLobbyQueueRef.current);
+          nextList.push({
+            id: `bot-${Date.now()}-${i}-${Math.floor(Math.random() * 1000)}`,
+            name: nextBot.name,
+            isBot: true,
+          });
+        }
+        return nextList;
+      });
+    }
     setGameType(nextGameType);
   };
 

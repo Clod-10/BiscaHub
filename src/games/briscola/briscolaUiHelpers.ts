@@ -254,7 +254,7 @@ export function getBriscolaAuctionSeatStatus(
   playerId: string
 ): BriscolaAuctionSeatStatus {
   if (state.auction.passedPlayerIds.includes(playerId)) {
-    return { kind: 'passed', label: 'Passato' };
+    return { kind: 'passed', label: 'Foldato' };
   }
   if (state.auction.highestBidderId === playerId && state.auction.highestBid !== null) {
     return {
@@ -265,12 +265,12 @@ export function getBriscolaAuctionSeatStatus(
   }
   const active = state.players[state.turnIndex];
   if (state.phase === 'AUCTION' && active?.id === playerId) {
-    return { kind: 'bidding', label: 'All’asta…' };
+    return { kind: 'bidding', label: 'Decide…' };
   }
   for (let i = state.auction.actions.length - 1; i >= 0; i--) {
     const act = state.auction.actions[i];
     if (act.playerId === playerId && act.type === 'bid' && typeof act.amount === 'number') {
-      return { kind: 'waiting', label: `Offrì ${act.amount}`, bid: act.amount };
+      return { kind: 'waiting', label: `Offre ${act.amount}`, bid: act.amount };
     }
   }
   return { kind: 'waiting', label: 'In attesa' };

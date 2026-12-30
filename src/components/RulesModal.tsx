@@ -1237,9 +1237,9 @@ export const RulesModal: React.FC<RulesModalProps> = ({
                   <span className="font-semibold text-[#f5d078]">asta a punti da 61 a 120</span> con
                   rilancio minimo di <span className="font-semibold text-[#f5d078]">+1</span>. Chi
                   siede alla destra del mazziere parla per primo e{' '}
-                  <span className="font-semibold text-[#f5d078]">non può passare</span> (deve offrire
+                  <span className="font-semibold text-[#f5d078]">non può foldare</span> (deve offrire
                   almeno 61); ogni giocatore successivo può rilanciare oppure{' '}
-                  <span className="font-semibold text-[#f5d078]">Passare</span> uscendo
+                  <span className="font-semibold text-[#f5d078]">Foldare (passare)</span> uscendo
                   definitivamente dall’asta della mano. L’asta si conclude appena resta un unico
                   offerente oppure immediatamente se qualcuno offre{' '}
                   <span className="font-semibold text-[#f5d078]">120</span>.
@@ -1316,7 +1316,7 @@ export const RulesModal: React.FC<RulesModalProps> = ({
                   L’identità del <span className="font-semibold text-[#f5d078]">Socio</span> rimane
                   segreta fino al momento in cui cala sul tavolo la carta chiamata, oppure finché
                   decide di uscire allo scoperto premendo il tasto{' '}
-                  <span className="font-semibold text-[#6ee7b7]">Rivelati</span>. Il tasto di
+                  <span className="font-semibold text-[#f5d078]">Rivelati</span>. Il tasto di
                   rivelazione è utilizzabile in{' '}
                   <span className="font-semibold text-[#f5d078]">
                     qualsiasi momento durante la fase di gioco
@@ -1390,7 +1390,7 @@ export const RulesModal: React.FC<RulesModalProps> = ({
                   <span className="font-semibold text-[#f5d078]">asta</span>, il sistema offre
                   automaticamente <span className="font-semibold text-[#f5d078]">61</span> se sei il
                   primo di mano obbligato ad aprire, oppure{' '}
-                  <span className="font-semibold text-[#f5d078]">Passa</span> in tutti gli altri
+                  <span className="font-semibold text-[#f5d078]">Folda</span> in tutti gli altri
                   casi. Se invece il timer scade durante la{' '}
                   <span className="font-semibold text-[#f5d078]">scelta della carta chiamata</span> o
                   il gioco di una carta, interviene automaticamente il motore AI del livello più

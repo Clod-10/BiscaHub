@@ -176,7 +176,10 @@ describe('briscolaUiHelpers — sorting, labels, score tones, and auction quick 
   it('tracks auction seat statuses and chooses the deepest suit for Call-Card tab default', () => {
     let st = createBriscolaMatch(makePlayers(), { targetScore: 4 }, () => 0.25);
     const openerId = st.players[st.turnIndex].id;
-    assert.equal(getBriscolaAuctionSeatStatus(st, openerId).kind, 'bidding');
+    assert.deepEqual(getBriscolaAuctionSeatStatus(st, openerId), {
+      kind: 'bidding',
+      label: 'Decide…',
+    });
 
     st = submitBriscolaBid(st, openerId, 66);
     assert.deepEqual(getBriscolaAuctionSeatStatus(st, openerId), {
@@ -187,7 +190,18 @@ describe('briscolaUiHelpers — sorting, labels, score tones, and auction quick 
 
     const nextId = st.players[st.turnIndex].id;
     st = passBriscolaAuction(st, nextId);
-    assert.equal(getBriscolaAuctionSeatStatus(st, nextId).kind, 'passed');
+    assert.deepEqual(getBriscolaAuctionSeatStatus(st, nextId), {
+      kind: 'passed',
+      label: 'Foldato',
+    });
+
+    const raiserId = st.players[st.turnIndex].id;
+    st = submitBriscolaBid(st, raiserId, 68);
+    assert.deepEqual(getBriscolaAuctionSeatStatus(st, openerId), {
+      kind: 'waiting',
+      label: 'Offre 66',
+      bid: 66,
+    });
 
     const hand = [
       card('coppe', 1),

@@ -2,6 +2,24 @@ export const GITHUB_LATEST_RELEASE_API_URL =
   'https://api.github.com/repos/Clod-10/BiscaHub/releases/latest';
 export const LATEST_APK_DOWNLOAD_URL =
   'https://github.com/Clod-10/BiscaHub/releases/latest/download/BiscaHub.apk';
+export const APP_DISPLAY_VERSION_FALLBACK = '1.8';
+
+export function formatAppDisplayVersion(
+  buildVersion?: string | null,
+  nativeVersion?: string | null
+): string {
+  const normalize = (raw?: string | null): string | null => {
+    if (typeof raw !== 'string') return null;
+    const cleaned = raw.trim().replace(/^v/i, '');
+    if (!cleaned || cleaned === '0.0.0') return null;
+    return cleaned;
+  };
+  const resolved =
+    normalize(nativeVersion) ??
+    normalize(buildVersion) ??
+    APP_DISPLAY_VERSION_FALLBACK;
+  return `v${resolved}`;
+}
 
 export interface LatestApkReleaseInfo {
   version: string;
