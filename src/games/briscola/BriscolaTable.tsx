@@ -114,6 +114,7 @@ import {
   chooseBriscolaAnytimeBeersBotReaction,
   chooseBriscolaImpatientBotReaction,
   evaluateBriscolaBotHandSummaryReaction,
+  evaluateBriscolaBotPlayReaction,
   evaluateBriscolaBotRevealReaction,
   evaluateBriscolaBotTrickReaction,
 } from './briscolaBotReactions';
@@ -368,6 +369,7 @@ export const BriscolaTable: React.FC<BriscolaTableProps> = ({
         expiresAt: number;
       };
   const [decisionBanner, setDecisionBanner] = useState<BriscolaDecisionBanner | null>(null);
+  const [dismissedRevealKey, setDismissedRevealKey] = useState<string | null>(null);
   const prevDecisionStateRef = useRef<{
     phase: BriscolaMatchState['phase'];
     roundIndex: number;
@@ -406,6 +408,7 @@ export const BriscolaTable: React.FC<BriscolaTableProps> = ({
   const playedSummarySoundHandRef = useRef<number | null>(null);
   const initializedFreshMatchRef = useRef<boolean>(false);
   const lastBotImpatientTurnKeyRef = useRef<string>('');
+  const lastBotPlayReactionKeyRef = useRef<string>('');
   const lastBotTrickReactionKeyRef = useRef<string>('');
   const lastBotRevealReactionRoundRef = useRef<number | null>(null);
   const lastBotSummaryReactionHandRef = useRef<number | null>(null);
@@ -716,6 +719,7 @@ export const BriscolaTable: React.FC<BriscolaTableProps> = ({
       if (!initializedFreshMatchRef.current) {
         initializedFreshMatchRef.current = true;
         lastBotImpatientTurnKeyRef.current = '';
+        lastBotPlayReactionKeyRef.current = '';
         lastBotTrickReactionKeyRef.current = '';
         lastBotRevealReactionRoundRef.current = null;
         lastBotSummaryReactionHandRef.current = null;
@@ -729,6 +733,7 @@ export const BriscolaTable: React.FC<BriscolaTableProps> = ({
           partnerRevealed: match.partnerRevealed,
         };
         setDecisionBanner(null);
+        setDismissedRevealKey(null);
         resetReactionsState();
         resetNudgeState();
       }
@@ -806,7 +811,7 @@ export const BriscolaTable: React.FC<BriscolaTableProps> = ({
           ? match.players.find((p) => p.id === match.partnerId)
           : null;
       const text = match.isSoloCall
-        ? `${callerName} gioca da solo!`
+        ? `${callerName} gioca 1vsALL!`
         : `${partner?.name ?? 'Il socio'} è il Socio di ${callerName}!`;
       return {
         kind: 'partner_revealed',
@@ -823,6 +828,7 @@ export const BriscolaTable: React.FC<BriscolaTableProps> = ({
       match.phase === 'GAME_OVER'
     ) {
       setDecisionBanner(null);
+      setDismissedRevealKey(null);
       return;
     }
 
@@ -1102,6 +1108,10 @@ export const BriscolaTable: React.FC<BriscolaTableProps> = ({
           setActiveMilestone(null);
           return;
         }
+        if (decisionBanner?.kind === 'partner_revealed' && dismissedRevealKey !== decisionBanner.key) {
+          setDismissedRevealKey(decisionBanner.key);
+          return;
+        }
         if (activeAwardPopover) {
           setActiveAwardPopover(null);
           return;
@@ -1123,6 +1133,8 @@ export const BriscolaTable: React.FC<BriscolaTableProps> = ({
   }, [
     activeAwardPopover,
     activeMilestone,
+    decisionBanner,
+    dismissedRevealKey,
     pendingAbandonTarget,
     setAudioMenuOpen,
     setThemeMenuOpen,
@@ -1132,6 +1144,10 @@ export const BriscolaTable: React.FC<BriscolaTableProps> = ({
   tableBackActionRef.current = () => {
     if (activeMilestone) {
       setActiveMilestone(null);
+      return 'closed_overlay';
+    }
+    if (decisionBanner?.kind === 'partner_revealed' && dismissedRevealKey !== decisionBanner.key) {
+      setDismissedRevealKey(decisionBanner.key);
       return 'closed_overlay';
     }
     if (confirmLeaveOpen) {
@@ -1353,6 +1369,61 @@ export const BriscolaTable: React.FC<BriscolaTableProps> = ({
     consumeBotReactionForRound,
   ]);
 
+  // Offline contextual mid-trick bot reactions: Chiamo!, Carico!, Fallo cascà!
+  useEffect(() => {
+    if (isOnline || isDecisionPauseActive) return;
+    if (
+      match.phase !== 'PLAYING' ||
+      !match.briscolaSuit ||
+      match.tableTrick.length < 1 ||
+      match.tableTrick.length >= match.players.length
+    ) {
+      return;
+    }
+    const playKey = `${match.roundIndex}-${match.trickIndex}-${match.tableTrick.length}-${match.tableTrick[match.tableTrick.length - 1].card.id}`;
+    if (lastBotPlayReactionKeyRef.current === playKey) return;
+    lastBotPlayReactionKeyRef.current = playKey;
+
+    const roundKey = String(match.roundIndex);
+    const decision = evaluateBriscolaBotPlayReaction({
+      tableTrick: match.tableTrick,
+      playedInRound: match.playedInRound,
+      briscolaSuit: match.briscolaSuit,
+      calledCard: match.calledCard,
+      callerId: match.callerId,
+      partnerId: match.partnerId,
+      isSoloCall: match.isSoloCall,
+      partnerRevealed: match.partnerRevealed,
+      trickIndex: match.trickIndex,
+      players: match.players,
+      botPersonalities: Boolean(match.rules.botPersonalities),
+      reactionCountsThisRound: getBotReactionCountsForRound(roundKey),
+    });
+    if (!decision) return;
+    if (!consumeBotReactionForRound(roundKey, decision.botId)) return;
+    lastManualRoundByBotRef.current[decision.botId] = match.roundIndex;
+    scheduleBotReaction(decision.botId, decision.reaction.emoji, decision.reaction.text, 220);
+  }, [
+    isOnline,
+    isDecisionPauseActive,
+    match.phase,
+    match.roundIndex,
+    match.trickIndex,
+    match.tableTrick,
+    match.playedInRound,
+    match.briscolaSuit,
+    match.calledCard,
+    match.callerId,
+    match.partnerId,
+    match.isSoloCall,
+    match.partnerRevealed,
+    match.players,
+    match.rules.botPersonalities,
+    scheduleBotReaction,
+    getBotReactionCountsForRound,
+    consumeBotReactionForRound,
+  ]);
+
   // Offline bot trick reaction (carico cuts, mystery partner banter)
   useEffect(() => {
     if (isOnline) return;
@@ -1367,6 +1438,8 @@ export const BriscolaTable: React.FC<BriscolaTableProps> = ({
       briscolaSuit: match.briscolaSuit,
       trickIndex: match.trickIndex,
       partnerRevealed: match.partnerRevealed,
+      callerId: match.callerId,
+      partnerId: match.partnerId,
       players: match.players,
       allowRandomBeers: false,
       botPersonalities: Boolean(match.rules.botPersonalities),
@@ -2613,6 +2686,29 @@ export const BriscolaTable: React.FC<BriscolaTableProps> = ({
                                   size="xs"
                                 />
                               ))}
+                            {isOppCaller && (
+                              <span
+                                data-testid={`opp-role-caller-${opp.id}`}
+                                className="inline-flex items-center rounded px-1 sm:px-1.5 py-[1px] text-[8.5px] sm:text-[10px] font-bold border bg-[#271b0d] border-[#d4a74a]/60 text-[#f5d078] shrink-0 leading-none"
+                              >
+                                {isOppRevealedSolo ? (
+                                  '1vsALL'
+                                ) : (
+                                  <>
+                                    <span className="sm:hidden">Chiam.</span>
+                                    <span className="hidden sm:inline">Chiamante</span>
+                                  </>
+                                )}
+                              </span>
+                            )}
+                            {isOppPublicPartner && (
+                              <span
+                                data-testid={`opp-role-partner-${opp.id}`}
+                                className="inline-flex items-center rounded px-1 sm:px-1.5 py-[1px] text-[8.5px] sm:text-[10px] font-bold border bg-[#271b0d] border-[#d4a74a]/60 text-[#f5d078] shrink-0 leading-none"
+                              >
+                                Socio
+                              </span>
+                            )}
                           </div>
                           {isDealer && <DealerCompassBadge />}
                         </div>
@@ -2645,40 +2741,31 @@ export const BriscolaTable: React.FC<BriscolaTableProps> = ({
                                 {oppAuctionStatus.label}
                               </span>
                             ) : null
-                          ) : (
-                            <span className="flex items-center gap-1 min-w-0">
-                              {isOppCaller && (
-                                <span
-                                  data-testid={`opp-role-caller-${opp.id}`}
-                                  className="inline-flex items-center gap-0.5 rounded px-1 py-0.2 text-[9px] sm:text-[10px] font-bold border bg-[#271b0d] border-[#d4a74a]/60 text-[#f5d078]"
-                                >
-                                  {isOppRevealedSolo ? 'Da solo' : 'Chiam.'}
-                                </span>
-                              )}
-                              {isOppPublicPartner && (
-                                <span
-                                  data-testid={`opp-role-partner-${opp.id}`}
-                                  className="inline-flex items-center rounded px-1 py-0.2 text-[9px] sm:text-[10px] font-bold border bg-[#271b0d] border-[#d4a74a]/60 text-[#f5d078]"
-                                >
-                                  Socio
-                                </span>
-                              )}
-                              {match.rules.showLivePoints && publicLivePoints ? (
-                                <span
-                                  data-testid={`opp-live-points-${opp.id}`}
-                                  title="Punti carte catturati in questa mano"
-                                  className="text-[#e7c97f] whitespace-nowrap"
-                                >
-                                  {publicLivePoints.pointsByPlayerId[opp.id] ?? 0}pt
-                                </span>
-                              ) : (
-                                (match.phase === 'PLAYING' || match.phase === 'TRICK_COMPLETE') && (
-                                  <span className="text-[#8f7f67] whitespace-nowrap">
-                                    {opp.tricksWon}p
-                                  </span>
-                                )
-                              )}
+                          ) : match.rules.showLivePoints && publicLivePoints ? (
+                            <span
+                              data-testid={`opp-live-points-${opp.id}`}
+                              title={
+                                match.partnerRevealed
+                                  ? 'Punti totali della squadra in questa mano'
+                                  : 'Punti carte catturati in questa mano'
+                              }
+                              className={`whitespace-nowrap font-sans text-[9.5px] sm:text-[10.5px] ${
+                                isOppCaller || isOppPublicPartner
+                                  ? 'text-[#f5d078] font-semibold'
+                                  : 'text-[#cbbba0] font-medium'
+                              }`}
+                            >
+                              <span className="font-mono-num">
+                                {publicLivePoints.displayPointsByPlayerId[opp.id] ?? 0}
+                              </span>{' '}
+                              pt
                             </span>
+                          ) : (
+                            (match.phase === 'PLAYING' || match.phase === 'TRICK_COMPLETE') && (
+                              <span className="text-[#8f7f67] whitespace-nowrap">
+                                {opp.tricksWon}p
+                              </span>
+                            )
                           )}
                         </div>
                       </div>
@@ -3096,24 +3183,6 @@ export const BriscolaTable: React.FC<BriscolaTableProps> = ({
                           {' · '}Asta {match.auctionBid}
                         </span>
                       </span>
-
-                      {match.rules.showLivePoints &&
-                        publicLivePoints &&
-                        publicLivePoints.callerTeamPoints !== null && (
-                          <span
-                            data-testid="briscola-live-points-chip"
-                            className="inline-flex items-center gap-1 rounded-full bg-[#120d0a]/90 border border-[#d4a74a]/40 px-2.5 py-0.5 text-[#e7c97f]"
-                          >
-                            Squadra{' '}
-                            <strong className="font-mono-num text-[#f5d078]">
-                              {publicLivePoints.callerTeamPoints}
-                            </strong>
-                            /<span className="font-mono-num">{match.auctionBid}</span> · Difesa{' '}
-                            <strong className="font-mono-num text-[#fdf8ec]">
-                              {publicLivePoints.defenderTeamPoints}
-                            </strong>
-                          </span>
-                        )}
                     </div>
                   )}
 
@@ -3137,7 +3206,10 @@ export const BriscolaTable: React.FC<BriscolaTableProps> = ({
                             {centerDragUi.promptText}
                           </span>
                         </div>
-                      ) : isDecisionPauseActive && decisionBanner ? null : (
+                      ) : isDecisionPauseActive &&
+                        decisionBanner &&
+                        (decisionBanner.kind !== 'partner_revealed' ||
+                          dismissedRevealKey !== decisionBanner.key) ? null : (
                         <div className="text-xs sm:text-base font-semibold text-[#fdf8ec] drop-shadow-[0_1px_3px_rgba(0,0,0,0.8)]">
                           {isDecisionPauseActive
                             ? `Attendi ${decisionPauseSecondsLeft}s`
@@ -3149,7 +3221,7 @@ export const BriscolaTable: React.FC<BriscolaTableProps> = ({
                         </div>
                       ))}
 
-                    {/* 5s Decision Pause Banners: Called Card & Reveal */}
+                    {/* 5s Decision Pause Banner: Called Card */}
                     {decisionBanner?.kind === 'card_called' && (
                       <div
                         data-testid="briscola-called-card-banner"
@@ -3163,19 +3235,6 @@ export const BriscolaTable: React.FC<BriscolaTableProps> = ({
                           <span>{formatBriscolaCardFullLabel(decisionBanner.calledCard)}</span>
                         </span>
                         <span className="text-[#e7c97f] font-mono-num font-semibold">
-                          · {decisionPauseSecondsLeft}s
-                        </span>
-                      </div>
-                    )}
-
-                    {decisionBanner?.kind === 'partner_revealed' && (
-                      <div
-                        data-testid="briscola-reveal-banner"
-                        className="pointer-events-none max-w-[calc(100vw-2rem)] sm:max-w-none animate-event-stamp inline-flex flex-wrap items-center justify-center gap-1.5 rounded-xl border px-3 py-1.5 text-[11px] sm:text-xs font-bold shadow-[0_12px_32px_rgba(0,0,0,0.92)] bg-[#271b0d]/95 border-[#d4a74a]/85 text-[#fde68a]"
-                      >
-                        <Sparkles className="w-3.5 h-3.5 shrink-0" />
-                        <span>{decisionBanner.text}</span>
-                        <span className="font-mono-num opacity-90">
                           · {decisionPauseSecondsLeft}s
                         </span>
                       </div>
@@ -3438,6 +3497,45 @@ export const BriscolaTable: React.FC<BriscolaTableProps> = ({
                             size="xs"
                           />
                         ))}
+                      {match.phase !== 'AUCTION' && viewerIsCaller && (
+                        <span
+                          data-testid="human-role-badge"
+                          title={
+                            viewerKnowsSolo
+                              ? match.partnerRevealed
+                                ? '1vsALL'
+                                : '1vsALL (coperto)'
+                              : 'Chiamante'
+                          }
+                          className={`inline-flex items-center rounded px-1.5 py-[1px] text-[9px] sm:text-[10px] font-bold border bg-[#271b0d] text-[#f5d078] shrink-0 leading-none ${
+                            viewerKnowsSolo && !match.partnerRevealed
+                              ? 'border-dashed border-[#f5d078]/70'
+                              : 'border-[#d4a74a]/60'
+                          }`}
+                        >
+                          {viewerKnowsSolo ? (
+                            '1vsALL'
+                          ) : (
+                            <>
+                              <span className="min-[390px]:hidden">Chiam.</span>
+                              <span className="hidden min-[390px]:inline">Chiamante</span>
+                            </>
+                          )}
+                        </span>
+                      )}
+                      {match.phase !== 'AUCTION' && viewerIsSecretPartner && (
+                        <span
+                          data-testid="human-role-badge"
+                          title={match.partnerRevealed ? 'Socio' : 'Socio segreto'}
+                          className={`inline-flex items-center rounded px-1.5 py-[1px] text-[9px] sm:text-[10px] font-bold border bg-[#271b0d] text-[#f5d078] shrink-0 leading-none ${
+                            !match.partnerRevealed
+                              ? 'border-dashed border-[#f5d078]/70'
+                              : 'border-[#d4a74a]/60'
+                          }`}
+                        >
+                          Socio
+                        </span>
+                      )}
                       {match.players[match.dealerIndex]?.id === humanPlayer.id && (
                         <DealerCompassBadge showLabel />
                       )}
@@ -3465,18 +3563,20 @@ export const BriscolaTable: React.FC<BriscolaTableProps> = ({
                       )}
 
                     {(match.phase === 'PLAYING' || match.phase === 'TRICK_COMPLETE') &&
-                      (match.rules.showLivePoints ? (
+                      (match.rules.showLivePoints && publicLivePoints ? (
                         <span
                           data-testid="human-briscola-live-points"
-                          title={`Punti carte catturati in questa mano (${humanPlayer.tricksWon} prese)`}
-                          className="text-[#cbbba0] whitespace-nowrap"
+                          title={
+                            match.partnerRevealed
+                              ? 'Punti totali della tua squadra in questa mano'
+                              : 'Punti carte catturati in questa mano'
+                          }
+                          className="whitespace-nowrap font-sans text-[11px] sm:text-xs font-semibold text-[#f5d078]"
                         >
-                          <strong className="text-[#f5d078]">
-                            <span className="font-mono-num">{humanPlayer.handPoints}</span> pt
-                          </strong>
-                          <span className="hidden min-[390px]:inline text-[#8f7f67] ml-1 text-[10px]">
-                            (<span className="font-mono-num">{humanPlayer.tricksWon}</span>p)
-                          </span>
+                          <span className="font-mono-num">
+                            {publicLivePoints.displayPointsByPlayerId[humanPlayer.id] ?? 0}
+                          </span>{' '}
+                          pt
                         </span>
                       ) : (
                         <span
@@ -3502,6 +3602,18 @@ export const BriscolaTable: React.FC<BriscolaTableProps> = ({
                     />
                   </div>
                 </div>
+
+                {canHumanRevealNow && (
+                  <button
+                    type="button"
+                    data-testid="briscola-reveal-partner-btn-desktop"
+                    onClick={handleHumanRevealPartner}
+                    className="hidden sm:inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-bold shadow-md transition-all cursor-pointer touch-manipulation shrink-0 bg-gradient-to-r from-[#b45309] to-[#d97706] border-[#fcd34d] text-[#fffbeb] hover:brightness-110"
+                  >
+                    <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                    <span>{viewerKnowsSolo ? '1vsALL!' : 'Rivelati'}</span>
+                  </button>
+                )}
 
                 {displayedHand.length > 1 && (
                   <button
@@ -3534,53 +3646,23 @@ export const BriscolaTable: React.FC<BriscolaTableProps> = ({
                 />
               </div>
 
-              {/* Human role chip + ALWAYS-AVAILABLE "Rivelati" / "Sono da solo!" button (clickable even out of turn!) */}
-              {(match.phase === 'PLAYING' || match.phase === 'TRICK_COMPLETE') &&
-                (viewerIsCaller || viewerIsSecretPartner || canHumanRevealNow) && (
-                  <div
-                    className="flex flex-wrap items-center justify-between gap-2 px-1"
-                    onClick={(e) => e.stopPropagation()}
+              {/* Mobile-only compact Reveal button (role badge now sits inline next to name above) */}
+              {canHumanRevealNow && (
+                <div
+                  className="flex sm:hidden items-center justify-end px-0.5"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <button
+                    type="button"
+                    data-testid="briscola-reveal-partner-btn"
+                    onClick={handleHumanRevealPartner}
+                    className="inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold shadow-md transition-all cursor-pointer touch-manipulation bg-gradient-to-r from-[#b45309] to-[#d97706] border-[#fcd34d] text-[#fffbeb] hover:brightness-110"
                   >
-                    <div className="flex items-center gap-1.5 text-[11px]">
-                      {viewerIsCaller && (
-                        <span
-                          data-testid="human-role-badge"
-                          className="inline-flex items-center gap-1 rounded-full bg-[#271b0d] border border-[#d4a74a]/60 px-2 py-0.5 font-semibold text-[#f5d078]"
-                        >
-                          <Crown className="w-3 h-3 shrink-0" />
-                          <span>
-                            {viewerKnowsSolo
-                              ? match.partnerRevealed
-                                ? 'Chiamante · Da solo'
-                                : 'Chiamante · Da solo (coperto)'
-                              : 'Chiamante'}
-                          </span>
-                        </span>
-                      )}
-                      {viewerIsSecretPartner && (
-                        <span
-                          data-testid="human-role-badge"
-                          className="inline-flex items-center gap-1 rounded-full bg-[#271b0d] border border-[#d4a74a]/60 px-2 py-0.5 font-semibold text-[#f5d078]"
-                        >
-                          <Eye className="w-3 h-3 shrink-0" />
-                          <span>{match.partnerRevealed ? 'Socio rivelato' : 'Socio segreto'}</span>
-                        </span>
-                      )}
-                    </div>
-
-                    {canHumanRevealNow && (
-                      <button
-                        type="button"
-                        data-testid="briscola-reveal-partner-btn"
-                        onClick={handleHumanRevealPartner}
-                        className="inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold shadow-md transition-all cursor-pointer touch-manipulation bg-gradient-to-r from-[#b45309] to-[#d97706] border-[#fcd34d] text-[#fffbeb] hover:brightness-110"
-                      >
-                        <Sparkles className="w-3.5 h-3.5 shrink-0" />
-                        <span>{viewerKnowsSolo ? 'Sono da solo!' : 'Rivelati'}</span>
-                      </button>
-                    )}
-                  </div>
-                )}
+                    <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                    <span>{viewerKnowsSolo ? '1vsALL!' : 'Rivelati'}</span>
+                  </button>
+                </div>
+              )}
 
               {humanLockedPremove &&
                 (match.phase === 'PLAYING' || match.phase === 'TRICK_COMPLETE') &&
@@ -4406,6 +4488,43 @@ export const BriscolaTable: React.FC<BriscolaTableProps> = ({
           }
         }}
       />
+
+      {decisionBanner?.kind === 'partner_revealed' &&
+        dismissedRevealKey !== decisionBanner.key && (
+          <div
+            data-testid="briscola-reveal-modal"
+            role="dialog"
+            aria-modal="true"
+            onClick={() => setDismissedRevealKey(decisionBanner.key)}
+            className="fixed inset-0 z-40 flex items-center justify-center p-4 bg-black/45 backdrop-blur-[2px] animate-modal-backdrop cursor-pointer"
+          >
+            <div
+              onClick={() => setDismissedRevealKey(decisionBanner.key)}
+              className="w-full max-w-xs sm:max-w-sm rounded-2xl bg-[#19120d]/96 border border-[#d4a74a]/85 p-4 sm:p-5 shadow-[0_18px_50px_rgba(0,0,0,0.92)] text-center space-y-2.5 animate-modal-panel"
+            >
+              <div className="inline-flex items-center justify-center gap-1.5 text-[11px] uppercase tracking-widest font-bold text-[#d4a74a]">
+                <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                <span>{decisionBanner.isSolo ? '1vsALL' : 'Socio rivelato'}</span>
+              </div>
+              <div className="font-display text-lg sm:text-xl font-bold text-[#fdf8ec] leading-snug">
+                {decisionBanner.text}
+              </div>
+              {match.calledCard && match.briscolaSuit && (
+                <div className="inline-flex items-center justify-center gap-1.5 rounded-full bg-[#271b0d] border border-[#d4a74a]/60 px-3 py-1 text-xs font-semibold text-[#f5d078]">
+                  <SuitEmblem suit={match.briscolaSuit} className="w-3.5 h-3.5 shrink-0" />
+                  <span>{formatBriscolaCardFullLabel(match.calledCard)}</span>
+                </div>
+              )}
+              <div className="text-[11px] text-[#cbbba0]">
+                Si chiude in{' '}
+                <span className="font-mono-num font-semibold text-[#f5d078]">
+                  {decisionPauseSecondsLeft}s
+                </span>{' '}
+                · Tocca per chiudere
+              </div>
+            </div>
+          </div>
+        )}
 
       <BriscolaHistoryDrawer
         isOpen={historyOpen}

@@ -1429,12 +1429,13 @@ export const RulesModal: React.FC<RulesModalProps> = ({
                   Per impostazione predefinita il contatore punti durante la mano è{' '}
                   <span className="font-semibold text-[#f5d078]">nascosto</span>, così si contano i
                   punti a mente fino al riepilogo finale dei 120 punti. Se attivato nelle opzioni
-                  della stanza, mostra i punti pubblici già catturati da ciascun pirata sul proprio
-                  sedile, mentre la{' '}
+                  della stanza, mostra i punti individuali catturati da ciascun pirata sulla
+                  propria targhetta fino alla rivelazione del socio; dopo la rivelazione, ogni
+                  targhetta mostra la{' '}
                   <span className="font-semibold text-[#f5d078]">
-                    somma della squadra Chiamante+Socio
-                  </span>{' '}
-                  compare sul tavolo soltanto dopo la rivelazione del socio.
+                    somma totale dei punti della propria squadra
+                  </span>
+                  .
                 </p>
               </section>
 

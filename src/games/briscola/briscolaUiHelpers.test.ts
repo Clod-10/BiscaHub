@@ -203,14 +203,23 @@ describe('briscolaUiHelpers — sorting, labels, score tones, and auction quick 
       bid: 66,
     });
 
-    const hand = [
-      card('coppe', 1),
-      card('coppe', 3),
-      card('coppe', 7),
+    const handPointsFirst = [
+      card('coppe', 2),
+      card('coppe', 4),
+      card('coppe', 5),
+      card('spade', 1),
+      card('spade', 3),
+    ];
+    assert.equal(getPreferredBriscolaCallSuit(handPointsFirst), 'spade');
+
+    const handCountTieBreak = [
       card('bastoni', 2),
       card('bastoni', 4),
+      card('coppe', 2),
+      card('coppe', 4),
+      card('coppe', 5),
     ];
-    assert.equal(getPreferredBriscolaCallSuit(hand), 'coppe');
+    assert.equal(getPreferredBriscolaCallSuit(handCountTieBreak), 'coppe');
   });
 });
 

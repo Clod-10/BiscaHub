@@ -405,7 +405,7 @@ test('partner & solo reveal works out-of-turn during PLAYING, auto-reveals on ca
   assert.throws(() => revealBriscolaPartner(afterCall, 'p1'));
   assert.throws(() => revealBriscolaPartner(afterCall, 'p2'));
 
-  // Before reveal: public live points must NOT expose callerTeamPoints
+  // Before reveal: public live points must NOT expose callerTeamPoints and displayPointsByPlayerId stays individual
   const preLive = getBriscolaPublicLivePoints({
     ...afterCall,
     players: afterCall.players.map((p, idx) => ({
@@ -416,6 +416,13 @@ test('partner & solo reveal works out-of-turn during PLAYING, auto-reveals on ca
   assert.equal(preLive.callerPoints, 15);
   assert.equal(preLive.callerTeamPoints, null);
   assert.equal(preLive.defenderTeamPoints, null);
+  assert.deepEqual(preLive.displayPointsByPlayerId, {
+    p1: 15,
+    p2: 10,
+    p3: 20,
+    p4: 10,
+    p5: 10,
+  });
 
   // p3 reveals out-of-turn while it's p1's turn!
   const revealedManual = revealBriscolaPartner(afterCall, 'p3');
@@ -425,7 +432,7 @@ test('partner & solo reveal works out-of-turn during PLAYING, auto-reveals on ca
   assert.equal(revealedManual.turnIndex, 0); // turn unchanged
   assert.throws(() => revealBriscolaPartner(revealedManual, 'p3')); // cannot reveal twice
 
-  // After reveal: public live points expose caller+partner team sum accurately
+  // After reveal: public live points expose caller+partner team sum per player on displayPointsByPlayerId
   const postLive = getBriscolaPublicLivePoints({
     ...revealedManual,
     players: revealedManual.players.map((p, idx) => ({
@@ -435,6 +442,35 @@ test('partner & solo reveal works out-of-turn during PLAYING, auto-reveals on ca
   });
   assert.equal(postLive.callerTeamPoints, 35);
   assert.equal(postLive.defenderTeamPoints, 30);
+  assert.deepEqual(postLive.displayPointsByPlayerId, {
+    p1: 35,
+    p2: 30,
+    p3: 35,
+    p4: 30,
+    p5: 30,
+  });
+
+  // During TRICK_COMPLETE: pending trick points are added immediately before collect animation finishes
+  const pendingTrickLive = getBriscolaPublicLivePoints({
+    ...revealedManual,
+    phase: 'TRICK_COMPLETE',
+    briscolaSuit: 'bastoni',
+    lastTrickWinnerId: 'p1',
+    tableTrick: [
+      { playerId: 'p1', card: c('bastoni', 1) }, // 11
+      { playerId: 'p2', card: c('coppe', 3) }, // 10
+    ],
+    players: revealedManual.players.map((p, idx) => ({
+      ...p,
+      handPoints: idx === 0 ? 15 : idx === 2 ? 20 : 10,
+    })),
+  });
+  assert.equal(pendingTrickLive.pointsByPlayerId.p1, 36);
+  assert.equal(pendingTrickLive.callerTeamPoints, 56);
+  assert.equal(pendingTrickLive.defenderTeamPoints, 30);
+  assert.equal(pendingTrickLive.displayPointsByPlayerId.p1, 56);
+  assert.equal(pendingTrickLive.displayPointsByPlayerId.p3, 56);
+  assert.equal(pendingTrickLive.displayPointsByPlayerId.p2, 30);
 
   // Playing the called card later does NOT overwrite partnerRevealedBy: 'manual'
   let stepManual = playBriscolaCard(revealedManual, 'p1', revealedManual.players[0].hand[0].id);
@@ -983,16 +1019,18 @@ test('Re dei Pirati excludes ties, Surprise! cuts off after trick 3, GOAT checks
     'Napoli requires Asso, Tre AND Re of briscola in the same player hand (3+Re alone is not Napoli)'
   );
 
-  // 3b: NON-trump < Fante on 25pt MUST count; NON-trump < Fante on 24pt MUST NOT count.
+  // 3b: ANY NON-trump card (even Ace/3!) on 25pt MUST count; NON-trump on 24pt MUST NOT count;
+  //     trump 3 (bastoni-3, outside 2..7) on 25+pt MUST NOT count.
   const lupinNonTrumpCur = runLupinHand(
     {
-      // Trick 0: p1 leads coppe-5 (<Fante, non-trump) vs spade-1 (11) + denari-3 (10) + spade-10 (4) + coppe-2 (0) = 25pt -> MUST count!
-      // Trick 1: p1 leads coppe-6 (<Fante, non-trump) vs denari-1 (11) + spade-3 (10) + denari-9 (3) + coppe-4 (0) = 24pt -> MUST NOT count!
-      p1: [c('coppe', 5), c('coppe', 6), c('coppe', 7), c('coppe', 8), c('coppe', 9), c('coppe', 10), c('coppe', 3), c('coppe', 1)],
-      p2: [c('spade', 1), c('denari', 1), c('bastoni', 3), c('bastoni', 10), c('bastoni', 9), c('bastoni', 8), c('bastoni', 7), c('bastoni', 2)],
-      p3: [c('denari', 3), c('spade', 3), c('bastoni', 6), c('bastoni', 5), c('bastoni', 4), c('bastoni', 1), c('spade', 8), c('spade', 9)],
-      p4: [c('spade', 10), c('denari', 9), c('denari', 8), c('denari', 7), c('denari', 6), c('denari', 5), c('denari', 4), c('denari', 2)],
-      p5: [c('coppe', 2), c('coppe', 4), c('spade', 7), c('spade', 6), c('spade', 5), c('spade', 4), c('spade', 2), c('denari', 10)],
+      // Trick 0: p1 leads coppe-1 (Asso, non-trump, 11pt) vs spade-1 (11) + denari-9 (3) + coppe-2 (0) + coppe-4 (0) = 25pt -> MUST count!
+      // Trick 1: p1 leads coppe-6 (non-trump) vs denari-1 (11) + spade-3 (10) + denari-8 (2) + spade-2 (0) -> wait need 24pt: denari-1 (11) + spade-3 (10) + spade-9 (3) + coppe-4 (0) = 24pt -> MUST NOT count!
+      // Trick 2: p2 cuts with bastoni-3 (trump 3, NOT in 2..7) on denari-3 (10) + coppe-3 (10) + spade-10 (4) + denari-10 (4) = 38pt -> MUST NOT count!
+      p1: [c('coppe', 1), c('coppe', 6), c('coppe', 3), c('coppe', 7), c('coppe', 8), c('coppe', 9), c('coppe', 10), c('coppe', 5)],
+      p2: [c('spade', 1), c('spade', 3), c('bastoni', 3), c('bastoni', 10), c('bastoni', 9), c('bastoni', 8), c('bastoni', 7), c('bastoni', 2)],
+      p3: [c('denari', 9), c('denari', 1), c('denari', 3), c('bastoni', 6), c('bastoni', 5), c('bastoni', 4), c('bastoni', 1), c('spade', 8)],
+      p4: [c('coppe', 2), c('spade', 9), c('spade', 10), c('denari', 8), c('denari', 7), c('denari', 6), c('denari', 5), c('denari', 4)],
+      p5: [c('coppe', 4), c('denari', 2), c('denari', 10), c('spade', 7), c('spade', 6), c('spade', 5), c('spade', 4), c('spade', 2)],
     },
     1204
   );

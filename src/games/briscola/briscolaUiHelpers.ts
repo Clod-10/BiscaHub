@@ -283,8 +283,8 @@ export function getBriscolaAuctionSeatStatus(
 }
 
 /**
- * Picks the suit with the most cards in hand as the initial tab in `CALL_CARD`,
- * breaking ties by card points and fixed suit order.
+ * Picks the suit with the most Briscola card points in hand as the initial tab in `CALL_CARD`,
+ * breaking ties by card count and fixed suit order (`Bastoni -> Spade -> Coppe -> Denari`).
  */
 export function getPreferredBriscolaCallSuit(hand: readonly CardInstance[]): EngineSuit {
   let bestSuit: EngineSuit = 'bastoni';
@@ -296,7 +296,7 @@ export function getPreferredBriscolaCallSuit(hand: readonly CardInstance[]): Eng
       (sum, c) => sum + (c.rank === 1 ? 11 : c.rank === 3 ? 10 : c.rank === 10 ? 4 : c.rank === 9 ? 3 : c.rank === 8 ? 2 : 0),
       0
     );
-    if (cards.length > bestCount || (cards.length === bestCount && pts > bestPoints)) {
+    if (pts > bestPoints || (pts === bestPoints && cards.length > bestCount)) {
       bestSuit = suit;
       bestCount = cards.length;
       bestPoints = pts;

@@ -201,7 +201,7 @@ export const BRISCOLA_AWARD_DEFINITIONS: readonly BriscolaAward[] = [
   {
     id: 'ruba_carico',
     label: 'Lupin',
-    description: 'Conquista almeno 25 punti con una carta inferiore al Fante.',
+    description: 'Conquista almeno 25 punti con una carta non di briscola o con una briscola dal 2 al 7 (escluso il 3).',
   },
   {
     id: 'briscola_minima',
@@ -1121,7 +1121,8 @@ function collectHandRubaCaricoEvents(params: {
     const trick = tricks[trickIndex];
     if (trick.length === 0) continue;
     const winnerPlay = resolveBriscolaTrickWinner(trick, briscolaSuit);
-    if (getBriscolaRankPower(winnerPlay.card.rank) >= fantePower) continue;
+    const isTrump = winnerPlay.card.suit === briscolaSuit;
+    if (isTrump && getBriscolaRankPower(winnerPlay.card.rank) >= fantePower) continue;
 
     const trickPoints = getBriscolaTrickPoints(trick);
     if (trickPoints >= 25) {
@@ -1416,9 +1417,13 @@ export function getBriscolaPublicLivePoints(
   state: Pick<
     BriscolaMatchState,
     'players' | 'callerId' | 'partnerId' | 'isSoloCall' | 'partnerRevealed'
-  >
+  > &
+    Partial<
+      Pick<BriscolaMatchState, 'phase' | 'tableTrick' | 'briscolaSuit' | 'lastTrickWinnerId'>
+    >
 ): {
   pointsByPlayerId: Record<string, number>;
+  displayPointsByPlayerId: Record<string, number>;
   callerPoints: number | null;
   callerTeamPoints: number | null;
   defenderTeamPoints: number | null;
@@ -1429,11 +1434,31 @@ export function getBriscolaPublicLivePoints(
     pointsByPlayerId[p.id] = p.handPoints;
     totalCaptured += p.handPoints;
   }
+
+  // Reflect the just-completed trick immediately during TRICK_COMPLETE before collect animation finishes
+  if (
+    state.phase === 'TRICK_COMPLETE' &&
+    state.tableTrick &&
+    state.tableTrick.length > 0
+  ) {
+    const winnerId =
+      state.lastTrickWinnerId ??
+      (state.briscolaSuit
+        ? resolveBriscolaTrickWinner(state.tableTrick, state.briscolaSuit).playerId
+        : null);
+    if (winnerId && winnerId in pointsByPlayerId) {
+      const trickPts = getBriscolaTrickPoints(state.tableTrick);
+      pointsByPlayerId[winnerId] += trickPts;
+      totalCaptured += trickPts;
+    }
+  }
+
   const callerPoints = state.callerId ? (pointsByPlayerId[state.callerId] ?? 0) : null;
 
   if (!state.partnerRevealed || !state.callerId) {
     return {
       pointsByPlayerId,
+      displayPointsByPlayerId: { ...pointsByPlayerId },
       callerPoints,
       callerTeamPoints: null,
       defenderTeamPoints: null,
@@ -1443,11 +1468,21 @@ export function getBriscolaPublicLivePoints(
   const partnerPts =
     !state.isSoloCall && state.partnerId ? (pointsByPlayerId[state.partnerId] ?? 0) : 0;
   const callerTeamPoints = (callerPoints ?? 0) + partnerPts;
+  const defenderTeamPoints = Math.max(0, totalCaptured - callerTeamPoints);
+
+  const displayPointsByPlayerId: Record<string, number> = {};
+  for (const p of state.players) {
+    const isCallerTeam =
+      p.id === state.callerId || (!state.isSoloCall && p.id === state.partnerId);
+    displayPointsByPlayerId[p.id] = isCallerTeam ? callerTeamPoints : defenderTeamPoints;
+  }
+
   return {
     pointsByPlayerId,
+    displayPointsByPlayerId,
     callerPoints,
     callerTeamPoints,
-    defenderTeamPoints: Math.max(0, totalCaptured - callerTeamPoints),
+    defenderTeamPoints,
   };
 }
 
@@ -1673,7 +1708,7 @@ export function computeBriscolaStandings(
       awards.push({
         id: 'ruba_carico',
         label: 'Lupin',
-        description: `Conquista almeno 25 punti con una carta inferiore al Fante (${s.rubaCaricoCount}x)`,
+        description: `Conquista almeno 25 punti con una carta non di briscola o con una briscola dal 2 al 7 (${s.rubaCaricoCount}x)`,
         count: s.rubaCaricoCount,
       });
     }

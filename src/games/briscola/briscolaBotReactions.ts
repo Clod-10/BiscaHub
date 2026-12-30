@@ -5,11 +5,13 @@ import {
   type PirateQuickReaction,
 } from '../../utils/handHelpers';
 import { getBotReactionChatterRate } from '../bisca/botPersonalities';
-import type { EngineSuit } from '../bisca/biscaEngine';
+import type { CardInstance, EngineSuit } from '../bisca/biscaEngine';
 import {
   getBriscolaCardPoints,
+  getBriscolaRankPower,
   getBriscolaTrickPoints,
   isBriscolaCarico,
+  resolveBriscolaTrickWinner,
   type BriscolaHandHistoryEntry,
   type BriscolaPlayedCard,
   type BriscolaPlayerState,
@@ -35,6 +37,17 @@ function shouldBriscolaBotSpeak(
   if (rate >= 1) return true;
   if (rate <= 0) return false;
   return rng() < rate;
+}
+
+export type BriscolaBotPlayReactionReason =
+  | 'caller_calls_partner'
+  | 'ask_teammate_carico'
+  | 'pressure_secret_partner';
+
+export interface BriscolaBotPlayReactionDecision {
+  botId: string;
+  reaction: PirateQuickReaction;
+  reason: BriscolaBotPlayReactionReason;
 }
 
 export type BriscolaBotTrickReactionReason =
@@ -71,24 +84,23 @@ export interface BriscolaBotSummaryReactionDecision {
 }
 
 export const BRISCOLA_TRUMP_CUT_WINNER_PHRASES = [
-  'Carico!',
   'Godo!',
-  'Serpiente!',
+  'Stai a fa il bambino',
+  'Gni gni gni',
 ] as const;
 
 export const BRISCOLA_CARICO_VICTIM_PHRASES = [
   'Lo zì...',
-  'Gni gni gni',
+  'Serpiente!',
 ] as const;
 
 export const BRISCOLA_CELEBRATION_PHRASES = [
   'Godo!',
-  'Carico!',
   'Stai a fa il bambino',
+  'Gni gni gni',
 ] as const;
 
 export const BRISCOLA_DEFENDER_MOCK_PHRASES = [
-  'Fallo cascà!',
   'Godo!',
   'Stai a fa il bambino',
   'Gni gni gni',
@@ -100,6 +112,149 @@ export const BRISCOLA_IMPATIENT_PHRASES = [
 ] as const;
 
 /**
+ * Evaluates contextual mid-trick quick reactions right after a bot plays a card:
+ * - `Chiamo!`: Caller (pre-reveal, non-solo) signals the secret partner to drop the called card.
+ * - `Carico!`: Current trick leader with a commanding card asks a teammate behind to load points.
+ * - `Fallo cascà!`: Defender (pre-reveal) puts/sees points on the felt to smoke out the secret partner.
+ * Respects strict anti-cheat (each bot only uses its own role knowledge + public table state).
+ */
+export function evaluateBriscolaBotPlayReaction(params: {
+  tableTrick: readonly BriscolaPlayedCard[];
+  playedInRound: readonly CardInstance[];
+  briscolaSuit: EngineSuit;
+  calledCard: CardInstance | null;
+  callerId: string | null;
+  partnerId: string | null;
+  isSoloCall: boolean;
+  partnerRevealed: boolean;
+  trickIndex: number;
+  players: readonly BriscolaPlayerState[];
+  botPersonalities?: boolean;
+  reactionCountsThisRound?: Readonly<Record<string, number>>;
+  maxReactionsPerRound?: number;
+  rng?: () => number;
+}): BriscolaBotPlayReactionDecision | null {
+  const {
+    tableTrick,
+    playedInRound,
+    briscolaSuit,
+    calledCard,
+    callerId,
+    partnerId,
+    isSoloCall,
+    partnerRevealed,
+    trickIndex,
+    players,
+    botPersonalities = false,
+    reactionCountsThisRound,
+    maxReactionsPerRound = MAX_REACTIONS_PER_ROUND,
+    rng = Math.random,
+  } = params;
+
+  if (tableTrick.length < 1 || tableTrick.length >= players.length) return null;
+
+  const lastPlay = tableTrick[tableTrick.length - 1];
+  const actor = players.find((p) => p.id === lastPlay.playerId);
+  if (!actor || !actor.isBot) return null;
+  if (!hasRemainingRoundReactionQuota(reactionCountsThisRound, actor.id, maxReactionsPerRound)) {
+    return null;
+  }
+  if (!shouldBriscolaBotSpeak(actor, botPersonalities, rng)) return null;
+
+  const playedIds = new Set(tableTrick.map((p) => p.playerId));
+  const remainingPlayerIds = players
+    .filter((p) => !playedIds.has(p.id))
+    .map((p) => p.id);
+  if (remainingPlayerIds.length === 0) return null;
+
+  const currentWinner = resolveBriscolaTrickWinner(tableTrick, briscolaSuit);
+  const actorIsWinning = currentWinner.playerId === actor.id;
+  const actorIsCaller = callerId !== null && actor.id === callerId;
+  const actorIsPartner = !isSoloCall && partnerId !== null && actor.id === partnerId;
+
+  // 1. `Chiamo!`: Caller (pre-reveal, not solo) invites the secret partner to drop the called card
+  if (actorIsCaller && !partnerRevealed && !isSoloCall && calledCard !== null) {
+    const calledByPlayingTrump = lastPlay.card.suit === briscolaSuit;
+    const calledByLeading = tableTrick.length === 1 && trickIndex >= 1 && trickIndex <= 5;
+    if (
+      (calledByPlayingTrump && rng() < 0.55) ||
+      (!calledByPlayingTrump && calledByLeading && rng() < 0.26)
+    ) {
+      return {
+        botId: actor.id,
+        reaction: getBriscolaReactionByText('Chiamo!'),
+        reason: 'caller_calls_partner',
+      };
+    }
+  }
+
+  // 2. `Carico!`: Commanding trick winner asks a teammate behind to throw a carico
+  if (actorIsWinning) {
+    const hasTrumpBehindOrPlayed = tableTrick.some((p) => p.card.suit === briscolaSuit);
+    const trumpAceAlreadyPlayed = playedInRound.some(
+      (c) => c.suit === briscolaSuit && c.rank === 1
+    );
+    const isTrumpCommand =
+      lastPlay.card.suit === briscolaSuit &&
+      (lastPlay.card.rank === 1 ||
+        (lastPlay.card.rank === 3 && trumpAceAlreadyPlayed) ||
+        (getBriscolaRankPower(lastPlay.card.rank) >= getBriscolaRankPower(10) &&
+          remainingPlayerIds.length <= 2));
+    const isLeadSuitAceCommand =
+      lastPlay.card.rank === 1 &&
+      lastPlay.card.suit === tableTrick[0].card.suit &&
+      !hasTrumpBehindOrPlayed;
+
+    let hasTeammateBehind = false;
+    if (partnerRevealed) {
+      if (actorIsCaller) {
+        hasTeammateBehind = !isSoloCall && partnerId !== null && remainingPlayerIds.includes(partnerId);
+      } else if (actorIsPartner) {
+        hasTeammateBehind = callerId !== null && remainingPlayerIds.includes(callerId);
+      } else {
+        hasTeammateBehind = remainingPlayerIds.some(
+          (id) => id !== callerId && id !== partnerId
+        );
+      }
+    } else if (actorIsCaller) {
+      hasTeammateBehind = !isSoloCall && remainingPlayerIds.length >= 1;
+    } else if (actorIsPartner) {
+      hasTeammateBehind = callerId !== null && remainingPlayerIds.includes(callerId);
+    } else {
+      hasTeammateBehind = remainingPlayerIds.some((id) => id !== callerId);
+    }
+
+    if (
+      hasTeammateBehind &&
+      ((isTrumpCommand && rng() < 0.62) || (isLeadSuitAceCommand && rng() < 0.42))
+    ) {
+      return {
+        botId: actor.id,
+        reaction: getBriscolaReactionByText('Carico!'),
+        reason: 'ask_teammate_carico',
+      };
+    }
+  }
+
+  // 3. `Fallo cascà!`: Defender (pre-reveal) puts/sees points on the felt to smoke out the secret partner
+  if (!partnerRevealed && !actorIsCaller && !actorIsPartner) {
+    const tablePts = getBriscolaTrickPoints(tableTrick);
+    const playedPts = getBriscolaCardPoints(lastPlay.card);
+    const callerWinningWithTrump =
+      currentWinner.playerId === callerId && currentWinner.card.suit === briscolaSuit;
+    if ((playedPts >= 4 || tablePts >= 10) && !callerWinningWithTrump && rng() < 0.46) {
+      return {
+        botId: actor.id,
+        reaction: getBriscolaReactionByText('Fallo cascà!'),
+        reason: 'pressure_secret_partner',
+      };
+    }
+  }
+
+  return null;
+}
+
+/**
  * Evaluates a strictly public quick reaction after a Briscola trick completes.
  * NEVER accesses secret partner identity or hidden hands (100% anti-cheat safe).
  */
@@ -109,6 +264,8 @@ export function evaluateBriscolaBotTrickReaction(params: {
   briscolaSuit: EngineSuit;
   trickIndex: number;
   partnerRevealed: boolean;
+  callerId?: string | null;
+  partnerId?: string | null;
   players: readonly BriscolaPlayerState[];
   allowRandomBeers?: boolean;
   botPersonalities?: boolean;
@@ -122,6 +279,8 @@ export function evaluateBriscolaBotTrickReaction(params: {
     briscolaSuit,
     trickIndex,
     partnerRevealed,
+    callerId = null,
+    partnerId = null,
     players,
     allowRandomBeers = true,
     botPersonalities = false,
@@ -184,13 +343,23 @@ export function evaluateBriscolaBotTrickReaction(params: {
     }
   }
 
-  // 2. Massive point trick (>= 20 pts, e.g. double carico!)
+  // 2. Massive point trick (>= 20 pts, e.g. double carico!) — same celebration/victim pool as Bisca & Tressette
   if (trickPoints >= 20 && rng() < 0.65) {
     if (isWillingBot(trickWinnerId)) {
       return {
         botId: trickWinnerId,
         reaction: getBriscolaReactionByText(
-          rng() < 0.65 ? 'Carico!' : pickRandom(BRISCOLA_CELEBRATION_PHRASES, rng)
+          pickRandom(BRISCOLA_CELEBRATION_PHRASES, rng)
+        ),
+        reason: 'heavy_carico_trick',
+      };
+    }
+    const willingDonors = caricoDonorIds.filter((id) => isWillingBot(id));
+    if (willingDonors.length > 0) {
+      return {
+        botId: pickRandom(willingDonors, rng),
+        reaction: getBriscolaReactionByText(
+          pickRandom(BRISCOLA_CARICO_VICTIM_PHRASES, rng)
         ),
         reason: 'heavy_carico_trick',
       };
@@ -202,19 +371,21 @@ export function evaluateBriscolaBotTrickReaction(params: {
       return {
         botId: pickRandom(bystanders, rng),
         reaction: getBriscolaReactionByText(
-          rng() < 0.5 ? 'Carico!' : pickRandom(BRISCOLA_CARICO_VICTIM_PHRASES, rng)
+          pickRandom(BRISCOLA_CELEBRATION_PHRASES, rng)
         ),
         reason: 'heavy_carico_trick',
       };
     }
   }
 
-  // 3. Mid-hand banter while the secret partner is still unrevealed (strictly public check!)
+  // 3. Mid-hand defender banter while the secret partner is still unrevealed
   if (!partnerRevealed && trickIndex >= 2 && trickIndex <= 5 && rng() < 0.24) {
-    const willingIds = Array.from(botById.keys()).filter((id) => isWillingBot(id));
-    if (willingIds.length > 0) {
+    const willingDefenderIds = Array.from(botById.keys()).filter(
+      (id) => id !== callerId && id !== partnerId && isWillingBot(id)
+    );
+    if (willingDefenderIds.length > 0) {
       return {
-        botId: pickRandom(willingIds, rng),
+        botId: pickRandom(willingDefenderIds, rng),
         reaction: getBriscolaReactionByText('Fallo cascà!'),
         reason: 'mystery_partner_banter',
       };
@@ -274,7 +445,7 @@ export function evaluateBriscolaBotRevealReaction(params: {
     return {
       botId: speaker.id,
       reaction: getBriscolaReactionByText(
-        rng() < 0.55 ? 'Lo zì...' : 'Fallo cascà!'
+        pickRandom(BRISCOLA_CARICO_VICTIM_PHRASES, rng)
       ),
       reason: 'solo_revealed',
     };
@@ -282,7 +453,7 @@ export function evaluateBriscolaBotRevealReaction(params: {
   return {
     botId: speaker.id,
     reaction: getBriscolaReactionByText(
-      rng() < 0.5 ? 'Lo zì...' : 'Serpiente!'
+      pickRandom(BRISCOLA_CARICO_VICTIM_PHRASES, rng)
     ),
     reason: 'partner_revealed',
   };

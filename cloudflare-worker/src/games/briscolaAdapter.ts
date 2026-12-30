@@ -40,6 +40,7 @@ import {
   chooseBriscolaAnytimeBeersBotReaction,
   chooseBriscolaImpatientBotReaction,
   evaluateBriscolaBotHandSummaryReaction,
+  evaluateBriscolaBotPlayReaction,
   evaluateBriscolaBotRevealReaction,
   evaluateBriscolaBotTrickReaction,
 } from '../../../src/games/briscola/briscolaBotReactions';
@@ -84,6 +85,45 @@ function getTrickCompleteAdvanceMs(
 
 function computeBriscolaTurnKey(match: BriscolaMatchState): string {
   return `${match.roundIndex}-${match.trickIndex}-${match.phase}-${match.turnIndex}-${match.auction.actions.length}-${match.tableTrick.length}`;
+}
+
+function maybeTriggerBotPlayReaction(
+  match: BriscolaMatchState,
+  schedule: MatchScheduleState,
+  nowMs: number
+): void {
+  if (
+    match.phase !== 'PLAYING' ||
+    !match.briscolaSuit ||
+    match.tableTrick.length < 1 ||
+    match.tableTrick.length >= match.players.length
+  ) {
+    return;
+  }
+  const scopeKey = getBriscolaHandReactionKey(match);
+  const decision = evaluateBriscolaBotPlayReaction({
+    tableTrick: match.tableTrick,
+    playedInRound: match.playedInRound,
+    briscolaSuit: match.briscolaSuit,
+    calledCard: match.calledCard,
+    callerId: match.callerId,
+    partnerId: match.partnerId,
+    isSoloCall: match.isSoloCall,
+    partnerRevealed: match.partnerRevealed,
+    trickIndex: match.trickIndex,
+    players: match.players,
+    botPersonalities: Boolean(match.rules.botPersonalities),
+    reactionCountsThisRound: syncRoundReactionCounts(schedule, scopeKey),
+  });
+  if (decision && consumeBotReactionQuota(schedule, scopeKey, decision.botId)) {
+    schedule.lastManualRoundByBot[decision.botId] = match.roundIndex;
+    schedule.botReaction = {
+      botId: decision.botId,
+      emoji: decision.reaction.emoji,
+      text: decision.reaction.text,
+      sentAt: nowMs,
+    };
+  }
 }
 
 function maybeTriggerBotRevealReaction(
@@ -256,6 +296,8 @@ function refreshBriscolaMatchSchedules(
         briscolaSuit: match.briscolaSuit,
         trickIndex: match.trickIndex,
         partnerRevealed: match.partnerRevealed,
+        callerId: match.callerId,
+        partnerId: match.partnerId,
         players: match.players,
         allowRandomBeers: false,
         botPersonalities: Boolean(match.rules.botPersonalities),
@@ -962,6 +1004,8 @@ export const briscolaServerAdapter: ServerGameAdapter<BriscolaRules, BriscolaMat
             const revealedNow = !wasRevealed && nextMatch.partnerRevealed;
             if (revealedNow && nextMatch.phase === 'PLAYING') {
               maybeTriggerBotRevealReaction(nextMatch, active.id, schedule, nowMs);
+            } else if (!revealedNow && nextMatch.phase === 'PLAYING') {
+              maybeTriggerBotPlayReaction(nextMatch, schedule, nowMs);
             }
             refreshBriscolaMatchSchedules(nextMatch, schedule, nowMs, prevPhase, prevRound, {
               triggerDecisionPause: revealedNow,

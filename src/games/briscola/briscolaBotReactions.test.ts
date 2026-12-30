@@ -3,9 +3,12 @@ import assert from 'node:assert/strict';
 import type { CardInstance, EngineRank, EngineSuit } from '../bisca/biscaEngine';
 import { BRISCOLA_QUICK_REACTIONS, MAX_REACTIONS_PER_ROUND } from '../../utils/handHelpers';
 import {
+  BRISCOLA_CARICO_VICTIM_PHRASES,
+  BRISCOLA_TRUMP_CUT_WINNER_PHRASES,
   chooseBriscolaAnytimeBeersBotReaction,
   chooseBriscolaImpatientBotReaction,
   evaluateBriscolaBotHandSummaryReaction,
+  evaluateBriscolaBotPlayReaction,
   evaluateBriscolaBotRevealReaction,
   evaluateBriscolaBotTrickReaction,
   getBriscolaReactionByText,
@@ -59,6 +62,29 @@ test('trick reactions trigger on trump cut over carico, double carico, mystery p
   assert.ok(cutDecision);
   assert.equal(cutDecision.botId, 'p2');
   assert.equal(cutDecision.reason, 'trump_cut_carico_winner');
+  assert.ok(
+    (BRISCOLA_TRUMP_CUT_WINNER_PHRASES as readonly string[]).includes(cutDecision.reaction.text)
+  );
+
+  // Victim reaction uses shared Bisca victim pool ('Lo zì...' / 'Serpiente!')
+  const victimDecision = evaluateBriscolaBotTrickReaction({
+    completedTrick: [
+      { playerId: 'p2', card: c('coppe', 1) },
+      { playerId: 'p1', card: c('bastoni', 2) },
+      { playerId: 'p3', card: c('coppe', 10) },
+    ],
+    trickWinnerId: 'p1',
+    briscolaSuit: 'bastoni',
+    trickIndex: 2,
+    partnerRevealed: false,
+    players,
+    rng: () => 0.1,
+  });
+  assert.ok(victimDecision);
+  assert.equal(victimDecision.reason, 'trump_cut_carico_victim');
+  assert.ok(
+    (BRISCOLA_CARICO_VICTIM_PHRASES as readonly string[]).includes(victimDecision.reaction.text)
+  );
 
   // 2) Respects 3-phrases-per-hand quota: exhausted bots cannot speak
   const exhausted = evaluateBriscolaBotTrickReaction({
@@ -97,12 +123,16 @@ test('trick reactions trigger on trump cut over carico, double carico, mystery p
     briscolaSuit: 'bastoni',
     trickIndex: 3,
     partnerRevealed: false,
+    callerId: 'p2',
+    partnerId: 'p3',
     players,
     rng: () => 0.1,
   });
   assert.ok(banter);
   assert.equal(banter.reason, 'mystery_partner_banter');
   assert.equal(banter.reaction.text, 'Fallo cascà!');
+  assert.notEqual(banter.botId, 'p2');
+  assert.notEqual(banter.botId, 'p3');
 
   // 4) Cotton (opportunista, chatterRate 0.2) stays silent when rng >= 0.2 and botPersonalities is true
   const onlyCotton = [players[0], players[4]];
@@ -188,4 +218,112 @@ test('reveal, hand summary, impatient, and anytime Beers reactions work cleanly'
   assert.equal(beers.reaction.text, 'Beers?');
   assert.notEqual(beers.botId, 'p2');
   assert.notEqual(beers.botId, 'p3');
+});
+
+test('contextual mid-trick bot reactions: Chiamo!, Carico!, and Fallo cascà!', () => {
+  const players = makeBotPlayers();
+
+  // 1) Caller (p2) plays a trump pre-reveal -> Chiamo!
+  const chiamo = evaluateBriscolaBotPlayReaction({
+    tableTrick: [{ playerId: 'p2', card: c('bastoni', 5) }],
+    playedInRound: [c('bastoni', 5)],
+    briscolaSuit: 'bastoni',
+    calledCard: c('bastoni', 2),
+    callerId: 'p2',
+    partnerId: 'p3',
+    isSoloCall: false,
+    partnerRevealed: false,
+    trickIndex: 2,
+    players,
+    rng: () => 0.1,
+  });
+  assert.ok(chiamo);
+  assert.equal(chiamo.botId, 'p2');
+  assert.equal(chiamo.reason, 'caller_calls_partner');
+  assert.equal(chiamo.reaction.text, 'Chiamo!');
+
+  // Never emits Chiamo! if solo call
+  const noSoloChiamo = evaluateBriscolaBotPlayReaction({
+    tableTrick: [{ playerId: 'p2', card: c('bastoni', 5) }],
+    playedInRound: [c('bastoni', 5)],
+    briscolaSuit: 'bastoni',
+    calledCard: c('bastoni', 2),
+    callerId: 'p2',
+    partnerId: null,
+    isSoloCall: true,
+    partnerRevealed: false,
+    trickIndex: 2,
+    players,
+    rng: () => 0.1,
+  });
+  assert.equal(noSoloChiamo, null);
+
+  // 2) Commanding trump Ace asks teammate behind -> Carico!
+  const carico = evaluateBriscolaBotPlayReaction({
+    tableTrick: [{ playerId: 'p4', card: c('bastoni', 1) }],
+    playedInRound: [c('bastoni', 1)],
+    briscolaSuit: 'bastoni',
+    calledCard: c('bastoni', 2),
+    callerId: 'p2',
+    partnerId: 'p3',
+    isSoloCall: false,
+    partnerRevealed: true,
+    trickIndex: 1,
+    players,
+    rng: () => 0.1,
+  });
+  assert.ok(carico);
+  assert.equal(carico.botId, 'p4');
+  assert.equal(carico.reason, 'ask_teammate_carico');
+  assert.equal(carico.reaction.text, 'Carico!');
+
+  // 3) Defender puts a carico pre-reveal -> Fallo cascà!
+  const falloCasca = evaluateBriscolaBotPlayReaction({
+    tableTrick: [{ playerId: 'p4', card: c('coppe', 1) }],
+    playedInRound: [c('coppe', 1)],
+    briscolaSuit: 'bastoni',
+    calledCard: c('bastoni', 2),
+    callerId: 'p2',
+    partnerId: 'p3',
+    isSoloCall: false,
+    partnerRevealed: false,
+    trickIndex: 1,
+    players,
+    rng: () => 0.9, // won't trigger Carico! (0.42), let's pass specific seq below
+  });
+  assert.equal(falloCasca, null);
+  let step = 0;
+  const falloCascaPicked = evaluateBriscolaBotPlayReaction({
+    tableTrick: [{ playerId: 'p4', card: c('coppe', 1) }],
+    playedInRound: [c('coppe', 1)],
+    briscolaSuit: 'bastoni',
+    calledCard: c('bastoni', 2),
+    callerId: 'p2',
+    partnerId: 'p3',
+    isSoloCall: false,
+    partnerRevealed: false,
+    trickIndex: 1,
+    players,
+    rng: () => (step++ === 0 ? 0.9 : 0.1),
+  });
+  assert.ok(falloCascaPicked);
+  assert.equal(falloCascaPicked.botId, 'p4');
+  assert.equal(falloCascaPicked.reason, 'pressure_secret_partner');
+  assert.equal(falloCascaPicked.reaction.text, 'Fallo cascà!');
+
+  // Secret partner (p3) does NOT emit Fallo cascà!
+  const partnerNoFallo = evaluateBriscolaBotPlayReaction({
+    tableTrick: [{ playerId: 'p3', card: c('coppe', 10) }],
+    playedInRound: [c('coppe', 10)],
+    briscolaSuit: 'bastoni',
+    calledCard: c('bastoni', 2),
+    callerId: 'p2',
+    partnerId: 'p3',
+    isSoloCall: false,
+    partnerRevealed: false,
+    trickIndex: 1,
+    players,
+    rng: () => 0.1,
+  });
+  assert.equal(partnerNoFallo, null);
 });
