@@ -1218,5 +1218,53 @@ test('solveBiscaExact2Card finds exact Asso di Denari outcome on a 2-card 4p end
   assert.ok(Number.isFinite(val) && val >= 14, `Expected exact-bid positive score, got ${val}`);
 });
 
+test('principiante never self-sabotages on last seat when already full or forced to win all remaining tricks', () => {
+  // Already full (decl=0, won=0), last to play on a 4p trick: must ALWAYS play a losing card!
+  for (let roundIdx = 0; roundIdx < 40; roundIdx++) {
+    const fullMatch = buildDifficileMatch({
+      rules: { ...DEFAULT_BISCA_RULES, botDifficulty: 'principiante', initialCards: 3, initialLives: 3, botPersonalities: false },
+      roundIndex: roundIdx,
+      turnIndex: 3,
+      leadPlayerIndex: 0,
+      playedInRound: [
+        { id: 'coppe-7', suit: 'coppe', rank: 7 },
+        { id: 'spade-8', suit: 'spade', rank: 8 },
+        { id: 'bastoni-9', suit: 'bastoni', rank: 9 },
+      ],
+      tableTrick: [
+        { playerId: 'p1', card: { id: 'coppe-7', suit: 'coppe', rank: 7 } },
+        { playerId: 'p2', card: { id: 'spade-8', suit: 'spade', rank: 8 } },
+        { playerId: 'p3', card: { id: 'bastoni-9', suit: 'bastoni', rank: 9 } },
+      ],
+      players: [
+        { id: 'p1', name: 'P1', isBot: true, lives: 3, eliminated: false, declaration: 1, tricksWon: 0, hand: [{ id: 'coppe-2', suit: 'coppe', rank: 2 }, { id: 'spade-2', suit: 'spade', rank: 2 }] },
+        { id: 'p2', name: 'P2', isBot: true, lives: 3, eliminated: false, declaration: 1, tricksWon: 0, hand: [{ id: 'coppe-3', suit: 'coppe', rank: 3 }, { id: 'spade-3', suit: 'spade', rank: 3 }] },
+        { id: 'p3', name: 'P3', isBot: true, lives: 3, eliminated: false, declaration: 1, tricksWon: 0, hand: [{ id: 'coppe-4', suit: 'coppe', rank: 4 }, { id: 'spade-4', suit: 'spade', rank: 4 }] },
+        {
+          id: 'bot-4', name: 'Bot4', isBot: true, lives: 3, eliminated: false, declaration: 0, tricksWon: 0,
+          hand: [
+            { id: 'denari-10', suit: 'denari', rank: 10 },
+            { id: 'denari-9', suit: 'denari', rank: 9 },
+            { id: 'bastoni-2', suit: 'bastoni', rank: 2 },
+          ],
+        },
+      ],
+    });
+    const pickFull = chooseSmartBotPlay(fullMatch, 'bot-4');
+    assert.equal(pickFull.cardId, 'bastoni-2', `Round ${roundIdx}: full beginner must duck with bastoni-2`);
+
+    // Must win all remaining (decl=3, won=0, handLen=3): must ALWAYS beat coppe-7!
+    const needAllMatch: BiscaMatchState = {
+      ...fullMatch,
+      players: fullMatch.players.map((p) => (p.id === 'bot-4' ? { ...p, declaration: 3, tricksWon: 0 } : p)),
+    };
+    const pickNeed = chooseSmartBotPlay(needAllMatch, 'bot-4');
+    assert.ok(
+      pickNeed.cardId === 'denari-9' || pickNeed.cardId === 'denari-10',
+      `Round ${roundIdx}: must-win-all beginner must win, got ${pickNeed.cardId}`
+    );
+  }
+});
+
 
 

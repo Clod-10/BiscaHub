@@ -1722,12 +1722,16 @@ function choosePrincipiantePlay(
   }
   const hasHighBastoni = myHandFast.some((c) => c.suitIdx === BASTONI_SUIT_IDX && c.power > 7);
   const hasPersonalities = traits.personalityId !== 'neutral';
+  const isLastToAct = state.tableTrick.length >= state.players.length - 1;
+  const canDuckInLeadSuit =
+    Boolean(trick) &&
+    legalFast.some((c) => c.suitIdx === trick!.leadSuitIdx && c.power < trick!.winningPower);
 
   let best = legalFast[0];
   let bestScore = Infinity;
 
   for (const fc of legalFast) {
-    let penalty = rng() * 21.0; // casual beginner noise calibrated to ~1000 ELO
+    let penalty = rng() * 34.0; // casual beginner noise calibrated while keeping all Asso/duck guardrails
 
     if (!trick) {
       // Casual lead: mildly prefers lower cards, unaware of advanced hunting/Sciacquone
@@ -1748,8 +1752,8 @@ function choosePrincipiantePlay(
         }
       }
     } else if (fc.suitIdx !== trick.leadSuitIdx) {
-      // Discard: notices Asso di Bastoni most of the time, otherwise loosely sheds higher cards
-      penalty -= fc.isAssoBastoni ? 12.0 : fc.power * 0.35 + fc.thirds * 0.25;
+      // Discard: ALWAYS dumps Asso di Bastoni when void; otherwise loosely sheds higher cards
+      penalty -= fc.isAssoBastoni ? 120.0 : fc.power * 0.35 + fc.thirds * 0.25;
       if (hasPersonalities) {
         penalty -= fc.power * traits.proactiveShedBias * 0.12;
         if (trick.winningPlayerIdx === worstOpponentIdx && fc.thirds > 0) {
@@ -1757,16 +1761,22 @@ function choosePrincipiantePlay(
         }
       }
     } else {
-      // Follow suit: loosely tries to duck when points are visible on table
+      // Follow suit: never captures Asso di Bastoni or >=1pt last-seat tricks when able to duck
       const beats = fc.power > trick.winningPower;
       if (beats) {
-        penalty += 2.8 + (trick.hasAssoBastoni ? 7.8 : trick.trickThirds * 0.35);
-        if (fc.isAssoBastoni) penalty += 7.5;
+        if (canDuckInLeadSuit && (trick.hasAssoBastoni || fc.isAssoBastoni)) {
+          penalty += 120.0;
+        } else if (canDuckInLeadSuit && isLastToAct && trick.trickThirds >= 3) {
+          penalty += 40.0;
+        } else {
+          penalty += 2.8 + (trick.hasAssoBastoni ? 7.8 : trick.trickThirds * 0.35);
+          if (fc.isAssoBastoni) penalty += 7.5;
+        }
         if (hasPersonalities) {
           penalty += (traits.defensiveGuardBias - 1) * 1.2 - traits.proactiveShedBias * 0.35;
         }
       } else {
-        penalty -= fc.isAssoBastoni ? 10.0 : 1.1;
+        penalty -= fc.isAssoBastoni ? 120.0 : 1.1;
       }
     }
 

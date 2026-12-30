@@ -489,3 +489,62 @@ test('principiante and intermedio defenders never gift carichi to a winning call
   }
   assert.equal(partnerFed, true, 'Secret partner should still be allowed to feed a carico onto caller trump Ace');
 });
+
+test('principiante and intermedio never overcut own safe ally, always capture 15+pt pots on last seat, and intermedio feeds ally', () => {
+  const base = createBriscolaMatch(makePlayers(), { allowSelfCall: false }, makeSeededRng(404));
+
+  // Last seat, revealed partner p2 already winning with bastoni-9 (trump): p1 holds bastoni-1, coppe-1, coppe-4
+  const allyWinningLast: BriscolaMatchState = {
+    ...base,
+    phase: 'PLAYING',
+    trickIndex: 3,
+    callerId: 'p1',
+    partnerId: 'p2',
+    isSoloCall: false,
+    partnerRevealed: true,
+    auctionBid: 70,
+    calledCard: c('bastoni', 9),
+    briscolaSuit: 'bastoni',
+    tableTrick: [
+      { playerId: 'p2', card: c('bastoni', 9) },
+      { playerId: 'p3', card: c('coppe', 2) },
+      { playerId: 'p4', card: c('spade', 4) },
+      { playerId: 'p5', card: c('denari', 2) },
+    ],
+    playedInRound: [c('bastoni', 9), c('coppe', 2), c('spade', 4), c('denari', 2)],
+    players: base.players.map((p, i) =>
+      i === 0 ? { ...p, hand: [c('bastoni', 1), c('coppe', 1), c('coppe', 4), c('spade', 5)] } : p
+    ),
+  };
+
+  for (const diff of ['principiante', 'intermedio'] as BotDifficulty[]) {
+    for (let i = 0; i < 40; i++) {
+      const pick = chooseBriscolaBotPlay(allyWinningLast, 'p1', diff, makeSeededRng(6000 + i));
+      assert.notEqual(pick.id, 'bastoni-1', `${diff} must never overcut safe ally with trump`);
+      if (diff === 'intermedio') {
+        assert.equal(pick.id, 'coppe-1', 'intermedio must feed non-trump carico to safe winning ally on last seat');
+      }
+    }
+  }
+
+  // Last seat, enemy p3 winning a 21pt trick (coppe-1 + coppe-3): p1 holds bastoni-2, spade-4, denari-5
+  const enemyBigPotLast: BriscolaMatchState = {
+    ...allyWinningLast,
+    tableTrick: [
+      { playerId: 'p3', card: c('coppe', 1) },
+      { playerId: 'p2', card: c('coppe', 4) },
+      { playerId: 'p4', card: c('coppe', 3) },
+      { playerId: 'p5', card: c('spade', 2) },
+    ],
+    playedInRound: [c('coppe', 1), c('coppe', 4), c('coppe', 3), c('spade', 2)],
+    players: base.players.map((p, i) =>
+      i === 0 ? { ...p, hand: [c('bastoni', 2), c('spade', 4), c('denari', 5)] } : p
+    ),
+  };
+  for (const diff of ['principiante', 'intermedio'] as BotDifficulty[]) {
+    for (let i = 0; i < 40; i++) {
+      const pick = chooseBriscolaBotPlay(enemyBigPotLast, 'p1', diff, makeSeededRng(7000 + i));
+      assert.equal(pick.id, 'bastoni-2', `${diff} must cut 21pt enemy pot on last seat`);
+    }
+  }
+});

@@ -1008,9 +1008,9 @@ export function chooseBriscolaBotAuctionAction(
     maxBid = Math.round(bestHeuristic.safeMaxBid + biasOverbid + traits.auctionBidBias * 0.6 + noise);
   } else if (difficulty === 'intermedio') {
     // Intermedio: decent heuristic with moderate overbid/noise
-    const noise = (rng() - 0.5) * 20;
+    const noise = (rng() - 0.5) * 26;
     maxBid = Math.round(
-      bestHeuristic.safeMaxBid + 9.8 + traits.auctionBidBias + scoreboardShift * 0.45 + noise
+      bestHeuristic.safeMaxBid + 11.2 + traits.auctionBidBias + scoreboardShift * 0.45 + noise
     );
   } else {
     // Difficile: skip MC if hand is clearly too weak for bounds.minBid (fast early pass!)
@@ -1675,41 +1675,80 @@ function simulateWorldFromMove(params: {
 // MAIN CARD PLAY ENTRYPOINT (3 TIERS + MAESTRO PLACEHOLDER)
 // ============================================================================
 
-function filterNonGiftCandidatesForLowTier(
+function evaluateLowTierSafeContext(
   state: BriscolaMatchState,
   knowledge: BriscolaPublicKnowledge,
   hand: readonly CardInstance[]
-): readonly CardInstance[] {
-  if (hand.length <= 1) return hand;
-
+): {
+  candidates: readonly CardInstance[];
+  isLast: boolean;
+  ptsOnTable: number;
+  probWinnerTeammate: number;
+  winnerIsSafeTeammate: boolean;
+} {
   const { viewerId, briscolaSuit, belief, unseenTrumps } = knowledge;
   const trick = state.tableTrick;
+  const isLast = trick.length === BRISCOLA_PLAYER_COUNT - 1;
+  const ptsOnTable = trick.length > 0 ? getBriscolaTrickPoints(trick) : 0;
+
+  if (hand.length <= 1) {
+    return {
+      candidates: hand,
+      isLast,
+      ptsOnTable,
+      probWinnerTeammate: trick.length > 0
+        ? belief.teammateProbByPlayerId[resolveBriscolaTrickWinner(trick, briscolaSuit).playerId] ?? 0
+        : 0,
+      winnerIsSafeTeammate: false,
+    };
+  }
 
   // When leading: avoid leading a bare off-suit carico while trumps are still unseen
   if (trick.length === 0) {
+    let candidates: readonly CardInstance[] = hand;
     if (unseenTrumps.length > 0) {
       const safeLeads = hand.filter(
         (card) => !(card.suit !== briscolaSuit && isBriscolaCarico(card))
       );
-      if (safeLeads.length > 0) return safeLeads;
+      if (safeLeads.length > 0) candidates = safeLeads;
     }
-    return hand;
+    return {
+      candidates,
+      isLast: false,
+      ptsOnTable: 0,
+      probWinnerTeammate: 0,
+      winnerIsSafeTeammate: false,
+    };
   }
 
-  // When following: never throw a losing carico onto an enemy or uncertain trick
   const winnerBefore = resolveBriscolaTrickWinner(trick, briscolaSuit);
   const probWinnerTeammate = belief.teammateProbByPlayerId[winnerBefore.playerId] ?? 0;
-  const isLast = trick.length === BRISCOLA_PLAYER_COUNT - 1;
   const winnerIsSafeTeammate =
     probWinnerTeammate >= 0.75 &&
     (isLast ||
       (winnerBefore.card.suit === briscolaSuit &&
         (winnerBefore.card.rank === 1 || winnerBefore.card.rank === 3)));
 
+  // If teammate is safely winning: never overcut own teammate with a trump!
   if (winnerIsSafeTeammate) {
-    return hand;
+    const nonOvercuts = hand.filter((card) => {
+      if (card.suit !== briscolaSuit) return true;
+      const winnerAfter = resolveBriscolaTrickWinner(
+        [...trick, { playerId: viewerId, card }],
+        briscolaSuit
+      );
+      return winnerAfter.playerId !== viewerId;
+    });
+    return {
+      candidates: nonOvercuts.length > 0 ? nonOvercuts : hand,
+      isLast,
+      ptsOnTable,
+      probWinnerTeammate,
+      winnerIsSafeTeammate,
+    };
   }
 
+  // When following an enemy or uncertain trick: never throw a losing carico!
   const safeCards = hand.filter((card) => {
     if (!isBriscolaCarico(card)) return true;
     const winnerAfter = resolveBriscolaTrickWinner(
@@ -1719,7 +1758,29 @@ function filterNonGiftCandidatesForLowTier(
     return winnerAfter.playerId === viewerId;
   });
 
-  return safeCards.length > 0 ? safeCards : hand;
+  return {
+    candidates: safeCards.length > 0 ? safeCards : hand,
+    isLast,
+    ptsOnTable,
+    probWinnerTeammate,
+    winnerIsSafeTeammate,
+  };
+}
+
+function pickCheapestWinningCard(
+  winningCards: readonly CardInstance[],
+  briscolaSuit: EngineSuit
+): CardInstance {
+  return [...winningCards].sort((a, b) => {
+    const aTrump = a.suit === briscolaSuit ? 1 : 0;
+    const bTrump = b.suit === briscolaSuit ? 1 : 0;
+    if (aTrump !== bTrump) return aTrump - bTrump;
+    if (aTrump === 0) {
+      // Non-trump winning card: prefer taking with highest non-trump points
+      return getBriscolaCardPoints(b) - getBriscolaCardPoints(a);
+    }
+    return getBriscolaRankPower(a.rank) - getBriscolaRankPower(b.rank);
+  })[0];
 }
 
 /**
@@ -1746,51 +1807,115 @@ export function chooseBriscolaBotPlay(
   }
   const traits = getBriscolaPersonalityTraits(actor.name, state.rules.botPersonalities);
 
-  // Principiante (~1000 ELO): weak belief and clumsy play, but never gifts carichi to the caller
+  // Principiante (~1000 ELO): no carico gifts, no overcutting safe allies, captures 14+pt pots
+  // on last seat, and feeds allies most of the time, with weak noisy mid-trick judgment.
   if (difficulty === 'principiante') {
     const knowledge = buildBriscolaPublicKnowledge(state, playerId, 0.0);
-    const candidates = filterNonGiftCandidatesForLowTier(state, knowledge, actor.hand);
+    const ctx = evaluateLowTierSafeContext(state, knowledge, actor.hand);
+    const { candidates, isLast, ptsOnTable, probWinnerTeammate, winnerIsSafeTeammate } = ctx;
     if (candidates.length === 1) {
       return candidates[0];
     }
-    const { briscolaSuit } = knowledge;
-    const ptsOnTable = getBriscolaTrickPoints(state.tableTrick);
-    // Realistic rookie mistake: needlessly wasting a non-carico trump on an empty/tiny trick
-    if (state.tableTrick.length > 0 && ptsOnTable <= 4 && rng() < 0.28) {
-      const lowTrumps = candidates.filter(
-        (c) => c.suit === briscolaSuit && !isBriscolaCarico(c)
-      );
-      if (lowTrumps.length > 0) {
-        return lowTrumps[Math.floor(rng() * lowTrumps.length)];
-      }
-    }
-    // Realistic rookie mistake: leading a non-carico trump unnecessarily
-    if (state.tableTrick.length === 0 && rng() < 0.22) {
-      const lowTrumps = candidates.filter(
-        (c) => c.suit === briscolaSuit && !isBriscolaCarico(c)
-      );
-      if (lowTrumps.length > 0) {
-        return lowTrumps[Math.floor(rng() * lowTrumps.length)];
-      }
-    }
-    return candidates[Math.floor(rng() * candidates.length)];
-  }
 
-  // Intermedio (~1500 ELO): imperfect heuristic + weak Bayesian belief, never gifts carichi
-  if (difficulty === 'intermedio') {
-    const knowledge = buildBriscolaPublicKnowledge(state, playerId, 0.12);
-    const candidates = filterNonGiftCandidatesForLowTier(state, knowledge, actor.hand);
-    if (candidates.length === 1) {
-      return candidates[0];
+    if (isLast && state.tableTrick.length > 0) {
+      if (probWinnerTeammate === 0 && ptsOnTable >= 14) {
+        const winningCards = candidates.filter((card) => {
+          const wa = resolveBriscolaTrickWinner(
+            [...state.tableTrick, { playerId, card }],
+            knowledge.briscolaSuit
+          );
+          return wa.playerId === playerId;
+        });
+        if (winningCards.length > 0) {
+          const nonTrumpWins = winningCards.filter((c) => c.suit !== knowledge.briscolaSuit);
+          if (nonTrumpWins.length > 0) {
+            return pickCheapestWinningCard(nonTrumpWins, knowledge.briscolaSuit);
+          }
+          return rng() < 0.6
+            ? pickCheapestWinningCard(winningCards, knowledge.briscolaSuit)
+            : winningCards[Math.floor(rng() * winningCards.length)];
+        }
+      }
+
+      if (winnerIsSafeTeammate) {
+        const feedCarichi = candidates.filter((card) => {
+          if (card.suit === knowledge.briscolaSuit || !isBriscolaCarico(card)) return false;
+          const wa = resolveBriscolaTrickWinner(
+            [...state.tableTrick, { playerId, card }],
+            knowledge.briscolaSuit
+          );
+          return wa.playerId !== playerId;
+        });
+        if (
+          feedCarichi.length > 0 &&
+          (ptsOnTable >= 4 || knowledge.belief.selfRole === 'partner' || rng() < 0.85)
+        ) {
+          return [...feedCarichi].sort(
+            (a, b) => getBriscolaCardPoints(b) - getBriscolaCardPoints(a)
+          )[0];
+        }
+      }
     }
-    if (rng() < 0.75) {
-      return candidates[Math.floor(rng() * candidates.length)];
-    }
+
     let bestCard = candidates[0];
     let bestScore = -Infinity;
     for (const card of candidates) {
       const h = scoreBriscolaCardHeuristic({ state, knowledge, card, traits });
-      const score = h * 0.10 + (rng() - 0.5) * (30 + traits.closeCallVariance * 4);
+      const score = h * 0.06 + (rng() - 0.5) * 36;
+      if (score > bestScore) {
+        bestScore = score;
+        bestCard = card;
+      }
+    }
+    return bestCard;
+  }
+
+  // Intermedio (~1500 ELO): genuine club-player heuristic with weak Bayesian belief,
+  // zero carico gifts, zero ally overcuts, reliable last-seat captures & feeds (no PIMC/MC).
+  if (difficulty === 'intermedio') {
+    const knowledge = buildBriscolaPublicKnowledge(state, playerId, 0.16);
+    const ctx = evaluateLowTierSafeContext(state, knowledge, actor.hand);
+    const { candidates, isLast, ptsOnTable, probWinnerTeammate, winnerIsSafeTeammate } = ctx;
+    if (candidates.length === 1) {
+      return candidates[0];
+    }
+
+    if (isLast && state.tableTrick.length > 0) {
+      if (probWinnerTeammate === 0 && ptsOnTable >= 14) {
+        const winningCards = candidates.filter((card) => {
+          const wa = resolveBriscolaTrickWinner(
+            [...state.tableTrick, { playerId, card }],
+            knowledge.briscolaSuit
+          );
+          return wa.playerId === playerId;
+        });
+        if (winningCards.length > 0) {
+          return pickCheapestWinningCard(winningCards, knowledge.briscolaSuit);
+        }
+      }
+
+      if (winnerIsSafeTeammate) {
+        const feedCarichi = candidates.filter((card) => {
+          if (card.suit === knowledge.briscolaSuit || !isBriscolaCarico(card)) return false;
+          const wa = resolveBriscolaTrickWinner(
+            [...state.tableTrick, { playerId, card }],
+            knowledge.briscolaSuit
+          );
+          return wa.playerId !== playerId;
+        });
+        if (feedCarichi.length > 0) {
+          return [...feedCarichi].sort(
+            (a, b) => getBriscolaCardPoints(b) - getBriscolaCardPoints(a)
+          )[0];
+        }
+      }
+    }
+
+    let bestCard = candidates[0];
+    let bestScore = -Infinity;
+    for (const card of candidates) {
+      const h = scoreBriscolaCardHeuristic({ state, knowledge, card, traits });
+      const score = h * 0.35 + (rng() - 0.5) * (30 + traits.closeCallVariance * 3.5);
       if (score > bestScore) {
         bestScore = score;
         bestCard = card;

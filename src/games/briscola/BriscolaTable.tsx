@@ -2648,13 +2648,13 @@ export const BriscolaTable: React.FC<BriscolaTableProps> = ({
                         }`}
                       >
                         <div className="flex items-center justify-between gap-1.5">
-                          <div className="flex items-center gap-1.5 min-w-0">
+                          <div className="flex items-center gap-1 sm:gap-1.5 min-w-0 flex-1 overflow-hidden">
                             {isOnline && !opp.isBot && (
                               <OnlineStatusDot isOnline={isOppOnline} compact />
                             )}
                             {opp.isBot && isOnline && <SeatBotBadge />}
                             <span
-                              className={`font-semibold truncate ${
+                              className={`min-w-0 font-semibold truncate ${
                                 !opp.isBot && creatorUidSet.has(opp.id)
                                   ? 'text-[#f5d078]'
                                   : isTurn
@@ -2693,31 +2693,37 @@ export const BriscolaTable: React.FC<BriscolaTableProps> = ({
                                   size="xs"
                                 />
                               ))}
-                            {isOppCaller && (
-                              <span
-                                data-testid={`opp-role-caller-${opp.id}`}
-                                className="inline-flex items-center rounded px-1 sm:px-1.5 py-[1px] text-[8.5px] sm:text-[10px] font-bold border bg-[#271b0d] border-[#d4a74a]/60 text-[#f5d078] shrink-0 leading-none"
-                              >
-                                {isOppRevealedSolo ? (
-                                  '1vsALL'
-                                ) : (
-                                  <>
-                                    <span className="sm:hidden">Chiam.</span>
-                                    <span className="hidden sm:inline">Chiamante</span>
-                                  </>
-                                )}
-                              </span>
-                            )}
-                            {isOppPublicPartner && (
-                              <span
-                                data-testid={`opp-role-partner-${opp.id}`}
-                                className="inline-flex items-center rounded px-1 sm:px-1.5 py-[1px] text-[8.5px] sm:text-[10px] font-bold border bg-[#271b0d] border-[#d4a74a]/60 text-[#f5d078] shrink-0 leading-none"
-                              >
-                                Socio
-                              </span>
-                            )}
                           </div>
-                          {isDealer && <DealerCompassBadge />}
+                          {match.phase === 'AUCTION' && isDealer && <DealerCompassBadge />}
+                          {isOppCaller && (
+                            <span
+                              data-testid={`opp-role-caller-${opp.id}`}
+                              title={isOppRevealedSolo ? '1vsALL' : 'Chiamante'}
+                              className="inline-flex items-center justify-center rounded px-1.5 py-[1px] text-[9px] sm:text-[10px] font-bold border bg-[#271b0d] border-[#d4a74a]/60 text-[#f5d078] shrink-0 leading-none"
+                            >
+                              {isOppRevealedSolo ? (
+                                <>
+                                  <span className="sm:hidden">1v4</span>
+                                  <span className="hidden sm:inline">1vsALL</span>
+                                </>
+                              ) : (
+                                <>
+                                  <span className="sm:hidden">C</span>
+                                  <span className="hidden sm:inline">Chiamante</span>
+                                </>
+                              )}
+                            </span>
+                          )}
+                          {isOppPublicPartner && (
+                            <span
+                              data-testid={`opp-role-partner-${opp.id}`}
+                              title="Socio"
+                              className="inline-flex items-center justify-center rounded px-1.5 py-[1px] text-[9px] sm:text-[10px] font-bold border bg-[#271b0d] border-[#d4a74a]/60 text-[#f5d078] shrink-0 leading-none"
+                            >
+                              <span className="sm:hidden">S</span>
+                              <span className="hidden sm:inline">Socio</span>
+                            </span>
+                          )}
                         </div>
 
                         <div className="flex items-center justify-between gap-1 sm:gap-2 mt-0.5 sm:mt-1 text-[10px] sm:text-[11px] font-mono-num">
@@ -3514,18 +3520,21 @@ export const BriscolaTable: React.FC<BriscolaTableProps> = ({
                                 : '1vsALL (coperto)'
                               : 'Chiamante'
                           }
-                          className={`inline-flex items-center rounded px-1.5 py-[1px] text-[9px] sm:text-[10px] font-bold border bg-[#271b0d] text-[#f5d078] shrink-0 leading-none ${
+                          className={`inline-flex items-center justify-center rounded px-1.5 py-[1px] text-[9px] sm:text-[10px] font-bold border bg-[#271b0d] text-[#f5d078] shrink-0 leading-none ${
                             viewerKnowsSolo && !match.partnerRevealed
                               ? 'border-dashed border-[#f5d078]/70'
                               : 'border-[#d4a74a]/60'
                           }`}
                         >
                           {viewerKnowsSolo ? (
-                            '1vsALL'
+                            <>
+                              <span className="sm:hidden">1v4</span>
+                              <span className="hidden sm:inline">1vsALL</span>
+                            </>
                           ) : (
                             <>
-                              <span className="min-[390px]:hidden">Chiam.</span>
-                              <span className="hidden min-[390px]:inline">Chiamante</span>
+                              <span className="sm:hidden">C</span>
+                              <span className="hidden sm:inline">Chiamante</span>
                             </>
                           )}
                         </span>
@@ -3534,18 +3543,20 @@ export const BriscolaTable: React.FC<BriscolaTableProps> = ({
                         <span
                           data-testid="human-role-badge"
                           title={match.partnerRevealed ? 'Socio' : 'Socio segreto'}
-                          className={`inline-flex items-center rounded px-1.5 py-[1px] text-[9px] sm:text-[10px] font-bold border bg-[#271b0d] text-[#f5d078] shrink-0 leading-none ${
+                          className={`inline-flex items-center justify-center rounded px-1.5 py-[1px] text-[9px] sm:text-[10px] font-bold border bg-[#271b0d] text-[#f5d078] shrink-0 leading-none ${
                             !match.partnerRevealed
                               ? 'border-dashed border-[#f5d078]/70'
                               : 'border-[#d4a74a]/60'
                           }`}
                         >
-                          Socio
+                          <span className="sm:hidden">S</span>
+                          <span className="hidden sm:inline">Socio</span>
                         </span>
                       )}
-                      {match.players[match.dealerIndex]?.id === humanPlayer.id && (
-                        <DealerCompassBadge showLabel />
-                      )}
+                      {match.phase === 'AUCTION' &&
+                        match.players[match.dealerIndex]?.id === humanPlayer.id && (
+                          <DealerCompassBadge showLabel />
+                        )}
                     </div>
                   </div>
 

@@ -2796,8 +2796,37 @@ export function chooseSmartBotPlay(
     }
     const saturatedPri = remainingOppNeedPri > legal.length;
 
+    const aliveCount = state.players.filter((p) => !p.eliminated).length;
+    const isLastToAct = state.tableTrick.length >= aliveCount - 1;
+
     let chosenCard = sortedPool[0];
-    if (needsTricks) {
+    if (isLastToAct && state.tableTrick.length > 0) {
+      if (!needsTricks) {
+        const losing = sortedPool.filter((c) => cardScore(c, 'max') < currentBestScore);
+        if (losing.length > 0) {
+          chosenCard =
+            simRng() < 0.55
+              ? losing[losing.length - 1]
+              : losing[Math.floor(simRng() * losing.length)];
+        } else if (ace) {
+          return { cardId: ace.id, aceChoice: 'min' };
+        } else {
+          chosenCard = sortedPool[0];
+        }
+      } else {
+        const beating = sortedPool.filter((c) => cardScore(c, 'max') > currentBestScore);
+        if (beating.length > 0) {
+          chosenCard =
+            simRng() < 0.55
+              ? beating[0]
+              : beating[Math.floor(simRng() * beating.length)];
+        } else if (ace) {
+          return { cardId: ace.id, aceChoice: 'max' };
+        } else {
+          chosenCard = sortedPool[0];
+        }
+      }
+    } else if (needsTricks) {
       if (state.tableTrick.length === 0) {
         if (personality && personality.proactiveMidPlayBias >= 0.18 && sortedPool.length >= 3 && simRng() < 0.55) {
           chosenCard = sortedPool[Math.floor(sortedPool.length / 2)];

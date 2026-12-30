@@ -949,3 +949,82 @@ test('chooseTressetteMaestroPlay obeys Trick-0 Bastoni ban when leader held only
   assert.notEqual(chosen.suit, 'bastoni');
   assert.doesNotThrow(() => playTressetteCard(trick0BastoniLead, 'p8', chosen.id));
 });
+
+test('principiante Tressette always dumps Asso di Bastoni when void and ducks Asso di Bastoni or >=1pt last-seat tricks', () => {
+  const base = createTressetteMatch(
+    makePlayers(4),
+    { targetScore: 71, botDifficulty: 'principiante', botPersonalities: false },
+    makeSeededRng(912)
+  );
+
+  // Void in coppe, holding bastoni-1 -> MUST ALWAYS dump bastoni-1
+  const voidState: TressetteMatchState = {
+    ...base,
+    trickIndex: 2,
+    turnIndex: 1,
+    phase: 'PLAYING',
+    tableTrick: [{ playerId: 'p1', card: c('coppe', 7) }],
+    playedInRound: [c('coppe', 7)],
+    players: base.players.map((p, i) =>
+      i === 1
+        ? { ...p, hand: [c('bastoni', 1), c('spade', 4), c('denari', 5), c('denari', 6)] }
+        : p
+    ),
+  };
+  for (let i = 0; i < 60; i++) {
+    assert.equal(
+      chooseTressetteBotPlay(voidState, 'p2', 'principiante', makeSeededRng(3000 + i)).id,
+      'bastoni-1'
+    );
+  }
+
+  // Last seat following bastoni with bastoni-1 on table -> MUST duck with bastoni-4, never take with bastoni-3!
+  const duckAssoState: TressetteMatchState = {
+    ...base,
+    trickIndex: 2,
+    turnIndex: 3,
+    phase: 'PLAYING',
+    tableTrick: [
+      { playerId: 'p1', card: c('bastoni', 7) },
+      { playerId: 'p2', card: c('bastoni', 1) },
+      { playerId: 'p3', card: c('bastoni', 6) },
+    ],
+    playedInRound: [c('bastoni', 7), c('bastoni', 1), c('bastoni', 6)],
+    players: base.players.map((p, i) =>
+      i === 3
+        ? { ...p, hand: [c('bastoni', 3), c('bastoni', 4), c('coppe', 5)] }
+        : p
+    ),
+  };
+  for (let i = 0; i < 60; i++) {
+    assert.equal(
+      chooseTressetteBotPlay(duckAssoState, 'p4', 'principiante', makeSeededRng(4000 + i)).id,
+      'bastoni-4'
+    );
+  }
+
+  // Last seat following coppe on a >=1pt trick (coppe-1 on table) -> MUST duck with coppe-4, never take with coppe-3!
+  const duckPtState: TressetteMatchState = {
+    ...base,
+    trickIndex: 2,
+    turnIndex: 3,
+    phase: 'PLAYING',
+    tableTrick: [
+      { playerId: 'p1', card: c('coppe', 7) },
+      { playerId: 'p2', card: c('coppe', 1) },
+      { playerId: 'p3', card: c('coppe', 6) },
+    ],
+    playedInRound: [c('coppe', 7), c('coppe', 1), c('coppe', 6)],
+    players: base.players.map((p, i) =>
+      i === 3
+        ? { ...p, hand: [c('coppe', 3), c('coppe', 4), c('spade', 5)] }
+        : p
+    ),
+  };
+  for (let i = 0; i < 60; i++) {
+    assert.equal(
+      chooseTressetteBotPlay(duckPtState, 'p4', 'principiante', makeSeededRng(5000 + i)).id,
+      'coppe-4'
+    );
+  }
+});
