@@ -97,7 +97,7 @@ export const LaunchSplash: React.FC<LaunchSplashProps> = ({ onDone }) => {
       />
 
       {/* Centerpiece medallion with rotating compass halo */}
-      <div className="relative flex flex-col items-center justify-center gap-6 px-6">
+      <div className="relative flex flex-col items-center justify-center gap-5 sm:gap-6 px-4 sm:px-6">
         <div className="relative flex items-center justify-center w-56 h-56 sm:w-64 sm:h-64 animate-splash-emblem">
           {/* Rotating dashed compass halo */}
           <svg
@@ -148,11 +148,34 @@ export const LaunchSplash: React.FC<LaunchSplashProps> = ({ onDone }) => {
         </div>
 
         {/* Title lockup */}
-        <div className="text-center space-y-1.5 animate-splash-text">
-          <div className="font-display text-3xl sm:text-4xl font-bold tracking-[0.14em] text-[#fdf8ec]">
-            BISCAHUB
+        <div className="text-center flex flex-col items-center animate-splash-text">
+          <div className="font-display font-bold">
+            <span className="homepage-title-lockup">
+              <span aria-hidden="true" className="homepage-title-aura" />
+              <span className="relative inline-block text-[2.45rem] min-[390px]:text-[2.85rem] sm:text-[3.85rem] leading-[1.02] tracking-[0.055em]">
+                <span aria-hidden="true" className="homepage-title-extrude">
+                  BiscaHub
+                </span>
+                <span className="homepage-title-brand">
+                  BiscaHub
+                </span>
+                <span aria-hidden="true" className="splash-title-sheen">
+                  BiscaHub
+                </span>
+              </span>
+              <span
+                aria-hidden="true"
+                className="mt-2 sm:mt-2.5 w-[88%] flex items-center justify-center gap-2 animate-splash-divider"
+              >
+                <span className="h-[1px] flex-1 bg-gradient-to-r from-transparent via-[#d4a74a]/80 to-[#f5d078]" />
+                <span className="text-[9px] sm:text-[10px] leading-none text-[#f5d078] drop-shadow-[0_0_6px_rgba(245,208,120,0.65)]">
+                  ◆
+                </span>
+                <span className="h-[1px] flex-1 bg-gradient-to-l from-transparent via-[#d4a74a]/80 to-[#f5d078]" />
+              </span>
+            </span>
           </div>
-          <div className="font-mono-num text-[10px] sm:text-xs uppercase tracking-[0.26em] text-[#d4a74a]">
+          <div className="mt-2 sm:mt-2.5 font-mono-num text-[10px] sm:text-xs uppercase tracking-[0.26em] text-[#e6c57a]/90 drop-shadow-[0_1px_6px_rgba(0,0,0,0.85)]">
             Pirates of the Technopole
           </div>
         </div>
