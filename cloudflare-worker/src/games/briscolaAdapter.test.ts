@@ -742,12 +742,17 @@ describe('briscolaServerAdapter & online Briscola a 5', () => {
       nowMs: t0 + 100,
     });
     const m = state.match as BriscolaMatchState;
-    // Set up a guaranteed waiting/acting `Carica!` or `Chiamo!` scenario on bot turn 0:
-    const bot0 = m.players[1];
+    // Disable bot personalities so chatter rate is deterministic regardless of shuffled roster
+    m.rules.botPersonalities = false;
+    // Select actual bot seats after start_match shuffles the seating order
+    const botIdx = m.players.findIndex((p) => p.isBot);
+    const partnerIdx = m.players.findIndex((p, idx) => idx !== botIdx && p.isBot);
+    assert.ok(botIdx >= 0 && partnerIdx >= 0);
+    const bot0 = m.players[botIdx];
     m.phase = 'PLAYING';
-    m.turnIndex = 1;
+    m.turnIndex = botIdx;
     m.callerId = bot0.id;
-    m.partnerId = m.players[2].id;
+    m.partnerId = m.players[partnerIdx].id;
     m.isSoloCall = false;
     m.partnerRevealed = true;
     m.auctionBid = 70;
@@ -755,18 +760,28 @@ describe('briscolaServerAdapter & online Briscola a 5', () => {
     m.calledCard = { id: 'bastoni-2', suit: 'bastoni', rank: 2 };
     m.playedInRound = [];
     m.tableTrick = [];
-    // Give bot0 bastoni-1 (Asso di briscola) & a liscio, so either Chiamo! or Carica! fires probabilistically
-    m.players[1].hand = [
-      { id: 'bastoni-1', suit: 'bastoni', rank: 1 },
-      { id: 'bastoni-5', suit: 'bastoni', rank: 5 },
+    // Give bot0 bastoni-1 (Asso di briscola) & a liscio, so either Chiamo! or Carica! fires deterministically
+    const otherHands = [
+      [{ id: 'spade-4', suit: 'spade' as const, rank: 4 as const }, { id: 'denari-4', suit: 'denari' as const, rank: 4 as const }],
+      [{ id: 'spade-5', suit: 'spade' as const, rank: 5 as const }, { id: 'denari-5', suit: 'denari' as const, rank: 5 as const }],
+      [{ id: 'spade-6', suit: 'spade' as const, rank: 6 as const }, { id: 'denari-6', suit: 'denari' as const, rank: 6 as const }],
     ];
-    m.players[2].hand = [
-      { id: 'bastoni-2', suit: 'bastoni', rank: 2 },
-      { id: 'coppe-4', suit: 'coppe', rank: 4 },
-    ];
-    m.players[3].hand = [{ id: 'spade-4', suit: 'spade', rank: 4 }, { id: 'denari-4', suit: 'denari', rank: 4 }];
-    m.players[4].hand = [{ id: 'spade-5', suit: 'spade', rank: 5 }, { id: 'denari-5', suit: 'denari', rank: 5 }];
-    m.players[0].hand = [{ id: 'spade-6', suit: 'spade', rank: 6 }, { id: 'denari-6', suit: 'denari', rank: 6 }];
+    let otherCursor = 0;
+    for (let i = 0; i < m.players.length; i++) {
+      if (i === botIdx) {
+        m.players[i].hand = [
+          { id: 'bastoni-1', suit: 'bastoni', rank: 1 },
+          { id: 'bastoni-5', suit: 'bastoni', rank: 5 },
+        ];
+      } else if (i === partnerIdx) {
+        m.players[i].hand = [
+          { id: 'bastoni-2', suit: 'bastoni', rank: 2 },
+          { id: 'coppe-4', suit: 'coppe', rank: 4 },
+        ];
+      } else {
+        m.players[i].hand = otherHands[otherCursor++];
+      }
+    }
 
     let paused = false;
     const origRandom = Math.random;
