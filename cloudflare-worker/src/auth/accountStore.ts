@@ -185,8 +185,8 @@ function toAuthUserSummary(
     ...(titleCode ? { titleCode } : {}),
     ...(hasPerGameTitles ? { titlesByGame } : {}),
     ...(avatarId ? { avatarId } : {}),
-    avatarChangesRemaining24h: avatarQuota.remaining24h,
-    nextAvatarChangeAt: avatarQuota.nextAllowedAt,
+    avatarChangesRemaining24h: isCreator ? AVATAR_CHANGE_MAX_PER_24H : avatarQuota.remaining24h,
+    nextAvatarChangeAt: isCreator ? null : avatarQuota.nextAllowedAt,
     createdAt: row.created_at,
   };
 }
@@ -1086,29 +1086,31 @@ export async function setUserAvatar(
   const currentAvatar: AvatarId | null = isValidAvatarId(current.avatar_id)
     ? current.avatar_id
     : null;
+  const [{ specialRules, isCreator }, { highestTitleCode, titlesByGame }] = await Promise.all([
+    getProfileFlagsForGoogleSub(db, current.google_sub),
+    getLifetimeTitleSummaryForUserId(db, current.id),
+  ]);
   if (currentAvatar === targetAvatar) {
-    const [{ specialRules, isCreator }, { highestTitleCode, titlesByGame }] = await Promise.all([
-      getProfileFlagsForGoogleSub(db, current.google_sub),
-      getLifetimeTitleSummaryForUserId(db, current.id),
-    ]);
     return {
       ok: true,
       user: toAuthUserSummary(current, specialRules, isCreator, highestTitleCode, titlesByGame, nowMs),
     };
   }
 
-  const quota = parseAvatarChangeQuota(current.avatar_change_timestamps, nowMs);
-  if (quota.remaining24h <= 0) {
-    return {
-      ok: false,
-      code: 'AVATAR_COOLDOWN',
-      message: 'Hai già cambiato avatar 3 volte nelle ultime 24 ore. Riprova più tardi.',
-      httpStatus: 429,
-      ...(quota.nextAllowedAt ? { nextAllowedAt: quota.nextAllowedAt } : {}),
-    };
+  let nextTimestampsJson: string | null = current.avatar_change_timestamps ?? null;
+  if (!isCreator) {
+    const quota = parseAvatarChangeQuota(current.avatar_change_timestamps, nowMs);
+    if (quota.remaining24h <= 0) {
+      return {
+        ok: false,
+        code: 'AVATAR_COOLDOWN',
+        message: 'Hai già cambiato avatar 3 volte nelle ultime 24 ore. Riprova più tardi.',
+        httpStatus: 429,
+        ...(quota.nextAllowedAt ? { nextAllowedAt: quota.nextAllowedAt } : {}),
+      };
+    }
+    nextTimestampsJson = JSON.stringify([...quota.recent, nowMs]);
   }
-
-  const nextTimestampsJson = JSON.stringify([...quota.recent, nowMs]);
   try {
     await db
       .prepare(
@@ -1135,10 +1137,6 @@ export async function setUserAvatar(
     avatar_change_timestamps: nextTimestampsJson,
     updated_at: nowMs,
   };
-  const [{ specialRules, isCreator }, { highestTitleCode, titlesByGame }] = await Promise.all([
-    getProfileFlagsForGoogleSub(db, current.google_sub),
-    getLifetimeTitleSummaryForUserId(db, current.id),
-  ]);
   return {
     ok: true,
     user: toAuthUserSummary(updated, specialRules, isCreator, highestTitleCode, titlesByGame, nowMs),
@@ -1397,8 +1395,10 @@ export async function getPlayerProfile(
       ? {
           nicknameChangedAt: userRow.nickname_changed_at,
           nextNicknameChangeAt: computeNextNicknameChangeAt(userRow),
-          avatarChangesRemaining24h: selfAvatarQuota?.remaining24h ?? AVATAR_CHANGE_MAX_PER_24H,
-          nextAvatarChangeAt: selfAvatarQuota?.nextAllowedAt ?? null,
+          avatarChangesRemaining24h: isCreator
+            ? AVATAR_CHANGE_MAX_PER_24H
+            : (selfAvatarQuota?.remaining24h ?? AVATAR_CHANGE_MAX_PER_24H),
+          nextAvatarChangeAt: isCreator ? null : (selfAvatarQuota?.nextAllowedAt ?? null),
           specialRules,
         }
       : {}),

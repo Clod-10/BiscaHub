@@ -845,6 +845,7 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
           )}
 
           {avatarPickerOpen && profile?.isSelf && !isInOnlineRoom && onSaveAvatar && (() => {
+            const isUnlimitedAvatar = Boolean(profile.user.isCreator);
             const remaining =
               typeof profile.avatarChangesRemaining24h === 'number'
                 ? profile.avatarChangesRemaining24h
@@ -856,7 +857,7 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
                 setAvatarPickerOpen(false);
                 return;
               }
-              if (remaining <= 0) {
+              if (!isUnlimitedAvatar && remaining <= 0) {
                 setAvatarError('Hai già usato tutti i 3 cambi avatar delle ultime 24 ore.');
                 return;
               }
@@ -886,13 +887,21 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
                       Scegli Avatar
                     </div>
                     <div className="text-[11px] text-[#a6957a] mt-0.5">
-                      Cambi rimasti (24h):{' '}
-                      <span className="font-mono-num font-bold text-[#fdf8ec]">
-                        {remaining}/{AVATAR_CHANGE_MAX_PER_24H}
-                      </span>
-                      {remaining <= 0 && profile.nextAvatarChangeAt ? (
-                        <> · Prossimo dal {formatItalianDate(profile.nextAvatarChangeAt)}</>
-                      ) : null}
+                      {isUnlimitedAvatar ? (
+                        <>
+                          Cambi: <span className="font-semibold text-[#f5d078]">Illimitati</span>
+                        </>
+                      ) : (
+                        <>
+                          Cambi rimasti (24h):{' '}
+                          <span className="font-mono-num font-bold text-[#fdf8ec]">
+                            {remaining}/{AVATAR_CHANGE_MAX_PER_24H}
+                          </span>
+                          {remaining <= 0 && profile.nextAvatarChangeAt ? (
+                            <> · Prossimo dal {formatItalianDate(profile.nextAvatarChangeAt)}</>
+                          ) : null}
+                        </>
+                      )}
                     </div>
                   </div>
                   <button
@@ -914,7 +923,11 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
                 <div className="grid grid-cols-3 sm:grid-cols-5 gap-2">
                   <button
                     type="button"
-                    disabled={avatarSaving || busy || (remaining <= 0 && currentAvatarId !== null)}
+                    disabled={
+                      avatarSaving ||
+                      busy ||
+                      (!isUnlimitedAvatar && remaining <= 0 && currentAvatarId !== null)
+                    }
                     onClick={() => void handleSelectAvatar(null)}
                     className={`flex flex-col items-center gap-1.5 p-2 rounded-xl border text-center transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
                       currentAvatarId === null
@@ -931,7 +944,11 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
                       <button
                         key={opt.id}
                         type="button"
-                        disabled={avatarSaving || busy || (remaining <= 0 && !active)}
+                        disabled={
+                          avatarSaving ||
+                          busy ||
+                          (!isUnlimitedAvatar && remaining <= 0 && !active)
+                        }
                         onClick={() => void handleSelectAvatar(opt.id)}
                         className={`flex flex-col items-center gap-1.5 p-2 rounded-xl border text-center transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
                           active

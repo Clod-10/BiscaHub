@@ -2627,7 +2627,7 @@ describe('D1 account, stats, ranking parity, and HTTP rate-limit regressions', (
 
   it('supports pirate avatar selection, 3/24h quota, no-op repeat, profile/friends exposure, and excludes it from leaderboard', async () => {
     resetAccountHttpRateLimitsForTest();
-    const { db } = createMockD1();
+    const { db, profileRules } = createMockD1();
     const env = { DB: db } as unknown as WorkerEnv;
     const t0 = Date.now();
 
@@ -2735,6 +2735,31 @@ describe('D1 account, stats, ranking parity, and HTTP rate-limit regressions', (
     assert.equal(unlocked.ok, true);
     if (unlocked.ok) {
       assert.equal(unlocked.user.avatarId, 'white_crab');
+    }
+
+    // 9. Creator account gets unlimited avatar changes with zero 24h cooldown
+    profileRules.push({ google_sub: 'sub-avatar-creator', rule_id: CREATOR_RULE_ID, enabled: 1 });
+    const creator = await upsertUserByGoogleSub(db, 'sub-avatar-creator', t0);
+    await setUserNickname(db, creator.id, 'CreatorClod', t0);
+    const creatorSession = await createSession(db, creator.id, t0);
+    for (const id of ['kraken', 'cotton_parrot', 'piero_pigeon', 'gatto_barile', 'all_beers'] as const) {
+      const req = new Request('https://api.biscahub.test/api/me/avatar', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Account-Token': creatorSession,
+          Origin: 'http://localhost:3000',
+        },
+        body: JSON.stringify({ avatarId: id }),
+      });
+      const res = (await handleAccountHttpRequest(req, new URL(req.url), env, {}))!;
+      assert.equal(res.status, 200, `Creator should be allowed to switch to ${id}`);
+      const payload = (await res.json()) as {
+        user: { avatarId: string | null; avatarChangesRemaining24h: number; nextAvatarChangeAt: number | null };
+      };
+      assert.equal(payload.user.avatarId, id);
+      assert.equal(payload.user.avatarChangesRemaining24h, 3);
+      assert.equal(payload.user.nextAvatarChangeAt, null);
     }
   });
 });
