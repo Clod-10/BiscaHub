@@ -1034,19 +1034,6 @@ export const MatchReviewScreen: React.FC<MatchReviewScreenProps> = ({
                 const clsMeta = MOVE_CLASSIFICATION_META[activeMove.classification];
                 const userCard = activeMove.userCard;
                 const bestCard = activeMove.bestCard;
-                const hasDiffAceChoice = Boolean(
-                  userCard &&
-                    bestCard &&
-                    userCard.id === bestCard.id &&
-                    activeMove.userAceChoice &&
-                    activeMove.bestAceChoice &&
-                    activeMove.userAceChoice !== activeMove.bestAceChoice,
-                );
-                const showMaestroDiffOnFelt = Boolean(
-                  bestCard &&
-                    userCard &&
-                    (bestCard.id !== userCard.id || hasDiffAceChoice),
-                );
                 const userRingColor =
                   activeMove.classification === 'best'
                     ? 'ring-[#34d399]'
@@ -1143,16 +1130,22 @@ export const MatchReviewScreen: React.FC<MatchReviewScreenProps> = ({
                     {/* Open emerald felt area (hidden on Dichiarazione/Asta unless blind opponent cards are visible) */}
                     {showFeltStage && (
                       <div
-                        className={`ring-1 ring-inset ring-[#d4a74a]/20 px-3 sm:px-5 flex flex-col items-center justify-center gap-4 ${
+                        className={`ring-1 ring-inset ring-[#d4a74a]/20 px-3 sm:px-5 flex flex-col items-center justify-between gap-3 ${
                           isAuctionOrBid
-                            ? 'py-4 min-h-[116px]'
-                            : 'py-5 sm:py-6 min-h-[152px] sm:min-h-[176px]'
+                            ? 'py-3.5 min-h-[116px]'
+                            : 'py-3.5 sm:py-4 min-h-[124px] sm:min-h-[144px]'
                         }`}
                         style={{
                           background:
                             'radial-gradient(ellipse at 50% 45%, #165236 0%, #0e3322 62%, #092016 100%)',
                         }}
                       >
+                        <div className="w-full flex items-center justify-between">
+                          <span className="text-[10px] uppercase tracking-wider font-semibold text-[#b8dcc8]/85">
+                            Tavolo
+                          </span>
+                        </div>
+
                         {/* Bisca 1-card blind round: visible opponent cards directly on felt */}
                         {hasVisibleOpponentCards && (
                           <div className="flex flex-wrap items-end justify-center gap-3 sm:gap-4">
@@ -1245,7 +1238,7 @@ export const MatchReviewScreen: React.FC<MatchReviewScreenProps> = ({
                           </div>
                         )
                       ) : isCardPlayMove && trick.length > 0 ? (
-                        <div className="flex flex-wrap items-end justify-center gap-x-2 gap-y-3 sm:gap-x-3 w-full">
+                        <div className="flex flex-wrap items-end justify-center gap-x-2 gap-y-3 sm:gap-x-3 w-full pb-1">
                           <div
                             className={`flex items-end justify-center ${
                               trick.length >= 3 ? '-space-x-2 sm:space-x-0 sm:gap-3' : 'gap-2 sm:gap-3'
@@ -1274,103 +1267,10 @@ export const MatchReviewScreen: React.FC<MatchReviewScreenProps> = ({
                               </div>
                             ))}
                           </div>
-
-                          {userCard && (
-                            <>
-                              <div className="h-20 w-px bg-[#d4a74a]/40 shrink-0 mx-0.5 sm:mx-1 self-center mb-4" />
-                              <div className="flex flex-col items-center gap-1 relative">
-                                <div className="relative">
-                                  <PirateCard
-                                    suit={userCard.suit}
-                                    rank={userCard.rank}
-                                    size="sm"
-                                    highlight={activeMove.classification === 'best' ? 'winner' : 'selected'}
-                                    badgeText={
-                                      activeMove.userAceChoice
-                                        ? activeMove.userAceChoice === 'max'
-                                          ? 'MAX'
-                                          : 'MIN'
-                                        : undefined
-                                    }
-                                  />
-                                  <MoveGradeBadge
-                                    grade={activeMove.classification}
-                                    size="sm"
-                                    glow
-                                    className="absolute -top-2 -right-2 z-10"
-                                  />
-                                </div>
-                                <span className={`text-[10px] font-bold drop-shadow ${clsMeta.textClass}`}>
-                                  Tu
-                                </span>
-                              </div>
-                            </>
-                          )}
-                        </div>
-                      ) : isCardPlayMove && userCard ? (
-                        <div className="flex items-start justify-center gap-6 sm:gap-10">
-                          <div className="flex flex-col items-center gap-1.5">
-                            <div className="relative">
-                              <PirateCard
-                                suit={userCard.suit}
-                                rank={userCard.rank}
-                                size="sm"
-                                highlight={showMaestroDiffOnFelt ? 'selected' : 'winner'}
-                                goldenBorder={!showMaestroDiffOnFelt}
-                                badgeText={
-                                  activeMove.userAceChoice
-                                    ? activeMove.userAceChoice === 'max'
-                                      ? 'MAX'
-                                      : 'MIN'
-                                    : undefined
-                                }
-                              />
-                              <MoveGradeBadge
-                                grade={activeMove.classification}
-                                size="sm"
-                                glow
-                                className="absolute -top-2 -right-2 z-10"
-                              />
-                            </div>
-                            <span className={`text-[11px] font-bold drop-shadow ${clsMeta.textClass}`}>
-                              Tu
-                            </span>
-                          </div>
-
-                          {showMaestroDiffOnFelt && bestCard && (
-                            <div className="flex flex-col items-center gap-1.5">
-                              <div className="relative">
-                                <PirateCard
-                                  suit={bestCard.suit}
-                                  rank={bestCard.rank}
-                                  size="sm"
-                                  goldenBorder
-                                  highlight="winner"
-                                  badgeText={
-                                    activeMove.bestAceChoice
-                                      ? activeMove.bestAceChoice === 'max'
-                                        ? 'MAX'
-                                        : 'MIN'
-                                      : undefined
-                                  }
-                                />
-                                <MoveGradeBadge
-                                  grade="best"
-                                  size="sm"
-                                  glow
-                                  title="Consigliata da Maestro"
-                                  className="absolute -top-2 -right-2 z-10"
-                                />
-                              </div>
-                              <span className="text-[11px] font-bold text-[#f5d078] drop-shadow">
-                                Maestro
-                              </span>
-                            </div>
-                          )}
                         </div>
                       ) : (
-                        <div className="text-xs font-semibold text-[#e7c97f]/85 text-center px-3 drop-shadow">
-                          Apri la presa
+                        <div className="text-xs font-semibold text-[#d9eadf]/75 text-center px-3 py-4 drop-shadow">
+                          Apri la presa · tavolo vuoto
                         </div>
                       ))}
                       </div>
@@ -1380,7 +1280,7 @@ export const MatchReviewScreen: React.FC<MatchReviewScreenProps> = ({
                     <div className="bg-[#120d09] border-t border-[#d4a74a]/25 px-3 sm:px-4 pt-2.5 pb-3 space-y-1">
                       <div className="flex items-center justify-between px-0.5">
                         <span className="text-[10px] uppercase tracking-wider font-semibold text-[#cbbba0]">
-                          La tua mano
+                          Mano
                         </span>
                         {humanPlayer && (() => {
                           const humanSub = formatReviewSubLabel(humanPlayer.subLabel);

@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import type { CardInstance, EngineRank, EngineSuit } from '../bisca/biscaEngine';
 import { BRISCOLA_QUICK_REACTIONS, MAX_REACTIONS_PER_ROUND } from '../../utils/handHelpers';
 import {
-  BRISCOLA_BOT_PHRASE_PAUSE_MS,
   BRISCOLA_CARICO_VICTIM_PHRASES,
   BRISCOLA_TRUMP_CUT_WINNER_PHRASES,
   chooseBriscolaAnytimeBeersBotReaction,
@@ -42,7 +41,6 @@ test('BRISCOLA_QUICK_REACTIONS contains dedicated Briscola phrases and lookup wo
   assert.equal(getBriscolaReactionByText('Chiamo!').emoji, '📢');
   assert.equal(getBriscolaReactionByText('Fallo cascà!').emoji, '💥');
   assert.equal(getBriscolaReactionByText('Serpiente!').emoji, '🐍');
-  assert.equal(BRISCOLA_BOT_PHRASE_PAUSE_MS, 1500);
 });
 
 test('trick reactions trigger on trump cut over carico, double carico, mystery partner banter, and respect 3/hand quota + Cotton chatter rate', () => {
@@ -115,8 +113,8 @@ test('trick reactions trigger on trump cut over carico, double carico, mystery p
   });
   assert.equal(exhausted, null);
 
-  // 3) Mystery partner banter when unrevealed mid-hand on quiet trick
-  const banter = evaluateBriscolaBotTrickReaction({
+  // 3) Quiet trick pre-reveal no longer fires Fallo cascà! AFTER the trick completes
+  const noPostTrickBanter = evaluateBriscolaBotTrickReaction({
     completedTrick: [
       { playerId: 'p1', card: c('coppe', 2) },
       { playerId: 'p2', card: c('coppe', 4) },
@@ -130,13 +128,35 @@ test('trick reactions trigger on trump cut over carico, double carico, mystery p
     partnerRevealed: false,
     callerId: 'p2',
     partnerId: 'p3',
+    allowRandomBeers: false,
     players,
     rng: () => 0.1,
   });
-  assert.ok(banter);
-  assert.equal(banter.reason, 'mystery_partner_banter');
-  assert.equal(banter.reaction.text, 'Fallo cascà!');
-  assert.notEqual(banter.botId, 'p2'); // caller never says Fallo cascà!, secret partner p3 can occasionally bluff
+  assert.equal(noPostTrickBanter, null);
+
+  // 4) Post-reveal: partner feeding carico to caller must NOT shout Serpiente! at own caller
+  const humanDefendersOnly = players.map((p) =>
+    p.id === 'p4' || p.id === 'p5' ? { ...p, isBot: false } : p
+  );
+  const noTeammateVictim = evaluateBriscolaBotTrickReaction({
+    completedTrick: [
+      { playerId: 'p3', card: c('coppe', 1) }, // partner feeds 11 pt to caller p2
+      { playerId: 'p2', card: c('bastoni', 5) }, // caller cuts
+      { playerId: 'p1', card: c('coppe', 4) },
+      { playerId: 'p4', card: c('spade', 2) },
+      { playerId: 'p5', card: c('denari', 2) },
+    ],
+    trickWinnerId: 'p2',
+    briscolaSuit: 'bastoni',
+    trickIndex: 4,
+    partnerRevealed: true,
+    callerId: 'p2',
+    partnerId: 'p3',
+    allowRandomBeers: false,
+    players: humanDefendersOnly.map((p) => (p.id === 'p2' ? { ...p, isBot: false } : p)),
+    rng: () => 0.1,
+  });
+  assert.equal(noTeammateVictim, null);
 
   // 4) Cotton (opportunista, chatterRate 0.2) stays silent when rng >= 0.2 and botPersonalities is true
   const onlyCotton = [players[0], players[4]];
@@ -161,13 +181,15 @@ test('reveal, hand summary, impatient, and anytime Beers reactions work cleanly'
   const players = makeBotPlayers();
 
   const revPartner = evaluateBriscolaBotRevealReaction({
-    revealerId: 'p2',
+    revealerId: 'p3',
     isSoloCall: false,
+    callerId: 'p2',
     players,
     rng: () => 0.1,
   });
   assert.ok(revPartner);
-  assert.notEqual(revPartner.botId, 'p2');
+  assert.notEqual(revPartner.botId, 'p3');
+  assert.notEqual(revPartner.botId, 'p2'); // caller never laments their own partner revealing!
   assert.equal(revPartner.reason, 'partner_revealed');
 
   const revSolo = evaluateBriscolaBotRevealReaction({
@@ -293,10 +315,9 @@ test('contextual mid-trick bot reactions: Chiamo!, Carica!, and Fallo cascà!', 
     partnerRevealed: false,
     trickIndex: 1,
     players,
-    rng: () => 0.9, // won't trigger Carica! (0.42), let's pass specific seq below
+    rng: () => 0.9,
   });
   assert.equal(falloCasca, null);
-  let step = 0;
   const falloCascaPicked = evaluateBriscolaBotPlayReaction({
     tableTrick: [{ playerId: 'p4', card: c('coppe', 1) }],
     playedInRound: [c('coppe', 1)],
@@ -308,17 +329,17 @@ test('contextual mid-trick bot reactions: Chiamo!, Carica!, and Fallo cascà!', 
     partnerRevealed: false,
     trickIndex: 1,
     players,
-    rng: () => (step++ === 0 ? 0.9 : 0.1),
+    rng: () => 0.1,
   });
   assert.ok(falloCascaPicked);
   assert.equal(falloCascaPicked.botId, 'p4');
   assert.equal(falloCascaPicked.reason, 'pressure_secret_partner');
   assert.equal(falloCascaPicked.reaction.text, 'Fallo cascà!');
 
-  // Secret partner (p3) can occasionally bluff Fallo cascà! pre-reveal (low rng passes 0.20)
+  // Secret partner (p3) can rarely bluff Fallo cascà! pre-reveal on a real carico (low rng passes 0.12)
   const partnerBluffFallo = evaluateBriscolaBotPlayReaction({
-    tableTrick: [{ playerId: 'p3', card: c('coppe', 10) }],
-    playedInRound: [c('coppe', 10)],
+    tableTrick: [{ playerId: 'p3', card: c('coppe', 1) }],
+    playedInRound: [c('coppe', 1)],
     briscolaSuit: 'bastoni',
     calledCard: c('bastoni', 2),
     callerId: 'p2',
@@ -327,17 +348,17 @@ test('contextual mid-trick bot reactions: Chiamo!, Carica!, and Fallo cascà!', 
     partnerRevealed: false,
     trickIndex: 1,
     players,
-    rng: () => 0.1,
+    rng: () => 0.08,
   });
   assert.ok(partnerBluffFallo);
   assert.equal(partnerBluffFallo.botId, 'p3');
   assert.equal(partnerBluffFallo.reason, 'pressure_secret_partner');
   assert.equal(partnerBluffFallo.reaction.text, 'Fallo cascà!');
 
-  // Secret partner stays quiet when rng is above bluff threshold (0.20)
+  // Secret partner stays quiet when rng is above bluff threshold (0.12)
   const partnerNoBluff = evaluateBriscolaBotPlayReaction({
-    tableTrick: [{ playerId: 'p3', card: c('coppe', 10) }],
-    playedInRound: [c('coppe', 10)],
+    tableTrick: [{ playerId: 'p3', card: c('coppe', 1) }],
+    playedInRound: [c('coppe', 1)],
     briscolaSuit: 'bastoni',
     calledCard: c('bastoni', 2),
     callerId: 'p2',
@@ -346,12 +367,12 @@ test('contextual mid-trick bot reactions: Chiamo!, Carica!, and Fallo cascà!', 
     partnerRevealed: false,
     trickIndex: 1,
     players,
-    rng: () => 0.3,
+    rng: () => 0.25,
   });
   assert.equal(partnerNoBluff, null);
 
-  // 4) Chiamo! works POST-reveal too as long as calledCard hasn't been played yet
-  const chiamoPostReveal = evaluateBriscolaBotPlayReaction({
+  // 4) Chiamo! does NOT fire POST-reveal (partner is already known!)
+  const noChiamoPostReveal = evaluateBriscolaBotPlayReaction({
     tableTrick: [{ playerId: 'p2', card: c('bastoni', 5) }],
     playedInRound: [c('bastoni', 5)],
     briscolaSuit: 'bastoni',
@@ -364,10 +385,7 @@ test('contextual mid-trick bot reactions: Chiamo!, Carica!, and Fallo cascà!', 
     players,
     rng: () => 0.1,
   });
-  assert.ok(chiamoPostReveal);
-  assert.equal(chiamoPostReveal.botId, 'p2');
-  assert.equal(chiamoPostReveal.reason, 'caller_calls_partner');
-  assert.equal(chiamoPostReveal.reaction.text, 'Chiamo!');
+  assert.equal(noChiamoPostReveal, null);
 
   // Once calledCard is already played, Chiamo! must NOT fire
   const noChiamoAfterCardPlayed = evaluateBriscolaBotPlayReaction({
@@ -411,8 +429,28 @@ test('contextual mid-trick bot reactions: Chiamo!, Carica!, and Fallo cascà!', 
 test('pre-play bot reactions fire BEFORE the card drops with strict role/timing calibration', () => {
   const players = makeBotPlayers();
 
-  // 1) Acting caller bot about to play trump (pre- or post-reveal before calledCard) -> Chiamo!
+  // 1) Acting caller bot about to play winning trump PRE-reveal before calledCard -> Chiamo!
   const preChiamo = evaluateBriscolaBotPrePlayReaction({
+    tableTrick: [],
+    playedInRound: [],
+    briscolaSuit: 'bastoni',
+    calledCard: c('bastoni', 2),
+    callerId: 'p2',
+    partnerId: 'p3',
+    isSoloCall: false,
+    partnerRevealed: false,
+    trickIndex: 2,
+    players,
+    actorId: 'p2',
+    plannedCard: c('bastoni', 5),
+    rng: () => 0.1,
+  });
+  assert.ok(preChiamo);
+  assert.equal(preChiamo.botId, 'p2');
+  assert.equal(preChiamo.reaction.text, 'Chiamo!');
+
+  // 1b) Chiamo! does NOT fire POST-reveal or on a non-trump card
+  const preNoChiamoPostReveal = evaluateBriscolaBotPrePlayReaction({
     tableTrick: [],
     playedInRound: [],
     briscolaSuit: 'bastoni',
@@ -427,9 +465,45 @@ test('pre-play bot reactions fire BEFORE the card drops with strict role/timing 
     plannedCard: c('bastoni', 5),
     rng: () => 0.1,
   });
-  assert.ok(preChiamo);
-  assert.equal(preChiamo.botId, 'p2');
-  assert.equal(preChiamo.reaction.text, 'Chiamo!');
+  assert.equal(preNoChiamoPostReveal, null);
+
+  const preNoChiamoNonTrump = evaluateBriscolaBotPrePlayReaction({
+    tableTrick: [],
+    playedInRound: [],
+    briscolaSuit: 'bastoni',
+    calledCard: c('bastoni', 2),
+    callerId: 'p2',
+    partnerId: 'p3',
+    isSoloCall: false,
+    partnerRevealed: false,
+    trickIndex: 2,
+    players,
+    actorId: 'p2',
+    plannedCard: c('coppe', 4),
+    rng: () => 0.1,
+  });
+  assert.equal(preNoChiamoNonTrump, null);
+
+  // 1c) Pre-reveal waiting caller holding Asso di briscola must NEVER yell Carica! to a stranger defender
+  const waitingCallerPlayers = players.map((p) =>
+    p.id === 'p2' ? { ...p, hand: [c('bastoni', 1)] } : p
+  );
+  const preNoWaitingCallerCarica = evaluateBriscolaBotPrePlayReaction({
+    tableTrick: [],
+    playedInRound: [],
+    briscolaSuit: 'bastoni',
+    calledCard: c('bastoni', 2),
+    callerId: 'p2',
+    partnerId: 'p3',
+    isSoloCall: false,
+    partnerRevealed: false,
+    trickIndex: 1,
+    players: waitingCallerPlayers,
+    actorId: 'p1',
+    plannedCard: null,
+    rng: () => 0.1,
+  });
+  assert.equal(preNoWaitingCallerCarica, null);
 
   // 2) Acting bot about to play commanding trump Ace -> Carica!
   const preCarica = evaluateBriscolaBotPrePlayReaction({
@@ -543,13 +617,17 @@ test('Liscia! pre-play bot reaction fires against known strong enemy tricks with
   assert.equal(actingLiscia.reaction.text, 'Liscia!');
   assert.equal(actingLiscia.reaction.emoji, '🪶');
 
-  // 2) Waiting defender (p5, first counterclockwise after human p1) tells acting teammate to play low vs caller trump Ace
+  // 2) Waiting defender (p5, immediately last seat behind 4th-seat human p1) tells teammate to play low vs caller trump Ace
   const weakWaitingPlayers = players.map((p) =>
     p.id === 'p5' ? { ...p, hand: [c('coppe', 4), c('spade', 5)] } : p
   );
   const waitingLiscia = evaluateBriscolaBotPrePlayReaction({
-    tableTrick: [{ playerId: 'p2', card: c('bastoni', 1) }],
-    playedInRound: [c('bastoni', 1)],
+    tableTrick: [
+      { playerId: 'p2', card: c('bastoni', 1) },
+      { playerId: 'p3', card: c('coppe', 6) },
+      { playerId: 'p4', card: c('spade', 2) },
+    ],
+    playedInRound: [c('bastoni', 1), c('coppe', 6), c('spade', 2)],
     briscolaSuit: 'bastoni',
     calledCard: c('bastoni', 2),
     callerId: 'p2',

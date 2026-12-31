@@ -120,7 +120,6 @@ import {
   shouldBriscolaBotRevealPartner,
 } from './briscolaAi';
 import {
-  BRISCOLA_BOT_PHRASE_PAUSE_MS,
   chooseBriscolaAnytimeBeersBotReaction,
   chooseBriscolaImpatientBotReaction,
   evaluateBriscolaBotHandSummaryReaction,
@@ -440,7 +439,6 @@ export const BriscolaTable: React.FC<BriscolaTableProps> = ({
   const initializedFreshMatchRef = useRef<boolean>(false);
   const lastBotImpatientTurnKeyRef = useRef<string>('');
   const lastBotPlayReactionKeyRef = useRef<string>('');
-  const pendingBotPlayTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastBotTrickReactionKeyRef = useRef<string>('');
   const lastBotRevealReactionRoundRef = useRef<number | null>(null);
   const lastBotSummaryReactionHandRef = useRef<number | null>(null);
@@ -459,10 +457,6 @@ export const BriscolaTable: React.FC<BriscolaTableProps> = ({
     const timers = pendingBotTimersRef.current;
     return () => {
       unmountedRef.current = true;
-      if (pendingBotPlayTimerRef.current !== null) {
-        clearTimeout(pendingBotPlayTimerRef.current);
-        pendingBotPlayTimerRef.current = null;
-      }
       timers.forEach(clearTimeout);
       timers.clear();
     };
@@ -987,6 +981,7 @@ export const BriscolaTable: React.FC<BriscolaTableProps> = ({
       const decision = evaluateBriscolaBotRevealReaction({
         revealerId,
         isSoloCall: match.isSoloCall,
+        callerId: match.callerId,
         players: match.players,
         botPersonalities: Boolean(match.rules.botPersonalities),
         reactionCountsThisRound: getBotReactionCountsForRound(scopeKey),
@@ -1978,11 +1973,6 @@ export const BriscolaTable: React.FC<BriscolaTableProps> = ({
       const actorId = activePlayerId;
 
       const timer = setTimeout(() => {
-        if (pendingBotPlayTimerRef.current !== null) {
-          clearTimeout(pendingBotPlayTimerRef.current);
-          pendingBotPlayTimerRef.current = null;
-        }
-        let queuedPhraseCardId: string | null = null;
         void Promise.resolve(
           onMatchTransition((current) => {
             if (
@@ -2016,7 +2006,7 @@ export const BriscolaTable: React.FC<BriscolaTableProps> = ({
                 ? currentActor.hand[0]
                 : chooseBriscolaBotPlay(current, actorId);
 
-            // Calibrated pre-play bot phrase: emit bubble FIRST, pause 1.5s, then play the card!
+            // Emit tactical bot phrase immediately alongside the card play (no post-phrase delay!)
             const turnPhraseKey = `pre:${current.roundIndex}-${current.trickIndex}-${current.tableTrick.length}-${actorId}`;
             if (
               activePlayerIsBot &&
@@ -2043,14 +2033,12 @@ export const BriscolaTable: React.FC<BriscolaTableProps> = ({
               });
               if (decision && consumeBotReactionForRound(scopeKey, decision.botId)) {
                 lastManualRoundByBotRef.current[decision.botId] = current.roundIndex;
-                queuedPhraseCardId = chosenCard.id;
                 scheduleBotReaction(
                   decision.botId,
                   decision.reaction.emoji,
                   decision.reaction.text,
                   0
                 );
-                return null;
               }
             }
 
@@ -2066,45 +2054,6 @@ export const BriscolaTable: React.FC<BriscolaTableProps> = ({
             return next;
           })
         ).then((ok) => {
-          if (queuedPhraseCardId) {
-            const cardIdToPlay = queuedPhraseCardId;
-            pendingBotPlayTimerRef.current = setTimeout(() => {
-              pendingBotPlayTimerRef.current = null;
-              if (unmountedRef.current) return;
-              void Promise.resolve(
-                onMatchTransition((curr) => {
-                  if (
-                    curr.phase !== 'PLAYING' ||
-                    curr.roundIndex !== expectedRound ||
-                    curr.trickIndex !== expectedTrick ||
-                    curr.turnIndex !== expectedTurn ||
-                    curr.tableTrick.length !== expectedTrickLen ||
-                    curr.players[curr.turnIndex]?.id !== actorId
-                  ) {
-                    return null;
-                  }
-                  const actorSeat = curr.players[curr.turnIndex];
-                  const cardToPlay = actorSeat?.hand.find((c) => c.id === cardIdToPlay);
-                  if (!actorSeat || !cardToPlay) {
-                    return null;
-                  }
-                  if (isBriscolaCaricoTrumpCut(curr.tableTrick, cardToPlay, curr.briscolaSuit)) {
-                    soundFx.playBriscolaTrumpCut();
-                  } else {
-                    soundFx.playCardSnap();
-                  }
-                  const next = playBriscolaCard(curr, actorId, cardIdToPlay);
-                  if (next.phase === 'TRICK_COMPLETE') {
-                    soundFx.playTrickWin();
-                  }
-                  return next;
-                })
-              ).then((playOk) => {
-                if (playOk === false) scheduleDriverRetry();
-              });
-            }, BRISCOLA_BOT_PHRASE_PAUSE_MS);
-            return;
-          }
           if (ok === false) scheduleDriverRetry();
         });
       }, 650);
@@ -2848,14 +2797,6 @@ export const BriscolaTable: React.FC<BriscolaTableProps> = ({
       humanPlayer.id,
       publicLivePoints,
     ]
-  );
-
-  const currentLeadingPlayId = useMemo(
-    () =>
-      match.phase === 'PLAYING' && match.tableTrick.length > 0 && match.briscolaSuit
-        ? resolveBriscolaTrickWinner(match.tableTrick, match.briscolaSuit).playerId
-        : null,
-    [match.phase, match.tableTrick, match.briscolaSuit]
   );
 
   const callerPlayer = useMemo(
@@ -3936,7 +3877,6 @@ export const BriscolaTable: React.FC<BriscolaTableProps> = ({
                                   rank={play.card.rank}
                                   size="sm"
                                   highlight={isWinner ? 'winner' : 'none'}
-                                  goldenBorder={!isWinner && currentLeadingPlayId === play.playerId}
                                 />
                               </div>
                               <div className="hidden sm:block">
@@ -3945,7 +3885,6 @@ export const BriscolaTable: React.FC<BriscolaTableProps> = ({
                                   rank={play.card.rank}
                                   size="md"
                                   highlight={isWinner ? 'winner' : 'none'}
-                                  goldenBorder={!isWinner && currentLeadingPlayId === play.playerId}
                                 />
                               </div>
                             </div>
@@ -4401,8 +4340,6 @@ export const BriscolaTable: React.FC<BriscolaTableProps> = ({
                         const isSelected = isInteractive && selectedCardId === card.id;
                         const isOwnCalledCard =
                           Boolean(match.calledCard) && card.id === match.calledCard!.id;
-                        const isTrumpCard =
-                          match.briscolaSuit !== null && card.suit === match.briscolaSuit;
                         const fan = row.metrics.items[idx] ?? {
                           overlapPx: 0,
                           rotateDeg: 0,
@@ -4440,9 +4377,8 @@ export const BriscolaTable: React.FC<BriscolaTableProps> = ({
                                 suit={card.suit}
                                 rank={card.rank}
                                 size="md"
-                                goldenBorder={isTrumpCard}
                                 className={
-                                  !isTrumpCard && match.briscolaSuit !== null
+                                  match.briscolaSuit !== null
                                     ? isSelected
                                       ? '!ring-2 !ring-[#fdf8ec]'
                                       : isInteractive
@@ -4480,8 +4416,6 @@ export const BriscolaTable: React.FC<BriscolaTableProps> = ({
                   const isSelected = isInteractive && selectedCardId === card.id;
                   const isOwnCalledCard =
                     Boolean(match.calledCard) && card.id === match.calledCard!.id;
-                  const isTrumpCard =
-                    match.briscolaSuit !== null && card.suit === match.briscolaSuit;
                   const fan = desktopHandLayout.fanMetrics[idx] ?? {
                     rotateDeg: 0,
                     archPx: 0,
@@ -4522,9 +4456,8 @@ export const BriscolaTable: React.FC<BriscolaTableProps> = ({
                           suit={card.suit}
                           rank={card.rank}
                           size={desktopHandLayout.cardSize}
-                          goldenBorder={isTrumpCard}
                           className={
-                            !isTrumpCard && match.briscolaSuit !== null
+                            match.briscolaSuit !== null
                               ? isSelected
                                 ? '!ring-2 !ring-[#fdf8ec]'
                                 : isInteractive
@@ -4819,82 +4752,87 @@ export const BriscolaTable: React.FC<BriscolaTableProps> = ({
                       return (
                         <div
                           key={r.playerId}
-                          className={`rounded-lg border px-3 sm:px-4 py-2.5 text-sm grid grid-cols-[minmax(0,1fr)_auto_3.25rem_3.25rem] gap-x-2 items-center ${
+                          className={`rounded-lg border px-3 sm:px-4 py-2.5 text-sm space-y-1.5 ${
                             isRowCreator
                               ? 'bg-gradient-to-r from-[#22170d] via-[#17100a] to-[#110c09] border-[#e7b952]/65'
                               : 'bg-[#110c09] border-white/10'
                           }`}
                         >
-                          <div className="flex items-center flex-wrap gap-1.5 min-w-0">
-                            <span className="font-mono-num font-bold text-[#d4a74a] shrink-0">
-                              #{rank}
-                            </span>
-                            {!match.players.find((p) => p.id === r.playerId)?.isBot && (
-                              <PlayerAvatar
-                                avatarId={playerAvatarsByUid?.[r.playerId]}
-                                isCreator={isRowCreator}
-                                size="xs"
-                              />
-                            )}
-                            <span
-                              className={`truncate ${
-                                isRowCreator
-                                  ? 'font-semibold text-[#f5d078]'
-                                  : 'font-medium text-[#fdf8ec]'
-                              }`}
-                            >
-                              {r.name}
-                            </span>
-                            {(isRowCreator ||
-                              playerTitlesByUid?.[r.playerId] ||
-                              verifiedAccountsByUid?.[r.playerId]) && (
-                              <span className="shrink-0 inline-flex items-center">
-                                <PlayerIdentityBadge
+                          <div className="flex items-center justify-between gap-2 min-w-0">
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <span className="font-mono-num font-bold text-[#d4a74a] shrink-0">
+                                #{rank}
+                              </span>
+                              {!match.players.find((p) => p.id === r.playerId)?.isBot && (
+                                <PlayerAvatar
+                                  avatarId={playerAvatarsByUid?.[r.playerId]}
                                   isCreator={isRowCreator}
-                                  hideCreatorEmblem
-                                  titleCode={playerTitlesByUid?.[r.playerId]}
-                                  verified={Boolean(verifiedAccountsByUid?.[r.playerId])}
                                   size="xs"
                                 />
+                              )}
+                              <span
+                                className={`truncate ${
+                                  isRowCreator
+                                    ? 'font-semibold text-[#f5d078]'
+                                    : 'font-medium text-[#fdf8ec]'
+                                }`}
+                              >
+                                {r.name}
                               </span>
-                            )}
+                              {(isRowCreator ||
+                                playerTitlesByUid?.[r.playerId] ||
+                                verifiedAccountsByUid?.[r.playerId]) && (
+                                <span className="shrink-0 inline-flex items-center">
+                                  <PlayerIdentityBadge
+                                    isCreator={isRowCreator}
+                                    hideCreatorEmblem
+                                    titleCode={playerTitlesByUid?.[r.playerId]}
+                                    verified={Boolean(verifiedAccountsByUid?.[r.playerId])}
+                                    size="xs"
+                                  />
+                                </span>
+                              )}
+                            </div>
+
+                            <span
+                              className={`text-right font-mono-num text-xs shrink-0 whitespace-nowrap ${scoreClass}`}
+                            >
+                              {formatBriscolaSignedScore(r.totalScoreAfter)}
+                            </span>
+                          </div>
+
+                          <div className="flex items-center justify-between gap-2 pl-6 text-xs">
                             <span
                               className={`inline-flex items-center rounded border px-1.5 py-0.2 text-[10px] font-medium shrink-0 ${roleChipClass}`}
                             >
                               {roleLabel}
                             </span>
+                            <div className="flex items-center gap-3 shrink-0">
+                              <span
+                                title="Punti carte presi nella mano"
+                                className="text-[11px] text-[#a6957a] whitespace-nowrap"
+                              >
+                                <span className="font-mono-num">{r.cardPoints}</span> pt
+                              </span>
+                              <span
+                                className={`text-right font-mono-num text-xs font-bold whitespace-nowrap min-w-[2.5rem] ${
+                                  r.scoreDelta > 0
+                                    ? 'text-[#6ee7b7]'
+                                    : r.scoreDelta < 0
+                                      ? 'text-[#f87171]'
+                                      : 'text-[#a6957a]'
+                                }`}
+                              >
+                                {formatBriscolaSignedScore(r.scoreDelta)}
+                              </span>
+                            </div>
                           </div>
-
-                          <span
-                            title="Punti carte presi nella mano"
-                            className="text-[11px] text-[#a6957a] whitespace-nowrap"
-                          >
-                            <span className="font-mono-num">{r.cardPoints}</span> pt
-                          </span>
-
-                          <span
-                            className={`text-right font-mono-num text-xs font-bold whitespace-nowrap ${
-                              r.scoreDelta > 0
-                                ? 'text-[#6ee7b7]'
-                                : r.scoreDelta < 0
-                                  ? 'text-[#f87171]'
-                                  : 'text-[#a6957a]'
-                            }`}
-                          >
-                            {formatBriscolaSignedScore(r.scoreDelta)}
-                          </span>
-
-                          <span
-                            className={`text-right font-mono-num text-xs whitespace-nowrap ${scoreClass}`}
-                          >
-                            {formatBriscolaSignedScore(r.totalScoreAfter)}
-                          </span>
 
                           {rowBubble && (
                             <div
                               key={rowBubble.key}
                               data-testid={`round-summary-reaction-${r.playerId}`}
-                              className="col-span-4 mt-1 flex items-center pl-6"
+                              className="mt-1 flex items-center pl-6"
                             >
                               <span className="animate-emote-pop inline-flex items-center gap-1 rounded-full bg-[#19120d] border border-[#d4a74a] px-2.5 py-0.5 text-[11px] font-semibold text-[#fdf8ec] shadow-md">
                                 <span>{rowBubble.emoji}</span>
@@ -5058,7 +4996,7 @@ export const BriscolaTable: React.FC<BriscolaTableProps> = ({
                     >
                       <div className="flex items-center justify-between gap-2.5">
                         <div className="flex items-center gap-2 min-w-0">
-                          <span className="font-mono-num font-bold text-[#d4a74a]">#{s.rank}</span>
+                          <span className="font-mono-num font-bold text-[#d4a74a] shrink-0">#{s.rank}</span>
                           {!s.isBot && (
                             <PlayerAvatar
                               avatarId={playerAvatarsByUid?.[s.playerId]}
@@ -5095,13 +5033,15 @@ export const BriscolaTable: React.FC<BriscolaTableProps> = ({
                                 />
                               </button>
                             ) : (
-                              <PlayerIdentityBadge
-                                isCreator={isStandingCreator}
-                                hideCreatorEmblem
-                                titleCode={playerTitlesByUid?.[s.playerId]}
-                                verified={Boolean(verifiedAccountsByUid?.[s.playerId])}
-                                size="xs"
-                              />
+                              <span className="inline-flex items-center shrink-0">
+                                <PlayerIdentityBadge
+                                  isCreator={isStandingCreator}
+                                  hideCreatorEmblem
+                                  titleCode={playerTitlesByUid?.[s.playerId]}
+                                  verified={Boolean(verifiedAccountsByUid?.[s.playerId])}
+                                  size="xs"
+                                />
+                              </span>
                             ))}
                           {s.isBot && <span className="text-[10px] text-[#9e8d73]">Bot</span>}
                         </div>

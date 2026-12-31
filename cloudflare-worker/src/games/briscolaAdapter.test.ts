@@ -24,7 +24,6 @@ import {
   BRISCOLA_REVEAL_PAUSE_DURATION_MS,
   sanitizeBriscolaMatchForViewer,
 } from './briscolaAdapter';
-import { BRISCOLA_BOT_PHRASE_PAUSE_MS } from '../../../src/games/briscola/briscolaBotReactions';
 import { getServerGameAdapter, isServerGameRegistered } from './registry';
 
 function createFivePlayerBriscolaLobby(options?: {
@@ -727,7 +726,7 @@ describe('briscolaServerAdapter & online Briscola a 5', () => {
     assert.equal(multi.lobbyPlayers.length, 8);
   });
 
-  it('pauses 1.5s after a bot emits a pre-play tactical phrase before playing its queued card online', () => {
+  it('emits tactical bot phrase immediately alongside card play with no extra post-phrase pause', () => {
     const { state, connected, t0 } = createFivePlayerBriscolaLobby({
       humans: 1,
       allowSelfCall: false,
@@ -746,21 +745,21 @@ describe('briscolaServerAdapter & online Briscola a 5', () => {
     m.rules.botPersonalities = false;
     // Select actual bot seats after start_match shuffles the seating order
     const botIdx = m.players.findIndex((p) => p.isBot);
-    const partnerIdx = m.players.findIndex((p, idx) => idx !== botIdx && p.isBot);
-    assert.ok(botIdx >= 0 && partnerIdx >= 0);
+    const humanIdx = m.players.findIndex((p) => !p.isBot);
+    assert.ok(botIdx >= 0 && humanIdx >= 0);
     const bot0 = m.players[botIdx];
     m.phase = 'PLAYING';
     m.turnIndex = botIdx;
     m.callerId = bot0.id;
-    m.partnerId = m.players[partnerIdx].id;
+    m.partnerId = m.players[humanIdx].id;
     m.isSoloCall = false;
-    m.partnerRevealed = true;
+    m.partnerRevealed = false;
     m.auctionBid = 70;
     m.briscolaSuit = 'bastoni';
     m.calledCard = { id: 'bastoni-2', suit: 'bastoni', rank: 2 };
     m.playedInRound = [];
     m.tableTrick = [];
-    // Give bot0 bastoni-1 (Asso di briscola) & a liscio, so either Chiamo! or Carica! fires deterministically
+    // Give bot0 bastoni-1 & bastoni-5 so Chiamo!/Carica! fires pre-reveal; hold calledCard on human so no bot auto-reveals
     const otherHands = [
       [{ id: 'spade-4', suit: 'spade' as const, rank: 4 as const }, { id: 'denari-4', suit: 'denari' as const, rank: 4 as const }],
       [{ id: 'spade-5', suit: 'spade' as const, rank: 5 as const }, { id: 'denari-5', suit: 'denari' as const, rank: 5 as const }],
@@ -773,7 +772,7 @@ describe('briscolaServerAdapter & online Briscola a 5', () => {
           { id: 'bastoni-1', suit: 'bastoni', rank: 1 },
           { id: 'bastoni-5', suit: 'bastoni', rank: 5 },
         ];
-      } else if (i === partnerIdx) {
+      } else if (i === humanIdx) {
         m.players[i].hand = [
           { id: 'bastoni-2', suit: 'bastoni', rank: 2 },
           { id: 'coppe-4', suit: 'coppe', rank: 4 },
@@ -783,7 +782,7 @@ describe('briscolaServerAdapter & online Briscola a 5', () => {
       }
     }
 
-    let paused = false;
+    let emittedWithImmediatePlay = false;
     const origRandom = Math.random;
     Math.random = () => 0.05;
     try {
@@ -795,23 +794,19 @@ describe('briscolaServerAdapter & online Briscola a 5', () => {
 
       const tick1 = processServerAlarmTick(state, connected, t0 + 1000);
       assert.equal(tick1.changed, true);
-      if (state.pendingBriscolaBotPlay) {
-        paused = true;
-        assert.ok(state.botReaction);
-        assert.equal(m.tableTrick.length, 0);
-        assert.equal(state.nextBotActionAt, t0 + 1000 + BRISCOLA_BOT_PHRASE_PAUSE_MS);
-        const queuedCardId = state.pendingBriscolaBotPlay.cardId;
-
-        const tick2 = processServerAlarmTick(state, connected, t0 + 1000 + BRISCOLA_BOT_PHRASE_PAUSE_MS);
-        assert.equal(tick2.changed, true);
+      if (state.botReaction) {
+        emittedWithImmediatePlay = true;
         assert.equal((state.match as BriscolaMatchState).tableTrick.length, 1);
-        assert.equal((state.match as BriscolaMatchState).tableTrick[0].card.id, queuedCardId);
         assert.equal(state.pendingBriscolaBotPlay, null);
       }
     } finally {
       Math.random = origRandom;
     }
-    assert.equal(paused, true, 'Expected bot to emit pre-play phrase and pause 1.5s before dropping card');
+    assert.equal(
+      emittedWithImmediatePlay,
+      true,
+      'Expected bot to emit tactical phrase and play its card immediately in the same tick'
+    );
   });
 
   it('enforces 2 quick reactions per trick in Briscola and resets quota on the next trick', () => {

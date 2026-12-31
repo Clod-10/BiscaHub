@@ -38,7 +38,6 @@ import {
   shouldBriscolaBotRevealPartner,
 } from '../../../src/games/briscola/briscolaAi';
 import {
-  BRISCOLA_BOT_PHRASE_PAUSE_MS,
   chooseBriscolaAnytimeBeersBotReaction,
   chooseBriscolaImpatientBotReaction,
   evaluateBriscolaBotHandSummaryReaction,
@@ -156,6 +155,7 @@ function maybeTriggerBotRevealReaction(
   const decision = evaluateBriscolaBotRevealReaction({
     revealerId,
     isSoloCall: match.isSoloCall,
+    callerId: match.callerId,
     players: match.players,
     botPersonalities: Boolean(match.rules.botPersonalities),
     reactionCountsThisRound: syncRoundReactionCounts(schedule, scopeKey),
@@ -1068,40 +1068,17 @@ export const briscolaServerAdapter: ServerGameAdapter<BriscolaRules, BriscolaMat
           }
 
           if (active.isBot && active.hand.length > 0) {
-            const turnKey = computeBriscolaTurnKey(match);
-            let moveCardId: string;
-            if (
-              schedule.pendingBriscolaBotPlay &&
-              schedule.pendingBriscolaBotPlay.turnKey === turnKey &&
-              schedule.pendingBriscolaBotPlay.botId === active.id &&
-              active.hand.some((c) => c.id === schedule.pendingBriscolaBotPlay!.cardId)
-            ) {
-              moveCardId = schedule.pendingBriscolaBotPlay.cardId;
-              schedule.pendingBriscolaBotPlay = null;
-            } else {
-              schedule.pendingBriscolaBotPlay = null;
-              const planned = chooseBriscolaBotPlay(match, active.id);
-              const emittedPhrase = maybeTriggerBotPrePlayReaction(
-                match,
-                active.id,
-                planned,
-                schedule,
-                nowMs
-              );
-              if (emittedPhrase) {
-                schedule.pendingBriscolaBotPlay = {
-                  turnKey,
-                  botId: active.id,
-                  cardId: planned.id,
-                };
-                schedule.nextBotActionAt = nowMs + BRISCOLA_BOT_PHRASE_PAUSE_MS;
-                schedule.updatedAt = nowMs;
-                return { match, changed: true };
-              }
-              moveCardId = planned.id;
-            }
+            schedule.pendingBriscolaBotPlay = null;
+            const planned = chooseBriscolaBotPlay(match, active.id);
+            maybeTriggerBotPrePlayReaction(
+              match,
+              active.id,
+              planned,
+              schedule,
+              nowMs
+            );
             const wasRevealed = match.partnerRevealed;
-            const nextMatch = playBriscolaCard(match, active.id, moveCardId);
+            const nextMatch = playBriscolaCard(match, active.id, planned.id);
             const revealedNow = !wasRevealed && nextMatch.partnerRevealed;
             if (revealedNow && nextMatch.phase === 'PLAYING') {
               maybeTriggerBotRevealReaction(nextMatch, active.id, schedule, nowMs);

@@ -399,3 +399,86 @@ test('Briscola Maestro: runs cleanly with ResMLP auction & play Q-networks withi
   const avgMs = totalPlayMs / playMoves;
   assert.ok(avgMs < 12, `Expected avg move latency < 12ms, got ${avgMs.toFixed(2)}ms`);
 });
+
+test('Briscola Maestro: avoids gifting carichi early onto caller lead or blindly leading carichi with lisci and trumps out', () => {
+  const players = makePlayers();
+  const base = createBriscolaMatch(
+    players,
+    { ...DEFAULT_BRISCOLA_RULES, botDifficulty: 'maestro' },
+    makeRng(31415)
+  );
+  const c = (suit: EngineSuit, rank: EngineRank): CardInstance => ({ id: `${suit}-${rank}`, suit, rank });
+
+  // Case 1: Defender facing caller's early off-suit lead (coppe-4) with Asso di spade & lisci
+  const defState: BriscolaMatchState = {
+    ...base,
+    phase: 'PLAYING',
+    trickIndex: 0,
+    turnIndex: 1,
+    leadPlayerIndex: 0,
+    callerId: 'p0',
+    partnerId: 'p2',
+    auctionBid: 82,
+    briscolaSuit: 'denari',
+    calledCard: c('denari', 1),
+    isSoloCall: false,
+    partnerRevealed: false,
+    tableTrick: [{ playerId: 'p0', card: c('coppe', 4) }],
+    playedInRound: [c('coppe', 4)],
+    trickHistory: [],
+    players: base.players.map((p, i) =>
+      i === 1
+        ? {
+            ...p,
+            hand: [
+              c('spade', 1),
+              c('spade', 3),
+              c('bastoni', 5),
+              c('bastoni', 7),
+              c('spade', 4),
+              c('spade', 6),
+              c('bastoni', 8),
+              c('denari', 5),
+            ],
+          }
+        : {
+            ...p,
+            hand: p.hand.slice(0, i === 0 ? 7 : 8),
+          }
+    ),
+  };
+  const defChoice = chooseBriscolaMaestroPlay(defState, 'p1', makeRng(77));
+  assert.notEqual(defChoice.id, 'spade-1', 'Defender should not feed Asso di Spade onto caller lead');
+  assert.notEqual(defChoice.id, 'spade-3', 'Defender should not feed 3 di Spade onto caller lead');
+
+  // Case 2: Leading trick 0 with non-trump Asso di Denari and lisci while trumps are out
+  const leadState: BriscolaMatchState = {
+    ...defState,
+    turnIndex: 0,
+    leadPlayerIndex: 0,
+    briscolaSuit: 'spade',
+    calledCard: c('spade', 7),
+    tableTrick: [],
+    playedInRound: [],
+    players: base.players.map((p, i) =>
+      i === 0
+        ? {
+            ...p,
+            hand: [
+              c('coppe', 4),
+              c('denari', 1),
+              c('spade', 3),
+              c('spade', 1),
+              c('bastoni', 7),
+              c('spade', 5),
+              c('coppe', 1),
+              c('spade', 6),
+            ],
+          }
+        : { ...p, hand: p.hand.slice(0, 8) }
+    ),
+  };
+  const leadChoice = chooseBriscolaMaestroPlay(leadState, 'p0', makeRng(88));
+  assert.notEqual(leadChoice.id, 'denari-1', 'Should not blindly lead Asso di Denari at trick 0');
+  assert.notEqual(leadChoice.id, 'coppe-1', 'Should not blindly lead Asso di Coppe at trick 0');
+});

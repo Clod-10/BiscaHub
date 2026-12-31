@@ -600,13 +600,10 @@ function pickFastIntegerRolloutCard(
   const isLast = trickPos === BRISCOLA_PLAYER_COUNT - 1;
   const winIsTrump = winKey >= 20;
 
-  // Feed highest non-trump points onto a safely winning teammate!
-  if (
-    knownTeammateWinning &&
-    (isLast ||
-      (winIsTrump && (winKey >= 28 || trickPos >= 3)) ||
-      (!winIsTrump && winKey === 19 && trickPos >= 3))
-  ) {
+  // Feed highest non-trump points ONLY onto a safely winning teammate!
+  const teammateWinIsSecure =
+    isLast || (winIsTrump && (winKey >= 28 || (trickPos >= 3 && winKey >= 25)));
+  if (knownTeammateWinning && teammateWinIsSecure) {
     if (highestNonTrumpPtsIdx !== -1 && highestNonTrumpPts >= 3) {
       return highestNonTrumpPtsIdx;
     }
@@ -615,8 +612,27 @@ function pickFastIntegerRolloutCard(
     return lowestTrumpIdx !== -1 ? lowestTrumpIdx : 0;
   }
 
-  // Defenders avoid wasting trumps overtaking another non-caller in late seat
-  if (likelyDefenderPartnerWinning && isLast && (winIsTrump || winKey >= 18)) {
+  // If a teammate leads early with a vulnerable card and a big pot (>= 10 pts) builds up, protect it!
+  if (knownTeammateWinning && !teammateWinIsSecure && trickPts >= 10 && !isLast) {
+    let bestProtectTrumpIdx = -1;
+    let bestProtectTrumpPow = -1;
+    for (let i = 0; i < len; i++) {
+      const c = hands[base + i];
+      const s = CODE_SUIT[c];
+      const p = CODE_POWER[c];
+      if (s === trumpSuit) {
+        const k = 20 + p;
+        if (k > winKey && p > bestProtectTrumpPow) {
+          bestProtectTrumpPow = p;
+          bestProtectTrumpIdx = i;
+        }
+      }
+    }
+    if (bestProtectTrumpIdx !== -1) return bestProtectTrumpIdx;
+  }
+
+  // Defenders avoid overtaking another likely fellow defender in last seat
+  if (likelyDefenderPartnerWinning && isLast) {
     if (highestNonTrumpPtsIdx !== -1 && highestNonTrumpPts >= 3 && highestNonTrumpPts <= 4) {
       return highestNonTrumpPtsIdx;
     }
@@ -974,8 +990,9 @@ export function solveBriscolaExactEndgame(params: {
     if (handLen[p] > maxLen) maxLen = handLen[p];
   }
 
-  // Exact 2-trick endgame is tiny (<= 32 leaves): always solve with full [0, 120] window!
-  if (maxLen <= 2 || fullWindow) {
+  // Exact 2-trick endgame (or already clinched hand) uses full [0, 120] window!
+  const isHandClinched = callerPts >= auctionBid || callerPts + remDeckPts < auctionBid;
+  if (maxLen <= 2 || fullWindow || isHandClinched) {
     return abSearch(
       ctx,
       turnIdx,
@@ -991,9 +1008,9 @@ export function solveBriscolaExactEndgame(params: {
     );
   }
 
-  // 3-trick endgame: narrow window around auctionBid captures exact win/loss + margin with massive alpha-beta pruning!
-  const lo = Math.max(0, auctionBid - 12);
-  const hi = Math.min(BRISCOLA_TOTAL_HAND_POINTS, auctionBid + 12);
+  // 3-trick endgame: wide window around auctionBid captures exact win/loss + margin with strong pruning
+  const lo = Math.max(0, auctionBid - 18);
+  const hi = Math.min(BRISCOLA_TOTAL_HAND_POINTS, auctionBid + 18);
   return abSearch(
     ctx,
     turnIdx,
@@ -1963,11 +1980,33 @@ export function chooseBriscolaMaestroPlay(
     handLen <= 2
       ? 0.015
       : playNet
-        ? tune.heuristicPriorWeight * 0.35
+        ? tune.heuristicPriorWeight * 0.65
         : tune.heuristicPriorWeight;
 
-  let bestCard = candidates[0].card;
-  let bestCombined = -Infinity;
+  // Precompute public trick & hand safety flags for anti-blunder calibration (handLen >= 4 only)
+  const hasSafeNonTrumpLow = actor.hand.some(
+    (c) => c.suit !== knowledge.briscolaSuit && getBriscolaCardPoints(c) <= 4
+  );
+  const hasLiscio = actor.hand.some(
+    (c) => c.suit !== knowledge.briscolaSuit && getBriscolaCardPoints(c) === 0
+  );
+  const hasNonTrump = actor.hand.some((c) => c.suit !== knowledge.briscolaSuit);
+  const remainingAfter = BRISCOLA_PLAYER_COUNT - 1 - state.tableTrick.length;
+  const winBeforeTrick =
+    state.tableTrick.length > 0
+      ? resolveBriscolaTrickWinner(state.tableTrick, knowledge.briscolaSuit)
+      : null;
+  const probWinnerBeforeTeammate = winBeforeTrick
+    ? (knowledge.belief.teammateProbByPlayerId[winBeforeTrick.playerId] ?? 0)
+    : 0;
+  const winnerBeforeIsTrump = Boolean(
+    winBeforeTrick && winBeforeTrick.card.suit === knowledge.briscolaSuit
+  );
+  const winnerBeforeIsCaller = Boolean(
+    winBeforeTrick && winBeforeTrick.playerId === knowledge.callerId
+  );
+
+  const scoredEval: Array<{ card: CardInstance; baseCombined: number; persJitter: number }> = [];
 
   for (let ci = 0; ci < candidates.length; ci++) {
     const cand = candidates[ci];
@@ -1987,15 +2026,84 @@ export function chooseBriscolaMaestroPlay(
       weightedUtil += u * weights[w];
     }
     const meanUtil = weightedUtil * invWeightSum;
-    const qPrior = playNet ? clamp(cand.qScore - maxQ, -0.6, 0.2) * effectiveQBlend : 0;
+    const isTrump = cand.card.suit === knowledge.briscolaSuit;
+    const isCarico = isBriscolaCarico(cand.card);
+    const iTakeLead =
+      state.tableTrick.length === 0
+        ? true
+        : resolveBriscolaTrickWinner(
+            [...state.tableTrick, { playerId, card: cand.card }],
+            knowledge.briscolaSuit
+          ).playerId === playerId;
+
+    // Targeted non-clairvoyant anti-blunder penalties for non-exact rollout tricks (handLen >= 4)
+    let blunderPenalty = 0;
+    if (handLen >= 4) {
+      if (
+        state.tableTrick.length > 0 &&
+        !isTrump &&
+        isCarico &&
+        !iTakeLead &&
+        probWinnerBeforeTeammate < 0.35
+      ) {
+        if (
+          hasSafeNonTrumpLow &&
+          (remainingAfter === 0 || winnerBeforeIsTrump || winnerBeforeIsCaller)
+        ) {
+          blunderPenalty = -0.34;
+        } else if (hasLiscio && remainingAfter >= 1) {
+          blunderPenalty = -0.22;
+        }
+      } else if (
+        state.tableTrick.length === 0 &&
+        !isTrump &&
+        isCarico &&
+        hasLiscio &&
+        knowledge.unseenTrumps.length >= 2 &&
+        state.trickIndex <= 4
+      ) {
+        blunderPenalty = -0.24;
+      } else if (
+        remainingAfter === 0 &&
+        state.partnerRevealed &&
+        probWinnerBeforeTeammate === 1 &&
+        isTrump &&
+        iTakeLead &&
+        hasNonTrump
+      ) {
+        blunderPenalty = -0.32;
+      }
+    }
+
+    const rawQPrior = playNet ? clamp(cand.qScore - maxQ, -0.6, 0.2) * effectiveQBlend : 0;
+    const qPrior = blunderPenalty < 0 ? Math.min(0, rawQPrior) : rawQPrior;
     const hPrior = Math.tanh((cand.heuristicScore - maxH) / 16) * effectiveHeurWeight;
     const persJitter =
-      traits.closeCallVariance > 0 ? (rng() - 0.5) * 0.012 * traits.closeCallVariance : 0;
+      traits.closeCallVariance > 0 ? (rng() - 0.5) * 0.008 * traits.closeCallVariance : 0;
 
-    const combined = meanUtil + qPrior + hPrior + persJitter;
-    if (combined > bestCombined) {
-      bestCombined = combined;
-      bestCard = cand.card;
+    scoredEval.push({
+      card: cand.card,
+      baseCombined: meanUtil + qPrior + hPrior + blunderPenalty,
+      persJitter,
+    });
+  }
+
+  let topBase = -Infinity;
+  for (const item of scoredEval) {
+    if (item.baseCombined > topBase) topBase = item.baseCombined;
+  }
+
+  let bestCard = scoredEval[0].card;
+  let bestFinal = -Infinity;
+  for (const item of scoredEval) {
+    // Personality jitter only breaks ultra-close ties (within 0.008), never overrides a clear play
+    const finalScore =
+      item.baseCombined >= topBase - 0.008
+        ? item.baseCombined + item.persJitter
+        : item.baseCombined;
+    if (finalScore > bestFinal) {
+      bestFinal = finalScore;
+      bestCard = item.card;
     }
   }
 
