@@ -64,9 +64,9 @@ export const PlayerAvatar: React.FC<PlayerAvatarProps> = ({
   if (isCreator) {
     return (
       <span
-        className={`${SIZE_CLASS[size]} inline-flex items-center justify-center shrink-0 ${className}`}
+        className={`${SIZE_CLASS[size]} inline-flex items-center justify-center rounded-full overflow-hidden shrink-0 ${className}`}
       >
-        <CreatorEmblem size="full" />
+        <CreatorEmblem size="full" className="w-full h-full" />
       </span>
     );
   }

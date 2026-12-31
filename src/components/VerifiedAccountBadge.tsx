@@ -68,7 +68,7 @@ const CREATOR_SIZE_CLASS: Record<NonNullable<CreatorEmblemProps['size']>, string
   sm: 'w-4 h-4',
   md: 'w-5 h-5',
   lg: 'w-6 h-6',
-  full: 'w-full h-full',
+  full: 'w-full h-full block',
 };
 
 /**
@@ -88,7 +88,7 @@ export const CreatorEmblem: React.FC<CreatorEmblemProps> = ({
       data-testid="creator-emblem"
       title={title}
       aria-label={title}
-      className={`inline-flex items-center justify-center shrink-0 align-middle ${className}`}
+      className={`inline-flex items-center justify-center shrink-0 align-middle ${size === 'full' ? 'w-full h-full' : ''} ${className}`}
     >
       <svg
         viewBox="0 0 24 24"
