@@ -88,10 +88,10 @@ test('analyzeBriscolaHandWithMaestro returns legal non-self call, deterministic 
 
   // Chess.com-style rating & best-move adherence summary
   assert.ok(weakRes1.review.accuracyPct >= 0 && weakRes1.review.accuracyPct <= 100);
-  assert.ok(weakRes1.review.estimatedRating >= 800 && weakRes1.review.estimatedRating <= 2500);
+  assert.ok(weakRes1.review.estimatedRating >= 800 && weakRes1.review.estimatedRating <= 2400);
   assert.equal(weakRes1.review.accuracyPct, 100);
-  assert.equal(weakRes1.review.estimatedRating, 2500);
+  assert.equal(weakRes1.review.estimatedRating, 2400);
   assert.ok(strongRes.review.accuracyPct >= 0 && strongRes.review.accuracyPct <= 100);
-  assert.ok(strongRes.review.estimatedRating >= 800 && strongRes.review.estimatedRating <= 2500);
+  assert.ok(strongRes.review.estimatedRating >= 800 && strongRes.review.estimatedRating <= 2400);
   assert.equal(strongRes.review.totalDecisionsCount, 2); // auction + call
 });

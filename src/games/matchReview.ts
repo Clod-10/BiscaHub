@@ -770,11 +770,10 @@ export function buildCompletedMatchSummaryMeta(params: {
     const mine = standings.find((s) => s.playerId === humanId);
     humanRank = mine?.rank ?? 1;
     humanWon = Boolean(mine?.isWinner);
-    const livesLabel = mine
-      ? `${mine.lives} ${mine.lives === 1 ? 'vita' : 'vite'}`
-      : '';
     humanResultLabel = mine
-      ? `${humanWon ? 'Vittoria' : `#${humanRank}`} · ${livesLabel}`
+      ? humanWon
+        ? 'Vittoria'
+        : `#${humanRank} posto`
       : 'Conclusa';
     totalHands = bMatch.history.length;
     handOutcomes = bMatch.history.map((h) => {

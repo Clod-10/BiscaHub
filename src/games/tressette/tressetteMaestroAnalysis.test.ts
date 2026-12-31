@@ -75,7 +75,7 @@ test('analyzeTressetteHandWithMaestro scores exact and divergent moves accuratel
   const elapsedMs = performance.now() - t0;
 
   assert.equal(exactReview.accuracyPct, 100);
-  assert.equal(exactReview.estimatedRating, 2500);
+  assert.equal(exactReview.estimatedRating, 2400);
   assert.equal(exactReview.keyDivergences.length, 0);
   assert.ok(elapsedMs < 1000, `Analysis took too long: ${elapsedMs.toFixed(1)}ms`);
 
@@ -87,6 +87,6 @@ test('analyzeTressetteHandWithMaestro scores exact and divergent moves accuratel
     plays: [{ trickNumber: 1, stateBefore: snap, chosenCard: altCard }],
   });
   assert.ok(altReview.accuracyPct < 100);
-  assert.ok(altReview.estimatedRating < 2500);
+  assert.ok(altReview.estimatedRating < 2400);
   assert.equal(altReview.keyDivergences.length, 1);
 });

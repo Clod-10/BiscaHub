@@ -19,12 +19,12 @@ test('computeMaestroRatingFromAccuracy matches anchors, clamps bounds, and stays
   assert.equal(computeMaestroRatingFromAccuracy(55).tierLabel, 'Intermedio');
   assert.equal(computeMaestroRatingFromAccuracy(75).estimatedRating, 1850);
   assert.equal(computeMaestroRatingFromAccuracy(75).tierLabel, 'Avanzato');
-  assert.equal(computeMaestroRatingFromAccuracy(90).estimatedRating, 2200);
+  assert.equal(computeMaestroRatingFromAccuracy(90).estimatedRating, 2150);
   assert.equal(computeMaestroRatingFromAccuracy(90).tierLabel, 'Livello Maestro');
   assert.deepEqual(computeMaestroRatingFromAccuracy(112), {
     accuracyPct: 100,
-    estimatedRating: 2500,
-    tierLabel: 'Maestro Perfetto',
+    estimatedRating: 2400,
+    tierLabel: 'Maestro',
     accentTone: 'emerald',
   });
 

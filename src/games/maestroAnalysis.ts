@@ -20,7 +20,7 @@ export interface MaestroHighlightTile {
 export interface MaestroHandReviewSummary {
   handNumber: number;
   accuracyPct: number; // 0..100 integer
-  estimatedRating: number; // 800..2500 rounded to nearest 10
+  estimatedRating: number; // 800..2400 rounded to nearest 10
   tierLabel: string;
   accentTone: MaestroAccentTone;
   bestMovesCount: number;
@@ -81,15 +81,15 @@ export function computeMaestroRatingFromAccuracy(accuracyPct: number): {
   if (a >= 100) {
     return {
       accuracyPct: 100,
-      estimatedRating: 2500,
-      tierLabel: 'Maestro Perfetto',
+      estimatedRating: 2400,
+      tierLabel: 'Maestro',
       accentTone: 'emerald',
     };
   }
   if (a >= 90) {
     return {
       accuracyPct: a,
-      estimatedRating: 2200 + Math.round((((a - 90) / 10) * 300) / 10) * 10,
+      estimatedRating: 2150 + Math.round((((a - 90) / 10) * 250) / 10) * 10,
       tierLabel: 'Livello Maestro',
       accentTone: 'emerald',
     };
@@ -97,7 +97,7 @@ export function computeMaestroRatingFromAccuracy(accuracyPct: number): {
   if (a >= 75) {
     return {
       accuracyPct: a,
-      estimatedRating: 1850 + Math.round((((a - 75) / 15) * 350) / 10) * 10,
+      estimatedRating: 1850 + Math.round((((a - 75) / 15) * 300) / 10) * 10,
       tierLabel: 'Avanzato',
       accentTone: 'gold',
     };

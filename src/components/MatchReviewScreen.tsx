@@ -118,9 +118,31 @@ function buildMoveHeadline(move: ReviewedMove): string {
   }
 }
 
+function detectIsNativeApp(): boolean {
+  try {
+    return Boolean(
+      typeof window !== 'undefined' &&
+        (
+          window as unknown as {
+            Capacitor?: { isNativePlatform?: () => boolean };
+          }
+        ).Capacitor?.isNativePlatform?.()
+    );
+  } catch {
+    return false;
+  }
+}
+
+function formatCleanResultLabel(meta: RecordedMatchForReview['meta']): string {
+  if (meta.gameType === 'bisca') {
+    return meta.humanWon ? 'Vittoria' : `#${meta.humanRank} posto`;
+  }
+  return meta.humanResultLabel.replace(/\s*·\s*\d+\s*vit[ae]\b/i, '');
+}
+
 function getEvalMoodLabel(val: number): string {
-  if (val >= 20) return 'Vantaggio';
-  if (val <= -20) return 'Svantaggio';
+  if (val >= 12) return 'Vantaggio';
+  if (val <= -12) return 'Svantaggio';
   return 'Parità';
 }
 
@@ -378,6 +400,7 @@ export const MatchReviewScreen: React.FC<MatchReviewScreenProps> = ({
   const [analysisError, setAnalysisError] = useState<string | null>(null);
 
   const cancelRef = useRef(false);
+  const isNativeApp = useMemo(() => detectIsNativeApp(), []);
 
   const runAnalysisForRecord = (
     record: RecordedMatchForReview,
@@ -551,11 +574,13 @@ export const MatchReviewScreen: React.FC<MatchReviewScreenProps> = ({
           <button
             type="button"
             data-testid="match-review-back-btn"
+            aria-label={backLabel}
+            title={backLabel}
             onClick={handleBack}
-            className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg border border-white/15 bg-[#19120d] text-xs font-semibold text-[#e6dac3] hover:text-white hover:border-[#d4a74a]/50 transition-colors cursor-pointer shrink-0 whitespace-nowrap"
+            className="inline-flex items-center justify-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg border border-white/15 bg-[#19120d] text-xs font-semibold text-[#e6dac3] hover:text-white hover:border-[#d4a74a]/50 transition-colors cursor-pointer shrink-0 whitespace-nowrap"
           >
             <ArrowLeft className="w-3.5 h-3.5 shrink-0" />
-            <span>{backLabel}</span>
+            <span className={isNativeApp ? 'hidden' : 'hidden sm:inline'}>{backLabel}</span>
           </button>
 
           <div className="min-w-0 flex-1 text-center">
@@ -574,15 +599,14 @@ export const MatchReviewScreen: React.FC<MatchReviewScreenProps> = ({
                 </div>
                 {activeMeta && (
                   <div className="text-[10px] uppercase tracking-wider text-[#9e8d73] truncate">
-                    {activeMeta.isOnline ? 'Classificata' : 'Offline'} ·{' '}
-                    {activeMeta.humanResultLabel}
+                    {formatCleanResultLabel(activeMeta)}
                   </div>
                 )}
               </>
             )}
           </div>
 
-          <div className="shrink-0 flex items-center justify-end min-w-[68px] sm:min-w-[92px]">
+          <div className="shrink-0 flex items-center justify-end min-w-[36px] sm:min-w-[84px]">
             {view === 'replay' && activeReport ? (
               <button
                 type="button"
@@ -594,10 +618,7 @@ export const MatchReviewScreen: React.FC<MatchReviewScreenProps> = ({
                 <span>Mosse</span>
               </button>
             ) : (
-              <span className="inline-flex items-center gap-1 text-[10px] font-mono-num uppercase tracking-wider text-[#9e8d73]">
-                <Sparkles className="w-3 h-3 text-[#d4a74a]" />
-                <span className="hidden sm:inline">Master v3</span>
-              </span>
+              <span aria-hidden="true" className="w-6" />
             )}
           </div>
         </div>
@@ -608,18 +629,13 @@ export const MatchReviewScreen: React.FC<MatchReviewScreenProps> = ({
         {/* 1. ARCHIVE: Game Log */}
         {view === 'archive' && (
           <div className="max-w-3xl w-full mx-auto space-y-4">
-            <div className="flex items-end justify-between gap-3">
-              <div>
-                <h1 className="font-display text-xl sm:text-2xl font-bold text-[#fdf8ec]">
-                  Game Log
-                </h1>
-                <p className="text-xs text-[#9e8d73] mt-0.5">
-                  Fino a {MAX_SAVED_MATCH_REVIEWS} partite salvate. Analisi con Master Engine v3.
-                </p>
-              </div>
-              <span className="font-mono-num text-xs font-semibold text-[#d4a74a] shrink-0">
-                {entries.length}/{MAX_SAVED_MATCH_REVIEWS}
-              </span>
+            <div>
+              <h1 className="font-display text-xl sm:text-2xl font-bold text-[#fdf8ec]">
+                Game Log
+              </h1>
+              <p className="text-xs text-[#9e8d73] mt-0.5">
+                Fino a {MAX_SAVED_MATCH_REVIEWS} partite salvate. Analisi con Master Engine v3.
+              </p>
             </div>
 
             {entries.length === 0 ? (
@@ -651,9 +667,6 @@ export const MatchReviewScreen: React.FC<MatchReviewScreenProps> = ({
                           <span className="font-display text-sm sm:text-base font-bold text-[#fdf8ec]">
                             {GAME_LABELS[entry.meta.gameType]}
                           </span>
-                          <span className="px-1.5 py-0.5 rounded border text-[10px] font-semibold uppercase tracking-wider bg-[#231910] border-[#d4a74a]/45 text-[#f5d078]">
-                            Classificata
-                          </span>
                           <span className="text-[11px] text-[#9e8d73] font-mono-num">
                             {formatPlayedDate(entry.meta.playedAt)}
                           </span>
@@ -664,7 +677,7 @@ export const MatchReviewScreen: React.FC<MatchReviewScreenProps> = ({
                               entry.meta.humanWon ? 'text-[#6ee7b7]' : 'text-[#f5d078]'
                             }`}
                           >
-                            {entry.meta.humanResultLabel}
+                            {formatCleanResultLabel(entry.meta)}
                           </span>
                           <span className="text-[#6f604c]">·</span>
                           <span>{entry.meta.totalHands} mani</span>

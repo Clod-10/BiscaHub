@@ -5,6 +5,7 @@ import {
   type SimCandidate,
 } from './bisca/biscaAi';
 import {
+  getCardHierarchyIndex,
   isAceOfDenari,
   type AceDenariChoice,
   type BiscaMatchState,
@@ -97,6 +98,7 @@ const FAST_BRISCOLA_REVIEW_TUNE: BriscolaMaestroTuneParams = {
 };
 
 const PAIRED_EVAL_WORLDS = 12;
+const LIVE_EVAL_WORLDS = 8;
 
 function clamp(value: number, min: number, max: number): number {
   return value < min ? min : value > max ? max : value;
@@ -132,33 +134,62 @@ function dropForClassification(classification: MoveClassification): number {
   }
 }
 
-function buildBiscaEvalBefore(state: BiscaMatchState, humanId: string): number {
+function buildBiscaMatchBase(state: BiscaMatchState, humanId: string): number {
   const alive = state.players.filter((p) => !p.eliminated);
   const human = state.players.find((p) => p.id === humanId);
   if (!human || alive.length === 0) return 0;
   const avgLives = alive.reduce((acc, p) => acc + p.lives, 0) / alive.length;
-  const base = (human.lives - avgLives) * 28;
-  return clamp(Math.round(base), -90, 90);
+  return clamp((human.lives - avgLives) * 16, -40, 40);
 }
 
-function buildTressetteEvalBefore(state: TressetteMatchState, humanId: string): number {
+function mapBiscaRoundEvToEval(ev: number): number {
+  return clamp(((clamp(ev, -30, 18) - 2) / 22) * 55, -55, 55);
+}
+
+function buildBiscaBidHandStrengthEval(state: BiscaMatchState, humanId: string): number {
+  const human = state.players.find((p) => p.id === humanId);
+  if (!human || human.hand.length === 0) return 0;
+  if (isBiscaBlindRoundState(state)) {
+    const oppScores = state.players
+      .filter((p) => p.id !== humanId && !p.eliminated && p.hand.length > 0 && !p.hand[0].id.startsWith('h-'))
+      .map((p) => getCardHierarchyIndex({ playerId: p.id, card: p.hand[0] }));
+    if (oppScores.length === 0) return 0;
+    const avgOpp = oppScores.reduce((a, b) => a + b, 0) / oppScores.length;
+    return clamp(((20 - avgOpp) / 20) * 20, -18, 22);
+  }
+  const avgIdx =
+    human.hand.reduce(
+      (acc, card) => acc + getCardHierarchyIndex({ playerId: humanId, card }),
+      0
+    ) / human.hand.length;
+  return clamp(((avgIdx - 20) / 20) * 20, -18, 22);
+}
+
+function buildTressetteMatchBase(state: TressetteMatchState, humanId: string): number {
   const human = state.players.find((p) => p.id === humanId);
   if (!human) return 0;
   const avgScore =
     state.players.reduce((acc, p) => acc + p.score, 0) / Math.max(1, state.players.length);
   const target = Math.max(1, state.rules.targetScore);
-  const diffNorm = (avgScore - human.score) / (target * 0.45);
-  return clamp(Math.round(diffNorm * 65), -90, 90);
+  return clamp(((avgScore - human.score) / (target * 0.5)) * 42, -42, 42);
 }
 
-function buildBriscolaEvalBefore(state: BriscolaMatchState, humanId: string): number {
+function mapTressettePenaltyToEval(penalty: number, playerCount: number): number {
+  const fairPts = 21 / Math.max(1, playerCount);
+  return clamp((fairPts - penalty) * 9.0, -58, 58);
+}
+
+function buildBriscolaMatchBase(state: BriscolaMatchState, humanId: string): number {
   const human = state.players.find((p) => p.id === humanId);
   if (!human) return 0;
   const avgScore =
     state.players.reduce((acc, p) => acc + p.score, 0) / Math.max(1, state.players.length);
   const target = Math.max(1, state.rules.targetScore);
-  const scoreEval = ((human.score - avgScore) / target) * 55;
-  return clamp(Math.round(scoreEval), -90, 90);
+  return clamp(((human.score - avgScore) / target) * 35, -38, 38);
+}
+
+function mapBriscolaValToEval(val: number): number {
+  return clamp((val - 0.5) * 105, -60, 60);
 }
 
 function buildBiscaSnapshot(
@@ -426,6 +457,8 @@ function evaluateBiscaPlayMove(params: {
   classification: MoveClassification;
   accuracyScore: number;
   evLoss: number;
+  evalBefore: number;
+  evalAfter: number;
   shortReason: string;
 } {
   const { stateBefore, humanId, chosenCard, chosenAceChoice, rng } = params;
@@ -435,21 +468,20 @@ function evaluateBiscaPlayMove(params: {
   const bestCard = actor?.hand.find((c) => c.id === bestMove.cardId) ?? chosenCard;
   const userAce = isAceOfDenari(chosenCard) ? (chosenAceChoice ?? 'max') : undefined;
   const bestAce = isAceOfDenari(bestCard) ? (bestMove.aceChoice ?? 'max') : undefined;
+  const isEquivalent = areBiscaCardsEquivalent(
+    stateBefore,
+    humanId,
+    chosenCard,
+    bestCard,
+    userAce,
+    bestAce
+  );
+  const matchBase = buildBiscaMatchBase(stateBefore, humanId);
 
-  if (
-    areBiscaCardsEquivalent(stateBefore, humanId, chosenCard, bestCard, userAce, bestAce)
-  ) {
-    return {
-      bestCard: chosenCard,
-      bestAce: userAce,
-      classification: 'best',
-      accuracyScore: 100,
-      evLoss: 0,
-      shortReason: 'Mossa perfetta in linea con Maestro.',
-    };
-  }
+  let evLoss = isEquivalent ? 0 : 0.25;
+  let evalBefore = clamp(Math.round(matchBase), -95, 95);
+  let evalAfter = evalBefore;
 
-  let evLoss = 0.25;
   if (actor && actorIdx >= 0) {
     try {
       const unseenSorted = getUnseenCards(stateBefore, actor.hand);
@@ -470,24 +502,31 @@ function evaluateBiscaPlayMove(params: {
           false,
           baseCtx
         );
-        const userEv = simulateRestOfRoundExact2(
-          stateBefore,
-          actorIdx,
-          actorIdx,
-          publicHands,
-          decls,
-          userCand,
-          false,
-          baseCtx
-        );
-        evLoss = Math.max(0, bestEv - userEv) / 27.5;
+        const userEv = isEquivalent
+          ? bestEv
+          : simulateRestOfRoundExact2(
+              stateBefore,
+              actorIdx,
+              actorIdx,
+              publicHands,
+              decls,
+              userCand,
+              false,
+              baseCtx
+            );
+        evalBefore = clamp(Math.round(matchBase + mapBiscaRoundEvToEval(bestEv)), -95, 95);
+        evalAfter = isEquivalent
+          ? evalBefore
+          : clamp(Math.round(matchBase + mapBiscaRoundEvToEval(userEv)), -95, 95);
+        evLoss = isEquivalent ? 0 : Math.max(0, bestEv - userEv) / 27.5;
       } else {
+        const worldCount = isEquivalent ? LIVE_EVAL_WORLDS : PAIRED_EVAL_WORLDS;
         let bestSum = 0;
         let userSum = 0;
         let validWorlds = 0;
-        for (let w = 0; w < PAIRED_EVAL_WORLDS; w++) {
+        for (let w = 0; w < worldCount; w++) {
           const sampled = sampleOpponentHandsAvanzato(stateBefore, actorIdx, unseenSorted, rng);
-          bestSum += simulateRestOfRoundExact2(
+          const bEv = simulateRestOfRoundExact2(
             stateBefore,
             actorIdx,
             actorIdx,
@@ -497,25 +536,47 @@ function evaluateBiscaPlayMove(params: {
             false,
             baseCtx
           );
-          userSum += simulateRestOfRoundExact2(
-            stateBefore,
-            actorIdx,
-            actorIdx,
-            sampled.hands,
-            decls,
-            userCand,
-            false,
-            baseCtx
-          );
+          bestSum += bEv;
+          userSum += isEquivalent
+            ? bEv
+            : simulateRestOfRoundExact2(
+                stateBefore,
+                actorIdx,
+                actorIdx,
+                sampled.hands,
+                decls,
+                userCand,
+                false,
+                baseCtx
+              );
           validWorlds += 1;
         }
         if (validWorlds > 0) {
-          evLoss = Math.max(0, bestSum / validWorlds - userSum / validWorlds) / 27.5;
+          const avgBest = bestSum / validWorlds;
+          const avgUser = userSum / validWorlds;
+          evalBefore = clamp(Math.round(matchBase + mapBiscaRoundEvToEval(avgBest)), -95, 95);
+          evalAfter = isEquivalent
+            ? evalBefore
+            : clamp(Math.round(matchBase + mapBiscaRoundEvToEval(avgUser)), -95, 95);
+          evLoss = isEquivalent ? 0 : Math.max(0, avgBest - avgUser) / 27.5;
         }
       }
     } catch {
-      evLoss = 0.35;
+      evLoss = isEquivalent ? 0 : 0.35;
     }
+  }
+
+  if (isEquivalent) {
+    return {
+      bestCard: chosenCard,
+      bestAce: userAce,
+      classification: 'best',
+      accuracyScore: 100,
+      evLoss: 0,
+      evalBefore,
+      evalAfter,
+      shortReason: 'Mossa perfetta in linea con Maestro.',
+    };
   }
 
   let classification: MoveClassification;
@@ -543,6 +604,8 @@ function evaluateBiscaPlayMove(params: {
     classification,
     accuracyScore,
     evLoss,
+    evalBefore,
+    evalAfter,
     shortReason: buildBiscaPlayReason({
       classification,
       userCard: chosenCard,
@@ -565,6 +628,8 @@ function evaluateTressettePlayMove(params: {
   classification: MoveClassification;
   accuracyScore: number;
   evLoss: number;
+  evalBefore: number;
+  evalAfter: number;
   shortReason: string;
 } {
   const { stateBefore, humanId, chosenCard, rng } = params;
@@ -578,18 +643,13 @@ function evaluateTressettePlayMove(params: {
   const tableTrickPts = getTressetteIntegerPoints(
     stateBefore.tableTrick.reduce((acc, t) => acc + toFastCard(t.card).thirds, 0)
   );
+  const isEquivalent = areTressetteCardsEquivalent(stateBefore, humanId, chosenCard, bestCard);
+  const matchBase = buildTressetteMatchBase(stateBefore, humanId);
 
-  if (areTressetteCardsEquivalent(stateBefore, humanId, chosenCard, bestCard)) {
-    return {
-      bestCard: chosenCard,
-      classification: 'best',
-      accuracyScore: 100,
-      evLoss: 0,
-      shortReason: 'Giocata ottimale in linea con Maestro.',
-    };
-  }
+  let evLoss = isEquivalent ? 0 : 1.0;
+  let evalBefore = clamp(Math.round(matchBase), -95, 95);
+  let evalAfter = evalBefore;
 
-  let evLoss = 1.0;
   if (actorIdx >= 0) {
     try {
       const info = buildPublicKnowledge(stateBefore, actorIdx);
@@ -597,11 +657,12 @@ function evaluateTressettePlayMove(params: {
       const bestFast = toFastCard(bestCard);
       const userFast = toFastCard(chosenCard);
       const exactEndgame = stateBefore.players[actorIdx].hand.length <= 2;
+      const worldCount = isEquivalent ? LIVE_EVAL_WORLDS : PAIRED_EVAL_WORLDS;
 
       let bestWeightedSum = 0;
       let userWeightedSum = 0;
       let weightTotal = 0;
-      for (let w = 0; w < PAIRED_EVAL_WORLDS; w++) {
+      for (let w = 0; w < worldCount; w++) {
         const sampled = sampleGuidedDeterminizedHands(stateBefore, info, profile, rng);
         const weight = Math.max(0.05, sampled.weight);
         // Lower penalty is better in Tressette a perdere!
@@ -612,23 +673,53 @@ function evaluateTressettePlayMove(params: {
           bestFast,
           exactEndgame
         );
-        const userPenalty = simulateMaestroHandRollout(
-          stateBefore,
-          info,
-          sampled.hands,
-          userFast,
-          exactEndgame
-        );
+        const userPenalty = isEquivalent
+          ? bestPenalty
+          : simulateMaestroHandRollout(
+              stateBefore,
+              info,
+              sampled.hands,
+              userFast,
+              exactEndgame
+            );
         bestWeightedSum += bestPenalty * weight;
         userWeightedSum += userPenalty * weight;
         weightTotal += weight;
       }
       if (weightTotal > 0) {
-        evLoss = Math.max(0, userWeightedSum / weightTotal - bestWeightedSum / weightTotal);
+        const avgBestPen = bestWeightedSum / weightTotal;
+        const avgUserPen = userWeightedSum / weightTotal;
+        evalBefore = clamp(
+          Math.round(matchBase + mapTressettePenaltyToEval(avgBestPen, stateBefore.players.length)),
+          -95,
+          95
+        );
+        evalAfter = isEquivalent
+          ? evalBefore
+          : clamp(
+              Math.round(
+                matchBase + mapTressettePenaltyToEval(avgUserPen, stateBefore.players.length)
+              ),
+              -95,
+              95
+            );
+        evLoss = isEquivalent ? 0 : Math.max(0, avgUserPen - avgBestPen);
       }
     } catch {
-      evLoss = 1.0;
+      evLoss = isEquivalent ? 0 : 1.0;
     }
+  }
+
+  if (isEquivalent) {
+    return {
+      bestCard: chosenCard,
+      classification: 'best',
+      accuracyScore: 100,
+      evLoss: 0,
+      evalBefore,
+      evalAfter,
+      shortReason: 'Giocata ottimale in linea con Maestro.',
+    };
   }
 
   let classification: MoveClassification;
@@ -655,6 +746,8 @@ function evaluateTressettePlayMove(params: {
     classification,
     accuracyScore,
     evLoss,
+    evalBefore,
+    evalAfter,
     shortReason: buildTressettePlayReason({
       classification,
       userCard: chosenCard,
@@ -796,53 +889,76 @@ function evaluateBriscolaCallDecision(params: {
   classification: MoveClassification;
   accuracyScore: number;
   evLoss: number;
+  evalBefore: number;
+  evalAfter: number;
   shortReason: string;
 } {
   const { snapshot, analysis, chosenCard, isSolo, rng } = params;
   const maestroCard = analysis.maestroCalledCard;
   const bid = snapshot.winningAuctionBid ?? analysis.evaluatedBid;
+  const isSame = chosenCard.id === maestroCard.id;
 
-  if (chosenCard.id === maestroCard.id) {
-    return {
-      classification: 'best',
-      accuracyScore: 100,
-      evLoss: 0,
-      shortReason: isSolo
-        ? 'Chiamata 1vs4 perfetta in linea con Maestro.'
-        : 'Carta chiamata ottimale in linea con Maestro.',
-    };
-  }
+  const avgScore =
+    snapshot.playersAtHandStart.reduce((acc, p) => acc + p.score, 0) /
+    Math.max(1, snapshot.playersAtHandStart.length);
+  const humanStart = snapshot.playersAtHandStart.find((p) => p.id === snapshot.humanId);
+  const matchBase = clamp(
+    (((humanStart?.score ?? 0) - avgScore) / Math.max(1, snapshot.rules.targetScore)) * 35,
+    -38,
+    38
+  );
 
-  let evLoss = 0.14;
+  let evLoss = isSame ? 0 : 0.14;
+  let evalBefore = clamp(Math.round(matchBase), -95, 95);
+  let evalAfter = evalBefore;
   try {
     let userWins = 0;
     let maestroWins = 0;
-    const rollouts = 14;
+    const rollouts = isSame ? 10 : 14;
     for (let i = 0; i < rollouts; i++) {
       const seed = Math.floor(rng() * 1e9);
       const rUser = createDeterministicAnalysisRng(seed);
       const rMaestro = createDeterministicAnalysisRng(seed);
-      if (
-        simulateBriscolaFullHandFast(snapshot.humanInitialHand, chosenCard, isSolo, bid, rUser) >=
-        bid
-      ) {
-        userWins += 1;
-      }
-      if (
+      const maestroWon =
         simulateBriscolaFullHandFast(
           snapshot.humanInitialHand,
           maestroCard,
           analysis.maestroIsSolo,
           bid,
           rMaestro
-        ) >= bid
+        ) >= bid;
+      if (maestroWon) maestroWins += 1;
+      if (isSame) {
+        if (maestroWon) userWins += 1;
+      } else if (
+        simulateBriscolaFullHandFast(snapshot.humanInitialHand, chosenCard, isSolo, bid, rUser) >=
+        bid
       ) {
-        maestroWins += 1;
+        userWins += 1;
       }
     }
-    evLoss = Math.max(0, (maestroWins - userWins) / rollouts);
+    const maestroWr = maestroWins / rollouts;
+    const userWr = userWins / rollouts;
+    evalBefore = clamp(Math.round(matchBase + clamp((maestroWr - 0.5) * 115, -58, 58)), -95, 95);
+    evalAfter = isSame
+      ? evalBefore
+      : clamp(Math.round(matchBase + clamp((userWr - 0.5) * 115, -58, 58)), -95, 95);
+    evLoss = isSame ? 0 : Math.max(0, maestroWr - userWr);
   } catch {
-    evLoss = 0.16;
+    evLoss = isSame ? 0 : 0.16;
+  }
+
+  if (isSame) {
+    return {
+      classification: 'best',
+      accuracyScore: 100,
+      evLoss: 0,
+      evalBefore,
+      evalAfter,
+      shortReason: isSolo
+        ? 'Chiamata 1vs4 perfetta in linea con Maestro.'
+        : 'Carta chiamata ottimale in linea con Maestro.',
+    };
   }
 
   let classification: MoveClassification;
@@ -873,7 +989,7 @@ function evaluateBriscolaCallDecision(params: {
           : 'La chiamata 1vs4 era rischiosa: Maestro preferiva cercare un socio.'
         : `Maestro preferiva chiamare ${formatItalianCardLabel(maestroCard)} per un margine più solido.`;
 
-  return { classification, accuracyScore, evLoss, shortReason };
+  return { classification, accuracyScore, evLoss, evalBefore, evalAfter, shortReason };
 }
 
 function evaluateBriscolaPlayMove(params: {
@@ -886,6 +1002,8 @@ function evaluateBriscolaPlayMove(params: {
   classification: MoveClassification;
   accuracyScore: number;
   evLoss: number;
+  evalBefore: number;
+  evalAfter: number;
   shortReason: string;
 } {
   const { stateBefore, humanId, chosenCard, rng } = params;
@@ -900,18 +1018,12 @@ function evaluateBriscolaPlayMove(params: {
     (acc, t) => acc + getBriscolaCardPoints(t.card),
     0
   );
+  const isEquivalent = areBriscolaCardsEquivalent(stateBefore, humanId, chosenCard, bestCard);
+  const matchBase = buildBriscolaMatchBase(stateBefore, humanId);
 
-  if (areBriscolaCardsEquivalent(stateBefore, humanId, chosenCard, bestCard)) {
-    return {
-      bestCard: chosenCard,
-      classification: 'best',
-      accuracyScore: 100,
-      evLoss: 0,
-      shortReason: 'Ottima lettura in linea con Maestro.',
-    };
-  }
-
-  let evLoss = 0.16;
+  let evLoss = isEquivalent ? 0 : 0.16;
+  let evalBefore = clamp(Math.round(matchBase), -95, 95);
+  let evalAfter = evalBefore;
   try {
     const knowledge = buildBriscolaPublicKnowledge(stateBefore, humanId);
     const profile = buildBriscolaBayesianProfile(stateBefore, knowledge);
@@ -921,11 +1033,12 @@ function evaluateBriscolaPlayMove(params: {
     const auctionBid = stateBefore.auctionBid ?? 61;
     const bestCode = cardToCode(bestCard);
     const userCode = cardToCode(chosenCard);
+    const worldCount = isEquivalent ? LIVE_EVAL_WORLDS : PAIRED_EVAL_WORLDS;
 
     let bestWeightedSum = 0;
     let userWeightedSum = 0;
     let weightTotal = 0;
-    for (let w = 0; w < PAIRED_EVAL_WORLDS; w++) {
+    for (let w = 0; w < worldCount; w++) {
       const world = sampleFastConsistentBriscolaWorld(
         stateBefore,
         knowledge,
@@ -949,26 +1062,46 @@ function evaluateBriscolaPlayMove(params: {
         firstCardCode: bestCode,
         ab3NodeLimit: 320,
       });
-      const userVal = evaluateBriscolaMoveInWorld({
-        state: stateBefore,
-        world,
-        viewerIdx: knowledge.viewerIdx,
-        callerIdx: knowledge.callerIdx,
-        trumpSuit: trumpSuitIdx,
-        calledCardCode,
-        auctionBid,
-        firstCardCode: userCode,
-        ab3NodeLimit: 320,
-      });
+      const userVal = isEquivalent
+        ? bestVal
+        : evaluateBriscolaMoveInWorld({
+            state: stateBefore,
+            world,
+            viewerIdx: knowledge.viewerIdx,
+            callerIdx: knowledge.callerIdx,
+            trumpSuit: trumpSuitIdx,
+            calledCardCode,
+            auctionBid,
+            firstCardCode: userCode,
+            ab3NodeLimit: 320,
+          });
       bestWeightedSum += bestVal * weight;
       userWeightedSum += userVal * weight;
       weightTotal += weight;
     }
     if (weightTotal > 0) {
-      evLoss = Math.max(0, bestWeightedSum / weightTotal - userWeightedSum / weightTotal);
+      const avgBestVal = bestWeightedSum / weightTotal;
+      const avgUserVal = userWeightedSum / weightTotal;
+      evalBefore = clamp(Math.round(matchBase + mapBriscolaValToEval(avgBestVal)), -95, 95);
+      evalAfter = isEquivalent
+        ? evalBefore
+        : clamp(Math.round(matchBase + mapBriscolaValToEval(avgUserVal)), -95, 95);
+      evLoss = isEquivalent ? 0 : Math.max(0, avgBestVal - avgUserVal);
     }
   } catch {
-    evLoss = 0.16;
+    evLoss = isEquivalent ? 0 : 0.16;
+  }
+
+  if (isEquivalent) {
+    return {
+      bestCard: chosenCard,
+      classification: 'best',
+      accuracyScore: 100,
+      evLoss: 0,
+      evalBefore,
+      evalAfter,
+      shortReason: 'Ottima lettura in linea con Maestro.',
+    };
   }
 
   let classification: MoveClassification;
@@ -995,6 +1128,8 @@ function evaluateBriscolaPlayMove(params: {
     classification,
     accuracyScore,
     evLoss,
+    evalBefore,
+    evalAfter,
     shortReason: buildBriscolaPlayReason({
       classification,
       userCard: chosenCard,
@@ -1049,8 +1184,14 @@ export async function evaluateMatchReviewAsync(
       const bestBid = chooseBiscaMaestroDeclaration(decision.stateBefore, meta.humanId, rng);
       const diff = Math.abs(decision.chosenBid - bestBid);
       const cls = classifyBiscaBid(diff, decision.cardsInRound);
-      const evalBefore = buildBiscaEvalBefore(decision.stateBefore, meta.humanId);
-      const evalAfter = clamp(evalBefore - dropForClassification(cls.classification), -95, 95);
+      const matchBase = buildBiscaMatchBase(decision.stateBefore, meta.humanId);
+      const handStrengthEval = buildBiscaBidHandStrengthEval(decision.stateBefore, meta.humanId);
+      const evalBefore = clamp(Math.round(matchBase + handStrengthEval), -90, 90);
+      const evalAfter = clamp(
+        Math.round(evalBefore - diff * (decision.cardsInRound <= 2 ? 26 : 18)),
+        -95,
+        95
+      );
       const shortReason =
         diff === 0
           ? 'Dichiarazione perfetta in linea con Maestro.'
@@ -1082,8 +1223,6 @@ export async function evaluateMatchReviewAsync(
         chosenAceChoice: decision.chosenAceChoice,
         rng,
       });
-      const evalBefore = buildBiscaEvalBefore(decision.stateBefore, meta.humanId);
-      const evalAfter = clamp(evalBefore - dropForClassification(ev.classification), -95, 95);
       reviewed = {
         index: i,
         handNumber: decision.handNumber,
@@ -1091,8 +1230,8 @@ export async function evaluateMatchReviewAsync(
         kind: decision.kind,
         classification: ev.classification,
         accuracyScore: ev.accuracyScore,
-        evalBefore,
-        evalAfter,
+        evalBefore: ev.evalBefore,
+        evalAfter: ev.evalAfter,
         evLoss: ev.evLoss,
         userActionLabel: formatItalianCardLabel(decision.chosenCard, decision.chosenAceChoice),
         bestActionLabel: formatItalianCardLabel(ev.bestCard, ev.bestAce),
@@ -1110,8 +1249,6 @@ export async function evaluateMatchReviewAsync(
         chosenCard: decision.chosenCard,
         rng,
       });
-      const evalBefore = buildTressetteEvalBefore(decision.stateBefore, meta.humanId);
-      const evalAfter = clamp(evalBefore - dropForClassification(ev.classification), -95, 95);
       reviewed = {
         index: i,
         handNumber: decision.handNumber,
@@ -1119,8 +1256,8 @@ export async function evaluateMatchReviewAsync(
         kind: decision.kind,
         classification: ev.classification,
         accuracyScore: ev.accuracyScore,
-        evalBefore,
-        evalAfter,
+        evalBefore: ev.evalBefore,
+        evalAfter: ev.evalAfter,
         evLoss: ev.evLoss,
         userActionLabel: formatItalianCardLabel(decision.chosenCard),
         bestActionLabel: formatItalianCardLabel(ev.bestCard),
@@ -1143,11 +1280,15 @@ export async function evaluateMatchReviewAsync(
       const humanStart = decision.snapshot.playersAtHandStart.find(
         (p) => p.id === meta.humanId
       );
-      const evalBefore = clamp(
-        Math.round((((humanStart?.score ?? 0) - avgScore) / Math.max(1, decision.snapshot.rules.targetScore)) * 55),
-        -90,
-        90
+      const matchBase = clamp(
+        (((humanStart?.score ?? 0) - avgScore) / Math.max(1, decision.snapshot.rules.targetScore)) *
+          35,
+        -38,
+        38
       );
+      const handPotential =
+        cached.maestroMaxBid === null ? -8 : clamp((cached.maestroMaxBid - 63) * 1.4, 2, 32);
+      const evalBefore = clamp(Math.round(matchBase + handPotential), -90, 90);
       const evalAfter = clamp(evalBefore - dropForClassification(ev.classification), -95, 95);
       reviewed = {
         index: i,
@@ -1185,18 +1326,6 @@ export async function evaluateMatchReviewAsync(
         isSolo: decision.isSolo,
         rng,
       });
-      const avgScore =
-        decision.snapshot.playersAtHandStart.reduce((acc, p) => acc + p.score, 0) /
-        Math.max(1, decision.snapshot.playersAtHandStart.length);
-      const humanStart = decision.snapshot.playersAtHandStart.find(
-        (p) => p.id === meta.humanId
-      );
-      const evalBefore = clamp(
-        Math.round((((humanStart?.score ?? 0) - avgScore) / Math.max(1, decision.snapshot.rules.targetScore)) * 55),
-        -90,
-        90
-      );
-      const evalAfter = clamp(evalBefore - dropForClassification(ev.classification), -95, 95);
       reviewed = {
         index: i,
         handNumber: decision.handNumber,
@@ -1204,8 +1333,8 @@ export async function evaluateMatchReviewAsync(
         kind: decision.kind,
         classification: ev.classification,
         accuracyScore: ev.accuracyScore,
-        evalBefore,
-        evalAfter,
+        evalBefore: ev.evalBefore,
+        evalAfter: ev.evalAfter,
         evLoss: ev.evLoss,
         userActionLabel: `${formatItalianCardLabel(decision.chosenCard)}${decision.isSolo ? ' (1vs4)' : ''}`,
         bestActionLabel: `${formatItalianCardLabel(cached.maestroCalledCard)}${cached.maestroIsSolo ? ' (1vs4)' : ''}`,
@@ -1233,8 +1362,6 @@ export async function evaluateMatchReviewAsync(
         chosenCard: decision.chosenCard,
         rng,
       });
-      const evalBefore = buildBriscolaEvalBefore(decision.stateBefore, meta.humanId);
-      const evalAfter = clamp(evalBefore - dropForClassification(ev.classification), -95, 95);
       reviewed = {
         index: i,
         handNumber: decision.handNumber,
@@ -1242,8 +1369,8 @@ export async function evaluateMatchReviewAsync(
         kind: decision.kind,
         classification: ev.classification,
         accuracyScore: ev.accuracyScore,
-        evalBefore,
-        evalAfter,
+        evalBefore: ev.evalBefore,
+        evalAfter: ev.evalAfter,
         evLoss: ev.evLoss,
         userActionLabel: formatItalianCardLabel(decision.chosenCard),
         bestActionLabel: formatItalianCardLabel(ev.bestCard),

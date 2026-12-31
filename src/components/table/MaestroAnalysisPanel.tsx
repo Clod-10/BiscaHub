@@ -1,5 +1,6 @@
-import React from 'react';
-import { ChevronDown, ChevronUp, Sparkles } from 'lucide-react';
+import React, { useEffect } from 'react';
+import { createPortal } from 'react-dom';
+import { Sparkles, X } from 'lucide-react';
 import type { MaestroAccentTone, MaestroHandReviewSummary } from '../../games/maestroAnalysis';
 
 export interface MaestroAnalysisPanelProps {
@@ -10,10 +11,7 @@ export interface MaestroAnalysisPanelProps {
 }
 
 const ACCENT_STYLES: Readonly<
-  Record<
-    MaestroAccentTone,
-    { text: string; bar: string; badge: string }
-  >
+  Record<MaestroAccentTone, { text: string; bar: string; badge: string }>
 > = {
   emerald: {
     text: 'text-[#6ee7b7]',
@@ -22,7 +20,7 @@ const ACCENT_STYLES: Readonly<
   },
   gold: {
     text: 'text-[#f5d078]',
-    bar: 'bg-[#f5d078]',
+    bar: 'bg-[#d4a74a]',
     badge: 'bg-[#271b0d] border-[#d4a74a]/55 text-[#f5d078]',
   },
   amber: {
@@ -45,33 +43,53 @@ export const MaestroAnalysisPanel: React.FC<MaestroAnalysisPanelProps> = ({
 }) => {
   const accent = review ? ACCENT_STYLES[review.accentTone] : ACCENT_STYLES.gold;
 
-  return (
-    <div className="space-y-2">
-      <button
-        type="button"
-        data-testid={`${testIdPrefix}-btn`}
-        aria-expanded={open}
-        onClick={onToggle}
-        className="w-full py-2.5 px-3.5 rounded-lg bg-[#140e0a] border border-[#d4a74a]/45 text-[#f5d078] hover:bg-[#231910] hover:border-[#f5d078]/75 text-xs font-semibold flex items-center justify-between gap-2 transition-colors cursor-pointer touch-manipulation"
-      >
-        <span className="inline-flex items-center gap-1.5">
-          <Sparkles className="w-3.5 h-3.5 shrink-0" />
-          <span>Analisi Maestro</span>
-        </span>
-        {open ? (
-          <ChevronUp className="w-4 h-4 shrink-0" />
-        ) : (
-          <ChevronDown className="w-4 h-4 shrink-0" />
-        )}
-      </button>
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        onToggle();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open, onToggle]);
 
-      {open && review && (
+  const modalContent =
+    open && review ? (
+      <div
+        className="fixed inset-0 z-[65] flex items-center justify-center bg-black/75 backdrop-blur-[2px] p-4 animate-modal-backdrop"
+        role="dialog"
+        aria-modal="true"
+        aria-label={`Analisi Maestro Mano ${review.handNumber}`}
+        data-testid={`${testIdPrefix}-modal`}
+        onClick={onToggle}
+      >
         <div
           data-testid={`${testIdPrefix}-panel`}
-          className="rounded-lg bg-[#120d09] border border-[#d4a74a]/35 px-3.5 py-3 text-xs space-y-2.5 text-[#e6dac3]"
+          onClick={(e) => e.stopPropagation()}
+          className="relative w-full max-w-md max-h-[88dvh] overflow-y-auto rounded-2xl bg-[#16100b] border border-[#d4a74a]/55 shadow-2xl p-4 sm:p-5 space-y-3 text-xs text-[#e6dac3] animate-modal-panel"
         >
-          {/* Chess.com-style Rating Maestro + Precisione % hero */}
-          <div className="rounded-md bg-[#19120d] border border-white/10 px-3 py-2.5 space-y-2">
+          <div className="flex items-center justify-between gap-2 pb-1 border-b border-white/10">
+            <div className="flex items-center gap-2 min-w-0">
+              <Sparkles className="w-4 h-4 text-[#d4a74a] shrink-0" />
+              <h3 className="font-display text-base font-bold text-[#f5d078] truncate">
+                Analisi Maestro · Mano {review.handNumber}
+              </h3>
+            </div>
+            <button
+              type="button"
+              aria-label="Chiudi Analisi Maestro"
+              data-testid={`${testIdPrefix}-close-btn`}
+              onClick={onToggle}
+              className="p-1.5 rounded-lg border border-white/10 text-[#cbbba0] hover:text-white hover:bg-white/10 transition-colors cursor-pointer shrink-0"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          {/* Rating Maestro + Precisione % hero */}
+          <div className="rounded-xl bg-[#110c09] border border-white/10 px-3.5 py-3 space-y-2">
             <div className="flex items-start justify-between gap-3">
               <div className="min-w-0 space-y-1">
                 <div className="text-[10px] uppercase tracking-wider text-[#9e8d73] font-semibold">
@@ -79,7 +97,7 @@ export const MaestroAnalysisPanel: React.FC<MaestroAnalysisPanelProps> = ({
                 </div>
                 <div className="flex items-center flex-wrap gap-1.5">
                   <span
-                    className={`font-mono-num text-xl sm:text-2xl font-bold leading-none ${accent.text}`}
+                    className={`font-mono-num text-2xl font-bold leading-none ${accent.text}`}
                   >
                     {review.estimatedRating}
                   </span>
@@ -95,7 +113,7 @@ export const MaestroAnalysisPanel: React.FC<MaestroAnalysisPanelProps> = ({
                   Precisione
                 </div>
                 <div
-                  className={`font-mono-num text-xl sm:text-2xl font-bold leading-none ${accent.text}`}
+                  className={`font-mono-num text-2xl font-bold leading-none ${accent.text}`}
                 >
                   {review.accuracyPct}%
                 </div>
@@ -112,7 +130,7 @@ export const MaestroAnalysisPanel: React.FC<MaestroAnalysisPanelProps> = ({
             </div>
           </div>
 
-          {/* Optional game-specific highlight tiles (e.g. Dichiarazione / Asta / Carta consigliata) */}
+          {/* Optional game-specific highlight tiles */}
           {review.highlights && review.highlights.length > 0 && (
             <div
               className={`grid gap-2 ${
@@ -122,7 +140,7 @@ export const MaestroAnalysisPanel: React.FC<MaestroAnalysisPanelProps> = ({
               {review.highlights.map((tile) => (
                 <div
                   key={tile.title}
-                  className="rounded-md bg-[#19120d] border border-white/10 px-2.5 py-2 space-y-0.5"
+                  className="rounded-xl bg-[#110c09] border border-white/10 px-3 py-2.5 space-y-0.5"
                 >
                   <div className="text-[10px] uppercase tracking-wider text-[#9e8d73] font-semibold">
                     {tile.title}
@@ -130,7 +148,7 @@ export const MaestroAnalysisPanel: React.FC<MaestroAnalysisPanelProps> = ({
                   <div className="font-semibold text-[#fdf8ec] flex items-center flex-wrap gap-1.5">
                     <span>{tile.value}</span>
                     {tile.badge && (
-                      <span className="inline-flex items-center px-1.5 py-0.2 rounded bg-[#271b0d] border border-[#d4a74a]/50 text-[10px] font-bold text-[#f5d078]">
+                      <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-[#271b0d] border border-[#d4a74a]/50 text-[10px] font-bold text-[#f5d078]">
                         {tile.badge}
                       </span>
                     )}
@@ -145,15 +163,15 @@ export const MaestroAnalysisPanel: React.FC<MaestroAnalysisPanelProps> = ({
 
           {/* Key divergences from Maestro best moves */}
           {review.keyDivergences.length > 0 ? (
-            <div className="space-y-1">
+            <div className="space-y-1.5">
               <div className="text-[10px] uppercase tracking-wider text-[#9e8d73] font-semibold">
                 Scostamenti dalle best moves
               </div>
-              <div className="space-y-1">
+              <div className="space-y-1.5">
                 {review.keyDivergences.slice(0, 3).map((div, idx) => (
                   <div
                     key={`${div.label}-${idx}`}
-                    className="rounded-md bg-[#19120d] border border-white/8 px-2.5 py-1.5 flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-[11px]"
+                    className="rounded-lg bg-[#110c09] border border-white/8 px-3 py-2 flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-[11px]"
                   >
                     <span className="font-semibold text-[#f5d078] shrink-0">{div.label}</span>
                     <span className="text-[#cbbba0] flex flex-wrap items-center gap-x-2 gap-y-0.5">
@@ -169,14 +187,40 @@ export const MaestroAnalysisPanel: React.FC<MaestroAnalysisPanelProps> = ({
               </div>
             </div>
           ) : (
-            <div className="rounded-md bg-[#0f2419] border border-[#34d399]/35 px-2.5 py-1.5 text-[11px] font-medium text-[#6ee7b7]">
+            <div className="rounded-lg bg-[#0f2419] border border-[#34d399]/35 px-3 py-2 text-[11px] font-medium text-[#6ee7b7]">
               100% in linea con le best moves di Maestro in questa mano!
             </div>
           )}
 
           <p className="text-[11px] text-[#cbbba0] leading-relaxed">{review.verdictSummary}</p>
+
+          <button
+            type="button"
+            onClick={onToggle}
+            className="w-full py-2.5 rounded-lg bg-[#d4a74a] hover:bg-[#e5b95f] text-[#140e09] text-xs font-bold transition-colors cursor-pointer"
+          >
+            Chiudi
+          </button>
         </div>
-      )}
-    </div>
+      </div>
+    ) : null;
+
+  return (
+    <>
+      <button
+        type="button"
+        data-testid={`${testIdPrefix}-btn`}
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        onClick={onToggle}
+        className="w-full py-2.5 px-3.5 rounded-lg bg-[#22180e] border border-[#d4a74a]/55 text-[#f5d078] hover:bg-[#2f2114] hover:border-[#f5d078]/85 text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer touch-manipulation"
+      >
+        <Sparkles className="w-3.5 h-3.5 shrink-0 text-[#d4a74a]" />
+        <span>Analisi Maestro</span>
+      </button>
+
+      {modalContent &&
+        (typeof document !== 'undefined' ? createPortal(modalContent, document.body) : modalContent)}
+    </>
   );
 };

@@ -38,7 +38,7 @@ function advanceToHumanBid(initial: BiscaMatchState, humanId: string): BiscaMatc
   return st;
 }
 
-test('analyzeBiscaRoundWithMaestro returns 100% / 2500 when matching Maestro and runs fast', () => {
+test('analyzeBiscaRoundWithMaestro returns 100% / 2400 when matching Maestro and runs fast', () => {
   const players = [
     { id: 'h1', name: 'Capitano', isBot: false },
     { id: 'b1', name: 'Bot1', isBot: true },
@@ -117,8 +117,8 @@ test('analyzeBiscaRoundWithMaestro returns 100% / 2500 when matching Maestro and
   const elapsedMs = performance.now() - tStart;
 
   assert.equal(review.accuracyPct, 100);
-  assert.equal(review.estimatedRating, 2500);
-  assert.equal(review.tierLabel, 'Maestro Perfetto');
+  assert.equal(review.estimatedRating, 2400);
+  assert.equal(review.tierLabel, 'Maestro');
   assert.equal(review.bestMovesCount, 2);
   assert.equal(review.totalDecisionsCount, 2);
   assert.equal(review.keyDivergences.length, 0);
@@ -138,7 +138,7 @@ test('analyzeBiscaRoundWithMaestro returns 100% / 2500 when matching Maestro and
     plays: badPlays,
   });
   assert.ok(badReview.accuracyPct < 100);
-  assert.ok(badReview.estimatedRating < 2500);
+  assert.ok(badReview.estimatedRating < 2400);
   assert.ok(badReview.keyDivergences.length >= 1);
 });
 
@@ -163,6 +163,6 @@ test('analyzeBiscaRoundWithMaestro handles 1-card blind declaration cleanly', ()
     plays: [],
   });
   assert.ok(review.accuracyPct >= 0 && review.accuracyPct <= 100);
-  assert.ok(review.estimatedRating >= 800 && review.estimatedRating <= 2500);
+  assert.ok(review.estimatedRating >= 800 && review.estimatedRating <= 2400);
   assert.equal(review.totalDecisionsCount, 1);
 });

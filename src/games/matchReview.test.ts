@@ -293,7 +293,7 @@ test('evaluateMatchReviewAsync works deterministically across Bisca, Tressette, 
   assert.equal(progressCalls, 2);
   assert.equal(rep1.accuracyPct, rep2.accuracyPct);
   assert.equal(rep1.estimatedRating, rep2.estimatedRating);
-  assert.ok(rep1.estimatedRating >= 800 && rep1.estimatedRating <= 2500);
+  assert.ok(rep1.estimatedRating >= 800 && rep1.estimatedRating <= 2400);
   assert.ok(rep1.accuracyPct >= 0 && rep1.accuracyPct <= 100);
   for (const m of rep1.moves) {
     assert.ok(m.evalBefore >= -100 && m.evalBefore <= 100);
@@ -368,7 +368,7 @@ test('evaluateMatchReviewAsync works deterministically across Bisca, Tressette, 
     ],
   });
   assert.ok(brRep && brRep.moves.length === 1);
-  assert.ok(brRep.estimatedRating >= 800 && brRep.estimatedRating <= 2500);
+  assert.ok(brRep.estimatedRating >= 800 && brRep.estimatedRating <= 2400);
 });
 
 test('matchReviewStorage caps at 10 entries, caches report while dropping rawMatch, deletes cleanly, and survives QuotaExceededError', () => {
