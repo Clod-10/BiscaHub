@@ -205,6 +205,8 @@ test('player count strictly enforces 5 players, 40-card deck totals 120 points, 
 
 test('normalizeBriscolaRules validates targetScore, allowSelfCall, showLivePoints, timer, and botDifficulty', () => {
   assert.deepEqual(normalizeBriscolaRules(), DEFAULT_BRISCOLA_RULES);
+  assert.equal(normalizeBriscolaRules({}).allowSelfCall, true);
+  assert.equal(normalizeBriscolaRules({ allowSelfCall: false }).allowSelfCall, false);
   assert.deepEqual(
     normalizeBriscolaRules({
       targetScore: 99 as unknown as 4,

@@ -1712,7 +1712,7 @@ describe('Server game adapter & registry', () => {
     });
     assert.equal(toBriscola.ok, true);
     assert.equal(state.gameType, 'briscola_chiamata');
-    assert.equal('allowSelfCall' in state.rules ? state.rules.allowSelfCall : null, false);
+    assert.equal('allowSelfCall' in state.rules ? state.rules.allowSelfCall : null, true);
 
     // Host switching to registered Tressette in LOBBY succeeds and preserves shared rules
     const toTressette = applyClientAction({

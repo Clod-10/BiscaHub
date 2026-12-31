@@ -20,7 +20,7 @@ export const DEFAULT_BRISCOLA_TARGET_SCORE: BriscolaTargetScore = 4;
 
 export interface BriscolaRules {
   targetScore: BriscolaTargetScore; // 3 | 4 | 5 | 6 (default 4)
-  allowSelfCall: boolean; // default false (1 vs 4 self-call)
+  allowSelfCall: boolean; // default true (1 vs 4 self-call)
   showLivePoints: boolean; // default false (optional public captured points counter)
   turnTimerSeconds: number; // 15 | 20 | 30 | 0 (unlimited)
   botDifficulty: BotDifficulty;
@@ -29,7 +29,7 @@ export interface BriscolaRules {
 
 export const DEFAULT_BRISCOLA_RULES: BriscolaRules = {
   targetScore: DEFAULT_BRISCOLA_TARGET_SCORE,
-  allowSelfCall: false,
+  allowSelfCall: true,
   showLivePoints: false,
   turnTimerSeconds: 0,
   botDifficulty: 'intermedio',
@@ -386,7 +386,10 @@ export function normalizeBriscolaRules(
 
   return {
     targetScore,
-    allowSelfCall: Boolean(raw?.allowSelfCall),
+    allowSelfCall:
+      raw?.allowSelfCall === undefined
+        ? DEFAULT_BRISCOLA_RULES.allowSelfCall
+        : Boolean(raw.allowSelfCall),
     showLivePoints: Boolean(raw?.showLivePoints),
     turnTimerSeconds,
     botDifficulty,

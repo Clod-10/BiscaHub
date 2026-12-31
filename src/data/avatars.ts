@@ -15,14 +15,14 @@ export interface AvatarOption {
 }
 
 export const AVATAR_CATALOG: readonly AvatarOption[] = [
-  { id: 'kraken', label: 'Kraken', imageUrl: krakenUrl },
-  { id: 'cotton_parrot', label: 'Pappagallo di Cotton', imageUrl: cottonParrotUrl },
-  { id: 'piero_pigeon', label: 'Piccione di Piero', imageUrl: pieroPigeonUrl },
-  { id: 'gatto_barile', label: 'Gatto Barile', imageUrl: gattoBarileUrl },
   { id: 'biscahub_logo', label: 'BiscaHub', imageUrl: biscahubLogoUrl },
-  { id: 'jack_monkey', label: 'Scimmia Jack', imageUrl: jackMonkeyUrl },
-  { id: 'white_crab', label: 'Granchio Bianco', imageUrl: whiteCrabUrl },
-  { id: 'all_beers', label: 'All Beers', imageUrl: allBeersUrl },
+  { id: 'kraken', label: 'Kraken', imageUrl: krakenUrl },
+  { id: 'cotton_parrot', label: 'Pappagallo', imageUrl: cottonParrotUrl },
+  { id: 'piero_pigeon', label: 'Piccione', imageUrl: pieroPigeonUrl },
+  { id: 'gatto_barile', label: 'Barile', imageUrl: gattoBarileUrl },
+  { id: 'jack_monkey', label: 'Jack', imageUrl: jackMonkeyUrl },
+  { id: 'white_crab', label: 'Granchio', imageUrl: whiteCrabUrl },
+  { id: 'all_beers', label: 'Tortuga', imageUrl: allBeersUrl },
 ];
 
 const AVATAR_BY_ID: Readonly<Record<AvatarId, AvatarOption>> = Object.fromEntries(

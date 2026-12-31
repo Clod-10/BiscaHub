@@ -936,7 +936,9 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
                     }`}
                   >
                     <PlayerAvatar avatarId={null} isCreator={profile.user.isCreator} size="md" />
-                    <span className="text-[10px] font-medium leading-tight">Predefinito</span>
+                    <span className="text-[10px] font-medium leading-tight">
+                      {profile.user.isCreator ? 'Admin' : 'Predefinito'}
+                    </span>
                   </button>
                   {AVATAR_CATALOG.map((opt) => {
                     const active = currentAvatarId === opt.id;
