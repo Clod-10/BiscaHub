@@ -2641,8 +2641,8 @@ export const GameTable: React.FC<GameTableProps> = ({
                             {!opp.isBot && (
                               <PlayerAvatar
                                 avatarId={playerAvatarsByUid?.[opp.id]}
+                                isCreator={creatorUidSet.has(opp.id)}
                                 size="2xs"
-                                hideFallback
                               />
                             )}
                             <span
@@ -2672,6 +2672,7 @@ export const GameTable: React.FC<GameTableProps> = ({
                                 >
                                   <PlayerIdentityBadge
                                     isCreator={creatorUidSet.has(opp.id)}
+                                    hideCreatorEmblem
                                     titleCode={playerTitlesByUid?.[opp.id]}
                                     verified={Boolean(verifiedAccountsByUid?.[opp.id])}
                                     size="xs"
@@ -2680,6 +2681,7 @@ export const GameTable: React.FC<GameTableProps> = ({
                               ) : (
                                 <PlayerIdentityBadge
                                   isCreator={creatorUidSet.has(opp.id)}
+                                  hideCreatorEmblem
                                   titleCode={playerTitlesByUid?.[opp.id]}
                                   verified={Boolean(verifiedAccountsByUid?.[opp.id])}
                                   size="xs"
@@ -3284,8 +3286,8 @@ export const GameTable: React.FC<GameTableProps> = ({
                     {!humanPlayer.isBot && (
                       <PlayerAvatar
                         avatarId={playerAvatarsByUid?.[humanPlayer.id]}
+                        isCreator={creatorUidSet.has(humanPlayer.id)}
                         size="xs"
-                        hideFallback
                       />
                     )}
                     <span
@@ -3313,6 +3315,7 @@ export const GameTable: React.FC<GameTableProps> = ({
                         >
                           <PlayerIdentityBadge
                             isCreator={creatorUidSet.has(humanPlayer.id)}
+                            hideCreatorEmblem
                             titleCode={playerTitlesByUid?.[humanPlayer.id]}
                             verified={Boolean(verifiedAccountsByUid?.[humanPlayer.id])}
                             size="xs"
@@ -3321,6 +3324,7 @@ export const GameTable: React.FC<GameTableProps> = ({
                       ) : (
                         <PlayerIdentityBadge
                           isCreator={creatorUidSet.has(humanPlayer.id)}
+                          hideCreatorEmblem
                           titleCode={playerTitlesByUid?.[humanPlayer.id]}
                           verified={Boolean(verifiedAccountsByUid?.[humanPlayer.id])}
                           size="xs"
@@ -4011,11 +4015,13 @@ export const GameTable: React.FC<GameTableProps> = ({
                           <span className="font-mono-num font-bold text-[#d4a74a] shrink-0">
                             #{rank}
                           </span>
-                          <PlayerAvatar
-                            avatarId={playerAvatarsByUid?.[r.playerId]}
-                            size="xs"
-                            hideFallback
-                          />
+                          {!match.players.find((p) => p.id === r.playerId)?.isBot && (
+                            <PlayerAvatar
+                              avatarId={playerAvatarsByUid?.[r.playerId]}
+                              isCreator={isRowCreator}
+                              size="xs"
+                            />
+                          )}
                           <span
                             className={`truncate ${
                               isRowCreator
@@ -4031,6 +4037,7 @@ export const GameTable: React.FC<GameTableProps> = ({
                             <span className="shrink-0 inline-flex items-center">
                               <PlayerIdentityBadge
                                 isCreator={isRowCreator}
+                                hideCreatorEmblem
                                 titleCode={playerTitlesByUid?.[r.playerId]}
                                 verified={Boolean(verifiedAccountsByUid?.[r.playerId])}
                                 size="xs"
@@ -4285,8 +4292,8 @@ export const GameTable: React.FC<GameTableProps> = ({
                         {!s.isBot && (
                           <PlayerAvatar
                             avatarId={playerAvatarsByUid?.[s.playerId]}
+                            isCreator={isStandingCreator}
                             size="xs"
-                            hideFallback
                           />
                         )}
                         <span
@@ -4309,6 +4316,7 @@ export const GameTable: React.FC<GameTableProps> = ({
                             >
                               <PlayerIdentityBadge
                                 isCreator={isStandingCreator}
+                                hideCreatorEmblem
                                 titleCode={playerTitlesByUid?.[s.playerId]}
                                 verified={Boolean(verifiedAccountsByUid?.[s.playerId])}
                                 size="xs"
@@ -4317,6 +4325,7 @@ export const GameTable: React.FC<GameTableProps> = ({
                           ) : (
                             <PlayerIdentityBadge
                               isCreator={isStandingCreator}
+                              hideCreatorEmblem
                               titleCode={playerTitlesByUid?.[s.playerId]}
                               verified={Boolean(verifiedAccountsByUid?.[s.playerId])}
                               size="xs"

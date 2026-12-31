@@ -542,13 +542,14 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
                         const avatarEl = !p.isBot ? (
                           <PlayerAvatar
                             avatarId={p.avatarId ?? playerAvatarsByUid?.[p.id]}
+                            isCreator={isSeatCreator}
                             size="sm"
-                            hideFallback
                           />
                         ) : null;
                         const badgeEl = (
                           <PlayerIdentityBadge
                             isCreator={isSeatCreator}
+                            hideCreatorEmblem
                             titleCode={titleCode}
                             verified={Boolean(accountId)}
                             size={isSeatCreator ? 'sm' : 'xs'}
@@ -1394,12 +1395,17 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
                       >
                         <div className="flex items-center gap-1.5 min-w-0">
                           <OnlineStatusDot isOnline={Boolean(friend.isOnline)} />
-                          <PlayerAvatar avatarId={friend.avatarId} size="xs" hideFallback />
+                          <PlayerAvatar
+                            avatarId={friend.avatarId}
+                            isCreator={friend.isCreator}
+                            size="xs"
+                          />
                           <span className="text-xs font-semibold text-[#fdf8ec] truncate">
                             {friend.nickname}
                           </span>
                           <PlayerIdentityBadge
                             isCreator={friend.isCreator}
+                            hideCreatorEmblem
                             titleCode={friend.titleCode}
                             verified
                             size="xs"

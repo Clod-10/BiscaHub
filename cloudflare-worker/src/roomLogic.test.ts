@@ -30,12 +30,14 @@ import {
   isRoomHibernatablePhase,
   isValidFcmToken,
   joinOrRejoinRoom,
+  MAX_DIRTY_PERSIST_INTERVAL_MS,
   MAX_HUMAN_REACTIONS_PER_HAND,
   NUDGE_COOLDOWN_MS,
   NUDGE_ELIGIBLE_AFTER_MS,
   PREMOVE_ACTION_DELAY_MS,
   processServerAlarmTick,
   sanitizeMatchForViewer,
+  shouldPersistRoomCheckpoint,
   verifyMemberToken,
 } from './roomLogic';
 import { parseFcmServiceAccount } from './fcm';
@@ -3152,5 +3154,140 @@ describe('Server game adapter & registry', () => {
     });
     assert.equal(leave.ok, true);
     assert.equal(state.playerAvatarsByUid?.u_guest2, undefined);
+  });
+
+  it('shouldPersistRoomCheckpoint skips mid-trick/chat/reaction writes and flushes on checkpoints', () => {
+    const t0 = 1_700_000_000_000;
+    const { state } = createInitialRoomState({
+      roomCode: 'CKPT01',
+      hostUid: 'u_host',
+      hostName: 'Capitano',
+      gameType: 'briscola_chiamata',
+      rules: { targetScore: 4, turnTimerSeconds: 15, botDifficulty: 'principiante' },
+      nowMs: t0,
+    });
+    // Lobby always persists
+    assert.equal(
+      shouldPersistRoomCheckpoint({
+        prevStatus: 'LOBBY',
+        prevPhase: null,
+        nextState: state,
+        connectedCount: 2,
+        stateDirty: false,
+        msSinceLastPersist: 0,
+      }),
+      true
+    );
+
+    // Move to active PLAYING match
+    state.status = 'PLAYING';
+    state.allDisconnectedSince = null;
+    state.match = {
+      ...(state.match ?? ({} as any)),
+      phase: 'PLAYING',
+    } as any;
+
+    // Mid-trick play, chat, reaction, premove, TRICK_COMPLETE -> PLAYING skip SQLite
+    for (const [prevPhase, actionType] of [
+      ['PLAYING', 'play_card'],
+      ['PLAYING', 'send_chat'],
+      ['PLAYING', 'send_reaction'],
+      ['PLAYING', 'set_premove'],
+      ['TRICK_COMPLETE', undefined],
+    ] as const) {
+      assert.equal(
+        shouldPersistRoomCheckpoint({
+          prevStatus: 'PLAYING',
+          prevPhase,
+          nextState: state,
+          actionType,
+          connectedCount: 5,
+          stateDirty: true,
+          msSinceLastPersist: 3_000,
+        }),
+        false
+      );
+    }
+
+    // Dirty safety flush after MAX_DIRTY_PERSIST_INTERVAL_MS
+    assert.equal(
+      shouldPersistRoomCheckpoint({
+        prevStatus: 'PLAYING',
+        prevPhase: 'PLAYING',
+        nextState: state,
+        actionType: 'send_chat',
+        connectedCount: 5,
+        stateDirty: true,
+        msSinceLastPersist: MAX_DIRTY_PERSIST_INTERVAL_MS,
+      }),
+      true
+    );
+
+    // Phase checkpoints always persist
+    for (const nextPhase of ['TRICK_COMPLETE', 'ROUND_SUMMARY', 'GAME_OVER', 'CALL_CARD'] as const) {
+      state.match = { ...(state.match as any), phase: nextPhase };
+      assert.equal(
+        shouldPersistRoomCheckpoint({
+          prevStatus: 'PLAYING',
+          prevPhase: 'PLAYING',
+          nextState: state,
+          connectedCount: 5,
+          stateDirty: false,
+          msSinceLastPersist: 100,
+        }),
+        true
+      );
+    }
+
+    // AUCTION -> PLAYING persists
+    state.match = { ...(state.match as any), phase: 'PLAYING' };
+    assert.equal(
+      shouldPersistRoomCheckpoint({
+        prevStatus: 'PLAYING',
+        prevPhase: 'AUCTION',
+        nextState: state,
+        connectedCount: 5,
+        stateDirty: false,
+        msSinceLastPersist: 100,
+      }),
+      true
+    );
+
+    // Empty room / voluntary leave / kick / convert always persist
+    assert.equal(
+      shouldPersistRoomCheckpoint({
+        prevStatus: 'PLAYING',
+        prevPhase: 'PLAYING',
+        nextState: state,
+        connectedCount: 0,
+        stateDirty: false,
+        msSinceLastPersist: 100,
+      }),
+      true
+    );
+    assert.equal(
+      shouldPersistRoomCheckpoint({
+        prevStatus: 'PLAYING',
+        prevPhase: 'PLAYING',
+        nextState: state,
+        isVoluntaryLeave: true,
+        connectedCount: 4,
+        stateDirty: false,
+        msSinceLastPersist: 100,
+      }),
+      true
+    );
+    assert.equal(
+      shouldPersistRoomCheckpoint({
+        prevStatus: 'PLAYING',
+        prevPhase: 'PLAYING',
+        nextState: state,
+        hasKickOrConvert: true,
+        connectedCount: 4,
+        stateDirty: false,
+        msSinceLastPersist: 100,
+      }),
+      true
+    );
   });
 });

@@ -32,7 +32,9 @@ import {
   isRoomHibernatablePhase,
   isValidFcmToken,
   joinOrRejoinRoom,
+  MAX_DIRTY_PERSIST_INTERVAL_MS,
   processServerAlarmTick,
+  shouldPersistRoomCheckpoint,
   verifyMemberToken,
   type RoomPushAlertIntent,
   type RoomRules,
@@ -95,6 +97,8 @@ function sanitizeTitlesByGameInput(
 export class BiscaRoomDO extends DurableObject<WorkerEnv> {
   private roomState: ServerRoomState | null = null;
   private loaded = false;
+  private stateDirty = false;
+  private lastPersistedAt = 0;
   private scheduledAlarmAt: number | null = null;
   private wsRateBuckets = new WeakMap<WebSocket, { windowStartMs: number; count: number }>();
   private lastTypingAtByUid = new Map<string, number>();
@@ -174,17 +178,26 @@ export class BiscaRoomDO extends DurableObject<WorkerEnv> {
   private async saveState(
     state: ServerRoomState | null,
     excludeSockets?: ReadonlySet<WebSocket>,
-    onlyIfEarlierAlarm: boolean = true
+    onlyIfEarlierAlarm: boolean = true,
+    persistToStorage: boolean = true
   ): Promise<void> {
     this.roomState = state;
     this.loaded = true;
     if (state === null) {
+      this.stateDirty = false;
+      this.lastPersistedAt = 0;
       this.scheduledAlarmAt = null;
       await this.ctx.storage.deleteAlarm();
       await this.ctx.storage.deleteAll();
       return;
     }
-    await this.ctx.storage.put(ROOM_STORAGE_KEY, state);
+    if (persistToStorage) {
+      await this.ctx.storage.put(ROOM_STORAGE_KEY, state);
+      this.stateDirty = false;
+      this.lastPersistedAt = Date.now();
+    } else {
+      this.stateDirty = true;
+    }
     await this.scheduleNextAlarm(state, excludeSockets, onlyIfEarlierAlarm);
   }
 
@@ -852,6 +865,8 @@ export class BiscaRoomDO extends DurableObject<WorkerEnv> {
       }
     }
 
+    const prevStatus = state.status;
+    const prevPhase = state.match?.phase ?? null;
     const wasHibernatable = isRoomHibernatablePhase(state);
     const prevAlertState = captureRoomAlertState(state, nowMs);
     const connected = this.getConnectedUidSet();
@@ -928,7 +943,24 @@ export class BiscaRoomDO extends DurableObject<WorkerEnv> {
         isVoluntaryLeave
     );
     if (hasStateChange) {
-      await this.saveState(result.state, excludeSockets, !hibernationModeChanged);
+      const remainingConnectedCount = this.getConnectedUidSet(undefined, excludeSockets).size;
+      const persistToStorage = shouldPersistRoomCheckpoint({
+        prevStatus,
+        prevPhase,
+        nextState: result.state,
+        actionType: parsed.type,
+        isVoluntaryLeave,
+        hasKickOrConvert: Boolean(result.kickedUid || result.convertedUid),
+        connectedCount: remainingConnectedCount,
+        stateDirty: this.stateDirty,
+        msSinceLastPersist: nowMs - this.lastPersistedAt,
+      });
+      await this.saveState(
+        result.state,
+        excludeSockets,
+        !hibernationModeChanged,
+        persistToStorage
+      );
     }
 
     if (result.kickedUid) {
@@ -1018,7 +1050,10 @@ export class BiscaRoomDO extends DurableObject<WorkerEnv> {
     const remaining = this.getConnectedUidSet(ws);
     const changed = handleMemberDisconnected(state, att.uid, remaining, nowMs);
     if (changed) {
-      await this.saveState(state, dropped);
+      await this.saveState(state, dropped, true, true);
+      this.broadcastRoomState(state, nowMs, dropped);
+    } else if (this.stateDirty && remaining.size === 0) {
+      await this.saveState(state, dropped, true, true);
       this.broadcastRoomState(state, nowMs, dropped);
     } else if (state.memberUids.includes(att.uid) && !remaining.has(att.uid)) {
       await this.scheduleNextAlarm(state, dropped);
@@ -1066,6 +1101,8 @@ export class BiscaRoomDO extends DurableObject<WorkerEnv> {
       }
     }
 
+    const prevStatus = state.status;
+    const prevPhase = state.match?.phase ?? null;
     const prevAlertState = captureRoomAlertState(state, nowMs);
     let staleDisconnected = false;
     for (const uid of deadUids) {
@@ -1089,7 +1126,21 @@ export class BiscaRoomDO extends DurableObject<WorkerEnv> {
 
     const isNowHibernatable = isRoomHibernatablePhase(tick.state);
     if (tick.changed || staleDisconnected) {
-      await this.saveState(tick.state, deadSockets, wasHibernatable === isNowHibernatable);
+      const persistToStorage = shouldPersistRoomCheckpoint({
+        prevStatus,
+        prevPhase,
+        nextState: tick.state,
+        staleDisconnected,
+        connectedCount: connected.size,
+        stateDirty: this.stateDirty,
+        msSinceLastPersist: nowMs - this.lastPersistedAt,
+      });
+      await this.saveState(
+        tick.state,
+        deadSockets,
+        wasHibernatable === isNowHibernatable,
+        persistToStorage
+      );
       this.broadcastRoomState(tick.state, nowMs, deadSockets);
       this.maybeRecordCompletedMatch(tick.state, nowMs);
       this.dispatchPushAlerts(
@@ -1100,6 +1151,11 @@ export class BiscaRoomDO extends DurableObject<WorkerEnv> {
           nowMs,
         })
       );
+    } else if (
+      this.stateDirty &&
+      (connected.size === 0 || nowMs - this.lastPersistedAt >= MAX_DIRTY_PERSIST_INTERVAL_MS)
+    ) {
+      await this.saveState(tick.state, deadSockets, false, true);
     } else {
       await this.scheduleNextAlarm(tick.state, deadSockets, false);
     }
@@ -1160,6 +1216,8 @@ export class BiscaRoomDO extends DurableObject<WorkerEnv> {
             if (!latest.matchResultRecorded || shouldBroadcast) {
               latest.matchResultRecorded = true;
               await this.ctx.storage.put(ROOM_STORAGE_KEY, latest);
+              this.stateDirty = false;
+              this.lastPersistedAt = Date.now();
             }
             if (shouldBroadcast) {
               this.broadcastRoomState(latest, Date.now());

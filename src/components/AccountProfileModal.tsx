@@ -704,6 +704,7 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
                 {profile && (
                   <PlayerIdentityBadge
                     isCreator={profile.user.isCreator}
+                    hideCreatorEmblem
                     titleCode={profile.user.titleCode}
                     verified
                     size="md"

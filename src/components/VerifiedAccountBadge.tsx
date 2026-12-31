@@ -58,7 +58,7 @@ export const VerifiedAccountBadge: React.FC<VerifiedAccountBadgeProps> = ({
 };
 
 export interface CreatorEmblemProps {
-  size?: 'xs' | 'sm' | 'md' | 'lg';
+  size?: 'xs' | 'sm' | 'md' | 'lg' | 'full';
   title?: string;
   className?: string;
 }
@@ -68,6 +68,7 @@ const CREATOR_SIZE_CLASS: Record<NonNullable<CreatorEmblemProps['size']>, string
   sm: 'w-4 h-4',
   md: 'w-5 h-5',
   lg: 'w-6 h-6',
+  full: 'w-full h-full',
 };
 
 /**
@@ -170,6 +171,7 @@ export const PirateTitleTag: React.FC<PirateTitleTagProps> = ({
 
 export interface PlayerIdentityBadgeProps {
   isCreator?: boolean;
+  hideCreatorEmblem?: boolean;
   titleCode?: PirateTitleCode | null;
   verified?: boolean;
   size?: 'xs' | 'sm' | 'md' | 'lg';
@@ -178,18 +180,19 @@ export interface PlayerIdentityBadgeProps {
 
 /**
  * Unified player identity mark shown next to names in Lobby, Table seats, Chat, Profile, and Leaderboard.
- * Creator shows the sovereign crown (plus any earned Pirate Title acronym alongside it);
- * non-Creator shows Pirate Title acronym (replacing the yellow checkmark) or Verified checkmark.
+ * Creator shows the sovereign crown (unless `hideCreatorEmblem` is set where their avatar already displays it)
+ * plus any earned Pirate Title acronym alongside it; non-Creator shows Pirate Title acronym or Verified checkmark.
  */
 export const PlayerIdentityBadge: React.FC<PlayerIdentityBadgeProps> = ({
   isCreator = false,
+  hideCreatorEmblem = false,
   titleCode = null,
   verified = false,
   size = 'sm',
   className = '',
 }) => {
   const tagSize = size === 'xs' ? 'xs' : size === 'md' || size === 'lg' ? 'md' : 'sm';
-  if (isCreator) {
+  if (isCreator && !hideCreatorEmblem) {
     if (titleCode) {
       return (
         <span className={`inline-flex items-center gap-1 shrink-0 align-middle ${className}`}>

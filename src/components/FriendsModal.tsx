@@ -212,12 +212,17 @@ export const FriendsModal: React.FC<FriendsModalProps> = ({
                         onClick={() => onSelectPlayer(req.userId)}
                         className="flex items-center gap-1.5 min-w-0 text-left hover:underline cursor-pointer"
                       >
-                        <PlayerAvatar avatarId={req.avatarId} size="xs" hideFallback />
+                        <PlayerAvatar
+                          avatarId={req.avatarId}
+                          isCreator={req.isCreator}
+                          size="xs"
+                        />
                         <span className="text-xs font-semibold text-[#fdf8ec] truncate">
                           {req.nickname}
                         </span>
                         <PlayerIdentityBadge
                           isCreator={req.isCreator}
+                          hideCreatorEmblem
                           titleCode={req.titleCode}
                           verified
                           size="xs"
@@ -272,12 +277,17 @@ export const FriendsModal: React.FC<FriendsModalProps> = ({
                         className="flex items-center gap-1.5 min-w-0 flex-1 text-left hover:text-[#f5d078] transition-colors cursor-pointer"
                       >
                         <OnlineStatusDot isOnline={Boolean(friend.isOnline)} />
-                        <PlayerAvatar avatarId={friend.avatarId} size="xs" hideFallback />
+                        <PlayerAvatar
+                          avatarId={friend.avatarId}
+                          isCreator={friend.isCreator}
+                          size="xs"
+                        />
                         <span className="text-xs font-semibold text-[#fdf8ec] truncate">
                           {friend.nickname}
                         </span>
                         <PlayerIdentityBadge
                           isCreator={friend.isCreator}
+                          hideCreatorEmblem
                           titleCode={friend.titleCode}
                           verified
                           size="xs"
@@ -340,10 +350,15 @@ export const FriendsModal: React.FC<FriendsModalProps> = ({
                         className="flex items-center gap-1.5 min-w-0 text-left cursor-pointer"
                       >
                         <Clock className="w-3 h-3 text-[#9e8d73] shrink-0" />
-                        <PlayerAvatar avatarId={req.avatarId} size="xs" hideFallback />
+                        <PlayerAvatar
+                          avatarId={req.avatarId}
+                          isCreator={req.isCreator}
+                          size="xs"
+                        />
                         <span className="text-xs text-[#d6cbb8] truncate">{req.nickname}</span>
                         <PlayerIdentityBadge
                           isCreator={req.isCreator}
+                          hideCreatorEmblem
                           titleCode={req.titleCode}
                           verified
                           size="xs"

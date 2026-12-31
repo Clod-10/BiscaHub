@@ -32,14 +32,6 @@ const ICON_SIZE_CLASS: Record<PlayerAvatarSize, string> = {
   lg: 'w-6 h-6',
 };
 
-const CREATOR_SIZE_MAP: Record<PlayerAvatarSize, 'xs' | 'sm' | 'md' | 'lg'> = {
-  '2xs': 'xs',
-  xs: 'sm',
-  sm: 'md',
-  md: 'lg',
-  lg: 'lg',
-};
-
 /**
  * Circular pirate emblem avatar.
  * Custom WebP images already include a painted antique-gold ring, so no thick
@@ -72,16 +64,16 @@ export const PlayerAvatar: React.FC<PlayerAvatarProps> = ({
   if (isCreator) {
     return (
       <span
-        className={`${SIZE_CLASS[size]} inline-flex items-center justify-center rounded-full bg-[#17100a] border border-[#d4a74a]/45 shrink-0 ${className}`}
+        className={`${SIZE_CLASS[size]} inline-flex items-center justify-center shrink-0 ${className}`}
       >
-        <CreatorEmblem size={CREATOR_SIZE_MAP[size]} />
+        <CreatorEmblem size="full" />
       </span>
     );
   }
 
   return (
     <span
-      className={`${SIZE_CLASS[size]} inline-flex items-center justify-center rounded-full bg-[#17100a] border border-[#d4a74a]/45 text-[#f5d078] shrink-0 ${className}`}
+      className={`${SIZE_CLASS[size]} inline-flex items-center justify-center rounded-full bg-[#17100a] border border-[#d4a74a]/50 text-[#f5d078] shrink-0 ${className}`}
       aria-hidden="true"
     >
       <User className={ICON_SIZE_CLASS[size]} />

@@ -1910,6 +1910,81 @@ export function isRoomHibernatablePhase(state: ServerRoomState): boolean {
   return false;
 }
 
+export const MAX_DIRTY_PERSIST_INTERVAL_MS = 25_000;
+
+const ALWAYS_PERSIST_ACTION_TYPES = new Set<ClientWsMessage['type']>([
+  'start_match',
+  'restart_match',
+  'return_to_lobby',
+  'toggle_rematch_ready',
+  'convert_to_bot',
+  'leave_game',
+  'leave_room',
+  'remove_player',
+  'add_bot',
+  'update_rules',
+  'set_game_type',
+  'simulate_to_end',
+  'next_round',
+]);
+
+/**
+ * Option A Durable Object SQLite checkpoint policy:
+ * keeps live state in RAM for instant WebSocket broadcasts and writes to SQLite
+ * only on trick completion, phase transitions, lobby/lifecycle actions, empty-room
+ * disconnects, or when dirty state exceeds `MAX_DIRTY_PERSIST_INTERVAL_MS` (25s).
+ */
+export function shouldPersistRoomCheckpoint(params: {
+  prevStatus: ServerRoomState['status'];
+  prevPhase: string | null;
+  nextState: ServerRoomState;
+  actionType?: ClientWsMessage['type'];
+  isVoluntaryLeave?: boolean;
+  hasKickOrConvert?: boolean;
+  staleDisconnected?: boolean;
+  connectedCount: number;
+  stateDirty: boolean;
+  msSinceLastPersist: number;
+}): boolean {
+  const {
+    prevStatus,
+    prevPhase,
+    nextState,
+    actionType,
+    isVoluntaryLeave = false,
+    hasKickOrConvert = false,
+    staleDisconnected = false,
+    connectedCount,
+    stateDirty,
+    msSinceLastPersist,
+  } = params;
+
+  if (connectedCount === 0 || nextState.allDisconnectedSince !== null) return true;
+  if (nextState.status === 'LOBBY' || isRoomHibernatablePhase(nextState)) return true;
+  if (prevStatus !== nextState.status) return true;
+  if (isVoluntaryLeave || hasKickOrConvert || staleDisconnected) return true;
+  if (actionType && ALWAYS_PERSIST_ACTION_TYPES.has(actionType)) return true;
+
+  const nextPhase = nextState.match?.phase ?? null;
+  if (nextPhase !== prevPhase) {
+    if (
+      nextPhase === 'TRICK_COMPLETE' ||
+      nextPhase === 'ROUND_SUMMARY' ||
+      nextPhase === 'GAME_OVER' ||
+      nextPhase === 'CALL_CARD' ||
+      (nextPhase === 'PLAYING' && prevPhase !== 'TRICK_COMPLETE')
+    ) {
+      return true;
+    }
+  }
+
+  if (stateDirty && msSinceLastPersist >= MAX_DIRTY_PERSIST_INTERVAL_MS) {
+    return true;
+  }
+
+  return false;
+}
+
 export function getNextScheduledAlarmMs(
   state: ServerRoomState,
   connectedUids: ReadonlySet<string>,

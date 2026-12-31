@@ -1014,10 +1014,15 @@ export const RoomLiveChat: React.FC<RoomLiveChatProps> = ({
                         const senderAvatarId = playerAvatarsByUid?.[msg.senderUid];
                         const content = (
                           <>
-                            <PlayerAvatar avatarId={senderAvatarId} size="2xs" hideFallback />
+                            <PlayerAvatar
+                              avatarId={senderAvatarId}
+                              isCreator={isSenderCreator}
+                              size="2xs"
+                            />
                             <span className="truncate">{authorLabel}</span>
                             <PlayerIdentityBadge
                               isCreator={isSenderCreator}
+                              hideCreatorEmblem
                               titleCode={senderTitleCode}
                               verified={Boolean(senderAccountId)}
                               size="xs"

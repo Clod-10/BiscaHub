@@ -47,7 +47,6 @@ import {
 } from './services/accountService';
 import { useAccountAuth } from './hooks/useAccountAuth';
 import {
-  CreatorEmblem,
   GoogleGIcon,
   PirateTitleTag,
   PlayerIdentityBadge,
@@ -2435,13 +2434,13 @@ export default function App() {
                         ? `Profilo di ${accountAuth.user.nickname}`
                         : 'Apri il tuo profilo'
                     }
-                    className="inline-flex items-center justify-center w-8 h-8 sm:w-9 sm:h-9 rounded-full overflow-hidden border border-[#d4a74a]/60 bg-[#231910] text-[#f5d078] hover:border-[#f5d078]/85 transition-colors cursor-pointer shrink-0"
+                    className="inline-flex items-center justify-center w-8 h-8 sm:w-9 sm:h-9 rounded-full overflow-hidden hover:scale-105 transition-transform cursor-pointer shrink-0"
                   >
                     <PlayerAvatar
                       avatarId={accountAuth.user.avatarId}
                       isCreator={accountAuth.user.isCreator}
                       size="sm"
-                      className={accountAuth.user.avatarId ? 'w-full h-full' : ''}
+                      className="w-full h-full"
                     />
                   </button>
                 </>
@@ -2660,12 +2659,9 @@ export default function App() {
                             {accountAuth.user.nickname}
                           </span>
                           {accountAuth.user.isCreator ? (
-                            <>
-                              {accountAuth.user.avatarId && <CreatorEmblem size="xs" />}
-                              {accountAuth.user.titleCode ? (
-                                <PirateTitleTag code={accountAuth.user.titleCode} size="xs" />
-                              ) : null}
-                            </>
+                            accountAuth.user.titleCode ? (
+                              <PirateTitleTag code={accountAuth.user.titleCode} size="xs" />
+                            ) : null
                           ) : (
                             <PlayerIdentityBadge
                               titleCode={accountAuth.user.titleCode}
