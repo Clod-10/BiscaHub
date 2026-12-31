@@ -108,6 +108,16 @@ test('resolveAndroidBackAction handles overlays, chat, match, lobby confirm, and
     resolveAndroidBackAction({
       screen: 'TITLE',
       chatOpen: false,
+      reviewOpen: true,
+      leaderboardOpen: true,
+      isSoftKeyboardOpen: false,
+    }),
+    'close_review'
+  );
+  assert.equal(
+    resolveAndroidBackAction({
+      screen: 'TITLE',
+      chatOpen: false,
       leaderboardOpen: true,
       isSoftKeyboardOpen: false,
     }),

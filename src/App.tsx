@@ -1,5 +1,5 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { BookOpen, Bot, ChevronRight, Globe, RotateCcw, Smartphone, Trophy, User, Users, X } from 'lucide-react';
+import { BookOpen, Bot, ChevronRight, Globe, RotateCcw, Smartphone, Sparkles, Trophy, User, Users, X } from 'lucide-react';
 import {
   BOT_CREW_ROSTER,
   buildRandomizedBotRoster,
@@ -172,6 +172,7 @@ import {
   type RealtimeMatchState,
 } from './services/realtimeProtocol';
 import { trackUnreadChatMeta, trackUnreadChatReaction } from './utils/liveChat';
+import { loadSavedMatchReviews } from './services/matchReviewStorage';
 
 type ScreenMode = 'TITLE' | 'LOBBY' | 'PLAYING';
 
@@ -273,6 +274,7 @@ const loadBriscolaTable = () => import('./games/briscola/BriscolaTable');
 const BriscolaTable = lazy(loadBriscolaTable);
 const AccountProfileModal = lazy(() => import('./components/AccountProfileModal'));
 const LeaderboardModal = lazy(() => import('./components/LeaderboardModal'));
+const MatchReviewScreen = lazy(() => import('./components/MatchReviewScreen'));
 const FriendsModal = lazy(() =>
   import('./components/FriendsModal').then((m) => ({ default: m.FriendsModal }))
 );
@@ -315,6 +317,14 @@ export default function App() {
   const [rulesOpen, setRulesOpen] = useState(false);
   const [privacyOpen, setPrivacyOpen] = useState(false);
   const [leaderboardOpen, setLeaderboardOpen] = useState(false);
+  const [reviewSession, setReviewSession] = useState<{
+    mode: 'archive' | 'match';
+    matchId?: string;
+    returnTo: 'TITLE' | 'LOBBY';
+  } | null>(null);
+  const [savedReviewsCount, setSavedReviewsCount] = useState<number>(() =>
+    loadSavedMatchReviews().length
+  );
   const [profileModalUserId, setProfileModalUserId] = useState<string | null>(null);
   const [friendsOpen, setFriendsOpen] = useState(false);
   const [friendsData, setFriendsData] = useState<FriendsListResponse>({
@@ -515,6 +525,8 @@ export default function App() {
   friendsOpenRef.current = friendsOpen;
   const leaderboardOpenRef = useRef(leaderboardOpen);
   leaderboardOpenRef.current = leaderboardOpen;
+  const reviewOpenRef = useRef(Boolean(reviewSession));
+  reviewOpenRef.current = Boolean(reviewSession);
   const activeMatchPhaseRef = useRef<RealtimeMatchState['phase'] | null>(null);
   const signInOpenRef = useRef(accountAuth.webSignInModalOpen);
   signInOpenRef.current = accountAuth.webSignInModalOpen;
@@ -758,6 +770,7 @@ export default function App() {
         privacyOpen: privacyOpenRef.current,
         profileOpen: Boolean(profileModalUserIdRef.current),
         friendsOpen: friendsOpenRef.current,
+        reviewOpen: reviewOpenRef.current,
         leaderboardOpen: leaderboardOpenRef.current,
         signInOpen: signInOpenRef.current,
         nicknameOnboardingOpen: nicknameOnboardingOpenRef.current,
@@ -774,6 +787,7 @@ export default function App() {
       onClosePrivacy: () => setPrivacyOpen(false),
       onCloseProfile: () => setProfileModalUserId(null),
       onCloseFriends: () => setFriendsOpen(false),
+      onCloseReview: () => setReviewSession(null),
       onCloseLeaderboard: () => setLeaderboardOpen(false),
       onCloseSignIn: accountAuth.closeWebSignInModal,
       onCloseChat: handleCloseChat,
@@ -797,6 +811,7 @@ export default function App() {
     privacyOpen,
     profileOpen: Boolean(profileModalUserId),
     friendsOpen,
+    reviewOpen: Boolean(reviewSession),
     leaderboardOpen,
     signInOpen: accountAuth.webSignInModalOpen,
     nicknameOnboardingOpen: Boolean(accountAuth.user?.needsNickname),
@@ -815,6 +830,7 @@ export default function App() {
     !leaderboardOpen &&
     !profileModalUserId &&
     !friendsOpen &&
+    !reviewSession &&
     !downloadModalOpen &&
     !accountAuth.webSignInModalOpen &&
     !accountAuth.user?.needsNickname &&
@@ -911,6 +927,7 @@ export default function App() {
           privacyOpenRef.current ||
           profileModalUserIdRef.current ||
           friendsOpenRef.current ||
+          reviewOpenRef.current ||
           leaderboardOpenRef.current ||
           signInOpenRef.current ||
           nicknameOnboardingOpenRef.current ||
@@ -2336,6 +2353,16 @@ export default function App() {
     setScreen('TITLE');
   };
 
+  const handleOpenMatchReviewFromTable = useCallback((matchId: string) => {
+    setMatch(null);
+    setScreen('LOBBY');
+    setReviewSession({ mode: 'match', matchId, returnTo: 'LOBBY' });
+  }, []);
+
+  const handleMatchReviewSaved = useCallback(() => {
+    setSavedReviewsCount(loadSavedMatchReviews().length);
+  }, []);
+
   const handleLeaveGame = () => {
     if (isOnline && onlineRoomCode) {
       if (isHost) {
@@ -2823,6 +2850,23 @@ export default function App() {
                     <Trophy className="w-3.5 h-3.5 text-[#d4a74a]" />
                     Classifica Globale
                   </button>
+                  <button
+                    type="button"
+                    data-testid="homepage-match-reviews-btn"
+                    onClick={() => {
+                      setSavedReviewsCount(loadSavedMatchReviews().length);
+                      setReviewSession({ mode: 'archive', returnTo: 'TITLE' });
+                    }}
+                    className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-lg bg-[#120d09] border border-white/12 text-xs font-semibold text-[#6ee7b7] hover:border-[#34d399]/50 hover:bg-[#10251b] transition-colors cursor-pointer"
+                  >
+                    <Sparkles className="w-3.5 h-3.5 text-[#34d399]" />
+                    <span>Revisione Partite</span>
+                    {savedReviewsCount > 0 && (
+                      <span className="px-1.5 py-0.5 rounded-full bg-[#102b1e] border border-[#34d399]/40 text-[10px] font-mono-num font-bold leading-none text-[#6ee7b7]">
+                        {savedReviewsCount}
+                      </span>
+                    )}
+                  </button>
                 </div>
               </div>
 
@@ -2915,6 +2959,15 @@ export default function App() {
           onStartMatch={handleStartFromLobby}
           onOpenRules={() => setRulesOpen(true)}
           onLeave={() => setConfirmLeaveLobbyOpen(true)}
+          savedReviewsCount={!isOnline ? savedReviewsCount : 0}
+          onOpenMatchReviews={
+            !isOnline
+              ? () => {
+                  setSavedReviewsCount(loadSavedMatchReviews().length);
+                  setReviewSession({ mode: 'archive', returnTo: 'LOBBY' });
+                }
+              : undefined
+          }
           isViewerLoggedIn={accountAuth.isLoggedIn && !accountAuth.user?.needsNickname}
           friendsList={friendsData.friends}
           onRefreshFriends={refreshFriendsList}
@@ -2997,6 +3050,8 @@ export default function App() {
               onRestartMatch={handleRestartMatch}
               onOpenRules={() => setRulesOpen(true)}
               onLeave={handleLeaveGame}
+              onOpenMatchReview={handleOpenMatchReviewFromTable}
+              onMatchReviewSaved={handleMatchReviewSaved}
               onRegisterBackHandler={handleRegisterTableBackHandler}
             />
           ) : isBriscolaMatchState(activeMatch) ? (
@@ -3051,6 +3106,8 @@ export default function App() {
               onRestartMatch={handleRestartMatch}
               onOpenRules={() => setRulesOpen(true)}
               onLeave={handleLeaveGame}
+              onOpenMatchReview={handleOpenMatchReviewFromTable}
+              onMatchReviewSaved={handleMatchReviewSaved}
               onRegisterBackHandler={handleRegisterTableBackHandler}
             />
           ) : isBiscaMatchState(activeMatch) ? (
@@ -3105,6 +3162,8 @@ export default function App() {
               onRestartMatch={handleRestartMatch}
               onOpenRules={() => setRulesOpen(true)}
               onLeave={handleLeaveGame}
+              onOpenMatchReview={handleOpenMatchReviewFromTable}
+              onMatchReviewSaved={handleMatchReviewSaved}
               onRegisterBackHandler={handleRegisterTableBackHandler}
             />
           ) : null}
@@ -3208,6 +3267,29 @@ export default function App() {
               setProfileModalUserId(uid);
             }}
             onClose={() => setLeaderboardOpen(false)}
+          />
+        </Suspense>
+      )}
+
+      {reviewSession && (
+        <Suspense
+          fallback={
+            <div className="fixed inset-0 z-[70] flex flex-col items-center justify-center gap-3 bg-[#0f0b08] text-[#f5ecd8]">
+              <PirateCompassIcon className="w-8 h-8 animate-spin text-[#d4a74a]" />
+              <span className="font-display text-sm text-[#e7c97f] tracking-wide">
+                Apertura Revisione Partita...
+              </span>
+            </div>
+          }
+        >
+          <MatchReviewScreen
+            initialMode={reviewSession.mode}
+            initialMatchId={reviewSession.matchId}
+            returnLabel={
+              reviewSession.returnTo === 'LOBBY' ? 'Torna in Lobby' : 'Torna alla Home'
+            }
+            onExit={() => setReviewSession(null)}
+            onArchiveChanged={(count) => setSavedReviewsCount(count)}
           />
         </Suspense>
       )}

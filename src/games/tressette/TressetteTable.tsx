@@ -82,6 +82,7 @@ import { useTablePreferences } from '../../hooks/useTablePreferences';
 import { useTurnAlert } from '../../hooks/useTurnAlert';
 import { useShipBellNudge } from '../../hooks/useShipBellNudge';
 import { useTableReactions } from '../../hooks/useTableReactions';
+import { useMatchReviewRecorder } from '../../hooks/useMatchReviewRecorder';
 import {
   advanceAfterTressetteTrick,
   clearTressettePremove,
@@ -182,6 +183,8 @@ export interface TressetteTableProps {
   onRestartMatch: () => void;
   onOpenRules: () => void;
   onLeave: () => void;
+  onOpenMatchReview?: (matchId: string) => void;
+  onMatchReviewSaved?: () => void;
   onRegisterBackHandler?: (handler: (() => TableBackResult) | null) => void;
 }
 
@@ -231,6 +234,8 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
   onRestartMatch,
   onOpenRules,
   onLeave,
+  onOpenMatchReview,
+  onMatchReviewSaved,
   onRegisterBackHandler,
 }) => {
   const creatorUidSet = useMemo(() => new Set(creatorUids ?? []), [creatorUids]);
@@ -629,6 +634,15 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
   }, [match.phase, match.roundIndex, match.trickIndex, match.awardEvents, match.players]);
 
   // Offline-only capture of player's own non-forced plays for optional post-hand Analisi Maestro
+  const { savedReviewMatchId } = useMatchReviewRecorder({
+    gameType: 'tressette_perdere',
+    match,
+    humanId: humanPlayer.id,
+    humanName: humanPlayer.name,
+    isOnline,
+    onMatchSaved: onMatchReviewSaved,
+  });
+
   const handDecisionsRef = useRef<TressetteHandDecisionsRecord>({
     roundIndex: -1,
     handNumber: 0,
@@ -3645,6 +3659,12 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
               onToggleRematchReady={onToggleRematchReady}
               onRestartMatch={onRestartMatch}
               onLeave={onLeave}
+              onOpenMatchReview={
+                !isOnline && savedReviewMatchId && onOpenMatchReview
+                  ? () => onOpenMatchReview(savedReviewMatchId)
+                  : undefined
+              }
+              savedForLaterReview={isOnline && Boolean(savedReviewMatchId)}
             />
 
             {/* Standings & Pirate Badges */}

@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Check, RotateCcw } from 'lucide-react';
+import { Check, RotateCcw, Sparkles } from 'lucide-react';
 import { getPendingRematchPlayerIds } from '../../games/rematch';
 
 export interface RematchSeatLike {
@@ -19,6 +19,8 @@ export interface OnlineRematchControlsProps {
   onToggleRematchReady?: (ready: boolean) => Promise<void> | void;
   onRestartMatch: () => void;
   onLeave: () => void;
+  onOpenMatchReview?: () => void;
+  savedForLaterReview?: boolean;
 }
 
 export const OnlineRematchControls: React.FC<OnlineRematchControlsProps> = ({
@@ -32,6 +34,8 @@ export const OnlineRematchControls: React.FC<OnlineRematchControlsProps> = ({
   onToggleRematchReady,
   onRestartMatch,
   onLeave,
+  onOpenMatchReview,
+  savedForLaterReview = false,
 }) => {
   const [rematchBusy, setRematchBusy] = useState(false);
   const unmountedRef = useRef(false);
@@ -111,6 +115,27 @@ export const OnlineRematchControls: React.FC<OnlineRematchControlsProps> = ({
           </div>
         );
       })()}
+
+      {!isOnline && onOpenMatchReview && (
+        <button
+          type="button"
+          data-testid="open-match-review-btn"
+          onClick={onOpenMatchReview}
+          className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-lg bg-[#102b1e] border border-[#34d399]/55 text-[#6ee7b7] hover:bg-[#163a29] hover:border-[#6ee7b7]/80 text-sm font-semibold transition-colors cursor-pointer"
+        >
+          <Sparkles className="w-4 h-4 shrink-0" />
+          <span>Revisione Partita</span>
+        </button>
+      )}
+
+      {isOnline && savedForLaterReview && (
+        <div
+          data-testid="saved-review-later-note"
+          className="text-[11px] text-[#a6957a] leading-snug px-1"
+        >
+          Partita salvata · Potrai rivederla da <span className="text-[#e7c97f] font-medium">Revisione Partite</span> dopo essere uscito.
+        </div>
+      )}
 
       <div className="flex gap-3 pt-1">
         {!isOnline || isHost ? (
