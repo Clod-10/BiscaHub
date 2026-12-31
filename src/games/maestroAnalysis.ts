@@ -1,6 +1,15 @@
 import type { AceDenariChoice, CardInstance, EngineSuit } from './bisca/biscaEngine';
 
 export type MaestroAccentTone = 'emerald' | 'gold' | 'amber' | 'rose';
+export type MaestroMoveGrade = 'best' | 'good' | 'inaccuracy' | 'mistake' | 'blunder';
+
+export function gradeFromAdherence(adherence: number, matched: boolean): MaestroMoveGrade {
+  if (matched || adherence >= 0.95) return 'best';
+  if (adherence >= 0.65) return 'good';
+  if (adherence >= 0.4) return 'inaccuracy';
+  if (adherence >= 0.18) return 'mistake';
+  return 'blunder';
+}
 
 export interface MaestroMoveComparison {
   label: string;
@@ -8,6 +17,7 @@ export interface MaestroMoveComparison {
   maestroAction: string;
   matched: boolean;
   adherence: number; // 0..1
+  grade?: MaestroMoveGrade;
 }
 
 export interface MaestroHighlightTile {
@@ -15,12 +25,13 @@ export interface MaestroHighlightTile {
   value: string;
   subtext?: string;
   badge?: string;
+  grade?: MaestroMoveGrade;
 }
 
 export interface MaestroHandReviewSummary {
   handNumber: number;
   accuracyPct: number; // 0..100 integer
-  estimatedRating: number; // 800..2400 rounded to nearest 10
+  estimatedRating: number; // 800..2400 unit precision
   tierLabel: string;
   accentTone: MaestroAccentTone;
   bestMovesCount: number;
@@ -74,11 +85,11 @@ export function computeMaestroRatingFromAccuracy(accuracyPct: number): {
   tierLabel: string;
   accentTone: MaestroAccentTone;
 } {
-  const a = Number.isFinite(accuracyPct)
-    ? Math.max(0, Math.min(100, Math.round(accuracyPct)))
+  const raw = Number.isFinite(accuracyPct)
+    ? Math.max(0, Math.min(100, accuracyPct))
     : 0;
 
-  if (a >= 100) {
+  if (raw >= 99.999) {
     return {
       accuracyPct: 100,
       estimatedRating: 2400,
@@ -86,33 +97,36 @@ export function computeMaestroRatingFromAccuracy(accuracyPct: number): {
       accentTone: 'emerald',
     };
   }
-  if (a >= 90) {
+
+  const displayAcc = Math.min(99, Math.round(raw));
+
+  if (raw >= 90) {
     return {
-      accuracyPct: a,
-      estimatedRating: 2150 + Math.round((((a - 90) / 10) * 250) / 10) * 10,
+      accuracyPct: displayAcc,
+      estimatedRating: Math.min(2399, 2150 + Math.round(((raw - 90) / 10) * 250)),
       tierLabel: 'Livello Maestro',
       accentTone: 'emerald',
     };
   }
-  if (a >= 75) {
+  if (raw >= 75) {
     return {
-      accuracyPct: a,
-      estimatedRating: 1850 + Math.round((((a - 75) / 15) * 300) / 10) * 10,
+      accuracyPct: displayAcc,
+      estimatedRating: 1850 + Math.round(((raw - 75) / 15) * 300),
       tierLabel: 'Avanzato',
       accentTone: 'gold',
     };
   }
-  if (a >= 55) {
+  if (raw >= 55) {
     return {
-      accuracyPct: a,
-      estimatedRating: 1400 + Math.round((((a - 55) / 20) * 450) / 10) * 10,
+      accuracyPct: displayAcc,
+      estimatedRating: 1400 + Math.round(((raw - 55) / 20) * 450),
       tierLabel: 'Intermedio',
       accentTone: 'amber',
     };
   }
   return {
-    accuracyPct: a,
-    estimatedRating: 800 + Math.round(((a / 55) * 600) / 10) * 10,
+    accuracyPct: displayAcc,
+    estimatedRating: 800 + Math.round((raw / 55) * 600),
     tierLabel: 'Mozzo',
     accentTone: 'rose',
   };

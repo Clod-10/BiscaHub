@@ -704,3 +704,78 @@ test('evaluateMatchReviewAsync grades equivalent adjacent card as best (100%) wi
   assert.equal(rep.moves[0].userActionLabel, rep.moves[0].bestActionLabel);
   assert.equal(rep.moves[0].bestCard?.id, otherCard.id);
 });
+
+test('Bisca snapshots use prettier ♥ and Prese X/Y labels and optimal negative-bar moves explain why', async () => {
+  const rng = createDeterministicAnalysisRng(909);
+  const bBase = createMatch(makePlayers(4), { ...DEFAULT_BISCA_RULES, initialCards: 3 }, rng);
+  const c2 = { id: 'bastoni-2', suit: 'bastoni' as const, rank: 2 as const };
+  const c3 = { id: 'bastoni-3', suit: 'bastoni' as const, rank: 3 as const };
+  const c4 = { id: 'bastoni-4', suit: 'bastoni' as const, rank: 4 as const };
+  const stateBefore: BiscaMatchState = {
+    ...bBase,
+    phase: 'PLAYING',
+    turnIndex: 0,
+    leadPlayerIndex: 0,
+    tableTrick: [],
+    playedInRound: [],
+    roundTrickHistory: [],
+    players: bBase.players.map((p, i) =>
+      i === 0
+        ? { ...p, lives: 1, hand: [c2, c3], declaration: 2, tricksWon: 0 }
+        : {
+            ...p,
+            lives: 5,
+            hand: [c4, { id: `denari-${i + 5}`, suit: 'denari', rank: (i + 5) as 6 }],
+            declaration: 1,
+            tricksWon: 0,
+          }
+    ),
+  };
+  const compact = compactBiscaStateForReview(stateBefore, 'u1');
+  const maestroMove = chooseBiscaMaestroPlay(
+    compact,
+    'u1',
+    undefined,
+    createDeterministicAnalysisRng(9090)
+  );
+  const bestCard = compact.players[0].hand.find((c) => c.id === maestroMove.cardId)!;
+
+  const rep = await evaluateMatchReviewAsync({
+    version: 1,
+    meta: {
+      id: 'bisca-labels-neg-1',
+      gameType: 'bisca',
+      isOnline: false,
+      playedAt: 6000,
+      humanId: 'u1',
+      humanName: 'Clod',
+      playerCount: 4,
+      playerNames: ['Clod', 'Bot1', 'Bot2', 'Bot3'],
+      humanRank: 4,
+      humanWon: false,
+      humanResultLabel: '#4 posto',
+      totalHands: 1,
+      totalDecisions: 1,
+      handOutcomes: [],
+    },
+    decisions: [
+      {
+        kind: 'bisca_play',
+        handNumber: 1,
+        roundIndex: 0,
+        trickNumber: 1,
+        stateBefore: compact,
+        chosenCard: bestCard,
+      },
+    ],
+  });
+
+  assert.ok(rep && rep.moves.length === 1);
+  const mv = rep.moves[0];
+  assert.ok(mv.snapshot.players.every((p) => p.scoreLabel.includes('♥')));
+  assert.ok(mv.snapshot.players.every((p) => p.subLabel?.startsWith('Prese ') ?? false));
+  assert.ok(mv.snapshot.players.every((p) => !p.subLabel?.includes('D:') && !p.subLabel?.includes('P:')));
+  assert.equal(mv.classification, 'best');
+  assert.ok(mv.evalAfter <= -12, `Expected negative evalAfter, got ${mv.evalAfter}`);
+  assert.match(mv.shortReason, /barra|ritardo|vite|avversari/i);
+});

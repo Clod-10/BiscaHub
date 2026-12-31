@@ -104,6 +104,189 @@ function clamp(value: number, min: number, max: number): number {
   return value < min ? min : value > max ? max : value;
 }
 
+function interpolateAccuracy(
+  evLoss: number,
+  loLoss: number,
+  hiLoss: number,
+  hiScore: number,
+  loScore: number
+): number {
+  if (hiLoss <= loLoss) return hiScore;
+  const t = clamp((evLoss - loLoss) / (hiLoss - loLoss), 0, 1);
+  return Math.round((hiScore - t * (hiScore - loScore)) * 10) / 10;
+}
+
+function getTressetteRankStrength(rank: number): number {
+  switch (rank) {
+    case 3:
+      return 9;
+    case 2:
+      return 8;
+    case 1:
+      return 7;
+    case 10:
+      return 6;
+    case 9:
+      return 5;
+    case 8:
+      return 4;
+    case 7:
+      return 3;
+    case 6:
+      return 2;
+    case 5:
+      return 1;
+    default:
+      return 0;
+  }
+}
+
+function getBriscolaRankStrength(rank: number): number {
+  switch (rank) {
+    case 1:
+      return 9;
+    case 3:
+      return 8;
+    case 10:
+      return 7;
+    case 9:
+      return 6;
+    case 8:
+      return 5;
+    case 7:
+      return 4;
+    case 6:
+      return 3;
+    case 5:
+      return 2;
+    case 4:
+      return 1;
+    default:
+      return 0;
+  }
+}
+
+function enrichOptimalReasonForNegativeBar(params: {
+  decision: RecordedMatchDecision;
+  humanId: string;
+  baseReason: string;
+  evalAfter: number;
+  prevMove: ReviewedMove | null;
+}): string {
+  const { decision, humanId, baseReason, evalAfter, prevMove } = params;
+  const sameHand = prevMove !== null && prevMove.handNumber === decision.handNumber;
+  const barDrop = prevMove ? evalAfter - prevMove.evalAfter : 0;
+  const isNegative = evalAfter <= -12;
+  const isDropping = prevMove !== null && barDrop <= -8;
+  if (!isNegative && !isDropping) return baseReason;
+
+  const dropPrefix = isDropping
+    ? 'La barra scende nonostante la scelta corretta:'
+    : 'La barra resta negativa nonostante la scelta corretta:';
+
+  if (decision.kind === 'bisca_bid') {
+    const state = decision.stateBefore;
+    const base = buildBiscaMatchBase(state, humanId);
+    if (isBiscaBlindRoundState(state)) {
+      return `${dropPrefix} nel round cieco gli avversari hanno carte visibili molto forti${base <= -10 ? ' e sei indietro di vite' : ''}.`;
+    }
+    if (base <= -10) {
+      return `${dropPrefix} parti con meno vite rispetto al tavolo, quindi ogni margine pesa di più.`;
+    }
+    return `${dropPrefix} la mano ricevuta è scomoda rispetto alle dichiarazioni al tavolo.`;
+  }
+
+  if (decision.kind === 'bisca_play') {
+    const state = decision.stateBefore;
+    const human = state.players.find((p) => p.id === humanId);
+    const base = buildBiscaMatchBase(state, humanId);
+    if (human && human.declaration !== null) {
+      if (human.tricksWon > human.declaration) {
+        return `${dropPrefix} hai già superato la dichiarazione (${human.tricksWon}/${human.declaration}), ma la giocata limita i danni.`;
+      }
+      if (human.tricksWon + human.hand.length < human.declaration) {
+        return `${dropPrefix} non puoi più raggiungere le ${human.declaration} prese dichiarate; stai minimizzando le vite perse.`;
+      }
+    }
+    if (isDropping && sameHand) {
+      return `${dropPrefix} le prese precedenti e le carte in mano agli avversari stanno rendendo il round in salita.`;
+    }
+    if (base <= -10) {
+      return `${dropPrefix} sei in ritardo di vite rispetto al tavolo e il margine resta stretto.`;
+    }
+    return `${dropPrefix} la distribuzione delle carte avversarie ti mette in posizione sfavorevole in questo round.`;
+  }
+
+  if (decision.kind === 'tressette_play') {
+    const state = decision.stateBefore;
+    const human = state.players.find((p) => p.id === humanId);
+    const base = buildTressetteMatchBase(state, humanId);
+    const hasAceBastoni = state.tableTrick.some(
+      (t) => t.card.suit === 'bastoni' && t.card.rank === 1
+    );
+    const tablePts = getTressetteIntegerPoints(
+      state.tableTrick.reduce((acc, t) => acc + toFastCard(t.card).thirds, 0)
+    );
+    const handPts = human ? getTressetteIntegerPoints(human.handThirds) : 0;
+
+    if (hasAceBastoni) {
+      return `${dropPrefix} c’è l’Asso di Bastoni a terra (+11 punti a chi prende), e stai riducendo al minimo il rischio.`;
+    }
+    if (tablePts >= 2) {
+      return `${dropPrefix} sul tavolo ci sono già ${tablePts} pt in palio che alzano la penalità attesa della presa.`;
+    }
+    if (isDropping && sameHand && handPts >= 5) {
+      return `${dropPrefix} hai già accumulato ${handPts} pt in questa mano; la giocata serve a contenere ulteriori penalità.`;
+    }
+    if (base <= -10) {
+      return `${dropPrefix} hai un punteggio cumulativo più alto rispetto agli avversari, quindi la valutazione parte bassa.`;
+    }
+    return `${dropPrefix} le carte rimaste espongono comunque a qualche rischio di presa in questa mano.`;
+  }
+
+  if (decision.kind === 'briscola_auction') {
+    const snap = decision.snapshot;
+    const avgScore =
+      snap.playersAtHandStart.reduce((acc, p) => acc + p.score, 0) /
+      Math.max(1, snap.playersAtHandStart.length);
+    const humanStart = snap.playersAtHandStart.find((p) => p.id === humanId);
+    const scoreGap = (humanStart?.score ?? 0) - avgScore;
+    if (scoreGap < -4) {
+      return `${dropPrefix} parti sotto la media punteggio del tavolo.`;
+    }
+    return `${dropPrefix} la mano iniziale ha pochi punti/briscole e offre poca spinta in asta.`;
+  }
+
+  if (decision.kind === 'briscola_call') {
+    const bid = decision.snapshot.winningAuctionBid ?? 61;
+    if (bid >= 75) {
+      return `${dropPrefix} l’asta vinta a ${bid} pt è molto impegnativa per qualsiasi carta chiamata.`;
+    }
+    return `${dropPrefix} raggiungere ${bid} pt con questa distribuzione resta difficile anche con la chiamata migliore.`;
+  }
+
+  // briscola_play
+  const state = decision.stateBefore;
+  const base = buildBriscolaMatchBase(state, humanId);
+  const trickPts = state.tableTrick.reduce((acc, t) => acc + getBriscolaCardPoints(t.card), 0);
+  const trumpOnTable = state.briscolaSuit
+    ? state.tableTrick.some((t) => t.card.suit === state.briscolaSuit)
+    : false;
+  if (trickPts >= 10) {
+    return `${dropPrefix} ci sono ${trickPts} pt a terra e gli avversari hanno ancora il controllo della presa.`;
+  }
+  if (trumpOnTable) {
+    return `${dropPrefix} è già uscita briscola sul tavolo, riducendo il margine per questa presa.`;
+  }
+  if (isDropping && sameHand) {
+    return `${dropPrefix} le prese già andate agli avversari stanno spostando la mano contro di te.`;
+  }
+  if (base <= -10) {
+    return `${dropPrefix} il distacco in classifica pesa sulla valutazione complessiva.`;
+  }
+  return `${dropPrefix} le probabilità della mano restano sfavorevoli per il tuo schieramento.`;
+}
+
 function yieldToEventLoop(): Promise<void> {
   return new Promise((resolve) => {
     setTimeout(resolve, 0);
@@ -213,9 +396,6 @@ function buildBiscaSnapshot(
   const cardsCount = getBiscaRoundCardCount(state);
   const contextBadges = [
     isBlind ? 'Round cieco · 1 carta' : `${cardsCount} carte`,
-    ...(human && human.declaration !== null
-      ? [`Dichiarato: ${human.declaration} · Prese: ${human.tricksWon}`]
-      : []),
     ...extraBadges,
   ];
 
@@ -224,9 +404,14 @@ function buildBiscaSnapshot(
       id: p.id,
       name: p.name,
       isBot: p.isBot,
-      scoreLabel: `${p.lives} ${p.lives === 1 ? 'vita' : 'vite'}`,
-      subLabel:
-        p.declaration !== null ? `D:${p.declaration} P:${p.tricksWon}` : p.eliminated ? 'Fuori' : undefined,
+      scoreLabel: `${p.lives} ♥`,
+      subLabel: p.eliminated
+        ? 'Affondato'
+        : p.declaration !== null
+          ? state.phase === 'BIDDING'
+            ? `Dichiara ${p.declaration}`
+            : `Prese ${p.tricksWon}/${p.declaration}`
+          : undefined,
     })),
     humanId,
     humanHand: human ? sortReviewHandForGame('bisca', human.hand) : [],
@@ -362,6 +547,8 @@ function classifyBiscaBid(diff: number, cardsInRound: number): {
 
 function buildBiscaPlayReason(params: {
   classification: MoveClassification;
+  stateBefore: BiscaMatchState;
+  humanId: string;
   userCard: CardInstance;
   bestCard: CardInstance;
   userAce?: AceDenariChoice;
@@ -369,80 +556,176 @@ function buildBiscaPlayReason(params: {
   humanDeclaration: number | null;
   humanTricksWon: number;
 }): string {
-  const { classification, userCard, bestCard, userAce, bestAce, humanDeclaration, humanTricksWon } =
-    params;
+  const {
+    classification,
+    stateBefore,
+    humanId,
+    userCard,
+    bestCard,
+    userAce,
+    bestAce,
+    humanDeclaration,
+    humanTricksWon,
+  } = params;
   if (classification === 'best') {
     return userCard.id === bestCard.id && userAce === bestAce
       ? 'Mossa perfetta in linea con Maestro.'
       : 'Carta praticamente equivalente alla migliore di Maestro.';
   }
+  const bestLabel = formatItalianCardLabel(bestCard, bestAce);
   if (userCard.id === bestCard.id && isAceOfDenari(userCard) && userAce !== bestAce) {
-    return `Sull’Asso di Denari conveniva scegliere ${bestAce === 'max' ? 'MAX' : 'MIN'}.`;
+    return `Sull’Asso di Denari conveniva scegliere ${bestAce === 'max' ? 'MAX' : 'MIN'} per gestire meglio il numero di prese.`;
   }
+  const tableMax =
+    stateBefore.tableTrick.length > 0
+      ? Math.max(
+          ...stateBefore.tableTrick.map((t) =>
+            getCardHierarchyIndex({ playerId: t.playerId, card: t.card, aceChoice: t.aceChoice })
+          )
+        )
+      : -1;
+  const userIdx = getCardHierarchyIndex({ playerId: humanId, card: userCard, aceChoice: userAce });
+  const bestIdx = getCardHierarchyIndex({ playerId: humanId, card: bestCard, aceChoice: bestAce });
+
   if (humanDeclaration !== null && humanTricksWon >= humanDeclaration) {
-    return `Sei già sazio (${humanTricksWon}/${humanDeclaration}): conveniva evitare rischi di presa.`;
+    if (tableMax >= 0 && userIdx > tableMax && bestIdx < tableMax) {
+      return `Sei già sazio (${humanTricksWon}/${humanDeclaration}): hai superato il tavolo quando ${bestLabel} ti lasciava perdere la presa.`;
+    }
+    if (tableMax >= 0 && userIdx < tableMax && bestIdx < tableMax && bestIdx > userIdx) {
+      return `Sei già sazio (${humanTricksWon}/${humanDeclaration}): meglio scaricare ${bestLabel} restando sotto per non rischiare prese future.`;
+    }
+    if (tableMax < 0 && userIdx > bestIdx) {
+      return `Sei già sazio (${humanTricksWon}/${humanDeclaration}): aprendo con ${bestLabel} rischiavi molto meno di prendere.`;
+    }
+    return `Sei già sazio (${humanTricksWon}/${humanDeclaration}): ${bestLabel} ti proteggeva meglio da prese indesiderate.`;
   }
   if (humanDeclaration !== null && humanTricksWon < humanDeclaration) {
-    return `Ti mancano ancora prese (${humanTricksWon}/${humanDeclaration}): Maestro preferiva una carta più efficace.`;
+    const missing = humanDeclaration - humanTricksWon;
+    if (tableMax >= 0 && bestIdx > tableMax && userIdx < tableMax) {
+      return `Ti ${missing === 1 ? 'manca 1 presa' : `mancano ${missing} prese`} (${humanTricksWon}/${humanDeclaration}): con ${bestLabel} potevi prendere ora.`;
+    }
+    if (tableMax >= 0 && userIdx > bestIdx && bestIdx > tableMax) {
+      return `Ti ${missing === 1 ? 'manca 1 presa' : `mancano ${missing} prese`}: bastava ${bestLabel} per vincere la presa risparmiando una carta più forte.`;
+    }
+    return `Ti ${missing === 1 ? 'manca 1 presa' : `mancano ${missing} prese`} (${humanTricksWon}/${humanDeclaration}): Maestro preferiva ${bestLabel} per il controllo del round.`;
   }
-  return `Maestro preferiva ${formatItalianCardLabel(bestCard, bestAce)} per preservare le vite.`;
+  return `Maestro preferiva ${bestLabel} per preservare le vite.`;
 }
 
 function buildTressettePlayReason(params: {
   classification: MoveClassification;
+  stateBefore: TressetteMatchState;
   userCard: CardInstance;
   bestCard: CardInstance;
   tableTrickPts: number;
 }): string {
-  const { classification, userCard, bestCard, tableTrickPts } = params;
+  const { classification, stateBefore, userCard, bestCard, tableTrickPts } = params;
   if (classification === 'best') {
     return userCard.id === bestCard.id
       ? 'Giocata ottimale in linea con Maestro.'
       : 'Scelta equivalente: rischio penalità quasi identico.';
   }
+  const bestLabel = formatItalianCardLabel(bestCard);
+  const userLabel = formatItalianCardLabel(userCard);
+  const hasAceBastoniOnTable = stateBefore.tableTrick.some(
+    (t) => t.card.suit === 'bastoni' && t.card.rank === 1
+  );
   if (bestCard.suit === 'bastoni' && bestCard.rank === 1 && userCard.id !== bestCard.id) {
-    return 'Occasione persa per scaricare l’Asso di Bastoni.';
+    return 'Occasione persa per scaricare subito l’Asso di Bastoni (+11 pt di penalità).';
+  }
+  if (userCard.suit === 'bastoni' && userCard.rank === 1 && userCard.id !== bestCard.id) {
+    return `Giocare l’Asso di Bastoni qui è molto rischioso: Maestro preferiva ${bestLabel}.`;
+  }
+  const leadSuit = stateBefore.tableTrick[0]?.card.suit ?? null;
+  if (leadSuit) {
+    const userFollows = userCard.suit === leadSuit;
+    const bestFollows = bestCard.suit === leadSuit;
+    if (!userFollows && !bestFollows) {
+      return `Fuori seme conviene togliere la carta più pericolosa: ${bestLabel} scaricava rischio meglio di ${userLabel}.`;
+    }
+    const tableLeadCards = stateBefore.tableTrick.filter((t) => t.card.suit === leadSuit);
+    const maxTableStrength = Math.max(
+      ...tableLeadCards.map((t) => getTressetteRankStrength(t.card.rank))
+    );
+    const userStr = getTressetteRankStrength(userCard.rank);
+    const bestStr = getTressetteRankStrength(bestCard.rank);
+    if (userFollows && bestFollows && userStr > maxTableStrength && bestStr < maxTableStrength) {
+      if (hasAceBastoniOnTable) {
+        return `C’è l’Asso di Bastoni a terra: ${bestLabel} ti faceva stare sotto ed evitare la presa.`;
+      }
+      return tableTrickPts >= 1
+        ? `C’erano ${tableTrickPts} pt a terra: con ${bestLabel} restavi sotto evitando di prendere.`
+        : `Hai preso il comando della presa quando ${bestLabel} ti lasciava passare sotto senza rischi.`;
+    }
+    if (userFollows && bestFollows && userStr < maxTableStrength && bestStr < maxTableStrength && bestStr > userStr) {
+      return `Qui eri già coperto: scaricare ${bestLabel} eliminava una carta più alta riducendo il rischio futuro.`;
+    }
+  } else {
+    const userStr = getTressetteRankStrength(userCard.rank);
+    const bestStr = getTressetteRankStrength(bestCard.rank);
+    if (userStr > bestStr) {
+      return `Aprendo con ${userLabel} ti esponi troppo a prendere: meglio partire con ${bestLabel}.`;
+    }
+    return `Maestro apriva con ${bestLabel} per gestire meglio i semi e limitare i punti presi.`;
   }
   if (tableTrickPts >= 1) {
-    return 'C’erano punti a terra: Maestro evitava il rischio di prendere la mano.';
+    return `C’erano ${tableTrickPts} pt a terra: Maestro preferiva ${bestLabel} per contenere la penalità.`;
   }
-  if (userCard.rank === 1 || userCard.rank === 2 || userCard.rank === 3) {
-    return 'Carta rischiosa: meglio tenere sotto controllo i punti del seme.';
-  }
-  return `Maestro preferiva ${formatItalianCardLabel(bestCard)} per ridurre la penalità attesa.`;
+  return `Maestro preferiva ${bestLabel} per ridurre la penalità attesa nella mano.`;
 }
 
 function buildBriscolaPlayReason(params: {
   classification: MoveClassification;
+  stateBefore: BriscolaMatchState;
   userCard: CardInstance;
   bestCard: CardInstance;
   briscolaSuit: EngineSuit | null;
   trickPoints: number;
   partnerRevealed: boolean;
 }): string {
-  const { classification, userCard, bestCard, briscolaSuit, trickPoints, partnerRevealed } = params;
+  const {
+    classification,
+    stateBefore,
+    userCard,
+    bestCard,
+    briscolaSuit,
+    trickPoints,
+    partnerRevealed,
+  } = params;
   if (classification === 'best') {
     return userCard.id === bestCard.id
       ? 'Ottima lettura in linea con Maestro.'
       : 'Carta con valore atteso praticamente identico a Maestro.';
   }
+  const bestLabel = formatItalianCardLabel(bestCard);
   const userPts = getBriscolaCardPoints(userCard);
   const bestPts = getBriscolaCardPoints(bestCard);
+  const userIsTrump = Boolean(briscolaSuit && userCard.suit === briscolaSuit);
+  const bestIsTrump = Boolean(briscolaSuit && bestCard.suit === briscolaSuit);
+
   if (userPts >= 10 && bestPts <= 4) {
-    return 'Rischio carico alto: Maestro preferiva una carta più sicura.';
+    return `Hai esposto un carico da ${userPts} pt: Maestro preferiva ${bestLabel} per non regalarlo.`;
   }
   if (partnerRevealed && bestPts >= 10 && userPts < 10) {
-    return 'Conveniva caricare punti per spingere la squadra.';
+    return `La squadra aveva margine per incassare: conveniva caricare ${bestLabel} (+${bestPts} pt).`;
   }
-  if (
-    briscolaSuit &&
-    userCard.suit === briscolaSuit &&
-    bestCard.suit !== briscolaSuit &&
-    trickPoints < 10
-  ) {
-    return 'Taglio anticipato su pochi punti: meglio risparmiare briscole.';
+  if (bestIsTrump && !userIsTrump && trickPoints >= 10) {
+    return `Sul tavolo ci sono già ${trickPoints} pt: tagliare con ${bestLabel} valeva la presa.`;
   }
-  return `Maestro preferiva ${formatItalianCardLabel(bestCard)} per massimizzare il margine atteso.`;
+  if (userIsTrump && !bestIsTrump && trickPoints < 10) {
+    return `Taglio anticipato su pochi punti (${trickPoints} pt): meglio risparmiare briscole giocando ${bestLabel}.`;
+  }
+  if (userIsTrump && bestIsTrump) {
+    const userStr = getBriscolaRankStrength(userCard.rank);
+    const bestStr = getBriscolaRankStrength(bestCard.rank);
+    return userStr > bestStr
+      ? `Hai sprecato una briscola troppo alta: bastava ${bestLabel}.`
+      : `Tra le briscole, ${bestLabel} assicurava un controllo migliore della presa.`;
+  }
+  if (stateBefore.tableTrick.length === 0) {
+    return `Aprendo la presa, ${bestLabel} protegge meglio i punti e lascia più opzioni al tuo schieramento.`;
+  }
+  return `Maestro preferiva ${bestLabel} per massimizzare il margine atteso.`;
 }
 
 function evaluateBiscaPlayMove(params: {
@@ -583,19 +866,19 @@ function evaluateBiscaPlayMove(params: {
   let accuracyScore: number;
   if (evLoss <= 0.04) {
     classification = 'best';
-    accuracyScore = 98;
+    accuracyScore = interpolateAccuracy(evLoss, 0, 0.04, 99.2, 97);
   } else if (evLoss <= 0.14) {
     classification = 'good';
-    accuracyScore = 86;
+    accuracyScore = interpolateAccuracy(evLoss, 0.04, 0.14, 91, 80);
   } else if (evLoss <= 0.3) {
     classification = 'inaccuracy';
-    accuracyScore = 62;
+    accuracyScore = interpolateAccuracy(evLoss, 0.14, 0.3, 72, 52);
   } else if (evLoss <= 0.55) {
     classification = 'mistake';
-    accuracyScore = 32;
+    accuracyScore = interpolateAccuracy(evLoss, 0.3, 0.55, 44, 22);
   } else {
     classification = 'blunder';
-    accuracyScore = 6;
+    accuracyScore = Math.round(clamp(16 - (evLoss - 0.55) * 18, 2, 16) * 10) / 10;
   }
 
   return {
@@ -608,6 +891,8 @@ function evaluateBiscaPlayMove(params: {
     evalAfter,
     shortReason: buildBiscaPlayReason({
       classification,
+      stateBefore,
+      humanId,
       userCard: chosenCard,
       bestCard,
       userAce,
@@ -726,19 +1011,19 @@ function evaluateTressettePlayMove(params: {
   let accuracyScore: number;
   if (evLoss <= 0.18) {
     classification = 'best';
-    accuracyScore = 98;
+    accuracyScore = interpolateAccuracy(evLoss, 0, 0.18, 99.2, 97);
   } else if (evLoss <= 0.6) {
     classification = 'good';
-    accuracyScore = 86;
+    accuracyScore = interpolateAccuracy(evLoss, 0.18, 0.6, 91, 80);
   } else if (evLoss <= 1.5) {
     classification = 'inaccuracy';
-    accuracyScore = 62;
+    accuracyScore = interpolateAccuracy(evLoss, 0.6, 1.5, 72, 52);
   } else if (evLoss <= 3.2) {
     classification = 'mistake';
-    accuracyScore = 32;
+    accuracyScore = interpolateAccuracy(evLoss, 1.5, 3.2, 44, 22);
   } else {
     classification = 'blunder';
-    accuracyScore = 6;
+    accuracyScore = Math.round(clamp(16 - (evLoss - 3.2) * 3, 2, 16) * 10) / 10;
   }
 
   return {
@@ -750,6 +1035,7 @@ function evaluateTressettePlayMove(params: {
     evalAfter,
     shortReason: buildTressettePlayReason({
       classification,
+      stateBefore,
       userCard: chosenCard,
       bestCard,
       tableTrickPts,
@@ -965,19 +1251,19 @@ function evaluateBriscolaCallDecision(params: {
   let accuracyScore: number;
   if (evLoss <= 0.03) {
     classification = 'best';
-    accuracyScore = 98;
+    accuracyScore = interpolateAccuracy(evLoss, 0, 0.03, 99.2, 97);
   } else if (evLoss <= 0.09) {
     classification = 'good';
-    accuracyScore = 86;
+    accuracyScore = interpolateAccuracy(evLoss, 0.03, 0.09, 91, 80);
   } else if (evLoss <= 0.18) {
     classification = 'inaccuracy';
-    accuracyScore = 62;
+    accuracyScore = interpolateAccuracy(evLoss, 0.09, 0.18, 72, 52);
   } else if (evLoss <= 0.32) {
     classification = 'mistake';
-    accuracyScore = 32;
+    accuracyScore = interpolateAccuracy(evLoss, 0.18, 0.32, 44, 22);
   } else {
     classification = 'blunder';
-    accuracyScore = 6;
+    accuracyScore = Math.round(clamp(16 - (evLoss - 0.32) * 32, 2, 16) * 10) / 10;
   }
 
   const shortReason =
@@ -985,9 +1271,11 @@ function evaluateBriscolaCallDecision(params: {
       ? 'Chiamata altrettanto efficace rispetto alla prima scelta di Maestro.'
       : isSolo !== analysis.maestroIsSolo
         ? analysis.maestroIsSolo
-          ? 'Con questa mano Maestro avrebbe osato la chiamata 1vs4.'
+          ? 'Con questa mano Maestro avrebbe osato la chiamata 1vs4 per tenere tutti i punti.'
           : 'La chiamata 1vs4 era rischiosa: Maestro preferiva cercare un socio.'
-        : `Maestro preferiva chiamare ${formatItalianCardLabel(maestroCard)} per un margine più solido.`;
+        : chosenCard.suit !== maestroCard.suit
+          ? `Maestro preferiva ${SUIT_LABEL_IT[maestroCard.suit]} chiamando ${formatItalianCardLabel(maestroCard)} per una briscola più solida.`
+          : `Stesso seme, ma Maestro preferiva chiamare ${formatItalianCardLabel(maestroCard)} per bilanciare forza e punti del socio.`;
 
   return { classification, accuracyScore, evLoss, evalBefore, evalAfter, shortReason };
 }
@@ -1108,19 +1396,19 @@ function evaluateBriscolaPlayMove(params: {
   let accuracyScore: number;
   if (evLoss <= 0.03) {
     classification = 'best';
-    accuracyScore = 98;
+    accuracyScore = interpolateAccuracy(evLoss, 0, 0.03, 99.2, 97);
   } else if (evLoss <= 0.09) {
     classification = 'good';
-    accuracyScore = 86;
+    accuracyScore = interpolateAccuracy(evLoss, 0.03, 0.09, 91, 80);
   } else if (evLoss <= 0.2) {
     classification = 'inaccuracy';
-    accuracyScore = 62;
+    accuracyScore = interpolateAccuracy(evLoss, 0.09, 0.2, 72, 52);
   } else if (evLoss <= 0.38) {
     classification = 'mistake';
-    accuracyScore = 32;
+    accuracyScore = interpolateAccuracy(evLoss, 0.2, 0.38, 44, 22);
   } else {
     classification = 'blunder';
-    accuracyScore = 6;
+    accuracyScore = Math.round(clamp(16 - (evLoss - 0.38) * 26, 2, 16) * 10) / 10;
   }
 
   return {
@@ -1132,6 +1420,7 @@ function evaluateBriscolaPlayMove(params: {
     evalAfter,
     shortReason: buildBriscolaPlayReason({
       classification,
+      stateBefore,
       userCard: chosenCard,
       bestCard,
       briscolaSuit: stateBefore.briscolaSuit,
@@ -1195,9 +1484,13 @@ export async function evaluateMatchReviewAsync(
       const shortReason =
         diff === 0
           ? 'Dichiarazione perfetta in linea con Maestro.'
-          : decision.chosenBid > bestBid
-            ? 'Dichiarazione troppo ottimistica: rischi di perdere vite.'
-            : 'Dichiarazione prudente rispetto alla forza della mano.';
+          : isBiscaBlindRoundState(decision.stateBefore)
+            ? decision.chosenBid > bestBid
+              ? `Nel round cieco dichiarare ${decision.chosenBid} è rischioso viste le carte avversarie scoperte (Maestro: ${bestBid}).`
+              : `Con le carte avversarie scoperte, Maestro osava ${bestBid} al posto di ${decision.chosenBid}.`
+            : decision.chosenBid > bestBid
+              ? `Dichiarazione alta (${decision.chosenBid} vs ${bestBid}): con questa mano rischi di fare meno prese e perdere vite.`
+              : `Dichiarazione prudente (${decision.chosenBid} vs ${bestBid}): la mano offre margini solidi per una presa in più.`;
       reviewed = {
         index: i,
         handNumber: decision.handNumber,
@@ -1213,7 +1506,7 @@ export async function evaluateMatchReviewAsync(
         userCard: null,
         bestCard: null,
         shortReason,
-        snapshot: buildBiscaSnapshot(decision.stateBefore, meta.humanId, ['Fase Dichiarazioni']),
+        snapshot: buildBiscaSnapshot(decision.stateBefore, meta.humanId),
       };
     } else if (decision.kind === 'bisca_play') {
       const ev = evaluateBiscaPlayMove({
@@ -1305,12 +1598,12 @@ export async function evaluateMatchReviewAsync(
         userCard: null,
         bestCard: null,
         shortReason: ev.shortReason,
-        snapshot: buildBriscolaSnapshotFromHandStart(decision.snapshot, [
-          'Fase Asta',
-          ...(decision.snapshot.winningAuctionBid
+        snapshot: buildBriscolaSnapshotFromHandStart(
+          decision.snapshot,
+          decision.snapshot.winningAuctionBid
             ? [`Asta vinta: ${decision.snapshot.winningAuctionBid}`]
-            : []),
-        ]),
+            : []
+        ),
       };
     } else if (decision.kind === 'briscola_call') {
       weight = 1.5;
@@ -1343,10 +1636,7 @@ export async function evaluateMatchReviewAsync(
         shortReason: ev.shortReason,
         snapshot: buildBriscolaSnapshotFromHandStart(
           decision.snapshot,
-          [
-            'Scelta Carta Chiamata',
-            `Asta: ${decision.snapshot.winningAuctionBid ?? cached.evaluatedBid}`,
-          ],
+          [`Asta: ${decision.snapshot.winningAuctionBid ?? cached.evaluatedBid}`],
           {
             userCard: decision.chosenCard,
             maestroCard: cached.maestroCalledCard,
@@ -1381,6 +1671,17 @@ export async function evaluateMatchReviewAsync(
       };
     }
 
+    if (reviewed.classification === 'best' || reviewed.classification === 'good') {
+      const prevMove = moves.length > 0 ? moves[moves.length - 1] : null;
+      reviewed.shortReason = enrichOptimalReasonForNegativeBar({
+        decision,
+        humanId: meta.humanId,
+        baseReason: reviewed.shortReason,
+        evalAfter: reviewed.evalAfter,
+        prevMove,
+      });
+    }
+
     counts[reviewed.classification] += 1;
     weightedAccSum += reviewed.accuracyScore * weight;
     weightTotal += weight;
@@ -1392,8 +1693,8 @@ export async function evaluateMatchReviewAsync(
     }
   }
 
-  const accuracyPct = weightTotal > 0 ? Math.round(weightedAccSum / weightTotal) : 100;
-  const ratingInfo = computeMaestroRatingFromAccuracy(accuracyPct);
+  const rawAccuracy = weightTotal > 0 ? weightedAccSum / weightTotal : 100;
+  const ratingInfo = computeMaestroRatingFromAccuracy(rawAccuracy);
 
   const outcomeByHand = new Map<number, string>();
   for (const h of meta.handOutcomes) {

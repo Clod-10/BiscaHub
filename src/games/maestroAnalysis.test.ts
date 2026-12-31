@@ -5,9 +5,10 @@ import {
   computeMaestroRatingFromAccuracy,
   createDeterministicAnalysisRng,
   formatItalianCardLabel,
+  gradeFromAdherence,
 } from './maestroAnalysis';
 
-test('computeMaestroRatingFromAccuracy matches anchors, clamps bounds, and stays monotonic', () => {
+test('computeMaestroRatingFromAccuracy matches anchors, uses unit precision, clamps bounds, and stays monotonic', () => {
   assert.deepEqual(computeMaestroRatingFromAccuracy(-20), {
     accuracyPct: 0,
     estimatedRating: 800,
@@ -17,10 +18,17 @@ test('computeMaestroRatingFromAccuracy matches anchors, clamps bounds, and stays
   assert.equal(computeMaestroRatingFromAccuracy(0).estimatedRating, 800);
   assert.equal(computeMaestroRatingFromAccuracy(55).estimatedRating, 1400);
   assert.equal(computeMaestroRatingFromAccuracy(55).tierLabel, 'Intermedio');
+  assert.equal(computeMaestroRatingFromAccuracy(56).estimatedRating, 1423);
   assert.equal(computeMaestroRatingFromAccuracy(75).estimatedRating, 1850);
   assert.equal(computeMaestroRatingFromAccuracy(75).tierLabel, 'Avanzato');
   assert.equal(computeMaestroRatingFromAccuracy(90).estimatedRating, 2150);
   assert.equal(computeMaestroRatingFromAccuracy(90).tierLabel, 'Livello Maestro');
+  assert.deepEqual(computeMaestroRatingFromAccuracy(99.36), {
+    accuracyPct: 99,
+    estimatedRating: 2384,
+    tierLabel: 'Livello Maestro',
+    accentTone: 'emerald',
+  });
   assert.deepEqual(computeMaestroRatingFromAccuracy(112), {
     accuracyPct: 100,
     estimatedRating: 2400,
@@ -29,12 +37,20 @@ test('computeMaestroRatingFromAccuracy matches anchors, clamps bounds, and stays
   });
 
   let prev = 0;
-  for (let a = 0; a <= 100; a++) {
-    const r = computeMaestroRatingFromAccuracy(a).estimatedRating;
-    assert.ok(r >= prev, `Rating decreased from ${prev} to ${r} at accuracy ${a}`);
-    assert.equal(r % 10, 0);
+  for (let a = 0; a <= 1000; a++) {
+    const r = computeMaestroRatingFromAccuracy(a / 10).estimatedRating;
+    assert.ok(r >= prev, `Rating decreased from ${prev} to ${r} at accuracy ${a / 10}`);
     prev = r;
   }
+});
+
+test('gradeFromAdherence maps adherence cleanly to Chess.com-style grades', () => {
+  assert.equal(gradeFromAdherence(1, true), 'best');
+  assert.equal(gradeFromAdherence(0.96, false), 'best');
+  assert.equal(gradeFromAdherence(0.7, false), 'good');
+  assert.equal(gradeFromAdherence(0.45, false), 'inaccuracy');
+  assert.equal(gradeFromAdherence(0.25, false), 'mistake');
+  assert.equal(gradeFromAdherence(0.1, false), 'blunder');
 });
 
 test('formatItalianCardLabel formats ranks, suits, and Asso di Denari choice cleanly', () => {

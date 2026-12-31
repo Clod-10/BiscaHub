@@ -14,9 +14,11 @@ import {
   computeMaestroRatingFromAccuracy,
   createDeterministicAnalysisRng,
   formatItalianCardLabel,
+  gradeFromAdherence,
   type MaestroHandReviewSummary,
   type MaestroHighlightTile,
   type MaestroMoveComparison,
+  type MaestroMoveGrade,
 } from '../maestroAnalysis';
 
 export interface BiscaRecordedDeclaration {
@@ -73,6 +75,21 @@ export function analyzeBiscaRoundWithMaestro(
       diff === 0 ? 1.0 : diff === 1 ? 0.45 : diff === 2 ? 0.15 : 0.0;
     const matched = diff === 0;
     const weight = record.plays.length > 0 ? 2.0 : 1.0;
+    const cardsInRound =
+      stateBefore.roundSequence && stateBefore.roundSequence.length > 0
+        ? (stateBefore.roundSequence[stateBefore.roundIndex % stateBefore.roundSequence.length] ??
+            stateBefore.rules.initialCards)
+        : stateBefore.rules.initialCards;
+    const declGrade: MaestroMoveGrade =
+      diff === 0
+        ? 'best'
+        : diff === 1
+          ? cardsInRound >= 3
+            ? 'inaccuracy'
+            : 'mistake'
+          : diff === 2
+            ? 'mistake'
+            : 'blunder';
 
     weightedSum += adherence * weight;
     totalWeight += weight;
@@ -82,7 +99,8 @@ export function analyzeBiscaRoundWithMaestro(
     highlights.push({
       title: 'Dichiarazione Maestro',
       value: `${maestroBid} ${maestroBid === 1 ? 'presa' : 'prese'}`,
-      subtext: `La tua scelta: ${chosenBid} ${chosenBid === 1 ? 'presa' : 'prese'}`,
+      subtext: `Tu: ${chosenBid}`,
+      grade: declGrade,
     });
 
     if (!matched) {
@@ -92,6 +110,7 @@ export function analyzeBiscaRoundWithMaestro(
         maestroAction: String(maestroBid),
         matched: false,
         adherence,
+        grade: declGrade,
       });
     }
   }
@@ -144,6 +163,7 @@ export function analyzeBiscaRoundWithMaestro(
         maestroAction: formatItalianCardLabel(maestroCard, maestroAce),
         matched: false,
         adherence,
+        grade: gradeFromAdherence(adherence, false),
       });
     }
   }

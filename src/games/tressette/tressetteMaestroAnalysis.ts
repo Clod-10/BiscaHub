@@ -10,6 +10,7 @@ import {
   computeMaestroRatingFromAccuracy,
   createDeterministicAnalysisRng,
   formatItalianCardLabel,
+  gradeFromAdherence,
   type MaestroHandReviewSummary,
   type MaestroMoveComparison,
 } from '../maestroAnalysis';
@@ -100,6 +101,7 @@ export function analyzeTressetteHandWithMaestro(
         maestroAction: formatItalianCardLabel(maestroCard),
         matched: false,
         adherence,
+        grade: gradeFromAdherence(adherence, false),
       });
     }
   }
@@ -125,6 +127,7 @@ export function analyzeTressetteHandWithMaestro(
         title: 'Aderenza prese',
         value: `${matchedCount}/${total} best moves`,
         subtext: 'Escluse giocate obbligate',
+        grade: gradeFromAdherence(rawAccuracy / 100, matchedCount === total),
       },
     ],
     verdictSummary: buildMaestroVerdictSummary(ratingInfo.accuracyPct, matchedCount, total),

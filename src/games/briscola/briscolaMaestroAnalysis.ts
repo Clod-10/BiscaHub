@@ -22,9 +22,11 @@ import { areBriscolaCardsEquivalent } from '../cardEquivalence';
 import {
   computeMaestroRatingFromAccuracy,
   formatItalianCardLabel,
+  gradeFromAdherence,
   type MaestroHandReviewSummary,
   type MaestroHighlightTile,
   type MaestroMoveComparison,
+  type MaestroMoveGrade,
 } from '../maestroAnalysis';
 
 export interface BriscolaRecordedPlay {
@@ -371,6 +373,7 @@ export function analyzeBriscolaHandWithMaestro(
     auctionAdherence = 0.25;
     auctionMatched = false;
   }
+  const auctionGrade: MaestroMoveGrade = gradeFromAdherence(auctionAdherence, auctionMatched);
   weightedSum += auctionAdherence * 2.0;
   totalWeight += 2.0;
   totalDecisionsCount += 1;
@@ -383,10 +386,12 @@ export function analyzeBriscolaHandWithMaestro(
       maestroAction: maestroBidLabel,
       matched: false,
       adherence: auctionAdherence,
+      grade: auctionGrade,
     });
   }
 
   // 2. Call decision (if human won the auction, weight 1.5)
+  let callGrade: MaestroMoveGrade | undefined;
   if (snapshot.humanWonAuction && snapshot.humanCalledCard) {
     const callSame = snapshot.humanCalledCard.id === maestroCalledCard.id;
     let callAdherence = 0.1;
@@ -398,6 +403,7 @@ export function analyzeBriscolaHandWithMaestro(
     } else if (snapshot.humanCalledCard.rank === maestroCalledCard.rank) {
       callAdherence = 0.35;
     }
+    callGrade = gradeFromAdherence(callAdherence, callSame);
     weightedSum += callAdherence * 1.5;
     totalWeight += 1.5;
     totalDecisionsCount += 1;
@@ -408,6 +414,7 @@ export function analyzeBriscolaHandWithMaestro(
         maestroAction: formatItalianCardLabel(maestroCalledCard),
         matched: false,
         adherence: callAdherence,
+        grade: callGrade,
       });
     }
   }
@@ -458,6 +465,7 @@ export function analyzeBriscolaHandWithMaestro(
         maestroAction: formatItalianCardLabel(maestroCard),
         matched: false,
         adherence: playAdherence,
+        grade: gradeFromAdherence(playAdherence, false),
       });
     }
   }
@@ -472,12 +480,14 @@ export function analyzeBriscolaHandWithMaestro(
     {
       title: 'Asta Maestro',
       value: maestroBidLabel,
-      subtext: `La tua scelta: ${userBidLabel}`,
+      subtext: `Tu: ${userBidLabel}`,
+      grade: auctionGrade,
     },
     {
       title: `Carta consigliata (${evaluatedBid} pt)`,
       value: formatBriscolaCardFullLabel(maestroCalledCard),
       ...(maestroIsSolo ? { badge: '1vsALL' } : {}),
+      ...(callGrade ? { grade: callGrade } : {}),
     },
   ];
 

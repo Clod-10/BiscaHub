@@ -6,6 +6,8 @@ import {
   ChevronsLeft,
   ChevronsRight,
   List,
+  Pause,
+  Play,
   Sparkles,
   Trash2,
   X,
@@ -138,6 +140,36 @@ function formatCleanResultLabel(meta: RecordedMatchForReview['meta']): string {
     return meta.humanWon ? 'Vittoria' : `#${meta.humanRank} posto`;
   }
   return meta.humanResultLabel.replace(/\s*·\s*\d+\s*vit[ae]\b/i, '');
+}
+
+function formatReviewScoreLabel(scoreLabel: string): string {
+  return scoreLabel.replace(/(\d+)\s*vit[ae]\b/i, '$1 ♥');
+}
+
+function formatReviewSubLabel(subLabel?: string): string | undefined {
+  if (!subLabel) return undefined;
+  const trimmed = subLabel.trim();
+  const legacyMatch = trimmed.match(/^D:(\d+)\s+P:(\d+)$/i);
+  if (legacyMatch) {
+    return `Prese ${legacyMatch[2]}/${legacyMatch[1]}`;
+  }
+  if (/^fuori$/i.test(trimmed)) {
+    return 'Affondato';
+  }
+  return trimmed;
+}
+
+function renderScoreWithHeart(scoreLabel: string): React.ReactNode {
+  const formatted = formatReviewScoreLabel(scoreLabel);
+  const heartIdx = formatted.indexOf('♥');
+  if (heartIdx === -1) return formatted;
+  return (
+    <>
+      {formatted.slice(0, heartIdx)}
+      <span className="text-[#f87171]">♥</span>
+      {formatted.slice(heartIdx + 1)}
+    </>
+  );
 }
 
 function getEvalMoodLabel(val: number): string {
@@ -396,6 +428,7 @@ export const MatchReviewScreen: React.FC<MatchReviewScreenProps> = ({
     handNumber: 1,
   });
   const [activeMoveIdx, setActiveMoveIdx] = useState(0);
+  const [isAutoPlaying, setIsAutoPlaying] = useState(false);
   const [mobileMovesOpen, setMobileMovesOpen] = useState(false);
   const [analysisError, setAnalysisError] = useState<string | null>(null);
 
@@ -463,25 +496,78 @@ export const MatchReviewScreen: React.FC<MatchReviewScreenProps> = ({
         return;
       }
       if (mobileMovesOpen) return;
-      if (e.key === 'ArrowLeft') {
+      if (e.key === ' ') {
+        const target = e.target as HTMLElement | null;
+        const tag = target?.tagName;
+        if (tag === 'BUTTON' || tag === 'INPUT' || tag === 'TEXTAREA' || target?.isContentEditable) {
+          return;
+        }
         e.preventDefault();
+        setIsAutoPlaying((playing) => {
+          if (playing) return false;
+          if (activeMoveIdx >= activeReport.moves.length - 1) {
+            setActiveMoveIdx(0);
+          }
+          return true;
+        });
+      } else if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        setIsAutoPlaying(false);
         setActiveMoveIdx((i) => Math.max(0, i - 1));
       } else if (e.key === 'ArrowRight') {
         e.preventDefault();
+        setIsAutoPlaying(false);
         setActiveMoveIdx((i) => Math.min(activeReport.moves.length - 1, i + 1));
       } else if (e.key === 'Home') {
         e.preventDefault();
+        setIsAutoPlaying(false);
         setActiveMoveIdx(0);
       } else if (e.key === 'End') {
         e.preventDefault();
+        setIsAutoPlaying(false);
         setActiveMoveIdx(Math.max(0, activeReport.moves.length - 1));
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [view, activeReport, analyzing, mobileMovesOpen]);
+  }, [view, activeReport, analyzing, mobileMovesOpen, activeMoveIdx]);
+
+  // Auto-play: advance one move every 2 seconds in replay view
+  useEffect(() => {
+    if (!isAutoPlaying || view !== 'replay' || analyzing || !activeReport || mobileMovesOpen) {
+      return;
+    }
+    const lastIdx = activeReport.moves.length - 1;
+    if (lastIdx <= 0 || activeMoveIdx >= lastIdx) {
+      setIsAutoPlaying(false);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setActiveMoveIdx((i) => {
+        const next = Math.min(lastIdx, i + 1);
+        if (next >= lastIdx) {
+          setIsAutoPlaying(false);
+        }
+        return next;
+      });
+    }, 2000);
+    return () => window.clearTimeout(timer);
+  }, [isAutoPlaying, view, analyzing, activeReport, activeMoveIdx, mobileMovesOpen]);
+
+  const handleToggleAutoPlay = () => {
+    if (!activeReport || activeReport.moves.length <= 1) return;
+    if (isAutoPlaying) {
+      setIsAutoPlaying(false);
+      return;
+    }
+    if (activeMoveIdx >= activeReport.moves.length - 1) {
+      setActiveMoveIdx(0);
+    }
+    setIsAutoPlaying(true);
+  };
 
   const handleOpenArchiveEntry = (entry: SavedMatchReviewEntry) => {
+    setIsAutoPlaying(false);
     setOpenedFromArchive(true);
     setSelectedArchiveId(entry.id);
     setActiveMeta(entry.meta);
@@ -519,6 +605,7 @@ export const MatchReviewScreen: React.FC<MatchReviewScreenProps> = ({
   };
 
   const handleBack = () => {
+    setIsAutoPlaying(false);
     if (view === 'replay') {
       setMobileMovesOpen(false);
       setView('summary');
@@ -943,6 +1030,10 @@ export const MatchReviewScreen: React.FC<MatchReviewScreenProps> = ({
                   activeMove.kind === 'bisca_play' ||
                   activeMove.kind === 'tressette_play' ||
                   activeMove.kind === 'briscola_play';
+                const isAuctionOrBid =
+                  activeMove.kind === 'bisca_bid' ||
+                  activeMove.kind === 'briscola_auction';
+                const showFeltStage = !isAuctionOrBid || hasVisibleOpponentCards;
                 const clsMeta = MOVE_CLASSIFICATION_META[activeMove.classification];
                 const userCard = activeMove.userCard;
                 const bestCard = activeMove.bestCard;
@@ -1014,63 +1105,78 @@ export const MatchReviewScreen: React.FC<MatchReviewScreenProps> = ({
                           )}
 
                           {opponents.length > 0 && (
-                            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[#cbbba0]">
-                              {opponents.map((p) => (
-                                <span
-                                  key={p.id}
-                                  className="inline-flex items-center gap-1 whitespace-nowrap"
-                                >
-                                  {p.roleTag && (
-                                    <span className="px-1 rounded bg-[#d4a74a]/20 border border-[#d4a74a]/45 text-[9px] font-bold text-[#f5d078] leading-tight">
-                                      {p.roleTag}
+                            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5 text-[#cbbba0]">
+                              {opponents.map((p) => {
+                                const sub = formatReviewSubLabel(p.subLabel);
+                                return (
+                                  <span
+                                    key={p.id}
+                                    className="inline-flex items-center gap-1 whitespace-nowrap rounded-md bg-white/[0.04] border border-white/[0.07] px-1.5 py-0.5"
+                                  >
+                                    {p.roleTag && (
+                                      <span className="px-1 rounded bg-[#d4a74a]/20 border border-[#d4a74a]/45 text-[9px] font-bold text-[#f5d078] leading-tight">
+                                        {p.roleTag}
+                                      </span>
+                                    )}
+                                    <span className="font-semibold text-[#ede3cf] max-w-[78px] truncate">
+                                      {p.name}
                                     </span>
-                                  )}
-                                  <span className="font-semibold text-[#ede3cf] max-w-[76px] truncate">
-                                    {p.name}
+                                    <span className="font-mono-num text-[#e6dac3]/90">
+                                      {renderScoreWithHeart(p.scoreLabel)}
+                                    </span>
+                                    {sub && (
+                                      <>
+                                        <span className="text-[#d4a74a]/40">·</span>
+                                        <span className="font-mono-num text-[#f5d078]/90">
+                                          {sub}
+                                        </span>
+                                      </>
+                                    )}
                                   </span>
-                                  <span className="font-mono-num text-[#cbbba0]/85">
-                                    {p.scoreLabel}
-                                    {p.subLabel ? `·${p.subLabel}` : ''}
-                                  </span>
-                                </span>
-                              ))}
+                                );
+                              })}
                             </div>
                           )}
                         </div>
                       )}
                     </div>
 
-                    {/* Open emerald felt area (zero inner black boxes) */}
-                    <div
-                      className="ring-1 ring-inset ring-[#d4a74a]/20 px-3 py-5 sm:px-5 sm:py-6 min-h-[152px] sm:min-h-[176px] flex flex-col items-center justify-center gap-4"
-                      style={{
-                        background:
-                          'radial-gradient(ellipse at 50% 45%, #165236 0%, #0e3322 62%, #092016 100%)',
-                      }}
-                    >
-                      {/* Bisca 1-card blind round: visible opponent cards directly on felt */}
-                      {hasVisibleOpponentCards && (
-                        <div className="flex flex-wrap items-end justify-center gap-3 sm:gap-4">
-                          {opponents.map((p) => {
-                            const visCard = activeMove.snapshot.opponentVisibleCards?.[p.id];
-                            if (!visCard) return null;
-                            return (
-                              <div
-                                key={`vis-${p.id}`}
-                                className="flex flex-col items-center gap-1"
-                              >
-                                <PirateCard suit={visCard.suit} rank={visCard.rank} size="xs" />
-                                <span className="text-[10px] font-semibold text-[#fdf8ec]/90 max-w-[68px] truncate drop-shadow">
-                                  {p.name}
-                                </span>
-                              </div>
-                            );
-                          })}
-                        </div>
-                      )}
+                    {/* Open emerald felt area (hidden on Dichiarazione/Asta unless blind opponent cards are visible) */}
+                    {showFeltStage && (
+                      <div
+                        className={`ring-1 ring-inset ring-[#d4a74a]/20 px-3 sm:px-5 flex flex-col items-center justify-center gap-4 ${
+                          isAuctionOrBid
+                            ? 'py-4 min-h-[116px]'
+                            : 'py-5 sm:py-6 min-h-[152px] sm:min-h-[176px]'
+                        }`}
+                        style={{
+                          background:
+                            'radial-gradient(ellipse at 50% 45%, #165236 0%, #0e3322 62%, #092016 100%)',
+                        }}
+                      >
+                        {/* Bisca 1-card blind round: visible opponent cards directly on felt */}
+                        {hasVisibleOpponentCards && (
+                          <div className="flex flex-wrap items-end justify-center gap-3 sm:gap-4">
+                            {opponents.map((p) => {
+                              const visCard = activeMove.snapshot.opponentVisibleCards?.[p.id];
+                              if (!visCard) return null;
+                              return (
+                                <div
+                                  key={`vis-${p.id}`}
+                                  className="flex flex-col items-center gap-1"
+                                >
+                                  <PirateCard suit={visCard.suit} rank={visCard.rank} size="xs" />
+                                  <span className="text-[10px] font-semibold text-[#fdf8ec]/90 max-w-[68px] truncate drop-shadow">
+                                    {p.name}
+                                  </span>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
 
-                      {/* Stage content */}
-                      {calledPreview ? (
+                        {/* Stage content (skipped for Dichiarazione/Asta to avoid repeating top verdict banner) */}
+                        {!isAuctionOrBid && (calledPreview ? (
                         isSameCalledCard ? (
                           <div className="flex flex-col items-center gap-2">
                             <span className="text-[10px] font-semibold uppercase tracking-wider text-[#6ee7b7] drop-shadow">
@@ -1126,51 +1232,6 @@ export const MatchReviewScreen: React.FC<MatchReviewScreenProps> = ({
                                 />
                                 <span className="absolute -top-2 -right-2 inline-flex items-center justify-center w-6 h-6 rounded-full border-2 text-[11px] font-mono-num font-extrabold shadow-md bg-[#10b981] text-[#071f17] border-[#6ee7b7]">
                                   ★
-                                </span>
-                              </div>
-                            </div>
-                          </div>
-                        )
-                      ) : activeMove.kind === 'bisca_bid' || activeMove.kind === 'briscola_auction' ? (
-                        activeMove.classification === 'best' ? (
-                          <div className="flex flex-col items-center gap-2 text-center">
-                            <span className="inline-flex items-center justify-center w-11 h-11 rounded-full border-2 bg-[#10b981] text-[#071f17] border-[#6ee7b7] text-lg font-extrabold shadow-lg">
-                              ★
-                            </span>
-                            <div className="text-lg sm:text-xl font-extrabold text-[#fdf8ec] tracking-tight drop-shadow">
-                              {activeMove.userActionLabel}
-                            </div>
-                            <span className="text-[11px] font-semibold text-[#6ee7b7] drop-shadow">
-                              In linea con Maestro
-                            </span>
-                          </div>
-                        ) : (
-                          <div className="flex items-center justify-center gap-6 sm:gap-10">
-                            <div className="flex flex-col items-center gap-1.5 text-center">
-                              <span className="text-[10px] uppercase tracking-wider text-[#e6dac3]/85 font-semibold drop-shadow">
-                                La tua scelta
-                              </span>
-                              <div className="flex flex-col items-center justify-center min-w-[104px] px-4 py-3 rounded-full border-2 border-white/25 bg-[#0a2619]/75 shadow-lg gap-1">
-                                <span
-                                  className={`inline-flex items-center justify-center w-6 h-6 rounded-full border text-[10px] font-mono-num font-extrabold ${CLASSIFICATION_CIRCLE_STYLE[activeMove.classification]}`}
-                                >
-                                  {clsMeta.symbol}
-                                </span>
-                                <span className="text-sm font-extrabold text-[#fdf8ec] leading-tight">
-                                  {activeMove.userActionLabel}
-                                </span>
-                              </div>
-                            </div>
-                            <div className="flex flex-col items-center gap-1.5 text-center">
-                              <span className="text-[10px] uppercase tracking-wider text-[#f5d078] font-semibold drop-shadow">
-                                Maestro
-                              </span>
-                              <div className="flex flex-col items-center justify-center min-w-[104px] px-4 py-3 rounded-full border-2 border-[#d4a74a] bg-[#1a150b]/85 shadow-lg gap-1">
-                                <span className="inline-flex items-center justify-center w-6 h-6 rounded-full border bg-[#10b981] text-[#071f17] border-[#6ee7b7] text-[11px] font-extrabold">
-                                  ★
-                                </span>
-                                <span className="text-sm font-extrabold text-[#f5d078] leading-tight">
-                                  {activeMove.bestActionLabel}
                                 </span>
                               </div>
                             </div>
@@ -1303,8 +1364,9 @@ export const MatchReviewScreen: React.FC<MatchReviewScreenProps> = ({
                         <div className="text-xs font-semibold text-[#e7c97f]/85 text-center px-3 drop-shadow">
                           Apri la presa
                         </div>
-                      )}
-                    </div>
+                      ))}
+                      </div>
+                    )}
 
                     {/* Bottom mahogany human hand tray */}
                     <div className="bg-[#120d09] border-t border-[#d4a74a]/25 px-3 sm:px-4 pt-2.5 pb-3 space-y-1">
@@ -1312,13 +1374,16 @@ export const MatchReviewScreen: React.FC<MatchReviewScreenProps> = ({
                         <span className="text-[10px] uppercase tracking-wider font-semibold text-[#cbbba0]">
                           La tua mano
                         </span>
-                        {humanPlayer && (
-                          <span className="text-[10px] font-mono-num text-[#f5d078] font-semibold">
-                            {humanPlayer.roleTag ? `[${humanPlayer.roleTag}] ` : ''}
-                            {humanPlayer.scoreLabel}
-                            {humanPlayer.subLabel ? ` · ${humanPlayer.subLabel}` : ''}
-                          </span>
-                        )}
+                        {humanPlayer && (() => {
+                          const humanSub = formatReviewSubLabel(humanPlayer.subLabel);
+                          return (
+                            <span className="text-[10px] font-mono-num text-[#f5d078] font-semibold">
+                              {humanPlayer.roleTag ? `[${humanPlayer.roleTag}] ` : ''}
+                              {renderScoreWithHeart(humanPlayer.scoreLabel)}
+                              {humanSub ? ` · ${humanSub}` : ''}
+                            </span>
+                          );
+                        })()}
                       </div>
 
                       <div className="overflow-x-auto pt-3 pb-1 px-1">
@@ -1419,14 +1484,17 @@ export const MatchReviewScreen: React.FC<MatchReviewScreenProps> = ({
                 );
               })()}
 
-              {/* Sticky bottom navigation bar (no "next mistake" button) */}
-              <div className="sticky bottom-2 z-20 rounded-xl bg-[#16100b]/95 backdrop-blur-md border border-[#d4a74a]/30 p-2 flex items-center justify-between gap-2 shadow-2xl">
-                <div className="flex items-center gap-1">
+              {/* Sticky bottom navigation bar with Play/Pause auto-advance */}
+              <div className="sticky bottom-2 z-20 rounded-xl bg-[#16100b]/95 backdrop-blur-md border border-[#d4a74a]/30 p-1.5 sm:p-2 flex items-center justify-between gap-1.5 sm:gap-2 shadow-2xl">
+                <div className="flex items-center gap-1 shrink-0">
                   <button
                     type="button"
                     aria-label="Prima mossa"
                     disabled={activeMoveIdx <= 0}
-                    onClick={() => setActiveMoveIdx(0)}
+                    onClick={() => {
+                      setIsAutoPlaying(false);
+                      setActiveMoveIdx(0);
+                    }}
                     className="p-2 rounded-lg border border-white/12 text-[#e6dac3] hover:bg-white/10 disabled:opacity-35 cursor-pointer disabled:cursor-not-allowed"
                   >
                     <ChevronsLeft className="w-4 h-4" />
@@ -1435,38 +1503,66 @@ export const MatchReviewScreen: React.FC<MatchReviewScreenProps> = ({
                     type="button"
                     aria-label="Mossa precedente"
                     disabled={activeMoveIdx <= 0}
-                    onClick={() => setActiveMoveIdx((i) => Math.max(0, i - 1))}
+                    onClick={() => {
+                      setIsAutoPlaying(false);
+                      setActiveMoveIdx((i) => Math.max(0, i - 1));
+                    }}
                     className="p-2 rounded-lg border border-white/12 text-[#e6dac3] hover:bg-white/10 disabled:opacity-35 cursor-pointer disabled:cursor-not-allowed"
                   >
                     <ChevronLeft className="w-4 h-4" />
                   </button>
                 </div>
 
-                <div
-                  data-testid="review-move-counter"
-                  className="text-xs font-mono-num font-bold text-[#f5d078] whitespace-nowrap"
-                >
-                  {activeMoveIdx + 1} / {activeReport.moves.length}
+                <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
+                  <button
+                    type="button"
+                    data-testid="review-autoplay-btn"
+                    aria-label={isAutoPlaying ? 'Pausa scorrimento automatico' : 'Riproduci ogni 2 secondi'}
+                    aria-pressed={isAutoPlaying}
+                    disabled={activeReport.moves.length <= 1}
+                    onClick={handleToggleAutoPlay}
+                    className={`p-2 rounded-lg border transition-colors cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed shrink-0 ${
+                      isAutoPlaying
+                        ? 'bg-[#d4a74a] border-[#f5d078] text-[#140e09]'
+                        : 'border-[#d4a74a]/45 bg-[#22180e] text-[#f5d078] hover:bg-[#2f2114]'
+                    }`}
+                  >
+                    {isAutoPlaying ? (
+                      <Pause className="w-3.5 h-3.5 fill-current" />
+                    ) : (
+                      <Play className="w-3.5 h-3.5 fill-current" />
+                    )}
+                  </button>
+                  <div
+                    data-testid="review-move-counter"
+                    className="text-xs font-mono-num font-bold text-[#f5d078] whitespace-nowrap"
+                  >
+                    {activeMoveIdx + 1} / {activeReport.moves.length}
+                  </div>
                 </div>
 
-                <div className="flex items-center gap-1">
+                <div className="flex items-center gap-1 shrink-0">
                   <button
                     type="button"
                     aria-label="Mossa successiva"
                     disabled={activeMoveIdx >= activeReport.moves.length - 1}
-                    onClick={() =>
-                      setActiveMoveIdx((i) => Math.min(activeReport.moves.length - 1, i + 1))
-                    }
-                    className="inline-flex items-center gap-1 px-3 py-2 rounded-lg bg-[#d4a74a] hover:bg-[#e5b95f] text-[#140e09] text-xs font-bold disabled:bg-[#2a2016] disabled:text-[#7c6d56] cursor-pointer disabled:cursor-not-allowed transition-colors"
+                    onClick={() => {
+                      setIsAutoPlaying(false);
+                      setActiveMoveIdx((i) => Math.min(activeReport.moves.length - 1, i + 1));
+                    }}
+                    className="inline-flex items-center gap-1 px-2.5 sm:px-3 py-2 rounded-lg bg-[#d4a74a] hover:bg-[#e5b95f] text-[#140e09] text-xs font-bold disabled:bg-[#2a2016] disabled:text-[#7c6d56] cursor-pointer disabled:cursor-not-allowed transition-colors"
                   >
-                    <span>Avanti</span>
+                    <span className="hidden sm:inline">Avanti</span>
                     <ChevronRight className="w-4 h-4" />
                   </button>
                   <button
                     type="button"
                     aria-label="Ultima mossa"
                     disabled={activeMoveIdx >= activeReport.moves.length - 1}
-                    onClick={() => setActiveMoveIdx(activeReport.moves.length - 1)}
+                    onClick={() => {
+                      setIsAutoPlaying(false);
+                      setActiveMoveIdx(activeReport.moves.length - 1);
+                    }}
                     className="p-2 rounded-lg border border-white/12 text-[#e6dac3] hover:bg-white/10 disabled:opacity-35 cursor-pointer disabled:cursor-not-allowed"
                   >
                     <ChevronsRight className="w-4 h-4" />
@@ -1483,7 +1579,10 @@ export const MatchReviewScreen: React.FC<MatchReviewScreenProps> = ({
               <MoveListContent
                 groupedMoves={groupedMoves}
                 activeMoveIdx={activeMoveIdx}
-                onSelect={setActiveMoveIdx}
+                onSelect={(idx) => {
+                  setIsAutoPlaying(false);
+                  setActiveMoveIdx(idx);
+                }}
               />
             </aside>
           </div>
@@ -1520,6 +1619,7 @@ export const MatchReviewScreen: React.FC<MatchReviewScreenProps> = ({
                 groupedMoves={groupedMoves}
                 activeMoveIdx={activeMoveIdx}
                 onSelect={(idx) => {
+                  setIsAutoPlaying(false);
                   setActiveMoveIdx(idx);
                   setMobileMovesOpen(false);
                 }}
