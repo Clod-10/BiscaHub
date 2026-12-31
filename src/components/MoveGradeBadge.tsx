@@ -43,11 +43,11 @@ const GRADE_PALETTE: Readonly<Record<MaestroMoveGrade, GradePalette>> = {
     glow: 'drop-shadow-[0_2px_8px_rgba(132,204,22,0.48)]',
   },
   good: {
-    top: '#5eead4',
-    bottom: '#0f766e',
-    ring: '#ccfbf1',
-    shadow: 'rgba(17, 94, 89, 0.55)',
-    glow: 'drop-shadow-[0_2px_8px_rgba(20,184,166,0.45)]',
+    top: '#bef264',
+    bottom: '#4d7c0f',
+    ring: '#ecfccb',
+    shadow: 'rgba(54, 83, 20, 0.55)',
+    glow: 'drop-shadow-[0_2px_8px_rgba(132,204,22,0.48)]',
   },
   inaccuracy: {
     top: '#fef08a',

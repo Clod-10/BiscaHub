@@ -173,7 +173,7 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
 
   // Collapsible ELO trend chart state (hidden by default to keep profile uncluttered)
   const [eloChartOpen, setEloChartOpen] = useState(false);
-  const [eloChartRange, setEloChartRange] = useState<EloChartRange>('all');
+  const [eloChartRange, setEloChartRange] = useState<EloChartRange>('7d');
   const [selectedChartIdx, setSelectedChartIdx] = useState<number | null>(null);
 
   // Compact header friend action state
@@ -290,7 +290,7 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
       setLedgerData(null);
       setLedgerDecrementingKey(null);
       setEloChartOpen(false);
-      setEloChartRange('all');
+      setEloChartRange('7d');
       setSelectedChartIdx(null);
       setFriendBusy(false);
       setFriendStatusOverride(null);
@@ -318,7 +318,7 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
     setLedgerData(null);
     setLedgerDecrementingKey(null);
     setEloChartOpen(false);
-    setEloChartRange('all');
+    setEloChartRange('7d');
     setSelectedChartIdx(null);
     setFriendBusy(false);
     setFriendStatusOverride(null);
@@ -1077,7 +1077,7 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
                         setSelectedGame(gid);
                         setBadgeScope('online');
                         setEloChartOpen(false);
-                        setEloChartRange('all');
+                        setEloChartRange('7d');
                         setSelectedChartIdx(null);
                       }}
                       className={`min-w-0 py-2 px-1 sm:px-2 rounded-lg text-[11px] sm:text-xs font-semibold transition-colors cursor-pointer flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1 ${
@@ -1175,7 +1175,15 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
                         aria-expanded={eloChartOpen}
                         aria-label={eloChartOpen ? 'Nascondi andamento ELO' : 'Mostra andamento ELO'}
                         title={eloChartOpen ? 'Nascondi andamento ELO' : 'Andamento ELO'}
-                        onClick={() => setEloChartOpen((prev) => !prev)}
+                        onClick={() => {
+                          if (!eloChartOpen) {
+                            setEloChartRange('7d');
+                            setSelectedChartIdx(null);
+                            setEloChartOpen(true);
+                          } else {
+                            setEloChartOpen(false);
+                          }
+                        }}
                         className={`p-2 rounded-lg border transition-colors cursor-pointer shrink-0 ${
                           eloChartOpen
                             ? 'bg-[#d4a74a] border-[#f5d078] text-[#140e09]'
@@ -1256,7 +1264,7 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
                                     data-testid={`elo-chart-range-${opt.value}`}
                                     aria-pressed={isActiveRange}
                                     onClick={() => setEloChartRange(opt.value)}
-                                    className={`px-2 py-0.5 rounded-md text-[10.5px] font-semibold transition-colors cursor-pointer ${
+                                    className={`px-2 py-0.5 rounded-md text-[10.5px] font-semibold whitespace-nowrap transition-colors cursor-pointer ${
                                       isActiveRange
                                         ? 'bg-[#d4a74a] text-[#140e09]'
                                         : 'text-[#a6957a] hover:text-[#fdf8ec]'

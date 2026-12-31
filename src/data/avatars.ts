@@ -21,7 +21,7 @@ export const AVATAR_CATALOG: readonly AvatarOption[] = [
   { id: 'piero_pigeon', label: 'Piccione', imageUrl: pieroPigeonUrl },
   { id: 'gatto_barile', label: 'Barile', imageUrl: gattoBarileUrl },
   { id: 'jack_monkey', label: 'Jack', imageUrl: jackMonkeyUrl },
-  { id: 'white_crab', label: 'Granchio', imageUrl: whiteCrabUrl },
+  { id: 'white_crab', label: 'Sasso', imageUrl: whiteCrabUrl },
   { id: 'all_beers', label: 'Tortuga', imageUrl: allBeersUrl },
 ];
 

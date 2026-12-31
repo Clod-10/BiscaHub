@@ -197,7 +197,7 @@ test('buildEloChartModel applies Chess.com period filters (7d/30d/90d/1y/all) an
     { elo: 1145, delta: 25, recordedAt: now - 2 * day },
   ];
 
-  assert.equal(ELO_CHART_RANGES.map((r) => r.label).join(','), '7g,30g,90g,1a,Tutto');
+  assert.equal(ELO_CHART_RANGES.map((r) => r.label).join(','), '7g,30g,90g,1a,All time');
 
   const m7d = buildEloChartModel({
     history,

@@ -8,7 +8,7 @@ export const ELO_CHART_RANGES: ReadonlyArray<{ value: EloChartRange; label: stri
   { value: '30d', label: '30g' },
   { value: '90d', label: '90g' },
   { value: '1y', label: '1a' },
-  { value: 'all', label: 'Tutto' },
+  { value: 'all', label: 'All time' },
 ];
 
 const RANGE_DURATION_MS: Readonly<Record<Exclude<EloChartRange, 'all'>, number>> = {

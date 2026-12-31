@@ -986,7 +986,7 @@ export const MatchReviewScreen: React.FC<MatchReviewScreenProps> = ({
                 return (
                   <div
                     data-testid="review-move-banner"
-                    className={`rounded-xl border px-3.5 py-2.5 sm:py-3 flex items-start gap-3 ${meta.bgClass} ${meta.borderClass}`}
+                    className={`rounded-xl border px-3.5 py-2.5 sm:py-3 min-h-[86px] sm:min-h-[80px] flex items-start gap-3 ${meta.bgClass} ${meta.borderClass}`}
                   >
                     <MoveGradeBadge
                       grade={activeMove.classification}
@@ -1030,22 +1030,20 @@ export const MatchReviewScreen: React.FC<MatchReviewScreenProps> = ({
                 const isAuctionOrBid =
                   activeMove.kind === 'bisca_bid' ||
                   activeMove.kind === 'briscola_auction';
-                const showFeltStage = !isAuctionOrBid || hasVisibleOpponentCards;
                 const clsMeta = MOVE_CLASSIFICATION_META[activeMove.classification];
                 const userCard = activeMove.userCard;
                 const bestCard = activeMove.bestCard;
                 const userRingColor =
                   activeMove.classification === 'best'
                     ? 'ring-[#34d399]'
-                    : activeMove.classification === 'excellent'
+                    : activeMove.classification === 'excellent' ||
+                        activeMove.classification === 'good'
                       ? 'ring-[#a3e635]'
-                      : activeMove.classification === 'good'
-                        ? 'ring-[#2dd4bf]'
-                        : activeMove.classification === 'inaccuracy'
-                          ? 'ring-[#facc15]'
-                          : activeMove.classification === 'mistake'
-                            ? 'ring-[#fb923c]'
-                            : 'ring-[#fb7185]';
+                      : activeMove.classification === 'inaccuracy'
+                        ? 'ring-[#facc15]'
+                        : activeMove.classification === 'mistake'
+                          ? 'ring-[#fb923c]'
+                          : 'ring-[#fb7185]';
                 const calledPreview = activeMove.snapshot.calledCardPreview;
                 const isSameCalledCard = Boolean(
                   calledPreview &&
@@ -1054,13 +1052,35 @@ export const MatchReviewScreen: React.FC<MatchReviewScreenProps> = ({
                 );
                 const isDenseHand = activeMove.snapshot.humanHand.length >= 6;
                 const trick = activeMove.snapshot.tableTrick;
+                const isHandCardLifted = (card: { id: string }): boolean => {
+                  const isMaskedSelf = card.id.startsWith('h-self-');
+                  const isUser =
+                    isCardPlayMove &&
+                    !isMaskedSelf &&
+                    userCard !== null &&
+                    userCard.id === card.id;
+                  const isBest =
+                    isCardPlayMove &&
+                    !isMaskedSelf &&
+                    bestCard !== null &&
+                    bestCard.id === card.id;
+                  return isUser || (isBest && !isUser);
+                };
+                const trickPlayerIds = new Set(trick.map((t) => t.playerId));
+                const remainingVisibleOpponents = hasVisibleOpponentCards
+                  ? opponents.filter(
+                      (p) =>
+                        Boolean(activeMove.snapshot.opponentVisibleCards?.[p.id]) &&
+                        (!isCardPlayMove || !trickPlayerIds.has(p.id)),
+                    )
+                  : [];
 
                 return (
                   <div className="rounded-2xl bg-[#16100b] border border-[#d4a74a]/40 shadow-2xl overflow-hidden">
-                    {/* Integrated top mahogany bar */}
-                    <div className="bg-[#140e0a] border-b border-white/8 px-3.5 py-2.5 space-y-2">
+                    {/* Integrated top mahogany bar (strictly single-line rows so card never jumps) */}
+                    <div className="bg-[#140e0a] border-b border-white/8 px-3.5 py-2 space-y-1.5">
                       {/* Row 1: eval mood + signed score + slim animated horizontal eval bar */}
-                      <div className="flex items-center gap-2.5">
+                      <div className="flex items-center gap-2.5 h-5">
                         <span className="text-[11px] font-semibold text-[#fdf8ec] whitespace-nowrap">
                           {getEvalMoodLabel(activeMove.evalAfter)}
                         </span>
@@ -1076,152 +1096,108 @@ export const MatchReviewScreen: React.FC<MatchReviewScreenProps> = ({
                         </div>
                       </div>
 
-                      {/* Row 2: essential context tags + compact inline opponents strip */}
-                      {(activeMove.snapshot.contextBadges.length > 0 || opponents.length > 0) && (
-                        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 text-[10px]">
-                          {activeMove.snapshot.contextBadges.length > 0 && (
-                            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[#f5d078]/90 font-semibold">
-                              {activeMove.snapshot.contextBadges.map((b, i) => (
-                                <span key={`ctx-${i}`} className="inline-flex items-center gap-1.5">
-                                  {i > 0 && <span className="text-[#d4a74a]/40">·</span>}
-                                  <span>{b}</span>
-                                </span>
-                              ))}
-                            </div>
-                          )}
+                      {/* Row 2: fixed-height single-line context badges */}
+                      <div className="h-4 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden whitespace-nowrap flex items-center gap-2 text-[10px] text-[#f5d078]/90 font-semibold">
+                        {activeMove.snapshot.contextBadges.map((b, i) => (
+                          <span key={`ctx-${i}`} className="inline-flex items-center gap-1.5 shrink-0">
+                            {i > 0 && <span className="text-[#d4a74a]/40">·</span>}
+                            <span>{b}</span>
+                          </span>
+                        ))}
+                      </div>
 
-                          {opponents.length > 0 && (
-                            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5 text-[#cbbba0]">
-                              {opponents.map((p) => {
-                                const sub = formatReviewSubLabel(p.subLabel);
-                                return (
-                                  <span
-                                    key={p.id}
-                                    className="inline-flex items-center gap-1 whitespace-nowrap rounded-md bg-white/[0.04] border border-white/[0.07] px-1.5 py-0.5"
-                                  >
-                                    {p.roleTag && (
-                                      <span className="px-1 rounded bg-[#d4a74a]/20 border border-[#d4a74a]/45 text-[9px] font-bold text-[#f5d078] leading-tight">
-                                        {p.roleTag}
-                                      </span>
-                                    )}
-                                    <span className="font-semibold text-[#ede3cf] max-w-[78px] truncate">
-                                      {p.name}
-                                    </span>
-                                    <span className="font-mono-num text-[#e6dac3]/90">
-                                      {renderScoreWithHeart(p.scoreLabel)}
-                                    </span>
-                                    {sub && (
-                                      <>
-                                        <span className="text-[#d4a74a]/40">·</span>
-                                        <span className="font-mono-num text-[#f5d078]/90">
-                                          {sub}
-                                        </span>
-                                      </>
-                                    )}
+                      {/* Row 3: fixed-height single-line opponents strip */}
+                      <div className="h-6 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden whitespace-nowrap flex items-center gap-1.5 text-[10px] text-[#cbbba0]">
+                        {opponents.map((p) => {
+                          const sub = formatReviewSubLabel(p.subLabel);
+                          return (
+                            <span
+                              key={p.id}
+                              className="inline-flex items-center gap-1 whitespace-nowrap shrink-0 rounded-md bg-white/[0.04] border border-white/[0.07] px-1.5 py-0.5"
+                            >
+                              {p.roleTag && (
+                                <span className="px-1 rounded bg-[#d4a74a]/20 border border-[#d4a74a]/45 text-[9px] font-bold text-[#f5d078] leading-tight">
+                                  {p.roleTag}
+                                </span>
+                              )}
+                              <span className="font-semibold text-[#ede3cf] max-w-[78px] truncate">
+                                {p.name}
+                              </span>
+                              <span className="font-mono-num text-[#e6dac3]/90">
+                                {renderScoreWithHeart(p.scoreLabel)}
+                              </span>
+                              {sub && (
+                                <>
+                                  <span className="text-[#d4a74a]/40">·</span>
+                                  <span className="font-mono-num text-[#f5d078]/90">
+                                    {sub}
                                   </span>
-                                );
-                              })}
-                            </div>
-                          )}
-                        </div>
-                      )}
+                                </>
+                              )}
+                            </span>
+                          );
+                        })}
+                      </div>
                     </div>
 
-                    {/* Open emerald felt area (hidden on Dichiarazione/Asta unless blind opponent cards are visible) */}
-                    {showFeltStage && (
-                      <div
-                        className={`ring-1 ring-inset ring-[#d4a74a]/20 px-3 sm:px-5 flex flex-col items-center justify-between gap-3 ${
-                          isAuctionOrBid
-                            ? 'py-3.5 min-h-[116px]'
-                            : 'py-3.5 sm:py-4 min-h-[124px] sm:min-h-[144px]'
-                        }`}
-                        style={{
-                          background:
-                            'radial-gradient(ellipse at 50% 45%, #165236 0%, #0e3322 62%, #092016 100%)',
-                        }}
-                      >
-                        <div className="w-full flex items-center justify-between">
-                          <span className="text-[10px] uppercase tracking-wider font-semibold text-[#b8dcc8]/85">
-                            Tavolo
-                          </span>
-                        </div>
-
-                        {/* Bisca 1-card blind round: visible opponent cards directly on felt */}
+                    {/* Locked-height emerald felt Tavolo (never jumps vertically between moves) */}
+                    <div
+                      className="ring-1 ring-inset ring-[#d4a74a]/20 h-[184px] sm:h-[196px] py-2.5 px-3 sm:px-5 flex flex-col"
+                      style={{
+                        background:
+                          'radial-gradient(ellipse at 50% 45%, #165236 0%, #0e3322 62%, #092016 100%)',
+                      }}
+                    >
+                      <div className="shrink-0 w-full flex items-center justify-between mb-1">
+                        <span className="text-[10px] uppercase tracking-wider font-semibold text-[#b8dcc8]/85">
+                          Tavolo
+                        </span>
                         {hasVisibleOpponentCards && (
-                          <div className="flex flex-wrap items-end justify-center gap-3 sm:gap-4">
-                            {opponents.map((p) => {
-                              const visCard = activeMove.snapshot.opponentVisibleCards?.[p.id];
-                              if (!visCard) return null;
-                              return (
-                                <div
-                                  key={`vis-${p.id}`}
-                                  className="flex flex-col items-center gap-1"
-                                >
-                                  <PirateCard suit={visCard.suit} rank={visCard.rank} size="xs" />
-                                  <span className="text-[10px] font-semibold text-[#fdf8ec]/90 max-w-[68px] truncate drop-shadow">
-                                    {p.name}
-                                  </span>
-                                </div>
-                              );
-                            })}
-                          </div>
+                          <span className="text-[10px] font-medium text-[#b8dcc8]/70">
+                            Carte visibili
+                          </span>
                         )}
+                      </div>
 
-                        {/* Stage content (skipped for Dichiarazione/Asta to avoid repeating top verdict banner) */}
-                        {!isAuctionOrBid && (calledPreview ? (
-                        isSameCalledCard ? (
-                          <div className="flex flex-col items-center gap-2">
-                            <span className="text-[10px] font-semibold uppercase tracking-wider text-[#6ee7b7] drop-shadow">
-                              Carta chiamata{calledPreview.userIsSolo ? ' (1v4)' : ''}
-                            </span>
-                            <div className="relative">
-                              <PirateCard
-                                suit={calledPreview.userCard.suit}
-                                rank={calledPreview.userCard.rank}
-                                size="sm"
-                                goldenBorder
-                                highlight="winner"
-                              />
-                              <MoveGradeBadge
-                                grade="best"
-                                size="sm"
-                                glow
-                                className="absolute -top-2 -right-2 z-10"
-                              />
+                      <div className="flex-1 min-h-0 w-full flex items-center justify-center">
+                        {isAuctionOrBid ? (
+                          hasVisibleOpponentCards ? (
+                            <div className="w-full overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden py-1 px-1">
+                              <div className="mx-auto w-max flex items-end gap-2.5 sm:gap-3.5">
+                                {opponents.map((p) => {
+                                  const visCard = activeMove.snapshot.opponentVisibleCards?.[p.id];
+                                  if (!visCard) return null;
+                                  return (
+                                    <div
+                                      key={`vis-${p.id}`}
+                                      className="flex flex-col items-center gap-1 shrink-0"
+                                    >
+                                      <PirateCard suit={visCard.suit} rank={visCard.rank} size="xs" />
+                                      <span className="text-[10px] font-semibold text-[#fdf8ec]/90 max-w-[68px] truncate drop-shadow">
+                                        {p.name}
+                                      </span>
+                                    </div>
+                                  );
+                                })}
+                              </div>
                             </div>
-                            <span className="text-[11px] font-semibold text-[#fdf8ec]/90 drop-shadow">
-                              In linea con Maestro
-                            </span>
-                          </div>
-                        ) : (
-                          <div className="flex items-start justify-center gap-6 sm:gap-10">
-                            <div className="flex flex-col items-center gap-1.5">
-                              <span className="text-[10px] font-semibold uppercase tracking-wider text-[#e6dac3] drop-shadow">
-                                La tua scelta{calledPreview.userIsSolo ? ' (1v4)' : ''}
+                          ) : (
+                            <div className="text-xs font-semibold text-[#d9eadf]/70 text-center px-3 drop-shadow">
+                              {activeMove.kind === 'briscola_auction'
+                                ? 'Fase asta'
+                                : 'Fase dichiarazioni'}
+                            </div>
+                          )
+                        ) : calledPreview ? (
+                          isSameCalledCard ? (
+                            <div className="flex flex-col items-center gap-2">
+                              <span className="text-[10px] font-semibold uppercase tracking-wider text-[#6ee7b7] drop-shadow">
+                                Carta chiamata{calledPreview.userIsSolo ? ' (1v4)' : ''}
                               </span>
                               <div className="relative">
                                 <PirateCard
                                   suit={calledPreview.userCard.suit}
                                   rank={calledPreview.userCard.rank}
-                                  size="sm"
-                                  highlight="selected"
-                                />
-                                <MoveGradeBadge
-                                  grade={activeMove.classification}
-                                  size="sm"
-                                  glow
-                                  className="absolute -top-2 -right-2 z-10"
-                                />
-                              </div>
-                            </div>
-                            <div className="flex flex-col items-center gap-1.5">
-                              <span className="text-[10px] font-semibold uppercase tracking-wider text-[#f5d078] drop-shadow">
-                                Maestro{calledPreview.maestroIsSolo ? ' (1v4)' : ''}
-                              </span>
-                              <div className="relative">
-                                <PirateCard
-                                  suit={calledPreview.maestroCard.suit}
-                                  rank={calledPreview.maestroCard.rank}
                                   size="sm"
                                   goldenBorder
                                   highlight="winner"
@@ -1230,51 +1206,144 @@ export const MatchReviewScreen: React.FC<MatchReviewScreenProps> = ({
                                   grade="best"
                                   size="sm"
                                   glow
-                                  title="Consigliata da Maestro"
                                   className="absolute -top-2 -right-2 z-10"
                                 />
                               </div>
+                              <span className="text-[11px] font-semibold text-[#fdf8ec]/90 drop-shadow">
+                                In linea con Maestro
+                              </span>
+                            </div>
+                          ) : (
+                            <div className="flex items-start justify-center gap-6 sm:gap-10">
+                              <div className="flex flex-col items-center gap-2">
+                                <span className="text-[10px] font-semibold uppercase tracking-wider text-[#e6dac3] drop-shadow">
+                                  La tua scelta{calledPreview.userIsSolo ? ' (1v4)' : ''}
+                                </span>
+                                <div className="relative">
+                                  <PirateCard
+                                    suit={calledPreview.userCard.suit}
+                                    rank={calledPreview.userCard.rank}
+                                    size="sm"
+                                    highlight="selected"
+                                  />
+                                  <MoveGradeBadge
+                                    grade={activeMove.classification}
+                                    size="sm"
+                                    glow
+                                    className="absolute -top-2 -right-2 z-10"
+                                  />
+                                </div>
+                              </div>
+                              <div className="flex flex-col items-center gap-2">
+                                <span className="text-[10px] font-semibold uppercase tracking-wider text-[#f5d078] drop-shadow">
+                                  Maestro{calledPreview.maestroIsSolo ? ' (1v4)' : ''}
+                                </span>
+                                <div className="relative">
+                                  <PirateCard
+                                    suit={calledPreview.maestroCard.suit}
+                                    rank={calledPreview.maestroCard.rank}
+                                    size="sm"
+                                    goldenBorder
+                                    highlight="winner"
+                                  />
+                                  <MoveGradeBadge
+                                    grade="best"
+                                    size="sm"
+                                    glow
+                                    title="Consigliata da Maestro"
+                                    className="absolute -top-2 -right-2 z-10"
+                                  />
+                                </div>
+                              </div>
+                            </div>
+                          )
+                        ) : isCardPlayMove && trick.length > 0 ? (
+                          <div className="w-full overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden py-1 px-1">
+                            <div className="mx-auto w-max flex items-end">
+                              <div
+                                className={`flex items-end ${
+                                  trick.length >= 3
+                                    ? '-space-x-2 sm:space-x-0 sm:gap-3'
+                                    : 'gap-2 sm:gap-3'
+                                }`}
+                              >
+                                {trick.map((t, idx) => (
+                                  <div
+                                    key={`${t.playerId}-${idx}`}
+                                    className="flex flex-col items-center gap-1 relative shrink-0"
+                                  >
+                                    <PirateCard
+                                      suit={t.card.suit}
+                                      rank={t.card.rank}
+                                      size="sm"
+                                      badgeText={
+                                        t.aceChoice
+                                          ? t.aceChoice === 'max'
+                                            ? 'MAX'
+                                            : 'MIN'
+                                          : undefined
+                                      }
+                                    />
+                                    <span className="text-[10px] font-semibold text-[#fdf8ec]/90 max-w-[64px] truncate drop-shadow">
+                                      {t.playerName}
+                                    </span>
+                                  </div>
+                                ))}
+                              </div>
+                              {remainingVisibleOpponents.length > 0 && (
+                                <>
+                                  <div
+                                    aria-hidden="true"
+                                    className="h-16 w-px bg-[#d4a74a]/30 mx-2.5 shrink-0 self-center"
+                                  />
+                                  <div className="flex items-end gap-2 sm:gap-2.5 shrink-0">
+                                    {remainingVisibleOpponents.map((p) => {
+                                      const visCard = activeMove.snapshot.opponentVisibleCards?.[p.id];
+                                      if (!visCard) return null;
+                                      return (
+                                        <div
+                                          key={`vis-${p.id}`}
+                                          className="flex flex-col items-center gap-1 shrink-0"
+                                        >
+                                          <PirateCard suit={visCard.suit} rank={visCard.rank} size="xs" />
+                                          <span className="text-[10px] font-semibold text-[#fdf8ec]/90 max-w-[60px] truncate drop-shadow">
+                                            {p.name}
+                                          </span>
+                                        </div>
+                                      );
+                                    })}
+                                  </div>
+                                </>
+                              )}
                             </div>
                           </div>
-                        )
-                      ) : isCardPlayMove && trick.length > 0 ? (
-                        <div className="flex flex-wrap items-end justify-center gap-x-2 gap-y-3 sm:gap-x-3 w-full pb-1">
-                          <div
-                            className={`flex items-end justify-center ${
-                              trick.length >= 3 ? '-space-x-2 sm:space-x-0 sm:gap-3' : 'gap-2 sm:gap-3'
-                            }`}
-                          >
-                            {trick.map((t, idx) => (
-                              <div
-                                key={`${t.playerId}-${idx}`}
-                                className="flex flex-col items-center gap-1 relative"
-                              >
-                                <PirateCard
-                                  suit={t.card.suit}
-                                  rank={t.card.rank}
-                                  size="sm"
-                                  badgeText={
-                                    t.aceChoice
-                                      ? t.aceChoice === 'max'
-                                        ? 'MAX'
-                                        : 'MIN'
-                                      : undefined
-                                  }
-                                />
-                                <span className="text-[10px] font-semibold text-[#fdf8ec]/90 max-w-[64px] truncate drop-shadow">
-                                  {t.playerName}
-                                </span>
-                              </div>
-                            ))}
+                        ) : hasVisibleOpponentCards ? (
+                          <div className="w-full overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden py-1 px-1">
+                            <div className="mx-auto w-max flex items-end gap-2.5 sm:gap-3.5">
+                              {opponents.map((p) => {
+                                const visCard = activeMove.snapshot.opponentVisibleCards?.[p.id];
+                                if (!visCard) return null;
+                                return (
+                                  <div
+                                    key={`vis-${p.id}`}
+                                    className="flex flex-col items-center gap-1 shrink-0"
+                                  >
+                                    <PirateCard suit={visCard.suit} rank={visCard.rank} size="xs" />
+                                    <span className="text-[10px] font-semibold text-[#fdf8ec]/90 max-w-[68px] truncate drop-shadow">
+                                      {p.name}
+                                    </span>
+                                  </div>
+                                );
+                              })}
+                            </div>
                           </div>
-                        </div>
-                      ) : (
-                        <div className="text-xs font-semibold text-[#d9eadf]/75 text-center px-3 py-4 drop-shadow">
-                          Apri la presa · tavolo vuoto
-                        </div>
-                      ))}
+                        ) : (
+                          <div className="text-xs font-semibold text-[#d9eadf]/75 text-center px-3 drop-shadow">
+                            Apri la presa · tavolo vuoto
+                          </div>
+                        )}
                       </div>
-                    )}
+                    </div>
 
                     {/* Bottom mahogany human hand tray */}
                     <div className="bg-[#120d09] border-t border-[#d4a74a]/25 px-3 sm:px-4 pt-2.5 pb-3 space-y-1">
@@ -1294,12 +1363,8 @@ export const MatchReviewScreen: React.FC<MatchReviewScreenProps> = ({
                         })()}
                       </div>
 
-                      <div className="overflow-x-auto pt-3 pb-1 px-1">
-                        <div
-                          className={`mx-auto w-max flex items-start ${
-                            isDenseHand ? '' : 'gap-1.5 sm:gap-2'
-                          }`}
-                        >
+                      <div className="overflow-x-auto pt-6 pb-1.5 px-3 min-h-[142px]">
+                        <div className="mx-auto w-max flex items-start">
                           {activeMove.snapshot.humanHand.map((card, idx) => {
                             const isMaskedSelf = card.id.startsWith('h-self-');
                             const isUserCard =
@@ -1314,14 +1379,28 @@ export const MatchReviewScreen: React.FC<MatchReviewScreenProps> = ({
                               bestCard.id === card.id;
                             const showMaestroDiff = isBestCard && !isUserCard;
                             const isLifted = isUserCard || showMaestroDiff;
+                            const prevIsLifted =
+                              idx > 0 && isHandCardLifted(activeMove.snapshot.humanHand[idx - 1]);
+                            const spacingClass =
+                              idx === 0
+                                ? ''
+                                : prevIsLifted && isLifted
+                                  ? 'ml-3 sm:ml-3.5'
+                                  : prevIsLifted
+                                    ? 'ml-2 sm:ml-2.5'
+                                    : isLifted
+                                      ? isDenseHand
+                                        ? 'ml-1 sm:ml-1.5'
+                                        : 'ml-2 sm:ml-2.5'
+                                      : isDenseHand
+                                        ? '-ml-3.5 sm:-ml-2'
+                                        : 'ml-1.5 sm:ml-2';
                             const dimCard = isCardPlayMove && !isLifted;
 
                             return (
                               <div
                                 key={card.id}
-                                className={`flex flex-col items-center gap-1 shrink-0 transition-transform ${
-                                  isDenseHand && idx > 0 ? '-ml-3.5 sm:-ml-2' : ''
-                                } ${
+                                className={`flex flex-col items-center gap-1 shrink-0 transition-transform ${spacingClass} ${
                                   isLifted ? '-translate-y-2 z-20 relative' : 'relative z-0'
                                 } ${dimCard ? 'opacity-75' : ''}`}
                               >
