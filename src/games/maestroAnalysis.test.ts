@@ -44,10 +44,11 @@ test('computeMaestroRatingFromAccuracy matches anchors, uses unit precision, cla
   }
 });
 
-test('gradeFromAdherence maps adherence cleanly to Chess.com-style grades', () => {
+test('gradeFromAdherence maps adherence cleanly to Chess.com-style grades including excellent', () => {
   assert.equal(gradeFromAdherence(1, true), 'best');
-  assert.equal(gradeFromAdherence(0.96, false), 'best');
-  assert.equal(gradeFromAdherence(0.7, false), 'good');
+  assert.equal(gradeFromAdherence(0.99, false), 'best');
+  assert.equal(gradeFromAdherence(0.85, false), 'excellent');
+  assert.equal(gradeFromAdherence(0.65, false), 'good');
   assert.equal(gradeFromAdherence(0.45, false), 'inaccuracy');
   assert.equal(gradeFromAdherence(0.25, false), 'mistake');
   assert.equal(gradeFromAdherence(0.1, false), 'blunder');

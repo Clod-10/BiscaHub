@@ -3,11 +3,11 @@ import {
   ArrowLeft,
   ChevronLeft,
   ChevronRight,
-  ChevronsLeft,
-  ChevronsRight,
   List,
   Pause,
   Play,
+  SkipBack,
+  SkipForward,
   Sparkles,
   Trash2,
   X,
@@ -30,6 +30,7 @@ import {
   MAX_SAVED_MATCH_REVIEWS,
   type SavedMatchReviewEntry,
 } from '../services/matchReviewStorage';
+import { MoveGradeBadge } from './MoveGradeBadge';
 import { PirateCard } from './PirateCard';
 import { PirateCompassIcon } from './PirateCompassIcon';
 
@@ -71,16 +72,9 @@ const ACCENT_STYLES: Readonly<
   },
 };
 
-const CLASSIFICATION_CIRCLE_STYLE: Readonly<Record<MoveClassification, string>> = {
-  best: 'bg-[#10b981] text-[#071f17] border-[#6ee7b7]',
-  good: 'bg-[#059669] text-[#ecfdf5] border-[#6ee7b7]/80',
-  inaccuracy: 'bg-[#eab308] text-[#1f1603] border-[#fde047]',
-  mistake: 'bg-[#f97316] text-[#1f0c03] border-[#fdba74]',
-  blunder: 'bg-[#ef4444] text-white border-[#fca5a5]',
-};
-
 const CLASSIFICATION_ROW_LABEL: Readonly<Record<MoveClassification, string>> = {
-  best: 'Ottime',
+  best: 'Perfette',
+  excellent: 'Ottime',
   good: 'Buone',
   inaccuracy: 'Imprecisioni',
   mistake: 'Errori',
@@ -108,6 +102,8 @@ function buildMoveHeadline(move: ReviewedMove): string {
   const action = move.userActionLabel;
   switch (move.classification) {
     case 'best':
+      return `${action} è Perfetta`;
+    case 'excellent':
       return `${action} è Ottima`;
     case 'good':
       return `${action} è Buona`;
@@ -388,12 +384,7 @@ const MoveListContent: React.FC<MoveListContentProps> = ({
                     </div>
                   )}
                 </div>
-                <span
-                  className={`inline-flex items-center justify-center w-6 h-6 rounded-full border text-[10px] font-mono-num font-extrabold shrink-0 ${CLASSIFICATION_CIRCLE_STYLE[m.classification]}`}
-                  title={meta.label}
-                >
-                  {meta.symbol}
-                </span>
+                <MoveGradeBadge grade={m.classification} size="sm" title={meta.label} />
               </button>
             );
           })}
@@ -675,10 +666,18 @@ export const MatchReviewScreen: React.FC<MatchReviewScreenProps> = ({
               <div className="font-display text-sm sm:text-base font-bold text-[#f5d078] truncate">
                 Game Log
               </div>
-            ) : view === 'replay' && activeMove ? (
-              <div className="font-display text-sm sm:text-base font-bold text-[#f5d078] truncate">
-                Mano {activeMove.handNumber} · {activeMove.stepLabel}
-              </div>
+            ) : view === 'replay' && activeMove && activeReport ? (
+              <>
+                <div className="font-display text-sm sm:text-base font-bold text-[#f5d078] truncate leading-tight">
+                  Mano {activeMove.handNumber} · {activeMove.stepLabel}
+                </div>
+                <div
+                  data-testid="review-move-counter"
+                  className="text-[10px] font-mono-num uppercase tracking-wider text-[#9e8d73] truncate leading-tight"
+                >
+                  Mossa {activeMoveIdx + 1} / {activeReport.moves.length}
+                </div>
+              </>
             ) : (
               <>
                 <div className="font-display text-sm sm:text-base font-bold text-[#f5d078] truncate">
@@ -698,11 +697,12 @@ export const MatchReviewScreen: React.FC<MatchReviewScreenProps> = ({
               <button
                 type="button"
                 data-testid="review-open-moves-btn"
+                aria-label="Cronologia mosse"
+                title="Cronologia mosse"
                 onClick={() => setMobileMovesOpen(true)}
-                className="lg:hidden inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[#d4a74a]/45 bg-[#1c140e] text-xs font-semibold text-[#f5d078] hover:bg-[#2a1d13] transition-colors cursor-pointer whitespace-nowrap"
+                className="lg:hidden inline-flex items-center justify-center p-2 rounded-lg border border-[#d4a74a]/45 bg-[#1c140e] text-[#f5d078] hover:bg-[#2a1d13] transition-colors cursor-pointer"
               >
-                <List className="w-3.5 h-3.5 shrink-0" />
-                <span>Mosse</span>
+                <List className="w-4 h-4 shrink-0" />
               </button>
             ) : (
               <span aria-hidden="true" className="w-6" />
@@ -935,18 +935,14 @@ export const MatchReviewScreen: React.FC<MatchReviewScreenProps> = ({
               <div className="rounded-xl bg-[#110c09] border border-white/10 divide-y divide-white/8 overflow-hidden">
                 {MOVE_CLASSIFICATION_ORDER.map((cls: MoveClassification) => {
                   const meta = MOVE_CLASSIFICATION_META[cls];
-                  const count = activeReport.counts[cls];
+                  const count = activeReport.counts[cls] ?? 0;
                   return (
                     <div
                       key={cls}
                       className="flex items-center justify-between px-3.5 py-2.5"
                     >
                       <div className="flex items-center gap-2.5">
-                        <span
-                          className={`inline-flex items-center justify-center w-6 h-6 rounded-full border text-[11px] font-mono-num font-extrabold shrink-0 ${CLASSIFICATION_CIRCLE_STYLE[cls]}`}
-                        >
-                          {meta.symbol}
-                        </span>
+                        <MoveGradeBadge grade={cls} size="sm" glow={count > 0} />
                         <span className="text-sm font-medium text-[#e6dac3]">
                           {CLASSIFICATION_ROW_LABEL[cls]}
                         </span>
@@ -992,11 +988,12 @@ export const MatchReviewScreen: React.FC<MatchReviewScreenProps> = ({
                     data-testid="review-move-banner"
                     className={`rounded-xl border px-3.5 py-2.5 sm:py-3 flex items-start gap-3 ${meta.bgClass} ${meta.borderClass}`}
                   >
-                    <span
-                      className={`inline-flex items-center justify-center w-9 h-9 rounded-full border-2 text-sm font-mono-num font-extrabold shrink-0 mt-0.5 ${CLASSIFICATION_CIRCLE_STYLE[activeMove.classification]}`}
-                    >
-                      {meta.symbol}
-                    </span>
+                    <MoveGradeBadge
+                      grade={activeMove.classification}
+                      size="lg"
+                      glow
+                      className="mt-0.5"
+                    />
                     <div className="min-w-0 flex-1 space-y-0.5">
                       <div className="text-sm sm:text-base font-bold text-[#fdf8ec] leading-snug">
                         {buildMoveHeadline(activeMove)}
@@ -1053,13 +1050,15 @@ export const MatchReviewScreen: React.FC<MatchReviewScreenProps> = ({
                 const userRingColor =
                   activeMove.classification === 'best'
                     ? 'ring-[#34d399]'
-                    : activeMove.classification === 'good'
-                      ? 'ring-[#6ee7b7]'
-                      : activeMove.classification === 'inaccuracy'
-                        ? 'ring-[#fbbf24]'
-                        : activeMove.classification === 'mistake'
-                          ? 'ring-[#fb923c]'
-                          : 'ring-[#f87171]';
+                    : activeMove.classification === 'excellent'
+                      ? 'ring-[#a3e635]'
+                      : activeMove.classification === 'good'
+                        ? 'ring-[#2dd4bf]'
+                        : activeMove.classification === 'inaccuracy'
+                          ? 'ring-[#facc15]'
+                          : activeMove.classification === 'mistake'
+                            ? 'ring-[#fb923c]'
+                            : 'ring-[#fb7185]';
                 const calledPreview = activeMove.snapshot.calledCardPreview;
                 const isSameCalledCard = Boolean(
                   calledPreview &&
@@ -1190,9 +1189,12 @@ export const MatchReviewScreen: React.FC<MatchReviewScreenProps> = ({
                                 goldenBorder
                                 highlight="winner"
                               />
-                              <span className="absolute -top-2 -right-2 inline-flex items-center justify-center w-6 h-6 rounded-full border-2 text-[11px] font-mono-num font-extrabold shadow-md bg-[#10b981] text-[#071f17] border-[#6ee7b7]">
-                                ★
-                              </span>
+                              <MoveGradeBadge
+                                grade="best"
+                                size="sm"
+                                glow
+                                className="absolute -top-2 -right-2 z-10"
+                              />
                             </div>
                             <span className="text-[11px] font-semibold text-[#fdf8ec]/90 drop-shadow">
                               In linea con Maestro
@@ -1211,11 +1213,12 @@ export const MatchReviewScreen: React.FC<MatchReviewScreenProps> = ({
                                   size="sm"
                                   highlight="selected"
                                 />
-                                <span
-                                  className={`absolute -top-2 -right-2 inline-flex items-center justify-center w-6 h-6 rounded-full border-2 text-[10px] font-mono-num font-extrabold shadow-md ${CLASSIFICATION_CIRCLE_STYLE[activeMove.classification]}`}
-                                >
-                                  {clsMeta.symbol}
-                                </span>
+                                <MoveGradeBadge
+                                  grade={activeMove.classification}
+                                  size="sm"
+                                  glow
+                                  className="absolute -top-2 -right-2 z-10"
+                                />
                               </div>
                             </div>
                             <div className="flex flex-col items-center gap-1.5">
@@ -1230,9 +1233,13 @@ export const MatchReviewScreen: React.FC<MatchReviewScreenProps> = ({
                                   goldenBorder
                                   highlight="winner"
                                 />
-                                <span className="absolute -top-2 -right-2 inline-flex items-center justify-center w-6 h-6 rounded-full border-2 text-[11px] font-mono-num font-extrabold shadow-md bg-[#10b981] text-[#071f17] border-[#6ee7b7]">
-                                  ★
-                                </span>
+                                <MoveGradeBadge
+                                  grade="best"
+                                  size="sm"
+                                  glow
+                                  title="Consigliata da Maestro"
+                                  className="absolute -top-2 -right-2 z-10"
+                                />
                               </div>
                             </div>
                           </div>
@@ -1286,12 +1293,12 @@ export const MatchReviewScreen: React.FC<MatchReviewScreenProps> = ({
                                         : undefined
                                     }
                                   />
-                                  <span
-                                    title={clsMeta.label}
-                                    className={`absolute -top-2 -right-2 inline-flex items-center justify-center w-6 h-6 rounded-full border-2 text-[10px] font-mono-num font-extrabold shadow-md z-10 ${CLASSIFICATION_CIRCLE_STYLE[activeMove.classification]}`}
-                                  >
-                                    {clsMeta.symbol}
-                                  </span>
+                                  <MoveGradeBadge
+                                    grade={activeMove.classification}
+                                    size="sm"
+                                    glow
+                                    className="absolute -top-2 -right-2 z-10"
+                                  />
                                 </div>
                                 <span className={`text-[10px] font-bold drop-shadow ${clsMeta.textClass}`}>
                                   Tu
@@ -1318,12 +1325,12 @@ export const MatchReviewScreen: React.FC<MatchReviewScreenProps> = ({
                                     : undefined
                                 }
                               />
-                              <span
-                                title={clsMeta.label}
-                                className={`absolute -top-2 -right-2 inline-flex items-center justify-center w-6 h-6 rounded-full border-2 text-[10px] font-mono-num font-extrabold shadow-md z-10 ${CLASSIFICATION_CIRCLE_STYLE[activeMove.classification]}`}
-                              >
-                                {clsMeta.symbol}
-                              </span>
+                              <MoveGradeBadge
+                                grade={activeMove.classification}
+                                size="sm"
+                                glow
+                                className="absolute -top-2 -right-2 z-10"
+                              />
                             </div>
                             <span className={`text-[11px] font-bold drop-shadow ${clsMeta.textClass}`}>
                               Tu
@@ -1347,12 +1354,13 @@ export const MatchReviewScreen: React.FC<MatchReviewScreenProps> = ({
                                       : undefined
                                   }
                                 />
-                                <span
+                                <MoveGradeBadge
+                                  grade="best"
+                                  size="sm"
+                                  glow
                                   title="Consigliata da Maestro"
-                                  className="absolute -top-2 -right-2 inline-flex items-center justify-center w-6 h-6 rounded-full border-2 text-[11px] font-mono-num font-extrabold shadow-md z-10 bg-[#10b981] text-[#071f17] border-[#6ee7b7]"
-                                >
-                                  ★
-                                </span>
+                                  className="absolute -top-2 -right-2 z-10"
+                                />
                               </div>
                               <span className="text-[11px] font-bold text-[#f5d078] drop-shadow">
                                 Maestro
@@ -1447,20 +1455,21 @@ export const MatchReviewScreen: React.FC<MatchReviewScreenProps> = ({
                                     />
                                   </div>
                                   {isUserCard && (
-                                    <span
-                                      title={clsMeta.label}
-                                      className={`absolute -top-2 -right-1.5 inline-flex items-center justify-center w-5 h-5 rounded-full border text-[9px] font-mono-num font-extrabold shadow-md z-10 ${CLASSIFICATION_CIRCLE_STYLE[activeMove.classification]}`}
-                                    >
-                                      {clsMeta.symbol}
-                                    </span>
+                                    <MoveGradeBadge
+                                      grade={activeMove.classification}
+                                      size="xs"
+                                      glow
+                                      className="absolute -top-2 -right-1.5 z-10"
+                                    />
                                   )}
                                   {showMaestroDiff && (
-                                    <span
+                                    <MoveGradeBadge
+                                      grade="best"
+                                      size="xs"
+                                      glow
                                       title="Consigliata da Maestro"
-                                      className="absolute -top-2 -right-1.5 inline-flex items-center justify-center w-5 h-5 rounded-full border text-[9px] font-mono-num font-extrabold shadow-md z-10 bg-[#10b981] text-[#071f17] border-[#6ee7b7]"
-                                    >
-                                      ★
-                                    </span>
+                                      className="absolute -top-2 -right-1.5 z-10"
+                                    />
                                   )}
                                 </div>
                                 <span
@@ -1484,90 +1493,75 @@ export const MatchReviewScreen: React.FC<MatchReviewScreenProps> = ({
                 );
               })()}
 
-              {/* Sticky bottom navigation bar with Play/Pause auto-advance */}
-              <div className="sticky bottom-2 z-20 rounded-xl bg-[#16100b]/95 backdrop-blur-md border border-[#d4a74a]/30 p-1.5 sm:p-2 flex items-center justify-between gap-1.5 sm:gap-2 shadow-2xl">
-                <div className="flex items-center gap-1 shrink-0">
-                  <button
-                    type="button"
-                    aria-label="Prima mossa"
-                    disabled={activeMoveIdx <= 0}
-                    onClick={() => {
-                      setIsAutoPlaying(false);
-                      setActiveMoveIdx(0);
-                    }}
-                    className="p-2 rounded-lg border border-white/12 text-[#e6dac3] hover:bg-white/10 disabled:opacity-35 cursor-pointer disabled:cursor-not-allowed"
-                  >
-                    <ChevronsLeft className="w-4 h-4" />
-                  </button>
-                  <button
-                    type="button"
-                    aria-label="Mossa precedente"
-                    disabled={activeMoveIdx <= 0}
-                    onClick={() => {
-                      setIsAutoPlaying(false);
-                      setActiveMoveIdx((i) => Math.max(0, i - 1));
-                    }}
-                    className="p-2 rounded-lg border border-white/12 text-[#e6dac3] hover:bg-white/10 disabled:opacity-35 cursor-pointer disabled:cursor-not-allowed"
-                  >
-                    <ChevronLeft className="w-4 h-4" />
-                  </button>
-                </div>
-
-                <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
-                  <button
-                    type="button"
-                    data-testid="review-autoplay-btn"
-                    aria-label={isAutoPlaying ? 'Pausa scorrimento automatico' : 'Riproduci ogni 2 secondi'}
-                    aria-pressed={isAutoPlaying}
-                    disabled={activeReport.moves.length <= 1}
-                    onClick={handleToggleAutoPlay}
-                    className={`p-2 rounded-lg border transition-colors cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed shrink-0 ${
-                      isAutoPlaying
-                        ? 'bg-[#d4a74a] border-[#f5d078] text-[#140e09]'
-                        : 'border-[#d4a74a]/45 bg-[#22180e] text-[#f5d078] hover:bg-[#2f2114]'
-                    }`}
-                  >
-                    {isAutoPlaying ? (
-                      <Pause className="w-3.5 h-3.5 fill-current" />
-                    ) : (
-                      <Play className="w-3.5 h-3.5 fill-current" />
-                    )}
-                  </button>
-                  <div
-                    data-testid="review-move-counter"
-                    className="text-xs font-mono-num font-bold text-[#f5d078] whitespace-nowrap"
-                  >
-                    {activeMoveIdx + 1} / {activeReport.moves.length}
-                  </div>
-                </div>
-
-                <div className="flex items-center gap-1 shrink-0">
-                  <button
-                    type="button"
-                    aria-label="Mossa successiva"
-                    disabled={activeMoveIdx >= activeReport.moves.length - 1}
-                    onClick={() => {
-                      setIsAutoPlaying(false);
-                      setActiveMoveIdx((i) => Math.min(activeReport.moves.length - 1, i + 1));
-                    }}
-                    className="inline-flex items-center gap-1 px-2.5 sm:px-3 py-2 rounded-lg bg-[#d4a74a] hover:bg-[#e5b95f] text-[#140e09] text-xs font-bold disabled:bg-[#2a2016] disabled:text-[#7c6d56] cursor-pointer disabled:cursor-not-allowed transition-colors"
-                  >
-                    <span className="hidden sm:inline">Avanti</span>
-                    <ChevronRight className="w-4 h-4" />
-                  </button>
-                  <button
-                    type="button"
-                    aria-label="Ultima mossa"
-                    disabled={activeMoveIdx >= activeReport.moves.length - 1}
-                    onClick={() => {
-                      setIsAutoPlaying(false);
-                      setActiveMoveIdx(activeReport.moves.length - 1);
-                    }}
-                    className="p-2 rounded-lg border border-white/12 text-[#e6dac3] hover:bg-white/10 disabled:opacity-35 cursor-pointer disabled:cursor-not-allowed"
-                  >
-                    <ChevronsRight className="w-4 h-4" />
-                  </button>
-                </div>
+              {/* Chess.com exact 5-button symmetric transport bar: |<  <  ▶/⏸  >  >| */}
+              <div className="sticky bottom-2 z-20 rounded-xl bg-[#16100b]/95 backdrop-blur-md border border-[#d4a74a]/30 p-1.5 sm:p-2 grid grid-cols-5 gap-1.5 shadow-2xl">
+                <button
+                  type="button"
+                  aria-label="Prima mossa"
+                  disabled={activeMoveIdx <= 0}
+                  onClick={() => {
+                    setIsAutoPlaying(false);
+                    setActiveMoveIdx(0);
+                  }}
+                  className="inline-flex items-center justify-center h-10 rounded-lg border border-white/12 bg-[#1e1610] text-[#e6dac3] hover:bg-white/10 disabled:opacity-35 cursor-pointer disabled:cursor-not-allowed transition-colors"
+                >
+                  <SkipBack className="w-4 h-4 fill-current" />
+                </button>
+                <button
+                  type="button"
+                  aria-label="Mossa precedente"
+                  disabled={activeMoveIdx <= 0}
+                  onClick={() => {
+                    setIsAutoPlaying(false);
+                    setActiveMoveIdx((i) => Math.max(0, i - 1));
+                  }}
+                  className="inline-flex items-center justify-center h-10 rounded-lg border border-white/12 bg-[#1e1610] text-[#e6dac3] hover:bg-white/10 disabled:opacity-35 cursor-pointer disabled:cursor-not-allowed transition-colors"
+                >
+                  <ChevronLeft className="w-5 h-5" />
+                </button>
+                <button
+                  type="button"
+                  data-testid="review-autoplay-btn"
+                  aria-label={isAutoPlaying ? 'Pausa scorrimento automatico' : 'Riproduci ogni 2 secondi'}
+                  aria-pressed={isAutoPlaying}
+                  disabled={activeReport.moves.length <= 1}
+                  onClick={handleToggleAutoPlay}
+                  className={`inline-flex items-center justify-center h-10 rounded-lg border transition-colors cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed ${
+                    isAutoPlaying
+                      ? 'bg-[#d4a74a] border-[#f5d078] text-[#140e09]'
+                      : 'border-[#d4a74a]/45 bg-[#22180e] text-[#f5d078] hover:bg-[#2f2114]'
+                  }`}
+                >
+                  {isAutoPlaying ? (
+                    <Pause className="w-4 h-4 fill-current" />
+                  ) : (
+                    <Play className="w-4 h-4 fill-current translate-x-[1px]" />
+                  )}
+                </button>
+                <button
+                  type="button"
+                  aria-label="Mossa successiva"
+                  disabled={activeMoveIdx >= activeReport.moves.length - 1}
+                  onClick={() => {
+                    setIsAutoPlaying(false);
+                    setActiveMoveIdx((i) => Math.min(activeReport.moves.length - 1, i + 1));
+                  }}
+                  className="inline-flex items-center justify-center h-10 rounded-lg bg-[#d4a74a] hover:bg-[#e5b95f] text-[#140e09] disabled:bg-[#2a2016] disabled:text-[#7c6d56] cursor-pointer disabled:cursor-not-allowed transition-colors"
+                >
+                  <ChevronRight className="w-5 h-5" />
+                </button>
+                <button
+                  type="button"
+                  aria-label="Ultima mossa"
+                  disabled={activeMoveIdx >= activeReport.moves.length - 1}
+                  onClick={() => {
+                    setIsAutoPlaying(false);
+                    setActiveMoveIdx(activeReport.moves.length - 1);
+                  }}
+                  className="inline-flex items-center justify-center h-10 rounded-lg border border-white/12 bg-[#1e1610] text-[#e6dac3] hover:bg-white/10 disabled:opacity-35 cursor-pointer disabled:cursor-not-allowed transition-colors"
+                >
+                  <SkipForward className="w-4 h-4 fill-current" />
+                </button>
               </div>
             </section>
 

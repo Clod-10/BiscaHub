@@ -26,6 +26,7 @@ import { sortHandCards } from '../utils/handHelpers';
 
 export type MoveClassification =
   | 'best'
+  | 'excellent'
   | 'good'
   | 'inaccuracy'
   | 'mistake'
@@ -33,6 +34,7 @@ export type MoveClassification =
 
 export const MOVE_CLASSIFICATION_ORDER: readonly MoveClassification[] = [
   'best',
+  'excellent',
   'good',
   'inaccuracy',
   'mistake',
@@ -54,30 +56,39 @@ export const MOVE_CLASSIFICATION_META: Readonly<
 > = {
   best: {
     symbol: '★',
+    label: 'Perfetta',
+    pluralLabel: 'Perfette',
+    textClass: 'text-[#34d399]',
+    bgClass: 'bg-[#0d2a1c]',
+    borderClass: 'border-[#34d399]/65',
+    dotColor: '#22c55e',
+  },
+  excellent: {
+    symbol: '👍',
     label: 'Ottima',
     pluralLabel: 'Ottime',
-    textClass: 'text-[#34d399]',
-    bgClass: 'bg-[#0f2b1e]',
-    borderClass: 'border-[#34d399]/60',
-    dotColor: '#34d399',
+    textClass: 'text-[#a3e635]',
+    bgClass: 'bg-[#17280d]',
+    borderClass: 'border-[#a3e635]/55',
+    dotColor: '#84cc16',
   },
   good: {
     symbol: '✓',
     label: 'Buona',
     pluralLabel: 'Buone',
-    textClass: 'text-[#6ee7b7]',
-    bgClass: 'bg-[#10251c]',
-    borderClass: 'border-[#6ee7b7]/45',
-    dotColor: '#6ee7b7',
+    textClass: 'text-[#5eead4]',
+    bgClass: 'bg-[#0d2524]',
+    borderClass: 'border-[#2dd4bf]/45',
+    dotColor: '#14b8a6',
   },
   inaccuracy: {
     symbol: '?!',
     label: 'Imprecisione',
     pluralLabel: 'Imprecisioni',
-    textClass: 'text-[#fbbf24]',
-    bgClass: 'bg-[#2a200b]',
-    borderClass: 'border-[#fbbf24]/50',
-    dotColor: '#fbbf24',
+    textClass: 'text-[#facc15]',
+    bgClass: 'bg-[#2a210a]',
+    borderClass: 'border-[#facc15]/55',
+    dotColor: '#eab308',
   },
   mistake: {
     symbol: '?',
@@ -85,17 +96,17 @@ export const MOVE_CLASSIFICATION_META: Readonly<
     pluralLabel: 'Errori',
     textClass: 'text-[#fb923c]',
     bgClass: 'bg-[#2c190c]',
-    borderClass: 'border-[#fb923c]/55',
-    dotColor: '#fb923c',
+    borderClass: 'border-[#fb923c]/60',
+    dotColor: '#f97316',
   },
   blunder: {
     symbol: '??',
     label: 'Errore grave',
-    pluralLabel: 'Gravi',
-    textClass: 'text-[#f87171]',
-    bgClass: 'bg-[#2c1212]',
-    borderClass: 'border-[#f87171]/60',
-    dotColor: '#f87171',
+    pluralLabel: 'Errori gravi',
+    textClass: 'text-[#fb7185]',
+    bgClass: 'bg-[#2d1115]',
+    borderClass: 'border-[#f43f5e]/65',
+    dotColor: '#f43f5e',
   },
 };
 

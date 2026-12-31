@@ -31,6 +31,7 @@ import {
   compactBiscaStateForReview,
   compactBriscolaStateForReview,
   compactTressetteStateForReview,
+  MOVE_CLASSIFICATION_ORDER,
   type RecordedMatchForReview,
 } from './matchReview';
 import { evaluateMatchReviewAsync } from './matchReviewEvaluator';
@@ -424,7 +425,7 @@ test('matchReviewStorage caps at 10 entries, caches report while dropping rawMat
       estimatedRating: 2260,
       tierLabel: 'Livello Maestro',
       accentTone: 'emerald',
-      counts: { best: 1, good: 0, inaccuracy: 0, mistake: 0, blunder: 0 },
+      counts: { best: 1, excellent: 0, good: 0, inaccuracy: 0, mistake: 0, blunder: 0 },
       hands: [],
       moves: [],
     },
@@ -775,7 +776,19 @@ test('Bisca snapshots use prettier ♥ and Prese X/Y labels and optimal negative
   assert.ok(mv.snapshot.players.every((p) => p.scoreLabel.includes('♥')));
   assert.ok(mv.snapshot.players.every((p) => p.subLabel?.startsWith('Prese ') ?? false));
   assert.ok(mv.snapshot.players.every((p) => !p.subLabel?.includes('D:') && !p.subLabel?.includes('P:')));
+  assert.deepEqual(MOVE_CLASSIFICATION_ORDER, [
+    'best',
+    'excellent',
+    'good',
+    'inaccuracy',
+    'mistake',
+    'blunder',
+  ]);
   assert.equal(mv.classification, 'best');
   assert.ok(mv.evalAfter <= -12, `Expected negative evalAfter, got ${mv.evalAfter}`);
-  assert.match(mv.shortReason, /barra|ritardo|vite|avversari/i);
+  assert.ok(
+    !/distribuzione delle carte avversarie/i.test(mv.shortReason),
+    `Reason should be concrete, got: ${mv.shortReason}`
+  );
+  assert.match(mv.shortReason, /barra|prese|carte|♥|vite/i);
 });

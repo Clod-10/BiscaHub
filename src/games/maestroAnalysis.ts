@@ -1,12 +1,19 @@
 import type { AceDenariChoice, CardInstance, EngineSuit } from './bisca/biscaEngine';
 
 export type MaestroAccentTone = 'emerald' | 'gold' | 'amber' | 'rose';
-export type MaestroMoveGrade = 'best' | 'good' | 'inaccuracy' | 'mistake' | 'blunder';
+export type MaestroMoveGrade =
+  | 'best'
+  | 'excellent'
+  | 'good'
+  | 'inaccuracy'
+  | 'mistake'
+  | 'blunder';
 
 export function gradeFromAdherence(adherence: number, matched: boolean): MaestroMoveGrade {
-  if (matched || adherence >= 0.95) return 'best';
-  if (adherence >= 0.65) return 'good';
-  if (adherence >= 0.4) return 'inaccuracy';
+  if (matched || adherence >= 0.98) return 'best';
+  if (adherence >= 0.8) return 'excellent';
+  if (adherence >= 0.55) return 'good';
+  if (adherence >= 0.38) return 'inaccuracy';
   if (adherence >= 0.18) return 'mistake';
   return 'blunder';
 }

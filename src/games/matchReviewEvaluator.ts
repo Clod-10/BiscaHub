@@ -181,40 +181,93 @@ function enrichOptimalReasonForNegativeBar(params: {
   if (!isNegative && !isDropping) return baseReason;
 
   const dropPrefix = isDropping
-    ? 'La barra scende nonostante la scelta corretta:'
-    : 'La barra resta negativa nonostante la scelta corretta:';
+    ? 'La barra scende nonostante la scelta valida:'
+    : 'La barra resta negativa nonostante la scelta valida:';
 
   if (decision.kind === 'bisca_bid') {
     const state = decision.stateBefore;
+    const human = state.players.find((p) => p.id === humanId);
     const base = buildBiscaMatchBase(state, humanId);
     if (isBiscaBlindRoundState(state)) {
-      return `${dropPrefix} nel round cieco gli avversari hanno carte visibili molto forti${base <= -10 ? ' e sei indietro di vite' : ''}.`;
+      return `${dropPrefix} nel round cieco gli avversari mostrano carte scoperte molto forti${human && base <= -6 ? ` e hai ${human.lives} ♥` : ''}.`;
     }
-    if (base <= -10) {
-      return `${dropPrefix} parti con meno vite rispetto al tavolo, quindi ogni margine pesa di più.`;
+    if (human && base <= -6) {
+      return `${dropPrefix} parti con ${human.lives} ♥ contro una media più alta al tavolo.`;
     }
-    return `${dropPrefix} la mano ricevuta è scomoda rispetto alle dichiarazioni al tavolo.`;
+    if (human && human.hand.length > 0) {
+      const avgIdx =
+        human.hand.reduce((acc, c) => acc + getCardHierarchyIndex({ playerId: humanId, card: c }), 0) /
+        human.hand.length;
+      if (avgIdx <= 19) {
+        return `${dropPrefix} hai carte medio-basse in mano che offrono poca presa sicura.`;
+      }
+      return `${dropPrefix} le carte ricevute si trovano nella fascia centrale (né assi sicuri né scarti bassi), rendendo la dichiarazione delicata.`;
+    }
+    return `${dropPrefix} la posizione di partenza in questo round è in salita.`;
   }
 
   if (decision.kind === 'bisca_play') {
     const state = decision.stateBefore;
     const human = state.players.find((p) => p.id === humanId);
     const base = buildBiscaMatchBase(state, humanId);
+    const cardsCount = getBiscaRoundCardCount(state);
+    const sumDecls = state.players.reduce(
+      (acc, p) => acc + (!p.eliminated && p.declaration !== null ? p.declaration : 0),
+      0
+    );
+    const tableMax =
+      state.tableTrick.length > 0
+        ? Math.max(
+            ...state.tableTrick.map((t) =>
+              getCardHierarchyIndex({ playerId: t.playerId, card: t.card, aceChoice: t.aceChoice })
+            )
+          )
+        : -1;
+
     if (human && human.declaration !== null) {
+      const missing = human.declaration - human.tricksWon;
+      const isSatisfied = human.tricksWon === human.declaration;
+      const handIdxs = human.hand.map((c) => getCardHierarchyIndex({ playerId: humanId, card: c }));
+      const maxHandIdx = handIdxs.length > 0 ? Math.max(...handIdxs) : 0;
+      const avgHandIdx =
+        handIdxs.length > 0 ? handIdxs.reduce((a, b) => a + b, 0) / handIdxs.length : 20;
+
       if (human.tricksWon > human.declaration) {
-        return `${dropPrefix} hai già superato la dichiarazione (${human.tricksWon}/${human.declaration}), ma la giocata limita i danni.`;
+        return `${dropPrefix} hai già superato la dichiarazione (${human.tricksWon}/${human.declaration}), ma questa carta limita ulteriori perdite.`;
       }
       if (human.tricksWon + human.hand.length < human.declaration) {
-        return `${dropPrefix} non puoi più raggiungere le ${human.declaration} prese dichiarate; stai minimizzando le vite perse.`;
+        return `${dropPrefix} con ${human.hand.length} ${human.hand.length === 1 ? 'carta rimasta' : 'carte rimaste'} non puoi più arrivare a ${human.declaration} prese; stai limitando il danno.`;
       }
+      if (missing > 0 && missing === human.hand.length) {
+        return `${dropPrefix} devi vincere tutte le ultime ${missing} prese (${human.tricksWon}/${human.declaration}), margine d’errore zero.`;
+      }
+      if (isSatisfied && maxHandIdx >= 26) {
+        return `${dropPrefix} sei già a ${human.tricksWon}/${human.declaration} prese ma hai ancora carte alte in mano che rischiano di farti prendere; questa è la difesa più sicura.`;
+      }
+      if (missing > 0 && avgHandIdx <= 19) {
+        return `${dropPrefix} ti ${missing === 1 ? 'manca 1 presa' : `mancano ${missing} prese`} (${human.tricksWon}/${human.declaration}) con carte medio-basse in mano: la salita è ripida anche giocando al meglio.`;
+      }
+      if (tableMax >= 30 && missing > 0) {
+        return `${dropPrefix} sul tavolo c’è già una carta molto alta mentre ti mancano prese (${human.tricksWon}/${human.declaration}): questa mossa è la migliore per difendere il resto del round.`;
+      }
+      if (tableMax >= 0 && tableMax <= 14 && isSatisfied) {
+        return `${dropPrefix} sul tavolo ci sono carte basse e sei già sazio (${human.tricksWon}/${human.declaration}): il rischio di prendere resta alto, ma questa è la scelta migliore.`;
+      }
+      if (sumDecls > cardsCount && missing > 0) {
+        return `${dropPrefix} c’è pressione al tavolo (${sumDecls} dichiarate su ${cardsCount} carte) e ti ${missing === 1 ? 'manca ancora 1 presa' : `mancano ancora ${missing} prese`} (${human.tricksWon}/${human.declaration}).`;
+      }
+      if (sumDecls < cardsCount && isSatisfied) {
+        return `${dropPrefix} mancano prese dichiarate al tavolo (${sumDecls} su ${cardsCount} carte) e sei già a ${human.tricksWon}/${human.declaration}: qualcuno dovrà prendere di più.`;
+      }
+      if (base <= -6) {
+        return `${dropPrefix} parti con ${human.lives} ♥ contro una media più alta al tavolo, quindi ogni margine conta il doppio.`;
+      }
+      return `${dropPrefix} obiettivo ancora aperto (${human.tricksWon}/${human.declaration} prese, ${human.hand.length} ${human.hand.length === 1 ? 'carta rimasta' : 'carte rimaste'}): il rischio di perdere una vita resta concreto anche con la giocata migliore.`;
     }
-    if (isDropping && sameHand) {
-      return `${dropPrefix} le prese precedenti e le carte in mano agli avversari stanno rendendo il round in salita.`;
+    if (human && base <= -6) {
+      return `${dropPrefix} parti con ${human.lives} ♥ contro una media più alta al tavolo.`;
     }
-    if (base <= -10) {
-      return `${dropPrefix} sei in ritardo di vite rispetto al tavolo e il margine resta stretto.`;
-    }
-    return `${dropPrefix} la distribuzione delle carte avversarie ti mette in posizione sfavorevole in questo round.`;
+    return baseReason;
   }
 
   if (decision.kind === 'tressette_play') {
@@ -228,6 +281,9 @@ function enrichOptimalReasonForNegativeBar(params: {
       state.tableTrick.reduce((acc, t) => acc + toFastCard(t.card).thirds, 0)
     );
     const handPts = human ? getTressetteIntegerPoints(human.handThirds) : 0;
+    const highCount = human
+      ? human.hand.filter((c) => c.rank === 1 || c.rank === 2 || c.rank === 3).length
+      : 0;
 
     if (hasAceBastoni) {
       return `${dropPrefix} c’è l’Asso di Bastoni a terra (+11 punti a chi prende), e stai riducendo al minimo il rischio.`;
@@ -238,10 +294,13 @@ function enrichOptimalReasonForNegativeBar(params: {
     if (isDropping && sameHand && handPts >= 5) {
       return `${dropPrefix} hai già accumulato ${handPts} pt in questa mano; la giocata serve a contenere ulteriori penalità.`;
     }
-    if (base <= -10) {
-      return `${dropPrefix} hai un punteggio cumulativo più alto rispetto agli avversari, quindi la valutazione parte bassa.`;
+    if (highCount >= 2) {
+      return `${dropPrefix} hai ancora ${highCount} carte alte (Assi/2/3) in mano difficili da evitare fino a fine mano.`;
     }
-    return `${dropPrefix} le carte rimaste espongono comunque a qualche rischio di presa in questa mano.`;
+    if (human && base <= -6) {
+      return `${dropPrefix} il tuo punteggio (${human.score} pt) è sopra la media del tavolo, quindi la valutazione parte bassa.`;
+    }
+    return `${dropPrefix} tra i ${tablePts} pt a terra e i ${handPts} pt già presi nella mano, il margine di sicurezza resta stretto.`;
   }
 
   if (decision.kind === 'briscola_auction') {
@@ -252,7 +311,7 @@ function enrichOptimalReasonForNegativeBar(params: {
     const humanStart = snap.playersAtHandStart.find((p) => p.id === humanId);
     const scoreGap = (humanStart?.score ?? 0) - avgScore;
     if (scoreGap < -4) {
-      return `${dropPrefix} parti sotto la media punteggio del tavolo.`;
+      return `${dropPrefix} parti sotto la media punteggio del tavolo (${humanStart?.score ?? 0} pt).`;
     }
     return `${dropPrefix} la mano iniziale ha pochi punti/briscole e offre poca spinta in asta.`;
   }
@@ -262,29 +321,36 @@ function enrichOptimalReasonForNegativeBar(params: {
     if (bid >= 75) {
       return `${dropPrefix} l’asta vinta a ${bid} pt è molto impegnativa per qualsiasi carta chiamata.`;
     }
-    return `${dropPrefix} raggiungere ${bid} pt con questa distribuzione resta difficile anche con la chiamata migliore.`;
+    return `${dropPrefix} raggiungere ${bid} pt con questa asta resta impegnativo anche con la chiamata migliore.`;
   }
 
   // briscola_play
   const state = decision.stateBefore;
+  const human = state.players.find((p) => p.id === humanId);
   const base = buildBriscolaMatchBase(state, humanId);
   const trickPts = state.tableTrick.reduce((acc, t) => acc + getBriscolaCardPoints(t.card), 0);
   const trumpOnTable = state.briscolaSuit
     ? state.tableTrick.some((t) => t.card.suit === state.briscolaSuit)
     : false;
+  const bid = state.auctionBid ?? 61;
+  const isAttacker =
+    state.callerId === humanId ||
+    ((state.partnerRevealed || state.partnerId === humanId) && state.partnerId === humanId);
+  const remainingTricks = human ? human.hand.length : 0;
+
   if (trickPts >= 10) {
     return `${dropPrefix} ci sono ${trickPts} pt a terra e gli avversari hanno ancora il controllo della presa.`;
   }
   if (trumpOnTable) {
-    return `${dropPrefix} è già uscita briscola sul tavolo, riducendo il margine per questa presa.`;
+    return `${dropPrefix} è già uscita briscola sul tavolo, riducendo le opzioni per questa presa.`;
   }
   if (isDropping && sameHand) {
-    return `${dropPrefix} le prese già andate agli avversari stanno spostando la mano contro di te.`;
+    return `${dropPrefix} le prese già andate agli avversari rendono più difficile ${isAttacker ? `arrivare a ${bid} pt` : `fermare il chiamante sotto ${bid} pt`} (${remainingTricks} ${remainingTricks === 1 ? 'presa rimasta' : 'prese rimaste'}).`;
   }
-  if (base <= -10) {
-    return `${dropPrefix} il distacco in classifica pesa sulla valutazione complessiva.`;
+  if (base <= -6) {
+    return `${dropPrefix} il distacco di punteggio in classifica (${human ? `${human.score > 0 ? '+' : ''}${human.score} pt` : 'sotto media'}) pesa sulla barra.`;
   }
-  return `${dropPrefix} le probabilità della mano restano sfavorevoli per il tuo schieramento.`;
+  return `${dropPrefix} con l’asta fissata a ${bid} pt e ${remainingTricks} ${remainingTricks === 1 ? 'presa rimasta' : 'prese rimaste'}, il margine per il tuo schieramento resta stretto.`;
 }
 
 function yieldToEventLoop(): Promise<void> {
@@ -306,8 +372,10 @@ function dropForClassification(classification: MoveClassification): number {
   switch (classification) {
     case 'best':
       return 0;
+    case 'excellent':
+      return 2;
     case 'good':
-      return 4;
+      return 5;
     case 'inaccuracy':
       return 12;
     case 'mistake':
@@ -573,6 +641,9 @@ function buildBiscaPlayReason(params: {
       : 'Carta praticamente equivalente alla migliore di Maestro.';
   }
   const bestLabel = formatItalianCardLabel(bestCard, bestAce);
+  if (classification === 'excellent') {
+    return `Scelta quasi perfetta: scarto minimo rispetto a ${bestLabel}.`;
+  }
   if (userCard.id === bestCard.id && isAceOfDenari(userCard) && userAce !== bestAce) {
     return `Sull’Asso di Denari conveniva scegliere ${bestAce === 'max' ? 'MAX' : 'MIN'} per gestire meglio il numero di prese.`;
   }
@@ -626,6 +697,9 @@ function buildTressettePlayReason(params: {
       : 'Scelta equivalente: rischio penalità quasi identico.';
   }
   const bestLabel = formatItalianCardLabel(bestCard);
+  if (classification === 'excellent') {
+    return `Scelta quasi perfetta: penalità attesa quasi identica a ${bestLabel}.`;
+  }
   const userLabel = formatItalianCardLabel(userCard);
   const hasAceBastoniOnTable = stateBefore.tableTrick.some(
     (t) => t.card.suit === 'bastoni' && t.card.rank === 1
@@ -698,6 +772,9 @@ function buildBriscolaPlayReason(params: {
       : 'Carta con valore atteso praticamente identico a Maestro.';
   }
   const bestLabel = formatItalianCardLabel(bestCard);
+  if (classification === 'excellent') {
+    return `Scelta quasi perfetta: margine atteso vicinissimo a ${bestLabel}.`;
+  }
   const userPts = getBriscolaCardPoints(userCard);
   const bestPts = getBriscolaCardPoints(bestCard);
   const userIsTrump = Boolean(briscolaSuit && userCard.suit === briscolaSuit);
@@ -864,18 +941,18 @@ function evaluateBiscaPlayMove(params: {
 
   let classification: MoveClassification;
   let accuracyScore: number;
-  if (evLoss <= 0.04) {
-    classification = 'best';
-    accuracyScore = interpolateAccuracy(evLoss, 0, 0.04, 99.2, 97);
-  } else if (evLoss <= 0.14) {
+  if (evLoss <= 0.06) {
+    classification = 'excellent';
+    accuracyScore = interpolateAccuracy(evLoss, 0, 0.06, 98.5, 93);
+  } else if (evLoss <= 0.16) {
     classification = 'good';
-    accuracyScore = interpolateAccuracy(evLoss, 0.04, 0.14, 91, 80);
-  } else if (evLoss <= 0.3) {
+    accuracyScore = interpolateAccuracy(evLoss, 0.06, 0.16, 89, 78);
+  } else if (evLoss <= 0.32) {
     classification = 'inaccuracy';
-    accuracyScore = interpolateAccuracy(evLoss, 0.14, 0.3, 72, 52);
+    accuracyScore = interpolateAccuracy(evLoss, 0.16, 0.32, 70, 52);
   } else if (evLoss <= 0.55) {
     classification = 'mistake';
-    accuracyScore = interpolateAccuracy(evLoss, 0.3, 0.55, 44, 22);
+    accuracyScore = interpolateAccuracy(evLoss, 0.32, 0.55, 44, 22);
   } else {
     classification = 'blunder';
     accuracyScore = Math.round(clamp(16 - (evLoss - 0.55) * 18, 2, 16) * 10) / 10;
@@ -1009,18 +1086,18 @@ function evaluateTressettePlayMove(params: {
 
   let classification: MoveClassification;
   let accuracyScore: number;
-  if (evLoss <= 0.18) {
-    classification = 'best';
-    accuracyScore = interpolateAccuracy(evLoss, 0, 0.18, 99.2, 97);
-  } else if (evLoss <= 0.6) {
+  if (evLoss <= 0.28) {
+    classification = 'excellent';
+    accuracyScore = interpolateAccuracy(evLoss, 0, 0.28, 98.5, 93);
+  } else if (evLoss <= 0.7) {
     classification = 'good';
-    accuracyScore = interpolateAccuracy(evLoss, 0.18, 0.6, 91, 80);
-  } else if (evLoss <= 1.5) {
+    accuracyScore = interpolateAccuracy(evLoss, 0.28, 0.7, 89, 78);
+  } else if (evLoss <= 1.6) {
     classification = 'inaccuracy';
-    accuracyScore = interpolateAccuracy(evLoss, 0.6, 1.5, 72, 52);
+    accuracyScore = interpolateAccuracy(evLoss, 0.7, 1.6, 70, 52);
   } else if (evLoss <= 3.2) {
     classification = 'mistake';
-    accuracyScore = interpolateAccuracy(evLoss, 1.5, 3.2, 44, 22);
+    accuracyScore = interpolateAccuracy(evLoss, 1.6, 3.2, 44, 22);
   } else {
     classification = 'blunder';
     accuracyScore = Math.round(clamp(16 - (evLoss - 3.2) * 3, 2, 16) * 10) / 10;
@@ -1106,7 +1183,7 @@ function evaluateBriscolaAuctionDecision(
   }
 
   const diff = Math.abs(userMax - maestroMax);
-  if (diff <= 2) {
+  if (diff <= 1) {
     return {
       classification: 'best',
       accuracyScore: 100,
@@ -1116,17 +1193,27 @@ function evaluateBriscolaAuctionDecision(
       shortReason: 'Valutazione d’asta perfettamente allineata a Maestro.',
     };
   }
-  if (diff <= 5) {
+  if (diff <= 3) {
+    return {
+      classification: 'excellent',
+      accuracyScore: 95,
+      evLoss: 0.02,
+      userActionLabel,
+      bestActionLabel,
+      shortReason: `Valutazione d’asta vicinissima al tetto di Maestro (${maestroMax}).`,
+    };
+  }
+  if (diff <= 6) {
     return {
       classification: 'good',
-      accuracyScore: 86,
+      accuracyScore: 85,
       evLoss: 0.06,
       userActionLabel,
       bestActionLabel,
       shortReason: 'Rilancio sensato, molto vicino alla stima di Maestro.',
     };
   }
-  if (diff <= 10) {
+  if (diff <= 11) {
     return {
       classification: 'inaccuracy',
       accuracyScore: 62,
@@ -1249,26 +1336,26 @@ function evaluateBriscolaCallDecision(params: {
 
   let classification: MoveClassification;
   let accuracyScore: number;
-  if (evLoss <= 0.03) {
-    classification = 'best';
-    accuracyScore = interpolateAccuracy(evLoss, 0, 0.03, 99.2, 97);
-  } else if (evLoss <= 0.09) {
+  if (evLoss <= 0.04) {
+    classification = 'excellent';
+    accuracyScore = interpolateAccuracy(evLoss, 0, 0.04, 98.5, 93);
+  } else if (evLoss <= 0.1) {
     classification = 'good';
-    accuracyScore = interpolateAccuracy(evLoss, 0.03, 0.09, 91, 80);
-  } else if (evLoss <= 0.18) {
+    accuracyScore = interpolateAccuracy(evLoss, 0.04, 0.1, 89, 78);
+  } else if (evLoss <= 0.19) {
     classification = 'inaccuracy';
-    accuracyScore = interpolateAccuracy(evLoss, 0.09, 0.18, 72, 52);
+    accuracyScore = interpolateAccuracy(evLoss, 0.1, 0.19, 70, 52);
   } else if (evLoss <= 0.32) {
     classification = 'mistake';
-    accuracyScore = interpolateAccuracy(evLoss, 0.18, 0.32, 44, 22);
+    accuracyScore = interpolateAccuracy(evLoss, 0.19, 0.32, 44, 22);
   } else {
     classification = 'blunder';
     accuracyScore = Math.round(clamp(16 - (evLoss - 0.32) * 32, 2, 16) * 10) / 10;
   }
 
   const shortReason =
-    classification === 'best'
-      ? 'Chiamata altrettanto efficace rispetto alla prima scelta di Maestro.'
+    classification === 'excellent'
+      ? `Chiamata quasi perfetta: margine vicinissimo a ${formatItalianCardLabel(maestroCard)}.`
       : isSolo !== analysis.maestroIsSolo
         ? analysis.maestroIsSolo
           ? 'Con questa mano Maestro avrebbe osato la chiamata 1vs4 per tenere tutti i punti.'
@@ -1394,18 +1481,18 @@ function evaluateBriscolaPlayMove(params: {
 
   let classification: MoveClassification;
   let accuracyScore: number;
-  if (evLoss <= 0.03) {
-    classification = 'best';
-    accuracyScore = interpolateAccuracy(evLoss, 0, 0.03, 99.2, 97);
-  } else if (evLoss <= 0.09) {
+  if (evLoss <= 0.05) {
+    classification = 'excellent';
+    accuracyScore = interpolateAccuracy(evLoss, 0, 0.05, 98.5, 93);
+  } else if (evLoss <= 0.11) {
     classification = 'good';
-    accuracyScore = interpolateAccuracy(evLoss, 0.03, 0.09, 91, 80);
-  } else if (evLoss <= 0.2) {
+    accuracyScore = interpolateAccuracy(evLoss, 0.05, 0.11, 89, 78);
+  } else if (evLoss <= 0.22) {
     classification = 'inaccuracy';
-    accuracyScore = interpolateAccuracy(evLoss, 0.09, 0.2, 72, 52);
+    accuracyScore = interpolateAccuracy(evLoss, 0.11, 0.22, 70, 52);
   } else if (evLoss <= 0.38) {
     classification = 'mistake';
-    accuracyScore = interpolateAccuracy(evLoss, 0.2, 0.38, 44, 22);
+    accuracyScore = interpolateAccuracy(evLoss, 0.22, 0.38, 44, 22);
   } else {
     classification = 'blunder';
     accuracyScore = Math.round(clamp(16 - (evLoss - 0.38) * 26, 2, 16) * 10) / 10;
@@ -1450,6 +1537,7 @@ export async function evaluateMatchReviewAsync(
 
   const counts: Record<MoveClassification, number> = {
     best: 0,
+    excellent: 0,
     good: 0,
     inaccuracy: 0,
     mistake: 0,
@@ -1671,7 +1759,11 @@ export async function evaluateMatchReviewAsync(
       };
     }
 
-    if (reviewed.classification === 'best' || reviewed.classification === 'good') {
+    if (
+      reviewed.classification === 'best' ||
+      reviewed.classification === 'excellent' ||
+      reviewed.classification === 'good'
+    ) {
       const prevMove = moves.length > 0 ? moves[moves.length - 1] : null;
       reviewed.shortReason = enrichOptimalReasonForNegativeBar({
         decision,

@@ -5,8 +5,8 @@ import {
   gradeFromAdherence,
   type MaestroAccentTone,
   type MaestroHandReviewSummary,
-  type MaestroMoveGrade,
 } from '../../games/maestroAnalysis';
+import { MoveGradeBadge } from '../MoveGradeBadge';
 
 export interface MaestroAnalysisPanelProps {
   open: boolean;
@@ -37,36 +37,6 @@ const ACCENT_STYLES: Readonly<
     text: 'text-[#fca5a5]',
     bar: 'bg-[#f87171]',
     badge: 'bg-[#2a1212] border-[#f87171]/45 text-[#fca5a5]',
-  },
-};
-
-const GRADE_BADGE_META: Readonly<
-  Record<MaestroMoveGrade, { symbol: string; label: string; circleClass: string }>
-> = {
-  best: {
-    symbol: '★',
-    label: 'Ottima',
-    circleClass: 'bg-[#10b981] text-[#071f17] border-[#6ee7b7]',
-  },
-  good: {
-    symbol: '✓',
-    label: 'Buona',
-    circleClass: 'bg-[#059669] text-[#ecfdf5] border-[#6ee7b7]/80',
-  },
-  inaccuracy: {
-    symbol: '?!',
-    label: 'Imprecisione',
-    circleClass: 'bg-[#eab308] text-[#1f1603] border-[#fde047]',
-  },
-  mistake: {
-    symbol: '?',
-    label: 'Errore',
-    circleClass: 'bg-[#f97316] text-[#1f0c03] border-[#fdba74]',
-  },
-  blunder: {
-    symbol: '??',
-    label: 'Errore grave',
-    circleClass: 'bg-[#ef4444] text-white border-[#fca5a5]',
   },
 };
 
@@ -172,41 +142,30 @@ export const MaestroAnalysisPanel: React.FC<MaestroAnalysisPanelProps> = ({
                 review.highlights.length > 1 ? 'grid-cols-1 sm:grid-cols-2' : 'grid-cols-1'
               }`}
             >
-              {review.highlights.map((tile) => {
-                const tileGradeMeta = tile.grade ? GRADE_BADGE_META[tile.grade] : null;
-                return (
-                  <div
-                    key={tile.title}
-                    className="rounded-xl bg-[#110c09] border border-white/10 px-3 py-2.5 flex items-center justify-between gap-2.5"
-                  >
-                    <div className="min-w-0 space-y-0.5">
-                      <div className="text-[10px] uppercase tracking-wider text-[#9e8d73] font-semibold">
-                        {tile.title}
-                      </div>
-                      <div className="font-semibold text-[#fdf8ec] flex items-center flex-wrap gap-1.5">
-                        <span>{tile.value}</span>
-                        {tile.badge && (
-                          <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-[#271b0d] border border-[#d4a74a]/50 text-[10px] font-bold text-[#f5d078]">
-                            {tile.badge}
-                          </span>
-                        )}
-                      </div>
-                      {tile.subtext && (
-                        <div className="text-[11px] text-[#a6957a]">{tile.subtext}</div>
+              {review.highlights.map((tile) => (
+                <div
+                  key={tile.title}
+                  className="rounded-xl bg-[#110c09] border border-white/10 px-3 py-2.5 flex items-center justify-between gap-2.5"
+                >
+                  <div className="min-w-0 space-y-0.5">
+                    <div className="text-[10px] uppercase tracking-wider text-[#9e8d73] font-semibold">
+                      {tile.title}
+                    </div>
+                    <div className="font-semibold text-[#fdf8ec] flex items-center flex-wrap gap-1.5">
+                      <span>{tile.value}</span>
+                      {tile.badge && (
+                        <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-[#271b0d] border border-[#d4a74a]/50 text-[10px] font-bold text-[#f5d078]">
+                          {tile.badge}
+                        </span>
                       )}
                     </div>
-                    {tileGradeMeta && (
-                      <span
-                        title={tileGradeMeta.label}
-                        aria-label={tileGradeMeta.label}
-                        className={`inline-flex items-center justify-center w-7 h-7 rounded-full border text-[11px] font-mono-num font-extrabold shrink-0 shadow-sm ${tileGradeMeta.circleClass}`}
-                      >
-                        {tileGradeMeta.symbol}
-                      </span>
+                    {tile.subtext && (
+                      <div className="text-[11px] text-[#a6957a]">{tile.subtext}</div>
                     )}
                   </div>
-                );
-              })}
+                  {tile.grade && <MoveGradeBadge grade={tile.grade} size="md" glow />}
+                </div>
+              ))}
             </div>
           )}
 
@@ -219,20 +178,13 @@ export const MaestroAnalysisPanel: React.FC<MaestroAnalysisPanelProps> = ({
               <div className="space-y-1.5">
                 {review.keyDivergences.slice(0, 3).map((div, idx) => {
                   const grade = div.grade ?? gradeFromAdherence(div.adherence, div.matched);
-                  const gradeMeta = GRADE_BADGE_META[grade];
                   return (
                     <div
                       key={`${div.label}-${idx}`}
                       className="rounded-lg bg-[#110c09] border border-white/8 px-3 py-2 flex items-center justify-between gap-2 text-[11px]"
                     >
                       <div className="flex items-center gap-2 min-w-0 shrink-0">
-                        <span
-                          title={gradeMeta.label}
-                          aria-label={gradeMeta.label}
-                          className={`inline-flex items-center justify-center w-6 h-6 rounded-full border text-[10px] font-mono-num font-extrabold shrink-0 ${gradeMeta.circleClass}`}
-                        >
-                          {gradeMeta.symbol}
-                        </span>
+                        <MoveGradeBadge grade={grade} size="sm" />
                         <span className="font-semibold text-[#f5d078] whitespace-nowrap">
                           {div.label}
                         </span>
@@ -243,9 +195,7 @@ export const MaestroAnalysisPanel: React.FC<MaestroAnalysisPanelProps> = ({
                           title="Consigliata da Maestro"
                           className="inline-flex items-center gap-1 text-[#6ee7b7] font-semibold"
                         >
-                          <span className="inline-flex items-center justify-center w-4 h-4 rounded-full bg-[#10b981] text-[#071f17] text-[9px] font-extrabold leading-none">
-                            ★
-                          </span>
+                          <MoveGradeBadge grade="best" size="xs" title="Consigliata da Maestro" />
                           <span>{div.maestroAction}</span>
                         </span>
                       </span>
@@ -256,23 +206,13 @@ export const MaestroAnalysisPanel: React.FC<MaestroAnalysisPanelProps> = ({
             </div>
           ) : (
             <div className="rounded-lg bg-[#0f2419] border border-[#34d399]/35 px-3 py-2 text-[11px] font-medium text-[#6ee7b7] flex items-center gap-2">
-              <span
-                aria-hidden="true"
-                className="inline-flex items-center justify-center w-5 h-5 rounded-full border bg-[#10b981] text-[#071f17] border-[#6ee7b7] text-[10px] font-extrabold shrink-0"
-              >
-                ★
-              </span>
+              <MoveGradeBadge grade="best" size="sm" glow />
               <span>100% · Tutte le scelte in linea con Maestro</span>
             </div>
           )}
 
           <div className="flex items-center justify-center gap-2 rounded-lg bg-[#110c09] border border-white/8 px-3 py-2 text-[11px] text-[#cbbba0]">
-            <span
-              aria-hidden="true"
-              className="inline-flex items-center justify-center w-5 h-5 rounded-full border bg-[#10b981] text-[#071f17] border-[#6ee7b7] text-[10px] font-extrabold shrink-0"
-            >
-              ★
-            </span>
+            <MoveGradeBadge grade="best" size="xs" />
             <span className="font-mono-num font-bold text-[#fdf8ec]">
               {review.bestMovesCount}/{review.totalDecisionsCount}
             </span>
