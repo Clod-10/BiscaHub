@@ -1401,14 +1401,34 @@ export function convertBriscolaPlayerToBot(
   };
 }
 
+/** Maximum quick-reaction phrases per player per trick in Briscola a 5. */
+export const BRISCOLA_MAX_REACTIONS_PER_TRICK = 2;
+
 /**
- * Scope key for per-hand quick-phrase limits (3 non-automatic phrases per hand per player).
+ * Scope key for per-hand quick-phrase limits (legacy helper).
  * Stays constant across AUCTION, CALL_CARD, PLAYING, TRICK_COMPLETE, and ROUND_SUMMARY.
  */
 export function getBriscolaHandReactionKey(
   state: Pick<BriscolaMatchState, 'roundIndex'>
 ): string {
   return String(state.roundIndex);
+}
+
+/**
+ * Scope key for per-trick quick-phrase limits (2 non-automatic phrases per trick per player).
+ * Groups AUCTION/CALL_CARD under `auction`, PLAYING/TRICK_COMPLETE under `t{trickIndex}`,
+ * and ROUND_SUMMARY/GAME_OVER under `summary`.
+ */
+export function getBriscolaTrickReactionKey(
+  state: Pick<BriscolaMatchState, 'roundIndex' | 'trickIndex' | 'phase'>
+): string {
+  if (state.phase === 'AUCTION' || state.phase === 'CALL_CARD') {
+    return `${state.roundIndex}:auction`;
+  }
+  if (state.phase === 'ROUND_SUMMARY' || state.phase === 'GAME_OVER') {
+    return `${state.roundIndex}:summary`;
+  }
+  return `${state.roundIndex}:t${state.trickIndex}`;
 }
 
 /**

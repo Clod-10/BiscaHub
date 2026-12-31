@@ -47,6 +47,7 @@ export interface UseTableReactionsParams {
   reactions?: Record<string, RoomReaction>;
   botReaction?: RoomBotReaction;
   reactionCountsThisHand?: Record<string, number>;
+  maxReactionsPerScope?: number;
   serverClockOffsetMs: number;
   onSendReaction?: (emoji: string, text: string) => void;
   unmountedRef: MutableRefObject<boolean>;
@@ -60,6 +61,7 @@ export function useTableReactions({
   reactions,
   botReaction,
   reactionCountsThisHand,
+  maxReactionsPerScope = MAX_REACTIONS_PER_ROUND,
   serverClockOffsetMs,
   onSendReaction,
   unmountedRef,
@@ -89,7 +91,7 @@ export function useTableReactions({
   const usedReactionsThisHand = Math.max(localHandReactionCount, serverHandReactionCount);
   const remainingReactionsThisHand = Math.max(
     0,
-    MAX_REACTIONS_PER_ROUND - usedReactionsThisHand
+    maxReactionsPerScope - usedReactionsThisHand
   );
   const reactionLockedThisHand = remainingReactionsThisHand <= 0;
   const hasVisibleBubbles = Object.keys(visibleReactions).length > 0;
@@ -231,11 +233,11 @@ export function useTableReactions({
     (roundKey: string, botId: string): boolean => {
       const counts = getBotReactionCountsForRound(roundKey);
       const used = counts[botId] ?? 0;
-      if (used >= MAX_REACTIONS_PER_ROUND) return false;
+      if (used >= maxReactionsPerScope) return false;
       counts[botId] = used + 1;
       return true;
     },
-    [getBotReactionCountsForRound]
+    [getBotReactionCountsForRound, maxReactionsPerScope]
   );
 
   const resetReactionsState = useCallback(() => {
@@ -249,7 +251,7 @@ export function useTableReactions({
     hasVisibleBubbles,
     remainingReactionsThisHand,
     reactionLockedThisHand,
-    maxReactionsPerHand: MAX_REACTIONS_PER_ROUND,
+    maxReactionsPerHand: maxReactionsPerScope,
     handlePickReaction,
     getActiveReaction,
     scheduleReactionBubble,

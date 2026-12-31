@@ -35,9 +35,10 @@ import {
 import { LobbyGameSelector } from './LobbyGameSelector';
 import { RoomLiveChat } from './RoomLiveChat';
 import { PlayerIdentityBadge } from './VerifiedAccountBadge';
+import { PlayerAvatar } from './PlayerAvatar';
 import { OnlineStatusDot } from './table/SeatStatusBadges';
 import type { PirateTitleCode } from '../games/elo';
-import { getBotDifficultyElo, type FriendEntry } from '../services/accountProtocol';
+import { getBotDifficultyElo, type AvatarId, type FriendEntry } from '../services/accountProtocol';
 import { AccountApiError, inviteFriendToRoom } from '../services/accountService';
 
 import {
@@ -61,6 +62,7 @@ interface BiscaLobbyProps {
   verifiedAccountsByUid?: Record<string, string>;
   creatorUids?: readonly string[];
   playerTitlesByUid?: Record<string, PirateTitleCode>;
+  playerAvatarsByUid?: Record<string, AvatarId>;
   onOpenPlayerProfile?: (accountUserId: string) => void;
   players: LobbyPlayer[];
   gameType?: GameType;
@@ -114,6 +116,7 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
   verifiedAccountsByUid,
   creatorUids,
   playerTitlesByUid,
+  playerAvatarsByUid,
   onOpenPlayerProfile,
   players,
   gameType = DEFAULT_GAME_TYPE,
@@ -536,6 +539,13 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
                             ? (playerTitlesByUid[p.id] ?? null)
                             : (p.titleCode ?? null)
                           : null;
+                        const avatarEl = !p.isBot ? (
+                          <PlayerAvatar
+                            avatarId={p.avatarId ?? playerAvatarsByUid?.[p.id]}
+                            size="sm"
+                            hideFallback
+                          />
+                        ) : null;
                         const badgeEl = (
                           <PlayerIdentityBadge
                             isCreator={isSeatCreator}
@@ -551,6 +561,7 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
                               onClick={() => onOpenPlayerProfile(accountId)}
                               className={`inline-flex items-center gap-1.5 min-w-0 text-sm hover:text-[#fef08a] transition-colors cursor-pointer ${nameColorClass}`}
                             >
+                              {avatarEl}
                               <span className="truncate">{p.name}</span>
                               {badgeEl}
                             </button>
@@ -558,6 +569,7 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
                         }
                         return (
                           <span className={`inline-flex items-center gap-1.5 min-w-0 text-sm ${nameColorClass}`}>
+                            {avatarEl}
                             <span className="truncate">{p.name}</span>
                             {badgeEl}
                           </span>
@@ -1291,6 +1303,7 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
           verifiedAccountsByUid={verifiedAccountsByUid}
           creatorUids={creatorUids}
           playerTitlesByUid={playerTitlesByUid}
+          playerAvatarsByUid={playerAvatarsByUid}
           onOpenPlayerProfile={onOpenPlayerProfile}
           participants={players
             .filter((p) => !p.isBot)
@@ -1381,6 +1394,7 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
                       >
                         <div className="flex items-center gap-1.5 min-w-0">
                           <OnlineStatusDot isOnline={Boolean(friend.isOnline)} />
+                          <PlayerAvatar avatarId={friend.avatarId} size="xs" hideFallback />
                           <span className="text-xs font-semibold text-[#fdf8ec] truncate">
                             {friend.nickname}
                           </span>

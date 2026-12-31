@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { AuthConfigResponse, AuthUserSummary } from '../services/accountProtocol';
+import type { AuthConfigResponse, AuthUserSummary, AvatarId } from '../services/accountProtocol';
 import {
   AccountApiError,
   clearStoredAccountSession,
@@ -17,6 +17,7 @@ import {
   saveAccountSession,
   saveCachedAccountUser,
   signInWithNativeAndroidGoogle,
+  updateAccountAvatar,
   updateAccountNickname,
 } from '../services/accountService';
 
@@ -33,6 +34,7 @@ export interface UseAccountAuthReturn {
   startSignIn: () => Promise<void>;
   completeGoogleIdTokenLogin: (idToken: string) => Promise<boolean>;
   saveNickname: (nickname: string) => Promise<{ ok: true; user: AuthUserSummary } | { ok: false; message: string }>;
+  saveAvatar: (avatarId: AvatarId | null) => Promise<{ ok: true; user: AuthUserSummary } | { ok: false; message: string }>;
   logout: () => Promise<void>;
   deleteAccount: () => Promise<{ ok: true } | { ok: false; message: string }>;
   refreshAccount: () => Promise<void>;
@@ -255,6 +257,32 @@ export function useAccountAuth(): UseAccountAuthReturn {
     []
   );
 
+  const saveAvatar = useCallback(
+    async (
+      avatarId: AvatarId | null
+    ): Promise<{ ok: true; user: AuthUserSummary } | { ok: false; message: string }> => {
+      setBusy(true);
+      setError(null);
+      try {
+        const updated = await updateAccountAvatar(avatarId);
+        if (mountedRef.current) {
+          saveCachedAccountUser(updated);
+          setUser(updated);
+        }
+        return { ok: true, user: updated };
+      } catch (err) {
+        const message =
+          err instanceof AccountApiError
+            ? err.message
+            : 'Impossibile salvare l’avatar. Riprova.';
+        return { ok: false, message };
+      } finally {
+        if (mountedRef.current) setBusy(false);
+      }
+    },
+    []
+  );
+
   const logout = useCallback(async () => {
     setBusy(true);
     setError(null);
@@ -305,6 +333,7 @@ export function useAccountAuth(): UseAccountAuthReturn {
     startSignIn,
     completeGoogleIdTokenLogin,
     saveNickname,
+    saveAvatar,
     logout,
     deleteAccount,
     refreshAccount,

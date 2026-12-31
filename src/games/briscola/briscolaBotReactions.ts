@@ -1,12 +1,12 @@
 import {
   BRISCOLA_QUICK_REACTIONS,
   hasRemainingRoundReactionQuota,
-  MAX_REACTIONS_PER_ROUND,
   type PirateQuickReaction,
 } from '../../utils/handHelpers';
 import { getBotReactionChatterRate } from '../bisca/botPersonalities';
 import type { CardInstance, EngineSuit } from '../bisca/biscaEngine';
 import {
+  BRISCOLA_MAX_REACTIONS_PER_TRICK,
   getBriscolaCardPoints,
   getBriscolaRankPower,
   getBriscolaTrickPoints,
@@ -46,6 +46,7 @@ function shouldBriscolaBotSpeak(
 export type BriscolaBotPlayReactionReason =
   | 'caller_calls_partner'
   | 'ask_teammate_carico'
+  | 'ask_teammate_liscio'
   | 'pressure_secret_partner';
 
 export interface BriscolaBotPlayReactionDecision {
@@ -115,6 +116,37 @@ export const BRISCOLA_IMPATIENT_PHRASES = [
   'Lo zì...',
 ] as const;
 
+function isKnownEnemyForBot(
+  viewerId: string,
+  targetId: string,
+  callerId: string | null,
+  partnerId: string | null,
+  isSoloCall: boolean,
+  partnerRevealed: boolean
+): boolean {
+  if (!callerId || viewerId === targetId) return false;
+  const viewerIsCaller = viewerId === callerId;
+  const viewerIsPartner = !isSoloCall && partnerId !== null && viewerId === partnerId;
+
+  if (partnerRevealed) {
+    if (viewerIsCaller || viewerIsPartner) {
+      return targetId !== callerId && (isSoloCall || targetId !== partnerId);
+    }
+    return targetId === callerId || (!isSoloCall && targetId === partnerId);
+  }
+
+  // Pre-reveal (strict anti-cheat: viewer only knows its own role and public callerId)
+  if (viewerIsPartner) {
+    return targetId !== callerId;
+  }
+  if (viewerIsCaller) {
+    // Non-solo caller doesn't know who the secret partner is yet -> never assume an enemy
+    return isSoloCall;
+  }
+  // Defender only knows for certain that callerId is an enemy
+  return targetId === callerId;
+}
+
 function cardBeatsCurrentWinner(
   candidate: CardInstance,
   currentWinner: CardInstance,
@@ -174,7 +206,7 @@ export function evaluateBriscolaBotPrePlayReaction(params: {
     plannedCard,
     botPersonalities = false,
     reactionCountsThisRound,
-    maxReactionsPerRound = MAX_REACTIONS_PER_ROUND,
+    maxReactionsPerRound = BRISCOLA_MAX_REACTIONS_PER_TRICK,
     rng = Math.random,
   } = params;
 
@@ -287,6 +319,44 @@ export function evaluateBriscolaBotPrePlayReaction(params: {
       }
     }
 
+    // 1D. `Liscia!`: Acting bot is discarding 0 pts into a strong/dangerous known-enemy winning trick
+    if (
+      !actorWinsNow &&
+      !(actorIsCaller && isSoloCall) &&
+      tableTrick.length >= 1 &&
+      getBriscolaCardPoints(plannedCard) === 0 &&
+      isKnownEnemyForBot(
+        actor.id,
+        winnerAfterPlay.playerId,
+        callerId,
+        partnerId,
+        isSoloCall,
+        partnerRevealed
+      ) &&
+      (winnerAfterPlay.card.suit === briscolaSuit ||
+        getBriscolaRankPower(winnerAfterPlay.card.rank) >= getBriscolaRankPower(10))
+    ) {
+      const hasTeammateBehind = partnerRevealed
+        ? actorIsCaller
+          ? !isSoloCall && partnerId !== null && remainingAfterActorIds.includes(partnerId)
+          : actorIsPartner
+            ? callerId !== null && remainingAfterActorIds.includes(callerId)
+            : remainingAfterActorIds.some((id) => id !== callerId && id !== partnerId)
+        : actorIsCaller
+          ? false
+          : actorIsPartner
+            ? callerId !== null && remainingAfterActorIds.includes(callerId)
+            : remainingAfterActorIds.some((id) => id !== callerId);
+
+      if (hasTeammateBehind && rng() < 0.45) {
+        return {
+          botId: actor.id,
+          reaction: getBriscolaReactionByText('Liscia!'),
+          reason: 'ask_teammate_liscio',
+        };
+      }
+    }
+
     // 1C. `Fallo cascà!`: Pre-reveal defender (or occasional secret partner bluffing) pressures points
     if (!partnerRevealed && !actorIsCaller) {
       const tablePtsAfter = getBriscolaTrickPoints(hypotheticalTrick);
@@ -372,6 +442,37 @@ export function evaluateBriscolaBotPrePlayReaction(params: {
           reaction: getBriscolaReactionByText('Carica!'),
           reason: 'ask_teammate_carico',
         };
+      } else if (
+        tableTrick.length >= 1 &&
+        currentWinner !== null &&
+        leadSuit !== null &&
+        isKnownEnemyForBot(
+          cand!.id,
+          currentWinner.playerId,
+          callerId,
+          partnerId,
+          isSoloCall,
+          partnerRevealed
+        )
+      ) {
+        const enemyHoldsMasterTrump =
+          currentWinner.card.suit === briscolaSuit &&
+          (currentWinner.card.rank === 1 ||
+            (currentWinner.card.rank === 3 && trumpAceAlreadyPlayed));
+        const candCannotBeatEnemy = !cand!.hand.some((c) =>
+          cardBeatsCurrentWinner(c, currentWinner.card, leadSuit, briscolaSuit)
+        );
+        const enemyStrongThreat =
+          currentWinner.card.suit === briscolaSuit ||
+          getBriscolaRankPower(currentWinner.card.rank) >= getBriscolaRankPower(10);
+
+        if ((enemyHoldsMasterTrump || (candCannotBeatEnemy && enemyStrongThreat)) && rng() < 0.42) {
+          return {
+            botId: cand!.id,
+            reaction: getBriscolaReactionByText('Liscia!'),
+            reason: 'ask_teammate_liscio',
+          };
+        }
       }
     }
   }
@@ -418,7 +519,7 @@ export function evaluateBriscolaBotPlayReaction(params: {
     players,
     botPersonalities = false,
     reactionCountsThisRound,
-    maxReactionsPerRound = MAX_REACTIONS_PER_ROUND,
+    maxReactionsPerRound = BRISCOLA_MAX_REACTIONS_PER_TRICK,
     rng = Math.random,
   } = params;
 
@@ -597,7 +698,7 @@ export function evaluateBriscolaBotPlayReaction(params: {
     if ((holdsTrumpAce || holdsMasterTrumpThree || canGuaranteeLastSeatWin) && rng() < 0.48) {
       return {
         botId: cand!.id,
-        reaction: getBriscolaReactionByText('Carico!'),
+        reaction: getBriscolaReactionByText('Carica!'),
         reason: 'ask_teammate_carico',
       };
     }
@@ -637,7 +738,7 @@ export function evaluateBriscolaBotTrickReaction(params: {
     allowRandomBeers = true,
     botPersonalities = false,
     reactionCountsThisRound,
-    maxReactionsPerRound = MAX_REACTIONS_PER_ROUND,
+    maxReactionsPerRound = BRISCOLA_MAX_REACTIONS_PER_TRICK,
     rng = Math.random,
   } = params;
 
@@ -780,7 +881,7 @@ export function evaluateBriscolaBotRevealReaction(params: {
     players,
     botPersonalities = false,
     reactionCountsThisRound,
-    maxReactionsPerRound = MAX_REACTIONS_PER_ROUND,
+    maxReactionsPerRound = BRISCOLA_MAX_REACTIONS_PER_TRICK,
     rng = Math.random,
   } = params;
 
@@ -830,7 +931,7 @@ export function evaluateBriscolaBotHandSummaryReaction(params: {
     players,
     botPersonalities = false,
     reactionCountsThisRound,
-    maxReactionsPerRound = MAX_REACTIONS_PER_ROUND,
+    maxReactionsPerRound = BRISCOLA_MAX_REACTIONS_PER_TRICK,
     rng = Math.random,
   } = params;
 
@@ -927,7 +1028,7 @@ export function chooseBriscolaImpatientBotReaction(params: {
     activePlayerId,
     botPersonalities = false,
     reactionCountsThisRound,
-    maxReactionsPerRound = MAX_REACTIONS_PER_ROUND,
+    maxReactionsPerRound = BRISCOLA_MAX_REACTIONS_PER_TRICK,
     rng = Math.random,
   } = params;
 
@@ -962,7 +1063,7 @@ export function chooseBriscolaAnytimeBeersBotReaction(params: {
     lastManualRoundByBot,
     botPersonalities = false,
     reactionCountsThisRound,
-    maxReactionsPerRound = MAX_REACTIONS_PER_ROUND,
+    maxReactionsPerRound = BRISCOLA_MAX_REACTIONS_PER_TRICK,
     rng = Math.random,
   } = params;
 

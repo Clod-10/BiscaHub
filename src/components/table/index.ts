@@ -54,3 +54,7 @@ export {
   type StandingsBadgeButtonProps,
   type StandingsAwardPopoverProps,
 } from './StandingsBadges';
+export {
+  MaestroAnalysisPanel,
+  type MaestroAnalysisPanelProps,
+} from './MaestroAnalysisPanel';

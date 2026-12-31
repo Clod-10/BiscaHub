@@ -798,4 +798,72 @@ describe('briscolaServerAdapter & online Briscola a 5', () => {
     }
     assert.equal(paused, true, 'Expected bot to emit pre-play phrase and pause 1.5s before dropping card');
   });
+
+  it('enforces 2 quick reactions per trick in Briscola and resets quota on the next trick', () => {
+    const { state, connected, t0 } = createFivePlayerBriscolaLobby({
+      humans: 5,
+      allowSelfCall: false,
+      botDifficulty: 'principiante',
+      turnTimerSeconds: 15,
+    });
+    const hostUid = 'pirate_u01';
+    applyClientAction({
+      state,
+      uid: hostUid,
+      msg: { type: 'start_match' },
+      connectedUids: connected,
+      nowMs: t0 + 100,
+    });
+    const m = state.match as BriscolaMatchState;
+    m.phase = 'PLAYING';
+    m.trickIndex = 0;
+    m.callerId = hostUid;
+    m.auctionBid = 65;
+    m.briscolaSuit = 'bastoni';
+    m.calledCard = { id: 'bastoni-1', suit: 'bastoni', rank: 1 };
+
+    const r1 = applyClientAction({
+      state,
+      uid: hostUid,
+      msg: { type: 'send_reaction', emoji: '🔥', text: 'Carica!' },
+      connectedUids: connected,
+      nowMs: t0 + 1000,
+    });
+    assert.equal(r1.ok, true);
+
+    const r2 = applyClientAction({
+      state,
+      uid: hostUid,
+      msg: { type: 'send_reaction', emoji: '🪶', text: 'Liscia!' },
+      connectedUids: connected,
+      nowMs: t0 + 3000,
+    });
+    assert.equal(r2.ok, true);
+
+    const r3 = applyClientAction({
+      state,
+      uid: hostUid,
+      msg: { type: 'send_reaction', emoji: '📣', text: 'Chiamo!' },
+      connectedUids: connected,
+      nowMs: t0 + 5000,
+    });
+    assert.equal(r3.ok, false);
+    if (!r3.ok) {
+      assert.equal(r3.code, 'COOLDOWN');
+      assert.match(r3.message, /questa presa/i);
+    }
+
+    // Advance to next trick: quota resets cleanly back to 2
+    m.trickIndex = 1;
+    const rNextTrick = applyClientAction({
+      state,
+      uid: hostUid,
+      msg: { type: 'send_reaction', emoji: '🔥', text: 'Carica!' },
+      connectedUids: connected,
+      nowMs: t0 + 7000,
+    });
+    assert.equal(rNextTrick.ok, true);
+    const snap = buildClientRoomSnapshot(state, hostUid, connected, t0 + 7000);
+    assert.equal(snap.reactionCountsThisHand?.[hostUid], 1);
+  });
 });

@@ -27,6 +27,8 @@ interface MockUserRow {
   nickname: string | null;
   nickname_key: string | null;
   nickname_changed_at: number | null;
+  avatar_id?: string | null;
+  avatar_change_timestamps?: string | null;
   last_seen_at?: number;
   created_at: number;
   updated_at: number;
@@ -139,11 +141,30 @@ function createMockD1() {
       const u = users.get(String(args[0]));
       return { results: u ? [{ id: u.id, nickname: u.nickname }] : [] };
     }
+    if (q.startsWith('SELECT id, nickname, last_seen_at, avatar_id FROM users WHERE id IN (')) {
+      const wanted = new Set(args.map(String));
+      const matched = Array.from(users.values())
+        .filter((u) => wanted.has(u.id) && u.nickname !== null)
+        .map((u) => ({
+          id: u.id,
+          nickname: u.nickname,
+          last_seen_at: u.last_seen_at ?? 0,
+          avatar_id: u.avatar_id ?? null,
+        }));
+      return { results: matched };
+    }
     if (q.startsWith('SELECT id, nickname, last_seen_at FROM users WHERE id IN (')) {
       const wanted = new Set(args.map(String));
       const matched = Array.from(users.values())
         .filter((u) => wanted.has(u.id) && u.nickname !== null)
         .map((u) => ({ id: u.id, nickname: u.nickname, last_seen_at: u.last_seen_at ?? 0 }));
+      return { results: matched };
+    }
+    if (q.startsWith('SELECT id, avatar_id FROM users WHERE id IN (')) {
+      const wanted = new Set(args.map(String));
+      const matched = Array.from(users.values())
+        .filter((u) => wanted.has(u.id))
+        .map((u) => ({ id: u.id, avatar_id: u.avatar_id ?? null }));
       return { results: matched };
     }
     if (q.startsWith('SELECT id, nickname FROM users WHERE id IN (')) {
@@ -172,6 +193,16 @@ function createMockD1() {
       const existing = users.get(id);
       if (existing) {
         existing.last_seen_at = Number(args[0]);
+      }
+      return { results: [] };
+    }
+    if (q.startsWith('UPDATE users SET avatar_id = ?, avatar_change_timestamps = ?, updated_at = ? WHERE id = ?')) {
+      const id = String(args[3]);
+      const existing = users.get(id);
+      if (existing) {
+        existing.avatar_id = args[0] === null ? null : String(args[0]);
+        existing.avatar_change_timestamps = args[1] === null ? null : String(args[1]);
+        existing.updated_at = Number(args[2]);
       }
       return { results: [] };
     }
@@ -2232,7 +2263,7 @@ describe('D1 account, stats, ranking parity, and HTTP rate-limit regressions', (
     assert.equal(tressetteTitles[admiral.id], undefined);
   });
 
-  it('tracks lightweight D1 online/offline presence for friends via /api/me/presence, 2.5m window, and logout', async () => {
+  it('tracks lightweight D1 online/offline presence for friends via /api/me/presence, 6m window, and logout', async () => {
     resetAccountHttpRateLimitsForTest();
     const { db } = createMockD1();
     const env = { DB: db, GOOGLE_CLIENT_ID: '1234567890-test.apps.googleusercontent.com' } as WorkerEnv;
@@ -2302,14 +2333,14 @@ describe('D1 account, stats, ranking parity, and HTTP rate-limit regressions', (
       assert.deepEqual(await pingOnline!.json(), { ok: true, isOnline: true });
       assert.equal((await checkFriends()).friends[0].isOnline, true);
 
-      // 3. Within 150s window still online; past 150s expires to offline
-      Date.now = () => t0 + 149_000;
+      // 3. Within 360s window still online; past 360s expires to offline
+      Date.now = () => t0 + 359_000;
       assert.equal((await checkFriends()).friends[0].isOnline, true);
-      Date.now = () => t0 + 151_000;
+      Date.now = () => t0 + 361_000;
       assert.equal((await checkFriends()).friends[0].isOnline, false);
 
       // 4. Online again, then explicit offline turns it off immediately
-      Date.now = () => t0 + 160_000;
+      Date.now = () => t0 + 370_000;
       await handleAccountHttpRequest(
         new Request(`${base}/api/me/presence`, {
           method: 'POST',
@@ -2592,5 +2623,118 @@ describe('D1 account, stats, ranking parity, and HTTP rate-limit regressions', (
       profile.games.tressette_perdere.offlineByDifficulty.principiante.tressette?.timesLast,
       0
     );
+  });
+
+  it('supports pirate avatar selection, 3/24h quota, no-op repeat, profile/friends exposure, and excludes it from leaderboard', async () => {
+    resetAccountHttpRateLimitsForTest();
+    const { db } = createMockD1();
+    const env = { DB: db } as unknown as WorkerEnv;
+    const t0 = Date.now();
+
+    const u1 = await upsertUserByGoogleSub(db, 'sub-avatar-1', t0);
+    await setUserNickname(db, u1.id, 'CapitanKraken', t0);
+    const s1 = await createSession(db, u1.id, t0);
+
+    const u2 = await upsertUserByGoogleSub(db, 'sub-avatar-2', t0);
+    await setUserNickname(db, u2.id, 'MozzoPiero', t0);
+    const s2 = await createSession(db, u2.id, t0);
+
+    const postAvatar = async (avatarId: unknown) => {
+      const req = new Request('https://api.biscahub.test/api/me/avatar', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Account-Token': s1,
+          Origin: 'http://localhost:3000',
+        },
+        body: JSON.stringify({ avatarId }),
+      });
+      return (await handleAccountHttpRequest(req, new URL(req.url), env, {}))!;
+    };
+
+    // 1. Invalid avatar ID -> 400
+    const invalidRes = await postAvatar('not_a_real_avatar');
+    assert.equal(invalidRes.status, 400);
+
+    // 2. First valid avatar succeeds
+    const r1 = await postAvatar('kraken');
+    assert.equal(r1.status, 200);
+    const body1 = (await r1.json()) as { user: { avatarId: string | null; avatarChangesRemaining24h: number } };
+    assert.equal(body1.user.avatarId, 'kraken');
+    assert.equal(body1.user.avatarChangesRemaining24h, 2);
+
+    // 3. Repeating same avatar is a no-op and does not spend quota
+    const rRepeat = await postAvatar('kraken');
+    assert.equal(rRepeat.status, 200);
+    const bodyRepeat = (await rRepeat.json()) as { user: { avatarId: string | null; avatarChangesRemaining24h: number } };
+    assert.equal(bodyRepeat.user.avatarId, 'kraken');
+    assert.equal(bodyRepeat.user.avatarChangesRemaining24h, 2);
+
+    // 4. Two more distinct changes hit the 3/24h cap
+    const r2 = await postAvatar('cotton_parrot');
+    assert.equal(r2.status, 200);
+    const r3 = await postAvatar('gatto_barile');
+    assert.equal(r3.status, 200);
+    const body3 = (await r3.json()) as { user: { avatarId: string | null; avatarChangesRemaining24h: number } };
+    assert.equal(body3.user.avatarId, 'gatto_barile');
+    assert.equal(body3.user.avatarChangesRemaining24h, 0);
+
+    // 5. Fourth distinct change within 24h -> 429 AVATAR_COOLDOWN with nextAllowedAt
+    const r4 = await postAvatar('all_beers');
+    assert.equal(r4.status, 429);
+    const err4 = (await r4.json()) as { code: string; nextAllowedAt?: number };
+    assert.equal(err4.code, 'AVATAR_COOLDOWN');
+    assert.equal(typeof err4.nextAllowedAt, 'number');
+
+    // 6. Exposed in /api/me & /api/profile/:id & /api/friends
+    const meReq = new Request('https://api.biscahub.test/api/me', {
+      method: 'GET',
+      headers: { 'X-Account-Token': s1, Origin: 'http://localhost:3000' },
+    });
+    const meRes = (await handleAccountHttpRequest(meReq, new URL(meReq.url), env, {}))!;
+    assert.equal(meRes.status, 200);
+    const meBody = (await meRes.json()) as { user: { avatarId: string | null } };
+    assert.equal(meBody.user.avatarId, 'gatto_barile');
+
+    const profile = await getPlayerProfile(db, u1.id, u2.id);
+    assert.ok(profile);
+    assert.equal(profile.user.avatarId, 'gatto_barile');
+
+    const frReqObj = new Request('https://api.biscahub.test/api/friends/request', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Account-Token': s1,
+        Origin: 'http://localhost:3000',
+      },
+      body: JSON.stringify({ targetUserId: u2.id }),
+    });
+    const frReq = (await handleAccountHttpRequest(frReqObj, new URL(frReqObj.url), env, {}))!;
+    assert.equal(frReq.status, 200);
+    const frListReq = new Request('https://api.biscahub.test/api/friends', {
+      method: 'GET',
+      headers: { 'X-Account-Token': s2, Origin: 'http://localhost:3000' },
+    });
+    const frListRes = (await handleAccountHttpRequest(frListReq, new URL(frListReq.url), env, {}))!;
+    assert.equal(frListRes.status, 200);
+    const frList = (await frListRes.json()) as { incomingRequests: Array<{ userId: string; avatarId?: string | null }> };
+    assert.equal(frList.incomingRequests[0]?.userId, u1.id);
+    assert.equal(frList.incomingRequests[0]?.avatarId, 'gatto_barile');
+
+    // 7. Leaderboard entries must NOT include avatarId
+    const lb = await getLeaderboard(db, 'bisca', 'elo', 'desc', u1.id);
+    assert.ok(!('avatarId' in (lb.selfEntry ?? {})));
+    for (const entry of lb.entries) {
+      assert.ok(!('avatarId' in entry));
+    }
+
+    // 8. After 24h window passes, changing avatar succeeds again
+    const { setUserAvatar } = await import('./accountStore');
+    const after24h = Date.now() + 24 * 60 * 60 * 1000 + 5_000;
+    const unlocked = await setUserAvatar(db, u1.id, 'white_crab', after24h);
+    assert.equal(unlocked.ok, true);
+    if (unlocked.ok) {
+      assert.equal(unlocked.user.avatarId, 'white_crab');
+    }
   });
 });

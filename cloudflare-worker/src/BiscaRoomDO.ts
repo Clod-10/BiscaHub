@@ -11,7 +11,7 @@ import {
   isPirateTitleCode,
   type PirateTitleCode,
 } from '../../src/games/elo';
-import type { SpecialRuleId } from '../../src/services/accountProtocol';
+import { isValidAvatarId, type AvatarId, type SpecialRuleId } from '../../src/services/accountProtocol';
 import {
   applyClientAction,
   applyRecordedMatchEloUpdates,
@@ -41,6 +41,7 @@ import {
 } from './roomLogic';
 import { sendFcmDataPush } from './fcm';
 import {
+  getAvatarsForUserIds,
   getCreatorUserIds,
   getLifetimeTitlesByGameForUserIds,
   getPlayerRatingSnapshotsForUserIds,
@@ -383,6 +384,7 @@ export class BiscaRoomDO extends DurableObject<WorkerEnv> {
         isCreator?: boolean;
         titleCode?: PirateTitleCode | null;
         titlesByGame?: Partial<Record<GameType, PirateTitleCode>> | null;
+        avatarId?: AvatarId | null;
       };
       const roomCode = typeof body.roomCode === 'string' ? body.roomCode : '';
       const hostUid = typeof body.hostUid === 'string' ? body.hostUid : '';
@@ -399,6 +401,7 @@ export class BiscaRoomDO extends DurableObject<WorkerEnv> {
       const isCreator = body.isCreator === true;
       const titleCode = isPirateTitleCode(body.titleCode) ? body.titleCode : null;
       const titlesByGame = sanitizeTitlesByGameInput(body.titlesByGame);
+      const avatarId = isValidAvatarId(body.avatarId) ? body.avatarId : null;
       if (!isValidRoomCode(roomCode) || !isValidUserId(hostUid)) {
         return this.jsonResponse({ code: 'INVALID_CODE', message: 'Parametri stanza non validi.' }, 400);
       }
@@ -414,6 +417,7 @@ export class BiscaRoomDO extends DurableObject<WorkerEnv> {
         isCreator,
         titleCode,
         ...(titlesByGame !== undefined ? { titlesByGame } : {}),
+        ...(avatarId ? { avatarId } : {}),
         nowMs,
       });
       await this.saveState(state);
@@ -450,6 +454,7 @@ export class BiscaRoomDO extends DurableObject<WorkerEnv> {
         isCreator?: boolean;
         titleCode?: PirateTitleCode | null;
         titlesByGame?: Partial<Record<GameType, PirateTitleCode>> | null;
+        avatarId?: AvatarId | null;
         nicknameReservedByAccount?: boolean;
       };
       const uid = typeof body.uid === 'string' ? body.uid : '';
@@ -460,6 +465,7 @@ export class BiscaRoomDO extends DurableObject<WorkerEnv> {
       const isCreator = body.isCreator === true;
       const titleCode = isPirateTitleCode(body.titleCode) ? body.titleCode : null;
       const titlesByGame = sanitizeTitlesByGameInput(body.titlesByGame);
+      const avatarId = isValidAvatarId(body.avatarId) ? body.avatarId : null;
       const nicknameReservedByAccount = body.nicknameReservedByAccount === true;
       const existingToken = extractBearerToken(request.headers.get('Authorization'));
       const result = joinOrRejoinRoom({
@@ -473,6 +479,7 @@ export class BiscaRoomDO extends DurableObject<WorkerEnv> {
         isCreator,
         titleCode,
         ...(titlesByGame !== undefined ? { titlesByGame } : {}),
+        ...(avatarId ? { avatarId } : {}),
         nicknameReservedByAccount,
         nowMs,
       });
@@ -781,18 +788,25 @@ export class BiscaRoomDO extends DurableObject<WorkerEnv> {
       try {
         const accountIds = Object.values(state.verifiedAccountsByUid);
         const activeGameType = getServerGameAdapter(state.gameType).gameType;
-        const [rulesByUserId, creatorAccountIds, titlesByGameByUserId, ratingsByUserId] =
-          await Promise.all([
-            getSpecialRulesForUserIds(this.env.DB, accountIds),
-            getCreatorUserIds(this.env.DB, accountIds),
-            getLifetimeTitlesByGameForUserIds(this.env.DB, accountIds),
-            getPlayerRatingSnapshotsForUserIds(this.env.DB, accountIds, activeGameType),
-          ]);
+        const [
+          rulesByUserId,
+          creatorAccountIds,
+          titlesByGameByUserId,
+          ratingsByUserId,
+          avatarsByUserId,
+        ] = await Promise.all([
+          getSpecialRulesForUserIds(this.env.DB, accountIds),
+          getCreatorUserIds(this.env.DB, accountIds),
+          getLifetimeTitlesByGameForUserIds(this.env.DB, accountIds),
+          getPlayerRatingSnapshotsForUserIds(this.env.DB, accountIds, activeGameType),
+          getAvatarsForUserIds(this.env.DB, accountIds),
+        ]);
         const refreshed: Record<string, SpecialRuleId[]> = {};
         const refreshedCreatorUids: string[] = [];
         const refreshedTitles: Record<string, PirateTitleCode> = {};
         const refreshedTitlesByGame: Record<string, Partial<Record<GameType, PirateTitleCode>>> = {};
         const refreshedRatings: Record<string, { elo: number; gamesPlayed: number }> = {};
+        const refreshedAvatars: Record<string, AvatarId> = {};
         for (const [memberUid, accountUserId] of Object.entries(state.verifiedAccountsByUid)) {
           const rules = rulesByUserId[accountUserId];
           if (rules && rules.length > 0) {
@@ -811,20 +825,27 @@ export class BiscaRoomDO extends DurableObject<WorkerEnv> {
           if (rating) {
             refreshedRatings[memberUid] = rating;
           }
+          const avatarId = avatarsByUserId[accountUserId];
+          if (avatarId) {
+            refreshedAvatars[memberUid] = avatarId;
+          }
         }
         state.memberSpecialRulesByUid = refreshed;
         state.creatorUids = refreshedCreatorUids;
         state.playerTitlesByGameByUid = refreshedTitlesByGame;
         state.playerTitlesByUid = refreshedTitles;
         state.playerRatingsByUid = refreshedRatings;
+        state.playerAvatarsByUid = refreshedAvatars;
         state.lobbyPlayers = state.lobbyPlayers.map((p) => {
           if (p.isBot) return p;
           const nextTitle = refreshedTitles[p.id];
-          if (nextTitle) return { ...p, titleCode: nextTitle };
-          if (!p.titleCode) return p;
-          const copy = { ...p };
-          delete copy.titleCode;
-          return copy;
+          const nextAvatar = refreshedAvatars[p.id];
+          const nextPlayer = { ...p };
+          if (nextTitle) nextPlayer.titleCode = nextTitle;
+          else delete nextPlayer.titleCode;
+          if (nextAvatar) nextPlayer.avatarId = nextAvatar;
+          else delete nextPlayer.avatarId;
+          return nextPlayer;
         });
       } catch {
         // Keep existing snapshotted rules/titles if D1 is temporarily unreachable

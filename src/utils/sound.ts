@@ -938,6 +938,106 @@ class SoundEngine {
     osc.stop(now + 0.075);
   }
 
+  playBriscolaTrumpCut() {
+    const ctx = this.ensureCtx();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    // Punchy low thud when trump cuts a carico
+    const thud = ctx.createOscillator();
+    const thudGain = ctx.createGain();
+    thud.type = 'triangle';
+    thud.frequency.setValueAtTime(195, now);
+    thud.frequency.exponentialRampToValueAtTime(62, now + 0.14);
+    thudGain.gain.setValueAtTime(0.001, now);
+    thudGain.gain.linearRampToValueAtTime(0.24, now + 0.006);
+    thudGain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+    thud.connect(thudGain).connect(ctx.destination);
+    thud.start(now);
+    thud.stop(now + 0.17);
+
+    // Crisp card-slap transient
+    const noise = ctx.createBufferSource();
+    noise.buffer = this.createShortNoiseBuffer(ctx, 0.08);
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(950, now);
+    filter.Q.setValueAtTime(1.5, now);
+    const nGain = ctx.createGain();
+    nGain.gain.setValueAtTime(0.001, now);
+    nGain.gain.linearRampToValueAtTime(0.18, now + 0.004);
+    nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.075);
+    noise.connect(filter).connect(nGain).connect(ctx.destination);
+    noise.start(now);
+    noise.stop(now + 0.085);
+
+    // Subtle golden accent glint
+    const glint = ctx.createOscillator();
+    const glintGain = ctx.createGain();
+    glint.type = 'sine';
+    glint.frequency.setValueAtTime(523.25, now + 0.01);
+    glint.frequency.exponentialRampToValueAtTime(659.25, now + 0.11);
+    glintGain.gain.setValueAtTime(0.001, now + 0.01);
+    glintGain.gain.linearRampToValueAtTime(0.055, now + 0.02);
+    glintGain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+    glint.connect(glintGain).connect(ctx.destination);
+    glint.start(now + 0.01);
+    glint.stop(now + 0.17);
+  }
+
+  playBriscolaHandWin() {
+    const ctx = this.ensureCtx();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const notes = [392, 493.88, 587.33, 783.99];
+    notes.forEach((freq, idx) => {
+      const t0 = now + idx * 0.06;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, t0);
+      gain.gain.setValueAtTime(0.001, t0);
+      gain.gain.linearRampToValueAtTime(0.072, t0 + 0.014);
+      gain.gain.exponentialRampToValueAtTime(0.001, t0 + 0.24);
+      osc.connect(gain).connect(ctx.destination);
+      osc.start(t0);
+      osc.stop(t0 + 0.26);
+
+      if (idx === notes.length - 1) {
+        const harm = ctx.createOscillator();
+        const hGain = ctx.createGain();
+        harm.type = 'sine';
+        harm.frequency.setValueAtTime(freq * 1.5, t0);
+        hGain.gain.setValueAtTime(0.001, t0);
+        hGain.gain.linearRampToValueAtTime(0.028, t0 + 0.018);
+        hGain.gain.exponentialRampToValueAtTime(0.001, t0 + 0.28);
+        harm.connect(hGain).connect(ctx.destination);
+        harm.start(t0);
+        harm.stop(t0 + 0.3);
+      }
+    });
+  }
+
+  playBriscolaHandLoss() {
+    const ctx = this.ensureCtx();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const notes = [329.63, 293.66, 246.94];
+    notes.forEach((freq, idx) => {
+      const t0 = now + idx * 0.085;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, t0);
+      gain.gain.setValueAtTime(0.001, t0);
+      gain.gain.linearRampToValueAtTime(0.068, t0 + 0.016);
+      gain.gain.exponentialRampToValueAtTime(0.001, t0 + 0.24);
+      osc.connect(gain).connect(ctx.destination);
+      osc.start(t0);
+      osc.stop(t0 + 0.26);
+    });
+  }
+
   playTrickWin() {
     const ctx = this.ensureCtx();
     if (!ctx) return;

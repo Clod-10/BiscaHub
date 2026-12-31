@@ -7,8 +7,11 @@ import {
 } from '../../../src/games/elo';
 import { ALL_GAME_TYPES, isGameType, type GameType } from '../../../src/games/gameTypes';
 import {
+  AVATAR_CHANGE_MAX_PER_24H,
+  AVATAR_CHANGE_WINDOW_MS,
   INITIAL_ELO,
   isSpecialRuleId,
+  isValidAvatarId,
   LEADERBOARD_MIN_GAMES,
   LEADERBOARD_SORT_FIELDS,
   NICKNAME_CHANGE_COOLDOWN_DAYS,
@@ -16,6 +19,7 @@ import {
   normalizeNicknameKey,
   validateNickname,
   type AuthUserSummary,
+  type AvatarId,
   type BiscaStatsDetails,
   type BriscolaStatsDetails,
   type CreatorBeerLedgerResponse,
@@ -65,6 +69,8 @@ interface UserRow {
   nickname: string | null;
   nickname_key: string | null;
   nickname_changed_at: number | null;
+  avatar_id?: string | null;
+  avatar_change_timestamps?: string | null;
   created_at: number;
   updated_at: number;
 }
@@ -130,14 +136,44 @@ function resolveEffectivePeakElo(row?: Pick<GameStatsRow, 'elo' | 'peak_elo'> | 
   return Math.max(INITIAL_ELO, curElo, storedPeak);
 }
 
+function parseAvatarChangeQuota(
+  raw: string | null | undefined,
+  nowMs: number = Date.now()
+): { recent: number[]; remaining24h: number; nextAllowedAt: number | null } {
+  const cutoff = nowMs - AVATAR_CHANGE_WINDOW_MS;
+  let parsed: number[] = [];
+  if (typeof raw === 'string' && raw.trim().length > 0) {
+    try {
+      const arr = JSON.parse(raw);
+      if (Array.isArray(arr)) {
+        parsed = arr
+          .map((v) => Number(v))
+          .filter((v) => Number.isFinite(v) && v > cutoff && v <= nowMs + 60_000)
+          .sort((a, b) => a - b);
+      }
+    } catch {
+      parsed = [];
+    }
+  }
+  const remaining24h = Math.max(0, AVATAR_CHANGE_MAX_PER_24H - parsed.length);
+  const nextAllowedAt =
+    remaining24h === 0 && parsed.length > 0
+      ? parsed[0] + AVATAR_CHANGE_WINDOW_MS
+      : null;
+  return { recent: parsed, remaining24h, nextAllowedAt };
+}
+
 function toAuthUserSummary(
   row: UserRow,
   specialRules: SpecialRuleId[],
   isCreator: boolean = false,
   titleCode: PirateTitleCode | null = null,
-  titlesByGame?: Partial<Record<GameType, PirateTitleCode>>
+  titlesByGame?: Partial<Record<GameType, PirateTitleCode>>,
+  nowMs: number = Date.now()
 ): AuthUserSummary {
   const hasPerGameTitles = Boolean(titlesByGame && Object.keys(titlesByGame).length > 0);
+  const avatarId = isValidAvatarId(row.avatar_id) ? row.avatar_id : null;
+  const avatarQuota = parseAvatarChangeQuota(row.avatar_change_timestamps, nowMs);
   return {
     id: row.id,
     nickname: row.nickname,
@@ -148,6 +184,9 @@ function toAuthUserSummary(
     ...(isCreator ? { isCreator: true } : {}),
     ...(titleCode ? { titleCode } : {}),
     ...(hasPerGameTitles ? { titlesByGame } : {}),
+    ...(avatarId ? { avatarId } : {}),
+    avatarChangesRemaining24h: avatarQuota.remaining24h,
+    nextAvatarChangeAt: avatarQuota.nextAllowedAt,
     createdAt: row.created_at,
   };
 }
@@ -976,6 +1015,136 @@ export async function setUserNickname(
   };
 }
 
+export async function getAvatarsForUserIds(
+  db: D1Database,
+  userIds: readonly string[]
+): Promise<Record<string, AvatarId>> {
+  const uniqueIds = Array.from(
+    new Set(userIds.filter((id) => typeof id === 'string' && id.trim().length > 0))
+  );
+  if (uniqueIds.length === 0) return {};
+  const out: Record<string, AvatarId> = {};
+  const CHUNK_SIZE = 80;
+  try {
+    for (let i = 0; i < uniqueIds.length; i += CHUNK_SIZE) {
+      const chunk = uniqueIds.slice(i, i + CHUNK_SIZE);
+      const placeholders = chunk.map(() => '?').join(', ');
+      const res = await db
+        .prepare(`SELECT id, avatar_id FROM users WHERE id IN (${placeholders})`)
+        .bind(...chunk)
+        .all<{ id: string; avatar_id?: string | null }>();
+      for (const row of res.results ?? []) {
+        if (isValidAvatarId(row.avatar_id)) {
+          out[row.id] = row.avatar_id;
+        }
+      }
+    }
+  } catch {
+    // Graceful no-op when migration 0009 has not been applied yet
+  }
+  return out;
+}
+
+export type SetAvatarResult =
+  | { ok: true; user: AuthUserSummary }
+  | {
+      ok: false;
+      code: 'INVALID_AVATAR' | 'AVATAR_COOLDOWN' | 'NOT_FOUND' | 'MIGRATION_PENDING';
+      message: string;
+      httpStatus: number;
+      nextAllowedAt?: number;
+    };
+
+export async function setUserAvatar(
+  db: D1Database,
+  userId: string,
+  rawAvatarId: unknown,
+  nowMs: number = Date.now()
+): Promise<SetAvatarResult> {
+  let targetAvatar: AvatarId | null;
+  if (rawAvatarId === null || rawAvatarId === undefined || rawAvatarId === '') {
+    targetAvatar = null;
+  } else if (isValidAvatarId(rawAvatarId)) {
+    targetAvatar = rawAvatarId;
+  } else {
+    return {
+      ok: false,
+      code: 'INVALID_AVATAR',
+      message: 'Avatar selezionato non valido.',
+      httpStatus: 400,
+    };
+  }
+
+  const current = await db
+    .prepare('SELECT * FROM users WHERE id = ?')
+    .bind(userId)
+    .first<UserRow>();
+  if (!current) {
+    return { ok: false, code: 'NOT_FOUND', message: 'Account non trovato.', httpStatus: 404 };
+  }
+
+  const currentAvatar: AvatarId | null = isValidAvatarId(current.avatar_id)
+    ? current.avatar_id
+    : null;
+  if (currentAvatar === targetAvatar) {
+    const [{ specialRules, isCreator }, { highestTitleCode, titlesByGame }] = await Promise.all([
+      getProfileFlagsForGoogleSub(db, current.google_sub),
+      getLifetimeTitleSummaryForUserId(db, current.id),
+    ]);
+    return {
+      ok: true,
+      user: toAuthUserSummary(current, specialRules, isCreator, highestTitleCode, titlesByGame, nowMs),
+    };
+  }
+
+  const quota = parseAvatarChangeQuota(current.avatar_change_timestamps, nowMs);
+  if (quota.remaining24h <= 0) {
+    return {
+      ok: false,
+      code: 'AVATAR_COOLDOWN',
+      message: 'Hai già cambiato avatar 3 volte nelle ultime 24 ore. Riprova più tardi.',
+      httpStatus: 429,
+      ...(quota.nextAllowedAt ? { nextAllowedAt: quota.nextAllowedAt } : {}),
+    };
+  }
+
+  const nextTimestampsJson = JSON.stringify([...quota.recent, nowMs]);
+  try {
+    await db
+      .prepare(
+        'UPDATE users SET avatar_id = ?, avatar_change_timestamps = ?, updated_at = ? WHERE id = ?'
+      )
+      .bind(targetAvatar, nextTimestampsJson, nowMs, userId)
+      .run();
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (msg.toLowerCase().includes('avatar_')) {
+      return {
+        ok: false,
+        code: 'MIGRATION_PENDING',
+        message: 'Funzione avatar non ancora attiva sul database. Applica la migrazione 0009.',
+        httpStatus: 503,
+      };
+    }
+    throw err;
+  }
+
+  const updated: UserRow = {
+    ...current,
+    avatar_id: targetAvatar,
+    avatar_change_timestamps: nextTimestampsJson,
+    updated_at: nowMs,
+  };
+  const [{ specialRules, isCreator }, { highestTitleCode, titlesByGame }] = await Promise.all([
+    getProfileFlagsForGoogleSub(db, current.google_sub),
+    getLifetimeTitleSummaryForUserId(db, current.id),
+  ]);
+  return {
+    ok: true,
+    user: toAuthUserSummary(updated, specialRules, isCreator, highestTitleCode, titlesByGame, nowMs),
+  };
+}
+
 export async function deleteUserAccount(db: D1Database, userId: string): Promise<boolean> {
   const userActorKey = `user:${userId}`;
   // Atomic single-batch removal across all tables (migrations 0001..0005), including
@@ -1208,6 +1377,10 @@ export async function getPlayerProfile(
       : Promise.resolve<FriendshipStatus | undefined>(undefined),
   ]);
   const specialRules = isSelf ? fetchedRules : undefined;
+  const selfAvatarQuota = isSelf
+    ? parseAvatarChangeQuota(userRow.avatar_change_timestamps)
+    : null;
+  const profileAvatarId = isValidAvatarId(userRow.avatar_id) ? userRow.avatar_id : null;
 
   return {
     user: {
@@ -1216,6 +1389,7 @@ export async function getPlayerProfile(
       createdAt: userRow.created_at,
       ...(isCreator ? { isCreator: true } : {}),
       ...(highestTitleCode ? { titleCode: highestTitleCode } : {}),
+      ...(profileAvatarId ? { avatarId: profileAvatarId } : {}),
     },
     isSelf,
     ...(friendshipStatus ? { friendshipStatus } : {}),
@@ -1223,6 +1397,8 @@ export async function getPlayerProfile(
       ? {
           nicknameChangedAt: userRow.nickname_changed_at,
           nextNicknameChangeAt: computeNextNicknameChangeAt(userRow),
+          avatarChangesRemaining24h: selfAvatarQuota?.remaining24h ?? AVATAR_CHANGE_MAX_PER_24H,
+          nextAvatarChangeAt: selfAvatarQuota?.nextAllowedAt ?? null,
           specialRules,
         }
       : {}),
@@ -1508,7 +1684,7 @@ export async function areUsersFriends(
   return (await getFriendshipStatus(db, userIdA, userIdB)) === 'accepted';
 }
 
-export const FRIEND_ONLINE_WINDOW_MS = 150_000;
+export const FRIEND_ONLINE_WINDOW_MS = 360_000;
 
 export async function updateUserPresence(
   db: D1Database,
@@ -1568,19 +1744,44 @@ export async function getUserFriendsList(
         try {
           const res = await db
             .prepare(
-              `SELECT id, nickname, last_seen_at FROM users WHERE id IN (${placeholders}) AND nickname IS NOT NULL`
+              `SELECT id, nickname, last_seen_at, avatar_id FROM users WHERE id IN (${placeholders}) AND nickname IS NOT NULL`
             )
             .bind(...chunk)
-            .all<{ id: string; nickname: string; last_seen_at?: number | null }>();
+            .all<{
+              id: string;
+              nickname: string;
+              last_seen_at?: number | null;
+              avatar_id?: string | null;
+            }>();
           return res.results ?? [];
         } catch {
-          const res = await db
-            .prepare(
-              `SELECT id, nickname FROM users WHERE id IN (${placeholders}) AND nickname IS NOT NULL`
-            )
-            .bind(...chunk)
-            .all<{ id: string; nickname: string; last_seen_at?: number | null }>();
-          return res.results ?? [];
+          try {
+            const res = await db
+              .prepare(
+                `SELECT id, nickname, last_seen_at FROM users WHERE id IN (${placeholders}) AND nickname IS NOT NULL`
+              )
+              .bind(...chunk)
+              .all<{
+                id: string;
+                nickname: string;
+                last_seen_at?: number | null;
+                avatar_id?: string | null;
+              }>();
+            return res.results ?? [];
+          } catch {
+            const res = await db
+              .prepare(
+                `SELECT id, nickname FROM users WHERE id IN (${placeholders}) AND nickname IS NOT NULL`
+              )
+              .bind(...chunk)
+              .all<{
+                id: string;
+                nickname: string;
+                last_seen_at?: number | null;
+                avatar_id?: string | null;
+              }>();
+            return res.results ?? [];
+          }
         }
       })
     ),
@@ -1601,9 +1802,11 @@ export async function getUserFriendsList(
 
   const nicknameById = new Map<string, string>();
   const lastSeenById = new Map<string, number>();
+  const avatarById = new Map<string, AvatarId>();
   for (const u of userRowsNested.flat()) {
     if (u.nickname) nicknameById.set(u.id, u.nickname);
     lastSeenById.set(u.id, Number(u.last_seen_at) || 0);
+    if (isValidAvatarId(u.avatar_id)) avatarById.set(u.id, u.avatar_id);
   }
 
   const peaksByUser = new Map<string, number[]>();
@@ -1627,11 +1830,13 @@ export async function getUserFriendsList(
       row.status === 'accepted' &&
       lastSeenAt > 0 &&
       nowMs - lastSeenAt <= FRIEND_ONLINE_WINDOW_MS;
+    const avatarId = avatarById.get(peerId) ?? null;
     const entry: FriendEntry = {
       userId: peerId,
       nickname,
       ...(creatorIds.has(peerId) ? { isCreator: true } : {}),
       ...(titleCode ? { titleCode } : {}),
+      ...(avatarId ? { avatarId } : {}),
       sinceAt: Number(row.updated_at) || Number(row.created_at) || 0,
       ...(row.status === 'accepted' ? { isOnline } : {}),
     };

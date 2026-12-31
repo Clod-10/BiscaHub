@@ -185,6 +185,13 @@ function getColumnsForGame(gameType: GameType): SortColumnDef[] {
       title: 'Partite da solo vinte',
       render: (e) => String(e.briscola?.soloWins ?? 0),
     },
+    {
+      key: 'timesLast',
+      label: 'Sconfitte',
+      title: 'Sconfitte',
+      defaultDir: 'asc',
+      render: (e) => String(e.briscola?.timesLast ?? 0),
+    },
     ...briscolaBadgeCols,
   ];
 }

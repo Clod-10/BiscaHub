@@ -33,6 +33,7 @@ import {
 import { buildBiscaMatchPlayerStats, type PirateTitleCode } from './games/elo';
 import type {
   AbandonVerdict,
+  AvatarId,
   CreatorPublicIdentity,
   FriendsListResponse,
   HomepageCrewCardId,
@@ -65,6 +66,7 @@ import {
 import { HomepageCardFan } from './components/HomepageCardFan';
 import { HomepageLegendComet } from './components/HomepageLegendComet';
 import { PirateCompassIcon } from './components/PirateCompassIcon';
+import { PlayerAvatar } from './components/PlayerAvatar';
 import { BiscaLobby, type LobbyPlayer } from './components/BiscaLobby';
 import { ConfirmLeaveModal } from './components/table/ConfirmLeaveModal';
 import type { OnlineGameActions } from './games/bisca/BiscaTable';
@@ -381,7 +383,7 @@ export default function App() {
     if (!accountAuth.isLoggedIn || !accountAuth.user?.id || accountAuth.user.needsNickname) return;
     if (typeof document === 'undefined' || typeof window === 'undefined') return;
 
-    const PRESENCE_HEARTBEAT_MS = 105_000;
+    const PRESENCE_HEARTBEAT_MS = 300_000;
     if (!document.hidden) {
       void sendAccountPresence('online');
     }
@@ -1465,6 +1467,17 @@ export default function App() {
     return gameTitle ? { [activeHumanId]: gameTitle } : {};
   }, [isOnline, onlineRoom?.playerTitlesByUid, accountAuth.user, activeGameType, activeHumanId]);
 
+  const activePlayerAvatarsByUid = useMemo<Record<string, AvatarId>>(() => {
+    if (isOnline) {
+      return onlineRoom?.playerAvatarsByUid ?? {};
+    }
+    const avatarId =
+      accountAuth.user && !accountAuth.user.needsNickname
+        ? accountAuth.user.avatarId ?? null
+        : null;
+    return avatarId ? { [activeHumanId]: avatarId } : {};
+  }, [isOnline, onlineRoom?.playerAvatarsByUid, accountAuth.user, activeHumanId]);
+
   const lastTitleSyncKeyRef = useRef<string | null>(null);
   useEffect(() => {
     const unlockedTitle = onlineRoom?.matchEloUpdates?.[activeHumanId]?.unlockedTitleCode;
@@ -2422,9 +2435,14 @@ export default function App() {
                         ? `Profilo di ${accountAuth.user.nickname}`
                         : 'Apri il tuo profilo'
                     }
-                    className="inline-flex items-center justify-center w-8 h-8 sm:w-9 sm:h-9 rounded-lg border border-[#d4a74a]/60 bg-[#231910] text-[#f5d078] hover:bg-[#2d2115] hover:border-[#f5d078]/85 transition-colors cursor-pointer shrink-0"
+                    className="inline-flex items-center justify-center w-8 h-8 sm:w-9 sm:h-9 rounded-full overflow-hidden border border-[#d4a74a]/60 bg-[#231910] text-[#f5d078] hover:border-[#f5d078]/85 transition-colors cursor-pointer shrink-0"
                   >
-                    <User className="w-4 h-4 sm:w-[18px] sm:h-[18px]" />
+                    <PlayerAvatar
+                      avatarId={accountAuth.user.avatarId}
+                      isCreator={accountAuth.user.isCreator}
+                      size="sm"
+                      className={accountAuth.user.avatarId ? 'w-full h-full' : ''}
+                    />
                   </button>
                 </>
               ) : accountAuth.authConfig?.enabled !== false ? (
@@ -2622,19 +2640,16 @@ export default function App() {
                           : 'bg-gradient-to-r from-[#231910] via-[#1c140d] to-[#150f0a] border-[#d4a74a]/35 hover:border-[#d4a74a]/70'
                       }`}
                     >
-                      <div
-                        className={`w-10 h-10 rounded-full flex items-center justify-center shrink-0 border ${
-                          accountAuth.user.isCreator
-                            ? 'bg-[#2a1d0d] border-[#f5d078]/75 shadow-[0_0_12px_rgba(245,208,120,0.28)] text-[#f5d078]'
-                            : 'bg-[#d4a74a]/15 border-[#d4a74a]/50 text-[#f5d078]'
-                        }`}
-                      >
-                        {accountAuth.user.isCreator ? (
-                          <CreatorEmblem size="lg" />
-                        ) : (
-                          <User className="w-4 h-4" />
-                        )}
-                      </div>
+                      <PlayerAvatar
+                        avatarId={accountAuth.user.avatarId}
+                        isCreator={accountAuth.user.isCreator}
+                        size="md"
+                        className={
+                          accountAuth.user.isCreator && !accountAuth.user.avatarId
+                            ? 'border-[#f5d078]/75 shadow-[0_0_12px_rgba(245,208,120,0.28)]'
+                            : ''
+                        }
+                      />
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-1.5 min-w-0">
                           <span
@@ -2645,9 +2660,12 @@ export default function App() {
                             {accountAuth.user.nickname}
                           </span>
                           {accountAuth.user.isCreator ? (
-                            accountAuth.user.titleCode ? (
-                              <PirateTitleTag code={accountAuth.user.titleCode} size="xs" />
-                            ) : null
+                            <>
+                              {accountAuth.user.avatarId && <CreatorEmblem size="xs" />}
+                              {accountAuth.user.titleCode ? (
+                                <PirateTitleTag code={accountAuth.user.titleCode} size="xs" />
+                              ) : null}
+                            </>
                           ) : (
                             <PlayerIdentityBadge
                               titleCode={accountAuth.user.titleCode}
@@ -2880,6 +2898,7 @@ export default function App() {
           verifiedAccountsByUid={activeVerifiedAccountsByUid}
           creatorUids={activeCreatorUids}
           playerTitlesByUid={activePlayerTitlesByUid}
+          playerAvatarsByUid={activePlayerAvatarsByUid}
           onOpenPlayerProfile={(accountId) => setProfileModalUserId(accountId)}
           players={activeLobbyPlayers}
           gameType={activeGameType}
@@ -2948,6 +2967,7 @@ export default function App() {
               verifiedAccountsByUid={activeVerifiedAccountsByUid}
               creatorUids={activeCreatorUids}
               playerTitlesByUid={activePlayerTitlesByUid}
+              playerAvatarsByUid={activePlayerAvatarsByUid}
               onOpenPlayerProfile={(accountId) => setProfileModalUserId(accountId)}
               serverClockOffsetMs={serverClockOffsetMs}
               turnStartedAt={onlineRoom?.turnStartedAt ?? null}
@@ -3000,6 +3020,7 @@ export default function App() {
               verifiedAccountsByUid={activeVerifiedAccountsByUid}
               creatorUids={activeCreatorUids}
               playerTitlesByUid={activePlayerTitlesByUid}
+              playerAvatarsByUid={activePlayerAvatarsByUid}
               onOpenPlayerProfile={(accountId) => setProfileModalUserId(accountId)}
               serverClockOffsetMs={serverClockOffsetMs}
               turnStartedAt={onlineRoom?.turnStartedAt ?? null}
@@ -3053,6 +3074,7 @@ export default function App() {
               verifiedAccountsByUid={activeVerifiedAccountsByUid}
               creatorUids={activeCreatorUids}
               playerTitlesByUid={activePlayerTitlesByUid}
+              playerAvatarsByUid={activePlayerAvatarsByUid}
               onOpenPlayerProfile={(accountId) => setProfileModalUserId(accountId)}
               serverClockOffsetMs={serverClockOffsetMs}
               turnStartedAt={onlineRoom?.turnStartedAt ?? null}
@@ -3152,6 +3174,7 @@ export default function App() {
             busy={accountAuth.busy}
             onClose={() => setProfileModalUserId(null)}
             onSaveNickname={accountAuth.saveNickname}
+            onSaveAvatar={accountAuth.saveAvatar}
             onLogout={accountAuth.logout}
             onDeleteAccount={accountAuth.deleteAccount}
             onFriendsChanged={refreshFriendsList}

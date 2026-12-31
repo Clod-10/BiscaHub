@@ -34,6 +34,7 @@ export const SelfReactionBubble: React.FC<{ bubble: ActiveReactionBubble }> = ({
 export interface ReactionsDrawerProps {
   remaining: number;
   maxPerHand: number;
+  scopeLabel?: string;
   reactions?: readonly PirateQuickReaction[];
   onPick: (emoji: string, text: string) => void;
 }
@@ -41,6 +42,7 @@ export interface ReactionsDrawerProps {
 export const ReactionsDrawer: React.FC<ReactionsDrawerProps> = ({
   remaining,
   maxPerHand,
+  scopeLabel = 'questo round',
   reactions = PIRATE_QUICK_REACTIONS,
   onPick,
 }) => (
@@ -49,7 +51,7 @@ export const ReactionsDrawer: React.FC<ReactionsDrawerProps> = ({
     className="rounded-xl bg-[#1d140e] border border-[#d4a74a]/40 p-2 space-y-1.5"
   >
     <div className="text-[10px] font-mono-num text-[#cbbba0] text-center">
-      Frasi rimaste questo round:{' '}
+      Frasi rimaste {scopeLabel}:{' '}
       <strong className="text-[#f5d078]">
         {remaining}/{maxPerHand}
       </strong>
@@ -75,6 +77,7 @@ export interface ReactionsToggleButtonProps {
   locked: boolean;
   remaining: number;
   maxPerHand: number;
+  scopeLabel?: string;
   onToggle: () => void;
 }
 
@@ -83,6 +86,7 @@ export const ReactionsToggleButton: React.FC<ReactionsToggleButtonProps> = ({
   locked,
   remaining,
   maxPerHand,
+  scopeLabel = 'questo round',
   onToggle,
 }) => (
   <button
@@ -90,11 +94,11 @@ export const ReactionsToggleButton: React.FC<ReactionsToggleButtonProps> = ({
     disabled={locked}
     onClick={onToggle}
     aria-expanded={open}
-    aria-label={`Invia frase pirata (${remaining} rimaste questo round)`}
+    aria-label={`Invia frase pirata (${remaining} rimaste ${scopeLabel})`}
     title={
       locked
-        ? `Hai usato tutte le ${maxPerHand} frasi di questo round`
-        : `Invia una frase al tavolo (${remaining}/${maxPerHand} rimaste questo round)`
+        ? `Hai usato tutte le ${maxPerHand} frasi di ${scopeLabel}`
+        : `Invia una frase al tavolo (${remaining}/${maxPerHand} rimaste ${scopeLabel})`
     }
     className={`inline-flex items-center gap-1.5 px-2.5 py-2 sm:px-2.5 sm:py-2.5 rounded-xl border text-xs font-medium transition-colors shrink-0 ${
       locked

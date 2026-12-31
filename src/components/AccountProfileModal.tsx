@@ -40,16 +40,20 @@ import {
   type GameType,
 } from '../games/gameTypes';
 import {
+  AVATAR_CHANGE_MAX_PER_24H,
   LEADERBOARD_MIN_GAMES,
   NICKNAME_CHANGE_COOLDOWN_DAYS,
   NICKNAME_MAX_LENGTH,
   NICKNAME_MIN_LENGTH,
   validateNickname,
   type AuthUserSummary,
+  type AvatarId,
   type CreatorBeerLedgerResponse,
   type FriendshipStatus,
   type PlayerProfileResponse,
 } from '../services/accountProtocol';
+import { AVATAR_CATALOG } from '../data/avatars';
+import { PlayerAvatar } from './PlayerAvatar';
 import {
   AccountApiError,
   decrementCreatorBeerLedger,
@@ -85,6 +89,9 @@ export interface AccountProfileModalProps {
   onSaveNickname: (
     nickname: string
   ) => Promise<{ ok: true; user: AuthUserSummary } | { ok: false; message: string }>;
+  onSaveAvatar?: (
+    avatarId: AvatarId | null
+  ) => Promise<{ ok: true; user: AuthUserSummary } | { ok: false; message: string }>;
   onLogout: () => Promise<void>;
   onDeleteAccount: () => Promise<{ ok: true } | { ok: false; message: string }>;
   onFriendsChanged?: () => void;
@@ -119,6 +126,7 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
   busy,
   onClose,
   onSaveNickname,
+  onSaveAvatar,
   onLogout,
   onDeleteAccount,
   onFriendsChanged,
@@ -138,6 +146,10 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
   const [nickDraft, setNickDraft] = useState('');
   const [nickError, setNickError] = useState<string | null>(null);
   const [nickSuccess, setNickSuccess] = useState<string | null>(null);
+  const [avatarPickerOpen, setAvatarPickerOpen] = useState(false);
+  const [avatarSaving, setAvatarSaving] = useState(false);
+  const [avatarError, setAvatarError] = useState<string | null>(null);
+  const [avatarSuccess, setAvatarSuccess] = useState<string | null>(null);
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [checkingUpdates, setCheckingUpdates] = useState(false);
@@ -260,6 +272,10 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
       setSelectedGame(isPlayableGameType(initialGameTypeRef.current) ? initialGameTypeRef.current : 'bisca');
       setBadgeScope('online');
       setEditingNick(false);
+      setAvatarPickerOpen(false);
+      setAvatarSaving(false);
+      setAvatarError(null);
+      setAvatarSuccess(null);
       setConfirmDeleteOpen(false);
       setNickError(null);
       setNickSuccess(null);
@@ -286,6 +302,10 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
     setSelectedGame(isPlayableGameType(initialGameTypeRef.current) ? initialGameTypeRef.current : 'bisca');
     setBadgeScope('online');
     setEditingNick(false);
+    setAvatarPickerOpen(false);
+    setAvatarSaving(false);
+    setAvatarError(null);
+    setAvatarSuccess(null);
     setConfirmDeleteOpen(false);
     setNickError(null);
     setNickSuccess(null);
@@ -368,6 +388,10 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
           setConfirmUnfriend(false);
           return;
         }
+        if (avatarPickerOpen) {
+          setAvatarPickerOpen(false);
+          return;
+        }
         if (editingNick) {
           setEditingNick(false);
           return;
@@ -377,7 +401,7 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [userId, busy, ledgerOpen, beerPopupOpen, confirmDeleteOpen, confirmUnfriend, editingNick, onClose]);
+  }, [userId, busy, ledgerOpen, beerPopupOpen, confirmDeleteOpen, confirmUnfriend, avatarPickerOpen, editingNick, onClose]);
 
   const activeGameMeta = GAME_CATALOG[selectedGame];
   const isActiveGamePlayable = isPlayableGameType(selectedGame);
@@ -631,35 +655,72 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
               : 'border-white/10 bg-[#140e0a]'
           }`}
         >
-          <div className="min-w-0">
-            <div className="flex items-center gap-2 min-w-0">
-              <h2
-                id="account-profile-title"
-                className={`font-display text-xl sm:text-2xl font-bold truncate ${
-                  profile?.user.isCreator ? 'text-[#f5d078]' : 'text-[#fdf8ec]'
-                }`}
+          <div className="flex items-center gap-3 min-w-0">
+            {profile?.isSelf && !isInOnlineRoom && onSaveAvatar ? (
+              <button
+                type="button"
+                data-testid="profile-avatar-edit-btn"
+                disabled={busy || avatarSaving}
+                onClick={() => {
+                  setEditingNick(false);
+                  setConfirmDeleteOpen(false);
+                  setAvatarError(null);
+                  setAvatarSuccess(null);
+                  setAvatarPickerOpen((prev) => !prev);
+                }}
+                title="Cambia avatar"
+                aria-label="Cambia avatar"
+                className="relative shrink-0 rounded-full hover:scale-[1.04] transition-transform cursor-pointer disabled:opacity-60"
               >
-                {profile ? profile.user.nickname : 'Profilo Giocatore'}
-              </h2>
-              {profile && (
-                <PlayerIdentityBadge
+                <PlayerAvatar
+                  avatarId={profile.user.avatarId}
                   isCreator={profile.user.isCreator}
-                  titleCode={profile.user.titleCode}
-                  verified
-                  size="md"
+                  size="lg"
                 />
-              )}
-              {profile && !profile.isSelf && !profile.user.isCreator && (
-                <span className="hidden sm:inline-flex items-center px-2 py-0.5 rounded-full bg-white/5 border border-white/10 text-[10px] font-medium text-[#cbbba0] shrink-0">
-                  Profilo pubblico
+                <span
+                  aria-hidden="true"
+                  className="absolute -bottom-0.5 -right-0.5 w-5 h-5 rounded-full bg-[#2a1d0d] border border-[#f5d078]/75 text-[#f5d078] flex items-center justify-center shadow"
+                >
+                  <Edit3 className="w-2.5 h-2.5" />
                 </span>
+              </button>
+            ) : (
+              <PlayerAvatar
+                avatarId={profile?.user.avatarId}
+                isCreator={profile?.user.isCreator}
+                size="lg"
+              />
+            )}
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 min-w-0">
+                <h2
+                  id="account-profile-title"
+                  className={`font-display text-xl sm:text-2xl font-bold truncate ${
+                    profile?.user.isCreator ? 'text-[#f5d078]' : 'text-[#fdf8ec]'
+                  }`}
+                >
+                  {profile ? profile.user.nickname : 'Profilo Giocatore'}
+                </h2>
+                {profile && (
+                  <PlayerIdentityBadge
+                    isCreator={profile.user.isCreator}
+                    titleCode={profile.user.titleCode}
+                    verified
+                    size="md"
+                  />
+                )}
+                {profile && !profile.isSelf && !profile.user.isCreator && (
+                  <span className="hidden sm:inline-flex items-center px-2 py-0.5 rounded-full bg-white/5 border border-white/10 text-[10px] font-medium text-[#cbbba0] shrink-0">
+                    Profilo pubblico
+                  </span>
+                )}
+              </div>
+              {profile && (
+                <p className="text-[11px] text-[#9e8d73] mt-0.5">
+                  A bordo dal {formatItalianDate(profile.user.createdAt)}
+                </p>
               )}
             </div>
-            {profile && (
-              <p className="text-[11px] text-[#9e8d73] mt-0.5">
-                A bordo dal {formatItalianDate(profile.user.createdAt)}
-              </p>
-            )}
           </div>
           <div className="flex items-center gap-1.5 shrink-0">
             {isViewerLoggedIn && profile && !profile.isSelf && !isSelfFallback && (
@@ -768,6 +829,127 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
 
         {/* Scrollable Body */}
         <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-4 sm:py-5 space-y-5">
+          {avatarSuccess && !avatarPickerOpen && (
+            <div className="rounded-lg bg-[#0f2419] border border-[#34d399]/40 px-3 py-2 text-xs text-[#6ee7b7] flex items-center justify-between gap-2">
+              <span>{avatarSuccess}</span>
+              <button
+                type="button"
+                onClick={() => setAvatarSuccess(null)}
+                aria-label="Chiudi avviso avatar"
+                className="p-0.5 text-[#6ee7b7]/80 hover:text-white cursor-pointer shrink-0"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
+
+          {avatarPickerOpen && profile?.isSelf && !isInOnlineRoom && onSaveAvatar && (() => {
+            const remaining =
+              typeof profile.avatarChangesRemaining24h === 'number'
+                ? profile.avatarChangesRemaining24h
+                : AVATAR_CHANGE_MAX_PER_24H;
+            const currentAvatarId = profile.user.avatarId ?? null;
+            const handleSelectAvatar = async (nextId: AvatarId | null) => {
+              if (avatarSaving || busy) return;
+              if (nextId === currentAvatarId) {
+                setAvatarPickerOpen(false);
+                return;
+              }
+              if (remaining <= 0) {
+                setAvatarError('Hai già usato tutti i 3 cambi avatar delle ultime 24 ore.');
+                return;
+              }
+              setAvatarSaving(true);
+              setAvatarError(null);
+              try {
+                const res = await onSaveAvatar(nextId);
+                if (res.ok) {
+                  setAvatarPickerOpen(false);
+                  setAvatarSuccess('Avatar aggiornato.');
+                  void loadProfile(profile.user.id);
+                } else {
+                  setAvatarError(res.message);
+                }
+              } finally {
+                setAvatarSaving(false);
+              }
+            };
+            return (
+              <div
+                data-testid="profile-avatar-picker"
+                className="rounded-xl bg-[#110c09] border border-[#d4a74a]/45 p-3.5 space-y-3"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <div className="text-xs font-semibold uppercase tracking-wider text-[#f5d078]">
+                      Scegli Avatar
+                    </div>
+                    <div className="text-[11px] text-[#a6957a] mt-0.5">
+                      Cambi rimasti (24h):{' '}
+                      <span className="font-mono-num font-bold text-[#fdf8ec]">
+                        {remaining}/{AVATAR_CHANGE_MAX_PER_24H}
+                      </span>
+                      {remaining <= 0 && profile.nextAvatarChangeAt ? (
+                        <> · Prossimo dal {formatItalianDate(profile.nextAvatarChangeAt)}</>
+                      ) : null}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setAvatarPickerOpen(false)}
+                    aria-label="Chiudi scelta avatar"
+                    className="p-1.5 rounded-lg text-[#cbbba0] hover:text-white hover:bg-white/10 cursor-pointer shrink-0"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+
+                {avatarError && (
+                  <div className="rounded-lg bg-[#2a1212] border border-[#f87171]/40 px-3 py-1.5 text-xs text-[#fca5a5]">
+                    {avatarError}
+                  </div>
+                )}
+
+                <div className="grid grid-cols-3 sm:grid-cols-5 gap-2">
+                  <button
+                    type="button"
+                    disabled={avatarSaving || busy || (remaining <= 0 && currentAvatarId !== null)}
+                    onClick={() => void handleSelectAvatar(null)}
+                    className={`flex flex-col items-center gap-1.5 p-2 rounded-xl border text-center transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
+                      currentAvatarId === null
+                        ? 'border-[#f5d078] bg-[#2a1d0d] ring-1 ring-[#f5d078]/60 text-[#f5d078]'
+                        : 'border-white/10 bg-[#19120d] text-[#cbbba0] hover:border-[#d4a74a]/45 hover:text-[#fdf8ec]'
+                    }`}
+                  >
+                    <PlayerAvatar avatarId={null} isCreator={profile.user.isCreator} size="md" />
+                    <span className="text-[10px] font-medium leading-tight">Predefinito</span>
+                  </button>
+                  {AVATAR_CATALOG.map((opt) => {
+                    const active = currentAvatarId === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        disabled={avatarSaving || busy || (remaining <= 0 && !active)}
+                        onClick={() => void handleSelectAvatar(opt.id)}
+                        className={`flex flex-col items-center gap-1.5 p-2 rounded-xl border text-center transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
+                          active
+                            ? 'border-[#f5d078] bg-[#2a1d0d] ring-1 ring-[#f5d078]/60 text-[#f5d078]'
+                            : 'border-white/10 bg-[#19120d] text-[#cbbba0] hover:border-[#d4a74a]/45 hover:text-[#fdf8ec]'
+                        }`}
+                      >
+                        <PlayerAvatar avatarId={opt.id} size="md" />
+                        <span className="text-[10px] font-medium leading-tight line-clamp-2">
+                          {opt.label}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            );
+          })()}
+
           {friendError && (
             <div
               role="alert"
@@ -1557,7 +1739,7 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({
 
                   {isInOnlineRoom && (
                     <div className="rounded-lg bg-[#231910] border border-[#d4a74a]/30 px-3 py-2 text-[11px] text-[#e7c97f]">
-                      Esci dalla stanza online per cambiare username, disconnetterti o eliminare l’account.
+                      Esci dalla stanza online per cambiare avatar, username, disconnetterti o eliminare l’account.
                     </div>
                   )}
 

@@ -352,6 +352,7 @@ interface PirateCardProps {
   flipOnReveal?: boolean;
   parrotFled?: boolean;
   highlight?: 'playable' | 'winner' | 'selected' | 'dimmed' | 'none';
+  goldenBorder?: boolean;
   badgeText?: string;
   onClick?: () => void;
   onSwipePlay?: () => void;
@@ -368,6 +369,7 @@ export const PirateCard: React.FC<PirateCardProps> = React.memo(({
   flipOnReveal = false,
   parrotFled = false,
   highlight = 'none',
+  goldenBorder = false,
   badgeText,
   onClick,
   onSwipePlay,
@@ -552,13 +554,19 @@ export const PirateCard: React.FC<PirateCardProps> = React.memo(({
   const ringClass =
     highlight === 'winner'
       ? 'ring-2 ring-[#eab308] shadow-[0_0_24px_rgba(234,179,8,0.45)]'
-      : highlight === 'playable'
-        ? 'ring-2 ring-[#d4a74a]/80 hover:-translate-y-2 hover:ring-[#f5d078] cursor-pointer'
-        : highlight === 'selected'
-          ? 'ring-2 ring-[#f5d078] -translate-y-3.5 shadow-[0_12px_28px_rgba(245,208,120,0.35)] cursor-pointer'
-          : highlight === 'dimmed'
-            ? 'opacity-45 grayscale-[30%] cursor-not-allowed'
-            : '';
+      : goldenBorder
+        ? highlight === 'selected'
+          ? 'ring-[2.5px] ring-[#fbbf24] border-[#fde047] -translate-y-3.5 shadow-[0_12px_28px_rgba(250,204,21,0.55)] cursor-pointer'
+          : highlight === 'playable'
+            ? 'ring-[2.5px] ring-[#fbbf24] border-[#fde047] shadow-[0_0_16px_rgba(251,191,36,0.55)] hover:-translate-y-2 hover:ring-[#fde047] cursor-pointer'
+            : 'ring-[2.5px] ring-[#fbbf24] border-[#fde047] shadow-[0_0_16px_rgba(251,191,36,0.55)]'
+        : highlight === 'playable'
+          ? 'ring-2 ring-[#d4a74a]/80 hover:-translate-y-2 hover:ring-[#f5d078] cursor-pointer'
+          : highlight === 'selected'
+            ? 'ring-2 ring-[#f5d078] -translate-y-3.5 shadow-[0_12px_28px_rgba(245,208,120,0.35)] cursor-pointer'
+            : highlight === 'dimmed'
+              ? 'opacity-45 grayscale-[30%] cursor-not-allowed'
+              : '';
 
   const flipAnimClass =
     flipOnReveal || flipAnimNonce > 0 ? 'animate-card-3d-flip' : '';

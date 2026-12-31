@@ -109,6 +109,7 @@ export default {
       let verifiedSpecialRules: string[] | undefined;
       let verifiedIsCreator = false;
       let verifiedTitlesByGame: Record<string, string> | undefined;
+      let verifiedAvatarId: string | null = null;
 
       if (env.DB) {
         try {
@@ -120,6 +121,7 @@ export default {
             verifiedSpecialRules = authUser.specialRules;
             verifiedIsCreator = authUser.isCreator === true;
             verifiedTitlesByGame = { ...(authUser.titlesByGame ?? {}) };
+            verifiedAvatarId = authUser.avatarId ?? null;
           } else {
             const candidateName = sanitizePlayerName(
               typeof body.hostName === 'string' ? body.hostName : '',
@@ -158,6 +160,7 @@ export default {
           : {}),
         ...(verifiedIsCreator ? { isCreator: true } : {}),
         ...(verifiedTitlesByGame !== undefined ? { titlesByGame: verifiedTitlesByGame } : {}),
+        ...(verifiedAvatarId ? { avatarId: verifiedAvatarId } : {}),
       };
 
       for (let attempt = 0; attempt < 6; attempt++) {
@@ -255,6 +258,7 @@ export default {
       let verifiedSpecialRules: string[] | undefined;
       let verifiedIsCreator = false;
       let verifiedTitlesByGame: Record<string, string> | undefined;
+      let verifiedAvatarId: string | null = null;
       let nicknameReservedByAccount = false;
 
       if (env.DB) {
@@ -267,6 +271,7 @@ export default {
             verifiedSpecialRules = authUser.specialRules;
             verifiedIsCreator = authUser.isCreator === true;
             verifiedTitlesByGame = { ...(authUser.titlesByGame ?? {}) };
+            verifiedAvatarId = authUser.avatarId ?? null;
           } else {
             // Always verify against D1 regardless of Authorization header; the Durable Object
             // enforces this strictly for new joins while still permitting verified seat rejoins.
@@ -294,6 +299,7 @@ export default {
           : {}),
         ...(verifiedIsCreator ? { isCreator: true } : {}),
         ...(verifiedTitlesByGame !== undefined ? { titlesByGame: verifiedTitlesByGame } : {}),
+        ...(verifiedAvatarId ? { avatarId: verifiedAvatarId } : {}),
         ...(nicknameReservedByAccount ? { nicknameReservedByAccount: true } : {}),
       });
 

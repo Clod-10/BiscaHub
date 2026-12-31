@@ -733,6 +733,7 @@ export const TRESSETTE_QUICK_REACTIONS: readonly PirateQuickReaction[] = [
 
 export const BRISCOLA_QUICK_REACTIONS: readonly PirateQuickReaction[] = [
   { emoji: '💰', text: 'Carica!' },
+  { emoji: '🪶', text: 'Liscia!' },
   { emoji: '📢', text: 'Chiamo!' },
   { emoji: '💥', text: 'Fallo cascà!' },
   { emoji: '😊', text: 'Godo!' },

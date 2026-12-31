@@ -15,6 +15,7 @@ import {
   respondFriendRequest,
 } from '../services/accountService';
 import { PlayerIdentityBadge } from './VerifiedAccountBadge';
+import { PlayerAvatar } from './PlayerAvatar';
 import { OnlineStatusDot } from './table/SeatStatusBadges';
 
 export interface FriendsModalProps {
@@ -211,6 +212,7 @@ export const FriendsModal: React.FC<FriendsModalProps> = ({
                         onClick={() => onSelectPlayer(req.userId)}
                         className="flex items-center gap-1.5 min-w-0 text-left hover:underline cursor-pointer"
                       >
+                        <PlayerAvatar avatarId={req.avatarId} size="xs" hideFallback />
                         <span className="text-xs font-semibold text-[#fdf8ec] truncate">
                           {req.nickname}
                         </span>
@@ -270,6 +272,7 @@ export const FriendsModal: React.FC<FriendsModalProps> = ({
                         className="flex items-center gap-1.5 min-w-0 flex-1 text-left hover:text-[#f5d078] transition-colors cursor-pointer"
                       >
                         <OnlineStatusDot isOnline={Boolean(friend.isOnline)} />
+                        <PlayerAvatar avatarId={friend.avatarId} size="xs" hideFallback />
                         <span className="text-xs font-semibold text-[#fdf8ec] truncate">
                           {friend.nickname}
                         </span>
@@ -337,6 +340,7 @@ export const FriendsModal: React.FC<FriendsModalProps> = ({
                         className="flex items-center gap-1.5 min-w-0 text-left cursor-pointer"
                       >
                         <Clock className="w-3 h-3 text-[#9e8d73] shrink-0" />
+                        <PlayerAvatar avatarId={req.avatarId} size="xs" hideFallback />
                         <span className="text-xs text-[#d6cbb8] truncate">{req.nickname}</span>
                         <PlayerIdentityBadge
                           isCreator={req.isCreator}

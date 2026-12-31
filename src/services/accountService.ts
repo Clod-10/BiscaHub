@@ -4,10 +4,12 @@ import { isGameType, type GameType } from '../games/gameTypes';
 import { getNativeFcmPushToken } from '../utils/notifications';
 import {
   isSpecialRuleId,
+  isValidAvatarId,
   type AuthConfigResponse,
   type AuthMeResponse,
   type AuthSessionResponse,
   type AuthUserSummary,
+  type AvatarId,
   type CreatorBeerLedgerResponse,
   type CreatorBeerTriggerResponse,
   type FriendActionResponse,
@@ -139,6 +141,13 @@ function sanitizeCachedUser(raw: unknown): AuthUserSummary | null {
       typeof obj.nextNicknameChangeAt === 'number' ? obj.nextNicknameChangeAt : null,
     needsNickname: Boolean(obj.needsNickname ?? !nickname),
     specialRules,
+    ...(isValidAvatarId(obj.avatarId) ? { avatarId: obj.avatarId } : {}),
+    ...(typeof obj.avatarChangesRemaining24h === 'number'
+      ? { avatarChangesRemaining24h: obj.avatarChangesRemaining24h }
+      : {}),
+    ...(typeof obj.nextAvatarChangeAt === 'number'
+      ? { nextAvatarChangeAt: obj.nextAvatarChangeAt }
+      : {}),
     ...(obj.isCreator === true ? { isCreator: true } : {}),
     ...(isPirateTitleCode(obj.titleCode) ? { titleCode: obj.titleCode } : {}),
     ...(titlesByGame ? { titlesByGame } : {}),
@@ -351,6 +360,15 @@ export async function updateAccountNickname(nickname: string): Promise<AuthUserS
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ nickname }),
+  });
+  return res.user;
+}
+
+export async function updateAccountAvatar(avatarId: AvatarId | null): Promise<AuthUserSummary> {
+  const res = await accountFetchJson<{ user: AuthUserSummary }>('/api/me/avatar', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ avatarId }),
   });
   return res.user;
 }

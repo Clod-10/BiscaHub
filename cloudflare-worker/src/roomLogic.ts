@@ -15,7 +15,9 @@ import {
   RANKED_SOLO_MIN_BOTS,
   getBotDifficultyElo,
   isSpecialRuleId,
+  isValidAvatarId,
   type AbandonVerdict,
+  type AvatarId,
   type SpecialRuleId,
 } from '../../src/services/accountProtocol';
 import { MAX_REACTIONS_PER_ROUND } from '../../src/utils/handHelpers';
@@ -132,6 +134,8 @@ export interface ServerRoomState {
   creatorUids?: string[];
   /** Room uid -> permanent One Piece pirate title code for the active room gameType (purely cosmetic). */
   playerTitlesByUid?: Record<string, PirateTitleCode>;
+  /** Room uid -> cosmetic pirate avatar ID (verified server-side). */
+  playerAvatarsByUid?: Record<string, AvatarId>;
   /** Server-private map of room uid -> independent pirate titles per gameType (used when switching gameType in lobby). */
   playerTitlesByGameByUid?: Record<string, Partial<Record<GameType, PirateTitleCode>>>;
   /** Server-private snapshot of active per-profile special rules by room uid. */
@@ -365,6 +369,7 @@ export function createInitialRoomState(params: {
   isCreator?: boolean;
   titleCode?: PirateTitleCode | null;
   titlesByGame?: Partial<Record<GameType, PirateTitleCode>> | null;
+  avatarId?: AvatarId | null;
   nowMs?: number;
 }): { state: ServerRoomState; sessionToken: string } {
   const nowMs = params.nowMs ?? Date.now();
@@ -386,6 +391,8 @@ export function createInitialRoomState(params: {
     ? resolveVerifiedTitlesByGame(params.titlesByGame, params.titleCode, adapter.gameType)
     : undefined;
   const verifiedTitleCode = verifiedTitlesMap?.[adapter.gameType];
+  const verifiedAvatarId =
+    verifiedAccountId && isValidAvatarId(params.avatarId) ? params.avatarId : undefined;
 
   const state: ServerRoomState = {
     roomCode: params.roomCode,
@@ -402,12 +409,14 @@ export function createInitialRoomState(params: {
         ...(verifiedAccountId ? { accountUserId: verifiedAccountId } : {}),
         ...(verifiedCreator ? { isCreator: true } : {}),
         ...(verifiedTitleCode ? { titleCode: verifiedTitleCode } : {}),
+        ...(verifiedAvatarId ? { avatarId: verifiedAvatarId } : {}),
       },
     ],
     verifiedAccountsByUid: verifiedAccountId ? { [params.hostUid]: verifiedAccountId } : {},
     creatorUids: verifiedCreator ? [params.hostUid] : [],
     playerTitlesByUid: verifiedTitleCode ? { [params.hostUid]: verifiedTitleCode } : {},
     playerTitlesByGameByUid: verifiedTitlesMap ? { [params.hostUid]: verifiedTitlesMap } : {},
+    playerAvatarsByUid: verifiedAvatarId ? { [params.hostUid]: verifiedAvatarId } : {},
     memberSpecialRulesByUid:
       verifiedAccountId && cleanSpecialRules.length > 0
         ? { [params.hostUid]: cleanSpecialRules }
@@ -477,6 +486,7 @@ export function joinOrRejoinRoom(params: {
   isCreator?: boolean;
   titleCode?: PirateTitleCode | null;
   titlesByGame?: Partial<Record<GameType, PirateTitleCode>> | null;
+  avatarId?: AvatarId | null;
   nicknameReservedByAccount?: boolean;
   nowMs?: number;
 }): { ok: true; state: ServerRoomState; sessionToken: string } | RoomActionFailure {
@@ -493,6 +503,8 @@ export function joinOrRejoinRoom(params: {
     ? resolveVerifiedTitlesByGame(params.titlesByGame, params.titleCode, activeGameType)
     : undefined;
   const verifiedTitleCode = verifiedTitlesMap?.[activeGameType];
+  const verifiedAvatarId =
+    verifiedAccountId && isValidAvatarId(params.avatarId) ? params.avatarId : undefined;
   if (!state) {
     return {
       ok: false,
@@ -617,6 +629,13 @@ export function joinOrRejoinRoom(params: {
         ...(state.playerTitlesByGameByUid ?? {}),
         [uid]: verifiedTitlesMap ?? {},
       };
+      const nextAvatars = { ...(state.playerAvatarsByUid ?? {}) };
+      if (verifiedAvatarId) {
+        nextAvatars[uid] = verifiedAvatarId;
+      } else {
+        delete nextAvatars[uid];
+      }
+      state.playerAvatarsByUid = nextAvatars;
       state.lobbyPlayers = state.lobbyPlayers.map((p) => {
         if (p.id !== uid || p.isBot) return p;
         const nextPlayer: LobbyPlayer = { ...p, accountUserId: verifiedAccountId };
@@ -624,6 +643,8 @@ export function joinOrRejoinRoom(params: {
         else delete nextPlayer.isCreator;
         if (verifiedTitleCode) nextPlayer.titleCode = verifiedTitleCode;
         else delete nextPlayer.titleCode;
+        if (verifiedAvatarId) nextPlayer.avatarId = verifiedAvatarId;
+        else delete nextPlayer.avatarId;
         return nextPlayer;
       });
       if (cleanSpecialRules.length > 0) {
@@ -706,6 +727,7 @@ export function joinOrRejoinRoom(params: {
       ...(verifiedAccountId ? { accountUserId: verifiedAccountId } : {}),
       ...(verifiedCreator ? { isCreator: true } : {}),
       ...(verifiedTitleCode ? { titleCode: verifiedTitleCode } : {}),
+      ...(verifiedAvatarId ? { avatarId: verifiedAvatarId } : {}),
     },
   ];
   if (verifiedAccountId) {
@@ -727,6 +749,12 @@ export function joinOrRejoinRoom(params: {
       state.playerTitlesByUid = {
         ...(state.playerTitlesByUid ?? {}),
         [uid]: verifiedTitleCode,
+      };
+    }
+    if (verifiedAvatarId) {
+      state.playerAvatarsByUid = {
+        ...(state.playerAvatarsByUid ?? {}),
+        [uid]: verifiedAvatarId,
       };
     }
     if (cleanSpecialRules.length > 0) {
@@ -1102,6 +1130,9 @@ export function applyClientAction(params: {
         if (state.playerTitlesByGameByUid) {
           delete state.playerTitlesByGameByUid[targetId];
         }
+        if (state.playerAvatarsByUid) {
+          delete state.playerAvatarsByUid[targetId];
+        }
         if (state.memberSpecialRulesByUid) {
           delete state.memberSpecialRulesByUid[targetId];
         }
@@ -1340,6 +1371,9 @@ export function applyClientAction(params: {
       if (state.playerTitlesByGameByUid) {
         delete state.playerTitlesByGameByUid[uid];
       }
+      if (state.playerAvatarsByUid) {
+        delete state.playerAvatarsByUid[uid];
+      }
       if (state.memberSpecialRulesByUid) {
         delete state.memberSpecialRulesByUid[uid];
       }
@@ -1505,11 +1539,14 @@ export function applyClientAction(params: {
         }
         const counts = state.reactionCountsByUid ?? {};
         const used = counts[uid] ?? 0;
-        if (used >= MAX_REACTIONS_PER_ROUND) {
+        const maxReactions = adapter.maxReactionsPerScope ?? MAX_REACTIONS_PER_ROUND;
+        if (used >= maxReactions) {
+          const scopeText =
+            adapter.gameType === 'briscola_chiamata' ? 'questa presa' : 'questo round';
           return {
             ok: false,
             code: 'COOLDOWN',
-            message: `Hai già usato tutte le ${MAX_REACTIONS_PER_ROUND} frasi di questo round.`,
+            message: `Hai già usato tutte le ${maxReactions} frasi di ${scopeText}.`,
           };
         }
         state.reactionCountsByUid = {
@@ -2131,6 +2168,9 @@ export function buildClientRoomSnapshot(
       : {}),
     ...(state.playerTitlesByUid && Object.keys(state.playerTitlesByUid).length > 0
       ? { playerTitlesByUid: { ...state.playerTitlesByUid } }
+      : {}),
+    ...(state.playerAvatarsByUid && Object.keys(state.playerAvatarsByUid).length > 0
+      ? { playerAvatarsByUid: { ...state.playerAvatarsByUid } }
       : {}),
     ...(state.status === 'PLAYING' && state.matchRanked ? { isRankedMatch: true } : {}),
     ...(soloAbandonEloLoss !== undefined ? { soloAbandonEloLoss } : {}),

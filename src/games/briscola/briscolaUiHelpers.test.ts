@@ -17,14 +17,18 @@ import {
   formatBriscolaSignedScore,
   getBriscolaAuctionQuickRaises,
   getBriscolaAuctionSeatStatus,
+  getBriscolaDefenderTargetPoints,
   getBriscolaDesktopHandLayout,
+  getBriscolaHandOutcomeForViewer,
   getBriscolaOpponentDesktopOverlapClass,
   getBriscolaOpponentMobileOverlapClass,
   getBriscolaScoreTextClass,
   getBriscolaScoreTone,
   getBriscolaTrickTimings,
+  getBriscolaViewerRoleTarget,
   getNextBriscolaSortMode,
   getPreferredBriscolaCallSuit,
+  isBriscolaCaricoTrumpCut,
   resolveBriscolaPremoveConfirmationTransition,
   resolveBriscolaTableKeyAction,
   sortBriscolaDisplayHand,
@@ -331,6 +335,211 @@ describe('briscolaUiHelpers — trick timings, premove, keyboard, and hand summa
         [4, 'p0'],
         [5, 'p4'],
       ]
+    );
+  });
+
+  it('handles keyboard shortcuts in AUCTION and CALL_CARD phases', () => {
+    const base = {
+      modalBlocked: false,
+      canPlayOrPremove: false,
+      interactiveCardIds: [] as string[],
+      selectedCardId: null,
+      reactionsOpen: false,
+    };
+
+    assert.deepEqual(
+      resolveBriscolaTableKeyAction({ ...base, key: 'ArrowUp', isHumanTurnAuction: true }),
+      { type: 'auction_step_bid', delta: 1 }
+    );
+    assert.deepEqual(
+      resolveBriscolaTableKeyAction({ ...base, key: '-', isHumanTurnAuction: true }),
+      { type: 'auction_step_bid', delta: -1 }
+    );
+    assert.deepEqual(
+      resolveBriscolaTableKeyAction({ ...base, key: 'PageUp', isHumanTurnAuction: true }),
+      { type: 'auction_step_bid', delta: 5 }
+    );
+    assert.deepEqual(
+      resolveBriscolaTableKeyAction({ ...base, key: 'Enter', isHumanTurnAuction: true }),
+      { type: 'auction_submit_bid' }
+    );
+    assert.deepEqual(
+      resolveBriscolaTableKeyAction({
+        ...base,
+        key: 'f',
+        isHumanTurnAuction: true,
+        canHumanPassAuction: true,
+      }),
+      { type: 'auction_pass' }
+    );
+    assert.deepEqual(
+      resolveBriscolaTableKeyAction({
+        ...base,
+        key: 'f',
+        isHumanTurnAuction: true,
+        canHumanPassAuction: false,
+      }),
+      { type: 'noop' }
+    );
+
+    assert.deepEqual(
+      resolveBriscolaTableKeyAction({ ...base, key: 'ArrowDown', isHumanTurnCallCard: true }),
+      { type: 'call_cycle_suit', delta: 1 }
+    );
+    assert.deepEqual(
+      resolveBriscolaTableKeyAction({ ...base, key: 'ArrowLeft', isHumanTurnCallCard: true }),
+      { type: 'call_cycle_rank', delta: -1 }
+    );
+    assert.deepEqual(
+      resolveBriscolaTableKeyAction({
+        ...base,
+        key: 'Enter',
+        isHumanTurnCallCard: true,
+        canConfirmCallCard: true,
+      }),
+      { type: 'call_confirm' }
+    );
+  });
+
+  it('computes viewer-scoped target points and outcome strictly anti-cheat safe', () => {
+    assert.equal(getBriscolaDefenderTargetPoints(61), 60);
+    assert.equal(getBriscolaDefenderTargetPoints(75), 46);
+    assert.equal(getBriscolaDefenderTargetPoints(120), 1);
+
+    const livePts = {
+      pointsByPlayerId: { p0: 25, p1: 15, p2: 20, p3: 10, p4: 0 },
+      callerPoints: 25,
+      callerTeamPoints: null as number | null,
+      defenderTeamPoints: null as number | null,
+    };
+
+    // Pre-reveal: non-solo caller sees only own points (no partner leak)
+    const callerPre = getBriscolaViewerRoleTarget({
+      viewerId: 'p0',
+      callerId: 'p0',
+      partnerId: 'p1',
+      isSoloCall: false,
+      partnerRevealed: false,
+      auctionBid: 75,
+      showLivePoints: true,
+      publicLivePoints: livePts,
+    });
+    assert.equal(callerPre.roleSide, 'caller_team');
+    assert.equal(callerPre.targetPoints, 75);
+    assert.equal(callerPre.knownPoints, 25);
+    assert.equal(callerPre.status, 'pending');
+
+    // Pre-reveal: secret partner knows own + caller points
+    const partnerPre = getBriscolaViewerRoleTarget({
+      viewerId: 'p1',
+      callerId: 'p0',
+      partnerId: 'p1',
+      isSoloCall: false,
+      partnerRevealed: false,
+      auctionBid: 75,
+      showLivePoints: true,
+      publicLivePoints: livePts,
+    });
+    assert.equal(partnerPre.roleSide, 'caller_team');
+    assert.equal(partnerPre.targetPoints, 75);
+    assert.equal(partnerPre.knownPoints, 40);
+    assert.equal(partnerPre.status, 'pending');
+
+    // Post-reveal: defender team reached target (46 pts vs 46) while caller failed
+    const liveRevealed = {
+      ...livePts,
+      callerTeamPoints: 40,
+      defenderTeamPoints: 50,
+    };
+    const defPost = getBriscolaViewerRoleTarget({
+      viewerId: 'p2',
+      callerId: 'p0',
+      partnerId: 'p1',
+      isSoloCall: false,
+      partnerRevealed: true,
+      auctionBid: 75,
+      showLivePoints: true,
+      publicLivePoints: liveRevealed,
+    });
+    assert.equal(defPost.roleSide, 'defender_team');
+    assert.equal(defPost.targetPoints, 46);
+    assert.equal(defPost.knownPoints, 50);
+    assert.equal(defPost.status, 'reached');
+
+    const callerPost = getBriscolaViewerRoleTarget({
+      viewerId: 'p0',
+      callerId: 'p0',
+      partnerId: 'p1',
+      isSoloCall: false,
+      partnerRevealed: true,
+      auctionBid: 75,
+      showLivePoints: true,
+      publicLivePoints: liveRevealed,
+    });
+    assert.equal(callerPost.status, 'failed');
+
+    // Summary outcome perspective
+    const entry = {
+      callerId: 'p0',
+      partnerId: 'p1',
+      isSoloCall: false,
+      auctionBid: 75,
+      callerTeamPoints: 60,
+      defenderTeamPoints: 60,
+      callerTeamWon: false,
+    };
+    const outDef = getBriscolaHandOutcomeForViewer(entry, 'p2');
+    assert.equal(outDef.isCallerTeam, false);
+    assert.equal(outDef.viewerWon, true);
+    assert.equal(outDef.teamPoints, 60);
+    assert.equal(outDef.targetPoints, 46);
+    assert.equal(outDef.headline, 'Difesa riuscita!');
+
+    const outCaller = getBriscolaHandOutcomeForViewer(entry, 'p0');
+    assert.equal(outCaller.isCallerTeam, true);
+    assert.equal(outCaller.viewerWon, false);
+    assert.equal(outCaller.targetPoints, 75);
+    assert.equal(outCaller.headline, 'Chiamata fallita!');
+  });
+
+  it('detects trump cuts over carichi accurately', () => {
+    assert.equal(
+      isBriscolaCaricoTrumpCut(
+        [{ playerId: 'p0', card: card('coppe', 1) }],
+        card('bastoni', 2),
+        'bastoni'
+      ),
+      true
+    );
+    // Not a cut if lead suit IS trump
+    assert.equal(
+      isBriscolaCaricoTrumpCut(
+        [{ playerId: 'p0', card: card('bastoni', 1) }],
+        card('bastoni', 3),
+        'bastoni'
+      ),
+      false
+    );
+    // Not a cut if no carico on table
+    assert.equal(
+      isBriscolaCaricoTrumpCut(
+        [{ playerId: 'p0', card: card('coppe', 10) }],
+        card('bastoni', 2),
+        'bastoni'
+      ),
+      false
+    );
+    // Not a cut if a higher trump already beats it
+    assert.equal(
+      isBriscolaCaricoTrumpCut(
+        [
+          { playerId: 'p0', card: card('coppe', 1) },
+          { playerId: 'p1', card: card('bastoni', 3) },
+        ],
+        card('bastoni', 2),
+        'bastoni'
+      ),
+      false
     );
   });
 });

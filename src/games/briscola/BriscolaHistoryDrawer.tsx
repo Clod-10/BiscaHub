@@ -7,6 +7,7 @@ import {
   formatBriscolaCardFullLabel,
   formatBriscolaRoleLabel,
   formatBriscolaSignedScore,
+  getBriscolaHandOutcomeForViewer,
   getBriscolaScoreTextClass,
   getBriscolaScoreTone,
 } from './briscolaUiHelpers';
@@ -16,10 +17,11 @@ interface BriscolaHistoryDrawerProps {
   onClose: () => void;
   history: BriscolaHandHistoryEntry[];
   targetScore: number;
+  humanId?: string;
 }
 
 export const BriscolaHistoryDrawer: React.FC<BriscolaHistoryDrawerProps> = React.memo(
-  ({ isOpen, onClose, history, targetScore }) => {
+  ({ isOpen, onClose, history, targetScore, humanId }) => {
     useEffect(() => {
       if (!isOpen) return;
       const onKeyDown = (e: KeyboardEvent) => {
@@ -80,6 +82,7 @@ export const BriscolaHistoryDrawer: React.FC<BriscolaHistoryDrawerProps> = React
                     : null;
                 const isCappotto120 =
                   entry.callerTeamPoints === 120 || entry.defenderTeamPoints === 120;
+                const viewerOutcome = getBriscolaHandOutcomeForViewer(entry, humanId);
 
                 return (
                   <div
@@ -103,19 +106,21 @@ export const BriscolaHistoryDrawer: React.FC<BriscolaHistoryDrawerProps> = React
 
                     <div
                       className={`rounded-lg border px-2.5 py-1.5 text-[11px] space-y-0.5 ${
-                        entry.callerTeamWon
+                        viewerOutcome.viewerWon
                           ? 'bg-[#0f2419] border-[#34d399]/50 text-[#6ee7b7]'
                           : 'bg-[#281312] border-[#f87171]/45 text-[#fecaca]'
                       }`}
                     >
                       <div className="flex flex-wrap items-center justify-between gap-1">
                         <strong>
-                          {entry.callerTeamWon ? 'Chiamata riuscita!' : 'Chiamata fallita!'}
+                          {viewerOutcome.headline}
                           {isCappotto120 ? ' · Cappotto' : ''}
                         </strong>
                         <span className="font-semibold">
-                          <span className="font-mono-num">{entry.callerTeamPoints}</span> vs{' '}
-                          <span className="font-mono-num">{entry.defenderTeamPoints}</span> pt
+                          <span className="font-mono-num">
+                            {viewerOutcome.teamPoints}/{viewerOutcome.targetPoints}
+                          </span>{' '}
+                          pt
                         </span>
                       </div>
                       <div className="text-[10.5px] opacity-90">

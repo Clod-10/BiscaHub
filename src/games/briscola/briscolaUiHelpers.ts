@@ -10,9 +10,11 @@ import type { CardInstance, EngineRank, EngineSuit } from '../bisca/biscaEngine'
 import {
   BRISCOLA_MAX_BID,
   BRISCOLA_MIN_BID,
+  BRISCOLA_TOTAL_HAND_POINTS,
   getBriscolaAuctionBidBounds,
   getBriscolaTrickPoints,
   playBriscolaCard,
+  resolveBriscolaTrickWinner,
   setBriscolaPremove,
   sortBriscolaHand,
   type BriscolaAuctionState,
@@ -414,6 +416,12 @@ export function resolveBriscolaPremoveConfirmationTransition(params: {
 export type BriscolaKeyAction =
   | { type: 'select_card'; cardId: string | null }
   | { type: 'confirm_card'; cardId: string }
+  | { type: 'auction_step_bid'; delta: number }
+  | { type: 'auction_submit_bid' }
+  | { type: 'auction_pass' }
+  | { type: 'call_cycle_suit'; delta: -1 | 1 }
+  | { type: 'call_cycle_rank'; delta: -1 | 1 }
+  | { type: 'call_confirm' }
   | { type: 'close_reactions' }
   | { type: 'noop' };
 
@@ -430,6 +438,10 @@ export function resolveBriscolaTableKeyAction(params: {
   interactiveCardIds: readonly string[];
   selectedCardId: string | null;
   reactionsOpen: boolean;
+  isHumanTurnAuction?: boolean;
+  canHumanPassAuction?: boolean;
+  isHumanTurnCallCard?: boolean;
+  canConfirmCallCard?: boolean;
 }): BriscolaKeyAction {
   const {
     key,
@@ -444,6 +456,10 @@ export function resolveBriscolaTableKeyAction(params: {
     interactiveCardIds,
     selectedCardId,
     reactionsOpen,
+    isHumanTurnAuction = false,
+    canHumanPassAuction = false,
+    isHumanTurnCallCard = false,
+    canConfirmCallCard = false,
   } = params;
 
   if (repeat || metaKey || ctrlKey || altKey || modalBlocked) {
@@ -456,6 +472,45 @@ export function resolveBriscolaTableKeyAction(params: {
   }
   if ((tag === 'BUTTON' || tag === 'A') && (key === 'Enter' || key === ' ')) {
     return { type: 'noop' };
+  }
+
+  if (isHumanTurnAuction) {
+    if (key === 'ArrowUp' || key === 'ArrowRight' || key === '+' || key === '=') {
+      return { type: 'auction_step_bid', delta: 1 };
+    }
+    if (key === 'ArrowDown' || key === 'ArrowLeft' || key === '-') {
+      return { type: 'auction_step_bid', delta: -1 };
+    }
+    if (key === 'PageUp') {
+      return { type: 'auction_step_bid', delta: 5 };
+    }
+    if (key === 'PageDown') {
+      return { type: 'auction_step_bid', delta: -5 };
+    }
+    if (key === 'Enter') {
+      return { type: 'auction_submit_bid' };
+    }
+    if ((key === 'f' || key === 'F' || key === 'p' || key === 'P') && canHumanPassAuction) {
+      return { type: 'auction_pass' };
+    }
+  }
+
+  if (isHumanTurnCallCard) {
+    if (key === 'ArrowUp') {
+      return { type: 'call_cycle_suit', delta: -1 };
+    }
+    if (key === 'ArrowDown') {
+      return { type: 'call_cycle_suit', delta: 1 };
+    }
+    if (key === 'ArrowLeft') {
+      return { type: 'call_cycle_rank', delta: -1 };
+    }
+    if (key === 'ArrowRight') {
+      return { type: 'call_cycle_rank', delta: 1 };
+    }
+    if (key === 'Enter' && canConfirmCallCard) {
+      return { type: 'call_confirm' };
+    }
   }
 
   if (canPlayOrPremove && interactiveCardIds.length > 0) {
@@ -489,6 +544,188 @@ export function resolveBriscolaTableKeyAction(params: {
   }
 
   return { type: 'noop' };
+}
+
+export function getBriscolaDefenderTargetPoints(auctionBid: number): number {
+  return Math.max(1, BRISCOLA_TOTAL_HAND_POINTS - auctionBid + 1);
+}
+
+export interface BriscolaViewerRoleTarget {
+  roleSide: 'caller_team' | 'defender_team';
+  targetPoints: number;
+  knownPoints: number | null;
+  status: 'reached' | 'failed' | 'pending';
+}
+
+export function getBriscolaViewerRoleTarget(params: {
+  viewerId: string;
+  callerId: string | null;
+  partnerId: string | null;
+  isSoloCall: boolean;
+  partnerRevealed: boolean;
+  auctionBid: number;
+  showLivePoints: boolean;
+  publicLivePoints: {
+    pointsByPlayerId: Record<string, number>;
+    callerPoints: number | null;
+    callerTeamPoints: number | null;
+    defenderTeamPoints: number | null;
+  } | null;
+}): BriscolaViewerRoleTarget {
+  const {
+    viewerId,
+    callerId,
+    partnerId,
+    isSoloCall,
+    partnerRevealed,
+    auctionBid,
+    showLivePoints,
+    publicLivePoints,
+  } = params;
+
+  const isCaller = callerId !== null && callerId === viewerId;
+  const isSecretPartner = !isSoloCall && partnerId !== null && partnerId === viewerId;
+  const isCallerTeam = isCaller || isSecretPartner;
+  const callerTarget = auctionBid;
+  const defenderTarget = getBriscolaDefenderTargetPoints(auctionBid);
+  const roleSide: 'caller_team' | 'defender_team' = isCallerTeam
+    ? 'caller_team'
+    : 'defender_team';
+  const targetPoints = isCallerTeam ? callerTarget : defenderTarget;
+
+  if (!showLivePoints || !publicLivePoints) {
+    return { roleSide, targetPoints, knownPoints: null, status: 'pending' };
+  }
+
+  if (partnerRevealed) {
+    const callerPts = publicLivePoints.callerTeamPoints ?? 0;
+    const defPts = publicLivePoints.defenderTeamPoints ?? 0;
+    if (isCallerTeam) {
+      return {
+        roleSide,
+        targetPoints,
+        knownPoints: callerPts,
+        status: callerPts >= callerTarget ? 'reached' : defPts >= defenderTarget ? 'failed' : 'pending',
+      };
+    }
+    return {
+      roleSide,
+      targetPoints,
+      knownPoints: defPts,
+      status: defPts >= defenderTarget ? 'reached' : callerPts >= callerTarget ? 'failed' : 'pending',
+    };
+  }
+
+  // Strict anti-cheat pre-reveal perspective
+  let totalCaptured = 0;
+  for (const v of Object.values(publicLivePoints.pointsByPlayerId)) {
+    totalCaptured += v;
+  }
+  const callerPts = publicLivePoints.callerPoints ?? 0;
+  const myPts = publicLivePoints.pointsByPlayerId[viewerId] ?? 0;
+
+  if (isCaller && isSoloCall) {
+    const othersPts = Math.max(0, totalCaptured - myPts);
+    return {
+      roleSide,
+      targetPoints,
+      knownPoints: myPts,
+      status: myPts >= callerTarget ? 'reached' : othersPts >= defenderTarget ? 'failed' : 'pending',
+    };
+  }
+
+  if (isCaller) {
+    return {
+      roleSide,
+      targetPoints,
+      knownPoints: myPts,
+      status: myPts >= callerTarget ? 'reached' : 'pending',
+    };
+  }
+
+  if (isSecretPartner) {
+    const teamPts = callerPts + myPts;
+    const othersPts = Math.max(0, totalCaptured - teamPts);
+    return {
+      roleSide,
+      targetPoints,
+      knownPoints: teamPts,
+      status: teamPts >= callerTarget ? 'reached' : othersPts >= defenderTarget ? 'failed' : 'pending',
+    };
+  }
+
+  return {
+    roleSide,
+    targetPoints,
+    knownPoints: myPts,
+    status: myPts >= defenderTarget ? 'reached' : callerPts >= callerTarget ? 'failed' : 'pending',
+  };
+}
+
+export interface BriscolaViewerHandOutcome {
+  isCallerTeam: boolean;
+  viewerWon: boolean;
+  teamPoints: number;
+  targetPoints: number;
+  headline: string;
+}
+
+export function getBriscolaHandOutcomeForViewer(
+  entry: Pick<
+    BriscolaHandHistoryEntry,
+    | 'callerId'
+    | 'partnerId'
+    | 'isSoloCall'
+    | 'auctionBid'
+    | 'callerTeamPoints'
+    | 'defenderTeamPoints'
+    | 'callerTeamWon'
+  >,
+  viewerId?: string | null
+): BriscolaViewerHandOutcome {
+  const isCallerTeam = !viewerId
+    ? true
+    : entry.callerId === viewerId || (!entry.isSoloCall && entry.partnerId === viewerId);
+  const viewerWon = isCallerTeam ? entry.callerTeamWon : !entry.callerTeamWon;
+  const teamPoints = isCallerTeam ? entry.callerTeamPoints : entry.defenderTeamPoints;
+  const targetPoints = isCallerTeam
+    ? entry.auctionBid
+    : getBriscolaDefenderTargetPoints(entry.auctionBid);
+  const headline = isCallerTeam
+    ? viewerWon
+      ? 'Chiamata riuscita!'
+      : 'Chiamata fallita!'
+    : viewerWon
+      ? 'Difesa riuscita!'
+      : 'Difesa battuta!';
+
+  return {
+    isCallerTeam,
+    viewerWon,
+    teamPoints,
+    targetPoints,
+    headline,
+  };
+}
+
+/**
+ * True when `playedCard` cuts an existing non-trump trick containing at least one carico
+ * (Asso or 3) using a winning trump card.
+ */
+export function isBriscolaCaricoTrumpCut(
+  trickBeforePlay: readonly BriscolaPlayedCard[],
+  playedCard: CardInstance,
+  briscolaSuit: EngineSuit | null
+): boolean {
+  if (!briscolaSuit || trickBeforePlay.length === 0) return false;
+  if (trickBeforePlay[0].card.suit === briscolaSuit) return false;
+  if (playedCard.suit !== briscolaSuit) return false;
+  if (!trickBeforePlay.some((p) => p.card.rank === 1 || p.card.rank === 3)) return false;
+  const winner = resolveBriscolaTrickWinner(
+    [...trickBeforePlay, { playerId: '__probe__', card: playedCard }],
+    briscolaSuit
+  );
+  return winner.playerId === '__probe__';
 }
 
 export interface RankedBriscolaHandRow {

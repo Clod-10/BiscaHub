@@ -33,6 +33,7 @@ import {
   respondToFriendRequest,
   revokeSession,
   sendFriendRequest,
+  setUserAvatar,
   setUserNickname,
   unregisterUserPushToken,
   updateUserPresence,
@@ -369,6 +370,36 @@ export async function handleAccountHttpRequest(
       return jsonError(parsed.code, parsed.message, parsed.status, corsHeaders);
     }
     const result = await setUserNickname(env.DB, user.id, parsed.body.nickname, nowMs);
+    if (!result.ok) {
+      return jsonError(
+        result.code,
+        result.message,
+        result.httpStatus,
+        corsHeaders,
+        result.nextAllowedAt ? { nextAllowedAt: result.nextAllowedAt } : undefined
+      );
+    }
+    return jsonResponse({ user: result.user }, 200, corsHeaders);
+  }
+
+  // 8a. Update cosmetic pirate avatar (max 3 changes per 24h)
+  if (method === 'POST' && path === '/api/me/avatar') {
+    if (!checkAccountHttpRateLimit(request, 'profile_write', 15, nowMs)) {
+      return jsonError('RATE_LIMITED', 'Troppe richieste ravvicinate. Attendi un minuto e riprova.', 429, corsHeaders);
+    }
+    if (!env.DB) {
+      return jsonError('AUTH_DISABLED', 'Database account non disponibile.', 503, corsHeaders);
+    }
+    const token = extractAccountBearerOrHeaderToken(request);
+    const user = await resolveSessionUser(env.DB, token, nowMs);
+    if (!user) {
+      return jsonError('UNAUTHORIZED', 'Devi accedere con Google per cambiare avatar.', 401, corsHeaders);
+    }
+    const parsed = await readJsonObjectBody(request);
+    if (!parsed.ok) {
+      return jsonError(parsed.code, parsed.message, parsed.status, corsHeaders);
+    }
+    const result = await setUserAvatar(env.DB, user.id, parsed.body.avatarId, nowMs);
     if (!result.ok) {
       return jsonError(
         result.code,

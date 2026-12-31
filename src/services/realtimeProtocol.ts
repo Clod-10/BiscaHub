@@ -3,7 +3,7 @@ import type { BriscolaMatchState, BriscolaRules } from '../games/briscola/brisco
 import type { TressetteMatchState, TressetteRules } from '../games/tressette/tressetteEngine';
 import type { PirateTitleCode } from '../games/elo';
 import type { GameType } from '../games/gameTypes';
-import type { AbandonVerdict } from './accountProtocol';
+import type { AbandonVerdict, AvatarId } from './accountProtocol';
 import type { RoomChatMetaSnapshot } from '../utils/liveChat';
 
 export type RealtimeGameRules = BiscaRules | TressetteRules | BriscolaRules;
@@ -66,6 +66,8 @@ export interface LobbyPlayer {
   isCreator?: boolean;
   /** Highest permanent lifetime title unlocked (F7 / AMM / IMP / GDR), verified server-side. */
   titleCode?: PirateTitleCode | null;
+  /** Optional pirate avatar medallion ID (purely cosmetic, verified server-side). */
+  avatarId?: AvatarId | null;
 }
 
 export const REALTIME_WS_SUBPROTOCOL = 'biscahub-v1';
@@ -125,6 +127,8 @@ export interface RealtimeRoomSnapshot {
   creatorUids?: string[];
   /** Room uid -> permanent lifetime One Piece title code (F7 / AMM / IMP / GDR), verified server-side. */
   playerTitlesByUid?: Record<string, PirateTitleCode>;
+  /** Room uid -> cosmetic pirate avatar ID, verified server-side. */
+  playerAvatarsByUid?: Record<string, AvatarId>;
   /** True while PLAYING a valid ranked match (decided at match start). */
   isRankedMatch?: boolean;
   /** Exact ELO loss (positive integer) previewed to the solo host if abandoning a losing ranked bot match. */

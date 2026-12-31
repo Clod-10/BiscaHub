@@ -1414,7 +1414,7 @@ export const RulesModal: React.FC<RulesModalProps> = ({
                   <span className="font-semibold text-[#f5d078]">+4 / −4 punti</span>. Gli avversari
                   non sanno che la chiamata è in solitaria finché il Chiamante non cala la carta
                   chiamata o preme il tasto{' '}
-                  <span className="font-semibold text-[#fcd34d]">Sono da solo!</span> (utilizzabile
+                  <span className="font-semibold text-[#fcd34d]">1vsALL!</span> (utilizzabile
                   in qualsiasi momento della fase di gioco).
                 </p>
               </section>
@@ -1556,7 +1556,8 @@ export const RulesModal: React.FC<RulesModalProps> = ({
                   <span className="font-semibold text-[#f5d078]">Classifica Globale</span> di
                   Briscola a chiamata a 5, ordinabile per ELO, partite, vittorie, % vittorie, serie
                   massima, aste vinte, % aste riuscite, asta media, volte socio, vittorie da solo
-                  (1 contro 4) e storico completo dei badge pirata conquistati.
+                  vittorie da solo (1 contro 4), sconfitte e storico completo dei badge pirata
+                  conquistati.
                 </p>
               </section>
 

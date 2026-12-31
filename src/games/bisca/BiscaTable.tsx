@@ -53,6 +53,8 @@ import { HistoryDrawer } from './HistoryDrawer';
 import { InfinityPlusMark } from '../../components/InfinityPlusMark';
 import { TableFeltBackground } from '../../components/TableFeltBackground';
 import { RoomLiveChat } from '../../components/RoomLiveChat';
+import { PlayerAvatar } from '../../components/PlayerAvatar';
+import type { AvatarId } from '../../services/accountProtocol';
 import { EloMilestoneModal } from '../../components/EloMilestoneModal';
 import { PlayerIdentityBadge } from '../../components/VerifiedAccountBadge';
 import { INITIAL_ELO, type PirateTitleCode } from '../elo';
@@ -72,6 +74,7 @@ import {
   getHumanDockClass,
   getHumanInfoBoxClass,
   getOpponentSeatBoxClass,
+  MaestroAnalysisPanel,
   OnlineRematchControls,
   OnlineStatusDot,
   OpponentReactionBubble,
@@ -91,6 +94,11 @@ import {
 } from '../../components/table';
 import { shouldShowRoomLiveChat } from '../../utils/liveChat';
 import { soundFx } from '../../utils/sound';
+import {
+  analyzeBiscaRoundWithMaestro,
+  type BiscaRoundDecisionsRecord,
+} from './biscaMaestroAnalysis';
+import type { MaestroHandReviewSummary } from '../maestroAnalysis';
 import {
   BID_BALANCE_BANNER_DURATION_MS,
   buildMobileHandRows,
@@ -168,6 +176,7 @@ interface GameTableProps {
   verifiedAccountsByUid?: Record<string, string>;
   creatorUids?: readonly string[];
   playerTitlesByUid?: Record<string, PirateTitleCode>;
+  playerAvatarsByUid?: Record<string, AvatarId>;
   onOpenPlayerProfile?: (accountUserId: string) => void;
   serverClockOffsetMs?: number;
   turnStartedAt?: number | null;
@@ -219,6 +228,7 @@ export const GameTable: React.FC<GameTableProps> = ({
   verifiedAccountsByUid,
   creatorUids,
   playerTitlesByUid,
+  playerAvatarsByUid,
   onOpenPlayerProfile,
   serverClockOffsetMs = 0,
   turnStartedAt = null,
@@ -692,6 +702,72 @@ export const GameTable: React.FC<GameTableProps> = ({
     }
     return null;
   }, [match.lastTrickMessage, match.phase, resolvedTrickWinnerId, match.players]);
+
+  // Offline-only capture of player's own declarations & non-forced plays for optional post-round Analisi Maestro
+  const roundDecisionsRef = useRef<BiscaRoundDecisionsRecord>({
+    roundIndex: -1,
+    roundNumber: 0,
+    humanId: humanPlayer.id,
+    plays: [],
+  });
+  const [maestroAnalysisOpen, setMaestroAnalysisOpen] = useState(false);
+  const [maestroReview, setMaestroReview] = useState<MaestroHandReviewSummary | null>(null);
+
+  useEffect(() => {
+    setMaestroAnalysisOpen(false);
+    setMaestroReview(null);
+  }, [match.phase, match.roundIndex]);
+
+  const recordOfflineHumanBid = useCallback(
+    (stateBefore: BiscaMatchState, actorId: string, chosenBid: number) => {
+      if (isOnline || actorId !== humanPlayer.id) return;
+      if (roundDecisionsRef.current.roundIndex !== stateBefore.roundIndex) {
+        roundDecisionsRef.current = {
+          roundIndex: stateBefore.roundIndex,
+          roundNumber: stateBefore.roundIndex + 1,
+          humanId: actorId,
+          plays: [],
+        };
+      }
+      roundDecisionsRef.current.declaration = {
+        stateBefore: structuredClone(stateBefore),
+        chosenBid,
+      };
+    },
+    [isOnline, humanPlayer.id]
+  );
+
+  const recordOfflineHumanPlay = useCallback(
+    (
+      stateBefore: BiscaMatchState,
+      actorId: string,
+      cardId: string,
+      aceChoice?: AceDenariChoice
+    ) => {
+      if (isOnline || actorId !== humanPlayer.id) return;
+      const actor = stateBefore.players.find((p) => p.id === actorId);
+      const chosenCard = actor?.hand.find((c) => c.id === cardId);
+      if (!actor || !chosenCard) return;
+      if (actor.hand.length <= 1 && !isAceOfDenari(chosenCard)) return;
+      if (roundDecisionsRef.current.roundIndex !== stateBefore.roundIndex) {
+        roundDecisionsRef.current = {
+          roundIndex: stateBefore.roundIndex,
+          roundNumber: stateBefore.roundIndex + 1,
+          humanId: actorId,
+          plays: [],
+        };
+      }
+      const trickNumber = (stateBefore.roundTrickHistory?.length ?? 0) + 1;
+      if (roundDecisionsRef.current.plays.some((p) => p.trickNumber === trickNumber)) return;
+      roundDecisionsRef.current.plays.push({
+        trickNumber,
+        stateBefore: structuredClone(stateBefore),
+        chosenCard,
+        ...(aceChoice ? { chosenAceChoice: aceChoice } : {}),
+      });
+    },
+    [isOnline, humanPlayer.id]
+  );
 
   // Reset match-scoped reaction and timeout trackers when a fresh match begins
   const isAtFreshMatchStart =
@@ -1502,6 +1578,7 @@ export const GameTable: React.FC<GameTableProps> = ({
               return null;
             }
             const autoBid = chooseBotDeclaration(current, targetId);
+            recordOfflineHumanBid(current, targetId, autoBid);
             return submitDeclaration(current, targetId, autoBid);
           })
         ).then(handleTransitionDone, () => handleTransitionDone(false));
@@ -1521,6 +1598,7 @@ export const GameTable: React.FC<GameTableProps> = ({
               ) {
                 return null;
               }
+              recordOfflineHumanPlay(current, targetId, openAceId, 'max');
               return playCard(current, targetId, openAceId, 'max');
             })
           ).then(handleTransitionDone, () => handleTransitionDone(false));
@@ -1539,6 +1617,7 @@ export const GameTable: React.FC<GameTableProps> = ({
               return null;
             }
             const move = chooseBotPlay(current, targetId);
+            recordOfflineHumanPlay(current, targetId, move.cardId, move.aceChoice);
             return playCard(current, targetId, move.cardId, move.aceChoice);
           })
         ).then(handleTransitionDone, () => handleTransitionDone(false));
@@ -1736,6 +1815,7 @@ export const GameTable: React.FC<GameTableProps> = ({
           }
           const livePremove = (current.premoves ?? []).find((entry) => entry.playerId === actorId);
           if (!livePremove) return null;
+          recordOfflineHumanPlay(current, actorId, livePremove.cardId, livePremove.aceChoice);
           const next = playCard(current, actorId, livePremove.cardId, livePremove.aceChoice);
           if (next.phase === 'TRICK_COMPLETE') {
             soundFx.playTrickWin();
@@ -1792,6 +1872,7 @@ export const GameTable: React.FC<GameTableProps> = ({
         ) {
           return null;
         }
+        recordOfflineHumanBid(current, actorId, n);
         return submitDeclaration(current, actorId, n);
       })
     ).finally(() => {
@@ -1830,6 +1911,7 @@ export const GameTable: React.FC<GameTableProps> = ({
       ) {
         return null;
       }
+      recordOfflineHumanPlay(current, actorId, cardId);
       const next = playCard(current, actorId, cardId);
       if (next.phase === 'TRICK_COMPLETE') soundFx.playTrickWin();
       return next;
@@ -1858,6 +1940,7 @@ export const GameTable: React.FC<GameTableProps> = ({
       ) {
         return null;
       }
+      recordOfflineHumanPlay(current, actorId, id, choice);
       const next = playCard(current, actorId, id, choice);
       if (next.phase === 'TRICK_COMPLETE') soundFx.playTrickWin();
       return next;
@@ -2555,6 +2638,13 @@ export const GameTable: React.FC<GameTableProps> = ({
                               <OnlineStatusDot isOnline={isOppOnline} compact />
                             )}
                             {opp.isBot && isOnline && <SeatBotBadge />}
+                            {!opp.isBot && (
+                              <PlayerAvatar
+                                avatarId={playerAvatarsByUid?.[opp.id]}
+                                size="2xs"
+                                hideFallback
+                              />
+                            )}
                             <span
                               className={`font-semibold truncate ${
                                 !opp.isBot && creatorUidSet.has(opp.id)
@@ -3191,6 +3281,13 @@ export const GameTable: React.FC<GameTableProps> = ({
                 <div className="min-w-0 flex-1 overflow-hidden">
                   <div className="font-semibold text-xs sm:text-sm text-[#fdf8ec] flex items-center gap-1 sm:gap-1.5 min-w-0">
                     {isOnline && <OnlineStatusDot isOnline={isHumanOnline} />}
+                    {!humanPlayer.isBot && (
+                      <PlayerAvatar
+                        avatarId={playerAvatarsByUid?.[humanPlayer.id]}
+                        size="xs"
+                        hideFallback
+                      />
+                    )}
                     <span
                       className={`min-w-0 truncate sm:max-w-[180px] ${
                         !humanPlayer.isBot && creatorUidSet.has(humanPlayer.id)
@@ -3914,6 +4011,11 @@ export const GameTable: React.FC<GameTableProps> = ({
                           <span className="font-mono-num font-bold text-[#d4a74a] shrink-0">
                             #{rank}
                           </span>
+                          <PlayerAvatar
+                            avatarId={playerAvatarsByUid?.[r.playerId]}
+                            size="xs"
+                            hideFallback
+                          />
                           <span
                             className={`truncate ${
                               isRowCreator
@@ -4022,6 +4124,28 @@ export const GameTable: React.FC<GameTableProps> = ({
                 </div>
               );
             })()}
+
+            {!isOnline &&
+              roundDecisionsRef.current.roundIndex === match.roundIndex &&
+              (Boolean(roundDecisionsRef.current.declaration) ||
+                roundDecisionsRef.current.plays.length > 0) && (
+                <MaestroAnalysisPanel
+                  testIdPrefix="bisca-maestro-analysis"
+                  open={maestroAnalysisOpen}
+                  review={maestroReview}
+                  onToggle={() => {
+                    if (maestroAnalysisOpen) {
+                      setMaestroAnalysisOpen(false);
+                      return;
+                    }
+                    const rec = roundDecisionsRef.current;
+                    if (!maestroReview || maestroReview.handNumber !== rec.roundNumber) {
+                      setMaestroReview(analyzeBiscaRoundWithMaestro(rec));
+                    }
+                    setMaestroAnalysisOpen(true);
+                  }}
+                />
+              )}
 
             {!isOnline || isHost ? (
               <div className="space-y-2">
@@ -4158,6 +4282,13 @@ export const GameTable: React.FC<GameTableProps> = ({
                     <div className="flex items-center justify-between gap-2.5">
                       <div className="flex items-center gap-2 min-w-0">
                         <span className="font-mono-num font-bold text-[#d4a74a]">#{s.rank}</span>
+                        {!s.isBot && (
+                          <PlayerAvatar
+                            avatarId={playerAvatarsByUid?.[s.playerId]}
+                            size="xs"
+                            hideFallback
+                          />
+                        )}
                         <span
                           className={`font-semibold truncate ${
                             isStandingCreator ? 'text-[#f5d078]' : 'text-[#fdf8ec]'
@@ -4355,6 +4486,7 @@ export const GameTable: React.FC<GameTableProps> = ({
           verifiedAccountsByUid={verifiedAccountsByUid}
           creatorUids={creatorUids}
           playerTitlesByUid={playerTitlesByUid}
+          playerAvatarsByUid={playerAvatarsByUid}
           onOpenPlayerProfile={onOpenPlayerProfile}
           participants={match.players
             .filter((p) => !p.isBot)

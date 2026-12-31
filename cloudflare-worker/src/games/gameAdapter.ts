@@ -144,6 +144,8 @@ export interface ServerGameAdapter<TRules = RoomRules, TMatch = RoomMatchState> 
   readonly gameType: GameType;
   readonly minPlayers: number;
   readonly maxPlayers: number;
+  /** Optional override for quick-reaction phrases allowed per player per scope (defaults to MAX_REACTIONS_PER_ROUND = 3). */
+  readonly maxReactionsPerScope?: number;
 
   // Lobby rules & start validation
   normalizeRules(raw: Partial<TRules> | undefined): TRules;
@@ -174,7 +176,7 @@ export interface ServerGameAdapter<TRules = RoomRules, TMatch = RoomMatchState> 
   extractMatchScoreSummary(match: TMatch): MatchPlayerScoreSummary[];
   getPhase(match: TMatch): string;
   getRoundIndex(match: TMatch): number;
-  /** Scope key for per-round quick-phrase quotas (3 non-automatic phrases per round per player). Changing key resets counts automatically. */
+  /** Scope key for per-round/per-trick quick-phrase quotas. Changing key resets counts automatically. */
   getReactionScopeKey(match: TMatch): string;
   getPlayers(match: TMatch): readonly GameSeatSummary[];
   convertPlayerToBot(match: TMatch, targetPlayerId: string): TMatch;

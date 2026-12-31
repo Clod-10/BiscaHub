@@ -17,6 +17,8 @@ import { LeggeIvanPeekOverlay } from '../../components/LeggeIvanPeekOverlay';
 import { SuitEmblem } from '../../components/SuitArtwork';
 import { TableFeltBackground } from '../../components/TableFeltBackground';
 import { RoomLiveChat } from '../../components/RoomLiveChat';
+import { PlayerAvatar } from '../../components/PlayerAvatar';
+import type { AvatarId } from '../../services/accountProtocol';
 import { EloMilestoneModal } from '../../components/EloMilestoneModal';
 import { PlayerIdentityBadge } from '../../components/VerifiedAccountBadge';
 import { INITIAL_ELO, type PirateTitleCode } from '../elo';
@@ -34,6 +36,7 @@ import {
   getHumanDockClass,
   getHumanInfoBoxClass,
   getOpponentSeatBoxClass,
+  MaestroAnalysisPanel,
   OnlineRematchControls,
   OnlineStatusDot,
   OpponentReactionBubble,
@@ -53,6 +56,11 @@ import {
 } from '../../components/table';
 import { shouldShowRoomLiveChat } from '../../utils/liveChat';
 import { soundFx } from '../../utils/sound';
+import {
+  analyzeTressetteHandWithMaestro,
+  type TressetteHandDecisionsRecord,
+} from './tressetteMaestroAnalysis';
+import type { MaestroHandReviewSummary } from '../maestroAnalysis';
 import {
   computeTrickCollectionVector,
   getCardFlightOrigin,
@@ -142,6 +150,7 @@ export interface TressetteTableProps {
   verifiedAccountsByUid?: Record<string, string>;
   creatorUids?: readonly string[];
   playerTitlesByUid?: Record<string, PirateTitleCode>;
+  playerAvatarsByUid?: Record<string, AvatarId>;
   onOpenPlayerProfile?: (accountUserId: string) => void;
   serverClockOffsetMs?: number;
   turnStartedAt?: number | null;
@@ -192,6 +201,7 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
   verifiedAccountsByUid,
   creatorUids,
   playerTitlesByUid,
+  playerAvatarsByUid,
   onOpenPlayerProfile,
   serverClockOffsetMs = 0,
   turnStartedAt = null,
@@ -617,6 +627,52 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
         playerName: playerNameById.get(ev.playerId) ?? 'Pirata',
       }));
   }, [match.phase, match.roundIndex, match.trickIndex, match.awardEvents, match.players]);
+
+  // Offline-only capture of player's own non-forced plays for optional post-hand Analisi Maestro
+  const handDecisionsRef = useRef<TressetteHandDecisionsRecord>({
+    roundIndex: -1,
+    handNumber: 0,
+    humanId: humanPlayer.id,
+    plays: [],
+  });
+  const [maestroAnalysisOpen, setMaestroAnalysisOpen] = useState(false);
+  const [maestroReview, setMaestroReview] = useState<MaestroHandReviewSummary | null>(null);
+
+  useEffect(() => {
+    setMaestroAnalysisOpen(false);
+    setMaestroReview(null);
+  }, [match.phase, match.roundIndex]);
+
+  const recordOfflineHumanPlay = useCallback(
+    (stateBefore: TressetteMatchState, actorId: string, cardId: string) => {
+      if (isOnline || actorId !== humanPlayer.id) return;
+      const actor = stateBefore.players.find((p) => p.id === actorId);
+      const chosenCard = actor?.hand.find((c) => c.id === cardId);
+      if (!actor || !chosenCard) return;
+      const legalCount = getLegalCardsForTressettePlay({
+        hand: actor.hand,
+        tableTrick: stateBefore.tableTrick,
+        trickIndex: stateBefore.trickIndex,
+      }).length;
+      if (legalCount <= 1) return;
+      if (handDecisionsRef.current.roundIndex !== stateBefore.roundIndex) {
+        handDecisionsRef.current = {
+          roundIndex: stateBefore.roundIndex,
+          handNumber: stateBefore.roundIndex + 1,
+          humanId: actorId,
+          plays: [],
+        };
+      }
+      const trickNumber = stateBefore.trickIndex + 1;
+      if (handDecisionsRef.current.plays.some((p) => p.trickNumber === trickNumber)) return;
+      handDecisionsRef.current.plays.push({
+        trickNumber,
+        stateBefore: structuredClone(stateBefore),
+        chosenCard,
+      });
+    },
+    [isOnline, humanPlayer.id]
+  );
 
   // Reset match-scoped trackers when a fresh match starts
   const isAtFreshMatchStart =
@@ -1238,6 +1294,7 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
           return null;
         }
         const move = chooseTressetteBotPlay(current, targetId);
+        recordOfflineHumanPlay(current, targetId, move.id);
         const next = playTressetteCard(current, targetId, move.id);
         if (next.phase === 'TRICK_COMPLETE') {
           const hasAsso = next.tableTrick.some((t) => isAssoDiBastoni(t.card));
@@ -1416,6 +1473,7 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
             return cleared === current ? null : cleared;
           }
           soundFx.playCardSnap();
+          recordOfflineHumanPlay(current, actorId, executable.cardId);
           const next = playTressetteCard(current, actorId, executable.cardId);
           if (next.phase === 'TRICK_COMPLETE') {
             const hasAsso = next.tableTrick.some((t) => isAssoDiBastoni(t.card));
@@ -1477,6 +1535,7 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
         ) {
           return null;
         }
+        recordOfflineHumanPlay(current, actorId, cardId);
         const next = playTressetteCard(current, actorId, cardId);
         if (next.phase === 'TRICK_COMPLETE') {
           const hasAsso = next.tableTrick.some((t) => isAssoDiBastoni(t.card));
@@ -2116,6 +2175,13 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
                               <OnlineStatusDot isOnline={isOppOnline} compact />
                             )}
                             {opp.isBot && isOnline && <SeatBotBadge />}
+                            {!opp.isBot && (
+                              <PlayerAvatar
+                                avatarId={playerAvatarsByUid?.[opp.id]}
+                                size="2xs"
+                                hideFallback
+                              />
+                            )}
                             <span
                               className={`font-semibold truncate ${
                                 !opp.isBot && creatorUidSet.has(opp.id)
@@ -2623,6 +2689,13 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
                   <div className="min-w-0 flex-1 overflow-hidden">
                     <div className="font-semibold text-xs sm:text-sm text-[#fdf8ec] flex items-center gap-1 sm:gap-1.5 min-w-0">
                       {isOnline && <OnlineStatusDot isOnline={isHumanOnline} />}
+                      {!humanPlayer.isBot && (
+                        <PlayerAvatar
+                          avatarId={playerAvatarsByUid?.[humanPlayer.id]}
+                          size="xs"
+                          hideFallback
+                        />
+                      )}
                       <span
                         className={`min-w-0 truncate sm:max-w-[175px] ${
                           !humanPlayer.isBot && creatorUidSet.has(humanPlayer.id)
@@ -3342,6 +3415,11 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
                             <span className="font-mono-num font-bold text-[#d4a74a] shrink-0">
                               #{rank}
                             </span>
+                            <PlayerAvatar
+                              avatarId={playerAvatarsByUid?.[r.playerId]}
+                              size="xs"
+                              hideFallback
+                            />
                             <span
                               className={`truncate ${
                                 isRowCreator
@@ -3450,6 +3528,27 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
                   </div>
                 );
               })()}
+
+              {!isOnline &&
+                handDecisionsRef.current.roundIndex === match.roundIndex &&
+                handDecisionsRef.current.plays.length > 0 && (
+                  <MaestroAnalysisPanel
+                    testIdPrefix="tressette-maestro-analysis"
+                    open={maestroAnalysisOpen}
+                    review={maestroReview}
+                    onToggle={() => {
+                      if (maestroAnalysisOpen) {
+                        setMaestroAnalysisOpen(false);
+                        return;
+                      }
+                      const rec = handDecisionsRef.current;
+                      if (!maestroReview || maestroReview.handNumber !== rec.handNumber) {
+                        setMaestroReview(analyzeTressetteHandWithMaestro(rec));
+                      }
+                      setMaestroAnalysisOpen(true);
+                    }}
+                  />
+                )}
 
               {!isOnline || isHost ? (
                 <button
@@ -3573,6 +3672,13 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
                       <div className="flex items-center justify-between gap-2.5">
                         <div className="flex items-center gap-2 min-w-0">
                           <span className="font-mono-num font-bold text-[#d4a74a]">#{s.rank}</span>
+                          {!s.isBot && (
+                            <PlayerAvatar
+                              avatarId={playerAvatarsByUid?.[s.playerId]}
+                              size="xs"
+                              hideFallback
+                            />
+                          )}
                           <span
                             className={`font-semibold truncate ${
                               isStandingCreator ? 'text-[#f5d078]' : 'text-[#fdf8ec]'
@@ -3784,6 +3890,7 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
           verifiedAccountsByUid={verifiedAccountsByUid}
           creatorUids={creatorUids}
           playerTitlesByUid={playerTitlesByUid}
+          playerAvatarsByUid={playerAvatarsByUid}
           onOpenPlayerProfile={onOpenPlayerProfile}
           participants={match.players
             .filter((p) => !p.isBot)

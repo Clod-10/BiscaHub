@@ -5,6 +5,7 @@ import {
   advanceAfterBriscolaTrick,
   BRISCOLA_MAX_BID,
   BRISCOLA_MAX_PLAYERS,
+  BRISCOLA_MAX_REACTIONS_PER_TRICK,
   BRISCOLA_MIN_PLAYERS,
   buildBriscolaMatchPlayerStats,
   callBriscolaCard,
@@ -15,8 +16,8 @@ import {
   createBriscolaMatch,
   getBriscolaAuctionBidBounds,
   getBriscolaAuctionTimeoutAction,
-  getBriscolaHandReactionKey,
   getBriscolaTrickPoints,
+  getBriscolaTrickReactionKey,
   getCallableBriscolaCards,
   getExecutableBriscolaPremove,
   normalizeBriscolaRules,
@@ -111,7 +112,7 @@ function maybeTriggerBotPrePlayReaction(
   }
   schedule.lastBriscolaPrePlayKey = turnKey;
 
-  const scopeKey = getBriscolaHandReactionKey(match);
+  const scopeKey = getBriscolaTrickReactionKey(match);
   const decision = evaluateBriscolaBotPrePlayReaction({
     tableTrick: match.tableTrick,
     playedInRound: match.playedInRound,
@@ -127,8 +128,12 @@ function maybeTriggerBotPrePlayReaction(
     plannedCard,
     botPersonalities: Boolean(match.rules.botPersonalities),
     reactionCountsThisRound: syncRoundReactionCounts(schedule, scopeKey),
+    maxReactionsPerRound: BRISCOLA_MAX_REACTIONS_PER_TRICK,
   });
-  if (decision && consumeBotReactionQuota(schedule, scopeKey, decision.botId)) {
+  if (
+    decision &&
+    consumeBotReactionQuota(schedule, scopeKey, decision.botId, BRISCOLA_MAX_REACTIONS_PER_TRICK)
+  ) {
     schedule.lastManualRoundByBot[decision.botId] = match.roundIndex;
     schedule.botReaction = {
       botId: decision.botId,
@@ -147,15 +152,19 @@ function maybeTriggerBotRevealReaction(
   schedule: MatchScheduleState,
   nowMs: number
 ): void {
-  const scopeKey = getBriscolaHandReactionKey(match);
+  const scopeKey = getBriscolaTrickReactionKey(match);
   const decision = evaluateBriscolaBotRevealReaction({
     revealerId,
     isSoloCall: match.isSoloCall,
     players: match.players,
     botPersonalities: Boolean(match.rules.botPersonalities),
     reactionCountsThisRound: syncRoundReactionCounts(schedule, scopeKey),
+    maxReactionsPerRound: BRISCOLA_MAX_REACTIONS_PER_TRICK,
   });
-  if (decision && consumeBotReactionQuota(schedule, scopeKey, decision.botId)) {
+  if (
+    decision &&
+    consumeBotReactionQuota(schedule, scopeKey, decision.botId, BRISCOLA_MAX_REACTIONS_PER_TRICK)
+  ) {
     schedule.lastManualRoundByBot[decision.botId] = match.roundIndex;
     schedule.botReaction = {
       botId: decision.botId,
@@ -315,7 +324,7 @@ function refreshBriscolaMatchSchedules(
     const trickKey = `${match.roundIndex}-${match.trickIndex}`;
     if (schedule.lastTrickReactionKey !== trickKey && match.briscolaSuit) {
       schedule.lastTrickReactionKey = trickKey;
-      const scopeKey = getBriscolaHandReactionKey(match);
+      const scopeKey = getBriscolaTrickReactionKey(match);
       const decision = evaluateBriscolaBotTrickReaction({
         completedTrick: match.tableTrick,
         trickWinnerId: match.lastTrickWinnerId ?? '',
@@ -328,8 +337,17 @@ function refreshBriscolaMatchSchedules(
         allowRandomBeers: false,
         botPersonalities: Boolean(match.rules.botPersonalities),
         reactionCountsThisRound: syncRoundReactionCounts(schedule, scopeKey),
+        maxReactionsPerRound: BRISCOLA_MAX_REACTIONS_PER_TRICK,
       });
-      if (decision && consumeBotReactionQuota(schedule, scopeKey, decision.botId)) {
+      if (
+        decision &&
+        consumeBotReactionQuota(
+          schedule,
+          scopeKey,
+          decision.botId,
+          BRISCOLA_MAX_REACTIONS_PER_TRICK
+        )
+      ) {
         schedule.lastManualRoundByBot[decision.botId] = match.roundIndex;
         schedule.botReaction = {
           botId: decision.botId,
@@ -357,14 +375,23 @@ function refreshBriscolaMatchSchedules(
       const latestHand = match.history[match.history.length - 1];
       if (latestHand && schedule.lastTrickReactionKey !== summaryKey) {
         schedule.lastTrickReactionKey = summaryKey;
-        const scopeKey = getBriscolaHandReactionKey(match);
+        const scopeKey = getBriscolaTrickReactionKey(match);
         const decision = evaluateBriscolaBotHandSummaryReaction({
           handEntry: latestHand,
           players: match.players,
           botPersonalities: Boolean(match.rules.botPersonalities),
           reactionCountsThisRound: syncRoundReactionCounts(schedule, scopeKey),
+          maxReactionsPerRound: BRISCOLA_MAX_REACTIONS_PER_TRICK,
         });
-        if (decision && consumeBotReactionQuota(schedule, scopeKey, decision.botId)) {
+        if (
+          decision &&
+          consumeBotReactionQuota(
+            schedule,
+            scopeKey,
+            decision.botId,
+            BRISCOLA_MAX_REACTIONS_PER_TRICK
+          )
+        ) {
           schedule.lastManualRoundByBot[decision.botId] = match.roundIndex;
           schedule.botReaction = {
             botId: decision.botId,
@@ -480,6 +507,7 @@ export const briscolaServerAdapter: ServerGameAdapter<BriscolaRules, BriscolaMat
   gameType: 'briscola_chiamata',
   minPlayers: BRISCOLA_MIN_PLAYERS,
   maxPlayers: BRISCOLA_MAX_PLAYERS,
+  maxReactionsPerScope: BRISCOLA_MAX_REACTIONS_PER_TRICK,
 
   handlesAction(type: ClientWsMessage['type']): boolean {
     return BRISCOLA_ACTION_TYPES.has(type);
@@ -562,7 +590,7 @@ export const briscolaServerAdapter: ServerGameAdapter<BriscolaRules, BriscolaMat
   },
 
   getReactionScopeKey(match: BriscolaMatchState): string {
-    return getBriscolaHandReactionKey(match);
+    return getBriscolaTrickReactionKey(match);
   },
 
   getPlayers(match: BriscolaMatchState): readonly GameSeatSummary[] {
@@ -1157,14 +1185,23 @@ export const briscolaServerAdapter: ServerGameAdapter<BriscolaRules, BriscolaMat
       schedule.impatientReactionAt = null;
       const active = getActiveHumanSeat(match);
       if (active) {
-        const scopeKey = getBriscolaHandReactionKey(match);
+        const scopeKey = getBriscolaTrickReactionKey(match);
         const picked = chooseBriscolaImpatientBotReaction({
           players: match.players,
           activePlayerId: active.id,
           botPersonalities: Boolean(match.rules.botPersonalities),
           reactionCountsThisRound: syncRoundReactionCounts(schedule, scopeKey),
+          maxReactionsPerRound: BRISCOLA_MAX_REACTIONS_PER_TRICK,
         });
-        if (picked && consumeBotReactionQuota(schedule, scopeKey, picked.botId)) {
+        if (
+          picked &&
+          consumeBotReactionQuota(
+            schedule,
+            scopeKey,
+            picked.botId,
+            BRISCOLA_MAX_REACTIONS_PER_TRICK
+          )
+        ) {
           schedule.lastManualRoundByBot[picked.botId] = match.roundIndex;
           schedule.botReaction = {
             botId: picked.botId,
@@ -1185,15 +1222,24 @@ export const briscolaServerAdapter: ServerGameAdapter<BriscolaRules, BriscolaMat
       nowMs >= schedule.nextBeersAt
     ) {
       schedule.nextBeersAt = nowMs + 6_000 + Math.round(Math.random() * 8_000);
-      const scopeKey = getBriscolaHandReactionKey(match);
+      const scopeKey = getBriscolaTrickReactionKey(match);
       const decision = chooseBriscolaAnytimeBeersBotReaction({
         players: match.players,
         roundIndex: match.roundIndex,
         lastManualRoundByBot: schedule.lastManualRoundByBot,
         botPersonalities: Boolean(match.rules.botPersonalities),
         reactionCountsThisRound: syncRoundReactionCounts(schedule, scopeKey),
+        maxReactionsPerRound: BRISCOLA_MAX_REACTIONS_PER_TRICK,
       });
-      if (decision && consumeBotReactionQuota(schedule, scopeKey, decision.botId)) {
+      if (
+        decision &&
+        consumeBotReactionQuota(
+          schedule,
+          scopeKey,
+          decision.botId,
+          BRISCOLA_MAX_REACTIONS_PER_TRICK
+        )
+      ) {
         schedule.lastManualRoundByBot[decision.botId] = match.roundIndex;
         schedule.botReaction = {
           botId: decision.botId,

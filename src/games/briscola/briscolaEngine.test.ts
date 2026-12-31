@@ -6,6 +6,7 @@ import {
   BRISCOLA_AWARD_DEFINITIONS,
   BRISCOLA_CARDS_PER_PLAYER,
   BRISCOLA_MAX_BID,
+  BRISCOLA_MAX_REACTIONS_PER_TRICK,
   BRISCOLA_MIN_BID,
   BRISCOLA_PLAYER_COUNT,
   BRISCOLA_TARGET_SCORE_OPTIONS,
@@ -26,6 +27,7 @@ import {
   getBriscolaCardPoints,
   getBriscolaFinalStandingsAwardSuffix,
   getBriscolaHandReactionKey,
+  getBriscolaTrickReactionKey,
   getBriscolaPublicLivePoints,
   getBriscolaRankPower,
   getBriscolaTrickPoints,
@@ -1242,4 +1244,25 @@ test('computeBriscolaStandings and buildBriscolaMatchPlayerStats mark sole last 
   assert.equal(tiedStats.find((s) => s.playerId === 'p5')?.briscola.isLast, true);
   assert.equal(tiedStats.find((s) => s.playerId === 'p1')?.briscola.isLast, false);
   assert.equal(tiedStats.filter((s) => s.briscola.isLast).length, 2);
+});
+
+test('BRISCOLA_MAX_REACTIONS_PER_TRICK and getBriscolaTrickReactionKey scope reactions per trick', () => {
+  assert.equal(BRISCOLA_MAX_REACTIONS_PER_TRICK, 2);
+  const base = createBriscolaMatch(makePlayers(5), { targetScore: 4 }, makeSeededRng(1707));
+  assert.equal(getBriscolaTrickReactionKey(base), '0:auction');
+
+  const callPhase: BriscolaMatchState = { ...base, phase: 'CALL_CARD', trickIndex: 0 };
+  assert.equal(getBriscolaTrickReactionKey(callPhase), '0:auction');
+
+  const trick0: BriscolaMatchState = { ...base, phase: 'PLAYING', trickIndex: 0 };
+  assert.equal(getBriscolaTrickReactionKey(trick0), '0:t0');
+
+  const trick0Done: BriscolaMatchState = { ...base, phase: 'TRICK_COMPLETE', trickIndex: 0 };
+  assert.equal(getBriscolaTrickReactionKey(trick0Done), '0:t0');
+
+  const trick1: BriscolaMatchState = { ...base, phase: 'PLAYING', trickIndex: 1 };
+  assert.equal(getBriscolaTrickReactionKey(trick1), '0:t1');
+
+  const summary: BriscolaMatchState = { ...base, phase: 'ROUND_SUMMARY', roundIndex: 2, trickIndex: 7 };
+  assert.equal(getBriscolaTrickReactionKey(summary), '2:summary');
 });

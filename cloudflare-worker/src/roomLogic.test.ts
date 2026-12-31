@@ -3061,4 +3061,96 @@ describe('Server game adapter & registry', () => {
       if (res.ok) assert.equal(res.soloAbandonPenaltyPayload, undefined);
     }
   });
+
+  it('tracks playerAvatarsByUid on create, join, rejoin, and cleans up on leave/kick', () => {
+    const t0 = 1_700_000_000_000;
+    const { state } = createInitialRoomState({
+      roomCode: 'AVATAR',
+      hostUid: 'u_host',
+      hostName: 'Capitano',
+      accountUserId: 'acc_host',
+      avatarId: 'kraken',
+      rules: DEFAULT_BISCA_RULES,
+      nowMs: t0,
+    });
+    assert.deepEqual(state.playerAvatarsByUid, { u_host: 'kraken' });
+    assert.equal(state.lobbyPlayers[0].avatarId, 'kraken');
+
+    // Anonymous guest cannot spoof an avatar
+    const anon = joinOrRejoinRoom({
+      state,
+      uid: 'u_anon',
+      playerName: 'Ospite',
+      avatarId: 'all_beers',
+      nowMs: t0 + 50,
+    });
+    assert.equal(anon.ok, true);
+    assert.equal(state.playerAvatarsByUid?.u_anon, undefined);
+
+    const j1 = joinOrRejoinRoom({
+      state,
+      uid: 'u_guest',
+      playerName: 'Mozzo',
+      accountUserId: 'acc_guest',
+      avatarId: 'cotton_parrot',
+      nowMs: t0 + 100,
+    });
+    assert.equal(j1.ok, true);
+    assert.deepEqual(state.playerAvatarsByUid, {
+      u_host: 'kraken',
+      u_guest: 'cotton_parrot',
+    });
+
+    // Rejoin preserves / refreshes avatar
+    const rejoin = joinOrRejoinRoom({
+      state,
+      uid: 'u_guest',
+      playerName: 'Mozzo',
+      accountUserId: 'acc_guest',
+      existingToken: j1.ok ? j1.sessionToken : undefined,
+      avatarId: 'gatto_barile',
+      nowMs: t0 + 200,
+    });
+    assert.equal(rejoin.ok, true);
+    assert.equal(state.playerAvatarsByUid?.u_guest, 'gatto_barile');
+
+    const snap = buildClientRoomSnapshot(state, 'u_host', new Set(['u_host', 'u_guest']), t0 + 300);
+    assert.deepEqual(snap.playerAvatarsByUid, {
+      u_host: 'kraken',
+      u_guest: 'gatto_barile',
+    });
+
+    // Kick removes avatar from playerAvatarsByUid
+    const kick = applyClientAction({
+      state,
+      uid: 'u_host',
+      msg: { type: 'remove_player', targetId: 'u_guest' },
+      connectedUids: new Set(['u_host', 'u_guest']),
+      nowMs: t0 + 400,
+    });
+    assert.equal(kick.ok, true);
+    assert.equal(state.playerAvatarsByUid?.u_guest, undefined);
+    assert.equal(state.playerAvatarsByUid?.u_host, 'kraken');
+
+    // Join again & self-leave removes avatar cleanly
+    const j2 = joinOrRejoinRoom({
+      state,
+      uid: 'u_guest2',
+      playerName: 'Marinaio',
+      accountUserId: 'acc_guest2',
+      avatarId: 'all_beers',
+      nowMs: t0 + 500,
+    });
+    assert.equal(j2.ok, true);
+    assert.equal(state.playerAvatarsByUid?.u_guest2, 'all_beers');
+    const leave = applyClientAction({
+      state,
+      uid: 'u_guest2',
+      msg: { type: 'leave_room' },
+      connectedUids: new Set(['u_host', 'u_guest2']),
+      nowMs: t0 + 600,
+    });
+    assert.equal(leave.ok, true);
+    assert.equal(state.playerAvatarsByUid?.u_guest2, undefined);
+  });
 });

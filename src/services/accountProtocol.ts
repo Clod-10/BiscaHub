@@ -14,6 +14,25 @@ export function isSpecialRuleId(value: unknown): value is SpecialRuleId {
   return typeof value === 'string' && (ALL_SPECIAL_RULE_IDS as readonly string[]).includes(value);
 }
 
+export const ALL_AVATAR_IDS = [
+  'kraken',
+  'cotton_parrot',
+  'piero_pigeon',
+  'gatto_barile',
+  'biscahub_logo',
+  'jack_monkey',
+  'white_crab',
+  'all_beers',
+] as const;
+
+export type AvatarId = (typeof ALL_AVATAR_IDS)[number];
+export const AVATAR_CHANGE_MAX_PER_24H = 3;
+export const AVATAR_CHANGE_WINDOW_MS = 24 * 60 * 60 * 1000;
+
+export function isValidAvatarId(value: unknown): value is AvatarId {
+  return typeof value === 'string' && (ALL_AVATAR_IDS as readonly string[]).includes(value);
+}
+
 export const NICKNAME_MIN_LENGTH = 3;
 export const NICKNAME_MAX_LENGTH = 16;
 export const NICKNAME_CHANGE_COOLDOWN_DAYS = 7;
@@ -130,6 +149,9 @@ export interface AuthUserSummary {
   titleCode?: PirateTitleCode | null;
   /** Independent permanent lifetime title unlocked per game (used in game lobbies, tables, chat, standings). */
   titlesByGame?: Partial<Record<GameType, PirateTitleCode>>;
+  avatarId?: AvatarId | null;
+  avatarChangesRemaining24h?: number;
+  nextAvatarChangeAt?: number | null;
   createdAt: number;
 }
 
@@ -224,6 +246,7 @@ export interface FriendEntry {
   nickname: string;
   isCreator?: boolean;
   titleCode?: PirateTitleCode | null;
+  avatarId?: AvatarId | null;
   sinceAt: number;
   isOnline?: boolean;
 }
@@ -252,11 +275,14 @@ export interface PlayerProfileResponse {
     createdAt: number;
     isCreator?: boolean;
     titleCode?: PirateTitleCode | null;
+    avatarId?: AvatarId | null;
   };
   isSelf: boolean;
   friendshipStatus?: FriendshipStatus;
   nicknameChangedAt?: number | null;
   nextNicknameChangeAt?: number | null;
+  avatarChangesRemaining24h?: number;
+  nextAvatarChangeAt?: number | null;
   specialRules?: SpecialRuleId[];
   games: Record<GameType, PlayerGameProfileSection>;
 }

@@ -40,7 +40,9 @@ import {
 } from '../utils/liveChat';
 import { getSavedVibrationEnabled, triggerMobileVibration } from '../utils/handHelpers';
 import type { PirateTitleCode } from '../games/elo';
+import type { AvatarId } from '../services/accountProtocol';
 import { PlayerIdentityBadge } from './VerifiedAccountBadge';
+import { PlayerAvatar } from './PlayerAvatar';
 
 interface RoomLiveChatProps {
   isOpen: boolean;
@@ -52,6 +54,7 @@ interface RoomLiveChatProps {
   verifiedAccountsByUid?: Record<string, string>;
   creatorUids?: readonly string[];
   playerTitlesByUid?: Record<string, PirateTitleCode>;
+  playerAvatarsByUid?: Record<string, AvatarId>;
   onOpenPlayerProfile?: (accountUserId: string) => void;
   participants?: ChatMentionCandidate[];
   initialUnreadCount?: number;
@@ -74,6 +77,7 @@ export const RoomLiveChat: React.FC<RoomLiveChatProps> = ({
   verifiedAccountsByUid,
   creatorUids,
   playerTitlesByUid,
+  playerAvatarsByUid,
   onOpenPlayerProfile,
   participants,
   initialUnreadCount = 0,
@@ -1007,8 +1011,10 @@ export const RoomLiveChat: React.FC<RoomLiveChatProps> = ({
                       {(() => {
                         const senderAccountId = verifiedAccountsByUid?.[msg.senderUid];
                         const senderTitleCode = playerTitlesByUid?.[msg.senderUid] ?? null;
+                        const senderAvatarId = playerAvatarsByUid?.[msg.senderUid];
                         const content = (
                           <>
+                            <PlayerAvatar avatarId={senderAvatarId} size="2xs" hideFallback />
                             <span className="truncate">{authorLabel}</span>
                             <PlayerIdentityBadge
                               isCreator={isSenderCreator}
