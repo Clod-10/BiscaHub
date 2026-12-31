@@ -927,309 +927,497 @@ export const MatchReviewScreen: React.FC<MatchReviewScreenProps> = ({
                 );
               })()}
 
-              {/* Mobile horizontal eval bar */}
-              <div className="lg:hidden flex items-center gap-2 px-0.5">
-                <span className="text-[10px] font-mono-num font-bold text-[#f5d078] whitespace-nowrap">
-                  {formatEvalSigned(activeMove.evalAfter)} · {getEvalMoodLabel(activeMove.evalAfter)}
-                </span>
-                <div className="flex-1 h-2 rounded-full bg-[#3a1616] border border-white/10 overflow-hidden">
-                  <div
-                    className="h-full bg-gradient-to-r from-[#22a06b] to-[#6ee7b7] transition-all duration-300"
-                    style={{ width: `${evalBarPct}%` }}
-                  />
-                </div>
-              </div>
+              {/* Unified Mahogany + Felt Tavolo Analisi */}
+              {(() => {
+                const opponents = activeMove.snapshot.players.filter(
+                  (p) => p.id !== activeMove.snapshot.humanId,
+                );
+                const humanPlayer = activeMove.snapshot.players.find(
+                  (p) => p.id === activeMove.snapshot.humanId,
+                );
+                const hasVisibleOpponentCards = Boolean(
+                  activeMove.snapshot.opponentVisibleCards &&
+                    opponents.some((p) => activeMove.snapshot.opponentVisibleCards?.[p.id]),
+                );
+                const isCardPlayMove =
+                  activeMove.kind === 'bisca_play' ||
+                  activeMove.kind === 'tressette_play' ||
+                  activeMove.kind === 'briscola_play';
+                const clsMeta = MOVE_CLASSIFICATION_META[activeMove.classification];
+                const userCard = activeMove.userCard;
+                const bestCard = activeMove.bestCard;
+                const hasDiffAceChoice = Boolean(
+                  userCard &&
+                    bestCard &&
+                    userCard.id === bestCard.id &&
+                    activeMove.userAceChoice &&
+                    activeMove.bestAceChoice &&
+                    activeMove.userAceChoice !== activeMove.bestAceChoice,
+                );
+                const showMaestroDiffOnFelt = Boolean(
+                  bestCard &&
+                    userCard &&
+                    (bestCard.id !== userCard.id || hasDiffAceChoice),
+                );
+                const userRingColor =
+                  activeMove.classification === 'best'
+                    ? 'ring-[#34d399]'
+                    : activeMove.classification === 'good'
+                      ? 'ring-[#6ee7b7]'
+                      : activeMove.classification === 'inaccuracy'
+                        ? 'ring-[#fbbf24]'
+                        : activeMove.classification === 'mistake'
+                          ? 'ring-[#fb923c]'
+                          : 'ring-[#f87171]';
+                const calledPreview = activeMove.snapshot.calledCardPreview;
+                const isSameCalledCard = Boolean(
+                  calledPreview &&
+                    calledPreview.userCard.id === calledPreview.maestroCard.id &&
+                    Boolean(calledPreview.userIsSolo) === Boolean(calledPreview.maestroIsSolo),
+                );
+                const isDenseHand = activeMove.snapshot.humanHand.length >= 6;
+                const trick = activeMove.snapshot.tableTrick;
 
-              {/* Felt mini-table + desktop vertical eval bar */}
-              <div className="flex items-stretch gap-2.5">
-                <div className="hidden lg:flex flex-col items-center gap-1.5 w-9 shrink-0">
-                  <span className="text-[10px] font-mono-num font-bold text-[#f5d078]">
-                    {formatEvalSigned(activeMove.evalAfter)}
-                  </span>
-                  <div className="relative flex-1 w-4 rounded-full bg-[#3a1616] border border-white/15 overflow-hidden">
-                    <div
-                      className="absolute bottom-0 inset-x-0 bg-gradient-to-t from-[#1f8b5d] to-[#6ee7b7] transition-all duration-300"
-                      style={{ height: `${evalBarPct}%` }}
-                    />
-                    <div className="absolute inset-x-0 top-1/2 h-[1px] bg-[#d4a74a]/60" />
-                  </div>
-                </div>
-
-                <div
-                  className="flex-1 min-w-0 rounded-2xl border border-[#d4a74a]/45 p-3 sm:p-4 space-y-3 shadow-2xl"
-                  style={{
-                    background:
-                      'radial-gradient(circle at 50% 42%, #13472e 0%, #0d2b1d 60%, #091b12 100%)',
-                  }}
-                >
-                  {/* Context badges */}
-                  {activeMove.snapshot.contextBadges.length > 0 && (
-                    <div className="flex flex-wrap items-center justify-center gap-1.5">
-                      {activeMove.snapshot.contextBadges.map((b, i) => (
-                        <span
-                          key={`ctx-${i}`}
-                          className="px-2 py-0.5 rounded-md bg-black/35 border border-white/12 text-[10px] font-semibold text-[#e6dac3]"
-                        >
-                          {b}
+                return (
+                  <div className="rounded-2xl bg-[#16100b] border border-[#d4a74a]/40 shadow-2xl overflow-hidden">
+                    {/* Integrated top mahogany bar */}
+                    <div className="bg-[#140e0a] border-b border-white/8 px-3.5 py-2.5 space-y-2">
+                      {/* Row 1: eval mood + signed score + slim animated horizontal eval bar */}
+                      <div className="flex items-center gap-2.5">
+                        <span className="text-[11px] font-semibold text-[#fdf8ec] whitespace-nowrap">
+                          {getEvalMoodLabel(activeMove.evalAfter)}
                         </span>
-                      ))}
-                    </div>
-                  )}
-
-                  {/* Opponents strip */}
-                  <div className="flex flex-wrap justify-center gap-1.5 sm:gap-2">
-                    {activeMove.snapshot.players
-                      .filter((p) => p.id !== activeMove.snapshot.humanId)
-                      .map((p) => {
-                        const visCard = activeMove.snapshot.opponentVisibleCards?.[p.id];
-                        return (
+                        <span className="text-[11px] font-mono-num font-bold text-[#f5d078] whitespace-nowrap">
+                          {formatEvalSigned(activeMove.evalAfter)}
+                        </span>
+                        <div className="relative flex-1 h-2 rounded-full bg-[#3a1616] border border-white/10 overflow-hidden">
                           <div
-                            key={p.id}
-                            className="flex flex-col items-center gap-1 rounded-lg bg-black/40 border border-white/12 px-2 py-1 min-w-[66px] max-w-[100px]"
-                          >
-                            {visCard && (
-                              <PirateCard suit={visCard.suit} rank={visCard.rank} size="xs" />
-                            )}
-                            <div className="flex items-center gap-1 max-w-full">
-                              {p.roleTag && (
-                                <span className="px-1 rounded bg-[#d4a74a]/25 border border-[#d4a74a]/50 text-[9px] font-bold text-[#f5d078] shrink-0">
-                                  {p.roleTag}
+                            className="h-full bg-gradient-to-r from-[#1f8b5d] to-[#6ee7b7] transition-all duration-300"
+                            style={{ width: `${evalBarPct}%` }}
+                          />
+                          <div className="absolute inset-y-0 left-1/2 w-[2px] -translate-x-1/2 bg-[#d4a74a]/80" />
+                        </div>
+                      </div>
+
+                      {/* Row 2: essential context tags + compact inline opponents strip */}
+                      {(activeMove.snapshot.contextBadges.length > 0 || opponents.length > 0) && (
+                        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 text-[10px]">
+                          {activeMove.snapshot.contextBadges.length > 0 && (
+                            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[#f5d078]/90 font-semibold">
+                              {activeMove.snapshot.contextBadges.map((b, i) => (
+                                <span key={`ctx-${i}`} className="inline-flex items-center gap-1.5">
+                                  {i > 0 && <span className="text-[#d4a74a]/40">·</span>}
+                                  <span>{b}</span>
                                 </span>
-                              )}
-                              <span className="text-[10px] font-semibold text-[#fdf8ec] truncate">
-                                {p.name}
+                              ))}
+                            </div>
+                          )}
+
+                          {opponents.length > 0 && (
+                            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[#cbbba0]">
+                              {opponents.map((p) => (
+                                <span
+                                  key={p.id}
+                                  className="inline-flex items-center gap-1 whitespace-nowrap"
+                                >
+                                  {p.roleTag && (
+                                    <span className="px-1 rounded bg-[#d4a74a]/20 border border-[#d4a74a]/45 text-[9px] font-bold text-[#f5d078] leading-tight">
+                                      {p.roleTag}
+                                    </span>
+                                  )}
+                                  <span className="font-semibold text-[#ede3cf] max-w-[76px] truncate">
+                                    {p.name}
+                                  </span>
+                                  <span className="font-mono-num text-[#cbbba0]/85">
+                                    {p.scoreLabel}
+                                    {p.subLabel ? `·${p.subLabel}` : ''}
+                                  </span>
+                                </span>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Open emerald felt area (zero inner black boxes) */}
+                    <div
+                      className="ring-1 ring-inset ring-[#d4a74a]/20 px-3 py-5 sm:px-5 sm:py-6 min-h-[152px] sm:min-h-[176px] flex flex-col items-center justify-center gap-4"
+                      style={{
+                        background:
+                          'radial-gradient(ellipse at 50% 45%, #165236 0%, #0e3322 62%, #092016 100%)',
+                      }}
+                    >
+                      {/* Bisca 1-card blind round: visible opponent cards directly on felt */}
+                      {hasVisibleOpponentCards && (
+                        <div className="flex flex-wrap items-end justify-center gap-3 sm:gap-4">
+                          {opponents.map((p) => {
+                            const visCard = activeMove.snapshot.opponentVisibleCards?.[p.id];
+                            if (!visCard) return null;
+                            return (
+                              <div
+                                key={`vis-${p.id}`}
+                                className="flex flex-col items-center gap-1"
+                              >
+                                <PirateCard suit={visCard.suit} rank={visCard.rank} size="xs" />
+                                <span className="text-[10px] font-semibold text-[#fdf8ec]/90 max-w-[68px] truncate drop-shadow">
+                                  {p.name}
+                                </span>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+
+                      {/* Stage content */}
+                      {calledPreview ? (
+                        isSameCalledCard ? (
+                          <div className="flex flex-col items-center gap-2">
+                            <span className="text-[10px] font-semibold uppercase tracking-wider text-[#6ee7b7] drop-shadow">
+                              Carta chiamata{calledPreview.userIsSolo ? ' (1v4)' : ''}
+                            </span>
+                            <div className="relative">
+                              <PirateCard
+                                suit={calledPreview.userCard.suit}
+                                rank={calledPreview.userCard.rank}
+                                size="sm"
+                                goldenBorder
+                                highlight="winner"
+                              />
+                              <span className="absolute -top-2 -right-2 inline-flex items-center justify-center w-6 h-6 rounded-full border-2 text-[11px] font-mono-num font-extrabold shadow-md bg-[#10b981] text-[#071f17] border-[#6ee7b7]">
+                                ★
                               </span>
                             </div>
-                            <div className="text-[9px] font-mono-num text-[#cbbba0] whitespace-nowrap">
-                              {p.scoreLabel}
-                              {p.subLabel ? ` · ${p.subLabel}` : ''}
+                            <span className="text-[11px] font-semibold text-[#fdf8ec]/90 drop-shadow">
+                              In linea con Maestro
+                            </span>
+                          </div>
+                        ) : (
+                          <div className="flex items-start justify-center gap-6 sm:gap-10">
+                            <div className="flex flex-col items-center gap-1.5">
+                              <span className="text-[10px] font-semibold uppercase tracking-wider text-[#e6dac3] drop-shadow">
+                                La tua scelta{calledPreview.userIsSolo ? ' (1v4)' : ''}
+                              </span>
+                              <div className="relative">
+                                <PirateCard
+                                  suit={calledPreview.userCard.suit}
+                                  rank={calledPreview.userCard.rank}
+                                  size="sm"
+                                  highlight="selected"
+                                />
+                                <span
+                                  className={`absolute -top-2 -right-2 inline-flex items-center justify-center w-6 h-6 rounded-full border-2 text-[10px] font-mono-num font-extrabold shadow-md ${CLASSIFICATION_CIRCLE_STYLE[activeMove.classification]}`}
+                                >
+                                  {clsMeta.symbol}
+                                </span>
+                              </div>
+                            </div>
+                            <div className="flex flex-col items-center gap-1.5">
+                              <span className="text-[10px] font-semibold uppercase tracking-wider text-[#f5d078] drop-shadow">
+                                Maestro{calledPreview.maestroIsSolo ? ' (1v4)' : ''}
+                              </span>
+                              <div className="relative">
+                                <PirateCard
+                                  suit={calledPreview.maestroCard.suit}
+                                  rank={calledPreview.maestroCard.rank}
+                                  size="sm"
+                                  goldenBorder
+                                  highlight="winner"
+                                />
+                                <span className="absolute -top-2 -right-2 inline-flex items-center justify-center w-6 h-6 rounded-full border-2 text-[11px] font-mono-num font-extrabold shadow-md bg-[#10b981] text-[#071f17] border-[#6ee7b7]">
+                                  ★
+                                </span>
+                              </div>
                             </div>
                           </div>
-                        );
-                      })}
-                  </div>
-
-                  {/* Center stage: decision comparison OR trick cards on table */}
-                  <div className="min-h-[100px] sm:min-h-[118px] rounded-xl bg-black/25 border border-white/10 p-2.5 flex flex-col items-center justify-center gap-2">
-                    {activeMove.snapshot.calledCardPreview ? (
-                      <div className="flex items-center justify-center gap-5 sm:gap-8">
-                        <div className="flex flex-col items-center gap-1.5">
-                          <span className="text-[10px] font-semibold uppercase tracking-wider text-[#e6dac3]">
-                            La tua scelta{activeMove.snapshot.calledCardPreview.userIsSolo ? ' (1v4)' : ''}
-                          </span>
-                          <div className="relative">
-                            <PirateCard
-                              suit={activeMove.snapshot.calledCardPreview.userCard.suit}
-                              rank={activeMove.snapshot.calledCardPreview.userCard.rank}
-                              size="xs"
-                              highlight={activeMove.classification === 'best' ? 'winner' : 'selected'}
-                            />
-                            <span
-                              className={`absolute -top-2 -right-2 inline-flex items-center justify-center w-5 h-5 rounded-full border text-[9px] font-mono-num font-extrabold shadow ${CLASSIFICATION_CIRCLE_STYLE[activeMove.classification]}`}
-                            >
-                              {MOVE_CLASSIFICATION_META[activeMove.classification].symbol}
-                            </span>
-                          </div>
-                        </div>
-                        <div className="flex flex-col items-center gap-1.5">
-                          <span className="text-[10px] font-semibold uppercase tracking-wider text-[#f5d078]">
-                            Maestro{activeMove.snapshot.calledCardPreview.maestroIsSolo ? ' (1v4)' : ''}
-                          </span>
-                          <div className="relative">
-                            <PirateCard
-                              suit={activeMove.snapshot.calledCardPreview.maestroCard.suit}
-                              rank={activeMove.snapshot.calledCardPreview.maestroCard.rank}
-                              size="xs"
-                              goldenBorder
-                              highlight="winner"
-                            />
-                            <span className="absolute -top-2 -right-2 inline-flex items-center justify-center w-5 h-5 rounded-full border text-[9px] font-mono-num font-extrabold shadow bg-[#10b981] text-[#071f17] border-[#6ee7b7]">
+                        )
+                      ) : activeMove.kind === 'bisca_bid' || activeMove.kind === 'briscola_auction' ? (
+                        activeMove.classification === 'best' ? (
+                          <div className="flex flex-col items-center gap-2 text-center">
+                            <span className="inline-flex items-center justify-center w-11 h-11 rounded-full border-2 bg-[#10b981] text-[#071f17] border-[#6ee7b7] text-lg font-extrabold shadow-lg">
                               ★
                             </span>
-                          </div>
-                        </div>
-                      </div>
-                    ) : activeMove.kind === 'bisca_bid' || activeMove.kind === 'briscola_auction' ? (
-                      <div className="grid grid-cols-2 gap-3 w-full max-w-xs">
-                        <div className="rounded-lg bg-black/45 border border-white/15 px-3 py-2.5 text-center space-y-1">
-                          <div className="text-[10px] uppercase tracking-wider text-[#9e8d73] font-semibold">
-                            La tua scelta
-                          </div>
-                          <div className="flex items-center justify-center gap-1.5">
-                            <span
-                              className={`inline-flex items-center justify-center w-5 h-5 rounded-full border text-[9px] font-mono-num font-extrabold ${CLASSIFICATION_CIRCLE_STYLE[activeMove.classification]}`}
-                            >
-                              {MOVE_CLASSIFICATION_META[activeMove.classification].symbol}
-                            </span>
-                            <span className="text-xs font-bold text-[#fdf8ec]">
+                            <div className="text-lg sm:text-xl font-extrabold text-[#fdf8ec] tracking-tight drop-shadow">
                               {activeMove.userActionLabel}
+                            </div>
+                            <span className="text-[11px] font-semibold text-[#6ee7b7] drop-shadow">
+                              In linea con Maestro
                             </span>
                           </div>
-                        </div>
-                        <div className="rounded-lg bg-[#1a150b]/90 border border-[#d4a74a]/50 px-3 py-2.5 text-center space-y-1">
-                          <div className="text-[10px] uppercase tracking-wider text-[#f5d078] font-semibold">
-                            Maestro
+                        ) : (
+                          <div className="flex items-center justify-center gap-6 sm:gap-10">
+                            <div className="flex flex-col items-center gap-1.5 text-center">
+                              <span className="text-[10px] uppercase tracking-wider text-[#e6dac3]/85 font-semibold drop-shadow">
+                                La tua scelta
+                              </span>
+                              <div className="flex flex-col items-center justify-center min-w-[104px] px-4 py-3 rounded-full border-2 border-white/25 bg-[#0a2619]/75 shadow-lg gap-1">
+                                <span
+                                  className={`inline-flex items-center justify-center w-6 h-6 rounded-full border text-[10px] font-mono-num font-extrabold ${CLASSIFICATION_CIRCLE_STYLE[activeMove.classification]}`}
+                                >
+                                  {clsMeta.symbol}
+                                </span>
+                                <span className="text-sm font-extrabold text-[#fdf8ec] leading-tight">
+                                  {activeMove.userActionLabel}
+                                </span>
+                              </div>
+                            </div>
+                            <div className="flex flex-col items-center gap-1.5 text-center">
+                              <span className="text-[10px] uppercase tracking-wider text-[#f5d078] font-semibold drop-shadow">
+                                Maestro
+                              </span>
+                              <div className="flex flex-col items-center justify-center min-w-[104px] px-4 py-3 rounded-full border-2 border-[#d4a74a] bg-[#1a150b]/85 shadow-lg gap-1">
+                                <span className="inline-flex items-center justify-center w-6 h-6 rounded-full border bg-[#10b981] text-[#071f17] border-[#6ee7b7] text-[11px] font-extrabold">
+                                  ★
+                                </span>
+                                <span className="text-sm font-extrabold text-[#f5d078] leading-tight">
+                                  {activeMove.bestActionLabel}
+                                </span>
+                              </div>
+                            </div>
                           </div>
-                          <div className="text-xs font-bold text-[#fdf8ec]">
-                            {activeMove.bestActionLabel}
+                        )
+                      ) : isCardPlayMove && trick.length > 0 ? (
+                        <div className="flex flex-wrap items-end justify-center gap-x-2 gap-y-3 sm:gap-x-3 w-full">
+                          <div
+                            className={`flex items-end justify-center ${
+                              trick.length >= 3 ? '-space-x-2 sm:space-x-0 sm:gap-3' : 'gap-2 sm:gap-3'
+                            }`}
+                          >
+                            {trick.map((t, idx) => (
+                              <div
+                                key={`${t.playerId}-${idx}`}
+                                className="flex flex-col items-center gap-1 relative"
+                              >
+                                <PirateCard
+                                  suit={t.card.suit}
+                                  rank={t.card.rank}
+                                  size="sm"
+                                  badgeText={
+                                    t.aceChoice
+                                      ? t.aceChoice === 'max'
+                                        ? 'MAX'
+                                        : 'MIN'
+                                      : undefined
+                                  }
+                                />
+                                <span className="text-[10px] font-semibold text-[#fdf8ec]/90 max-w-[64px] truncate drop-shadow">
+                                  {t.playerName}
+                                </span>
+                              </div>
+                            ))}
                           </div>
+
+                          {userCard && (
+                            <>
+                              <div className="h-20 w-px bg-[#d4a74a]/40 shrink-0 mx-0.5 sm:mx-1 self-center mb-4" />
+                              <div className="flex flex-col items-center gap-1 relative">
+                                <div className="relative">
+                                  <PirateCard
+                                    suit={userCard.suit}
+                                    rank={userCard.rank}
+                                    size="sm"
+                                    highlight={activeMove.classification === 'best' ? 'winner' : 'selected'}
+                                    badgeText={
+                                      activeMove.userAceChoice
+                                        ? activeMove.userAceChoice === 'max'
+                                          ? 'MAX'
+                                          : 'MIN'
+                                        : undefined
+                                    }
+                                  />
+                                  <span
+                                    title={clsMeta.label}
+                                    className={`absolute -top-2 -right-2 inline-flex items-center justify-center w-6 h-6 rounded-full border-2 text-[10px] font-mono-num font-extrabold shadow-md z-10 ${CLASSIFICATION_CIRCLE_STYLE[activeMove.classification]}`}
+                                  >
+                                    {clsMeta.symbol}
+                                  </span>
+                                </div>
+                                <span className={`text-[10px] font-bold drop-shadow ${clsMeta.textClass}`}>
+                                  Tu
+                                </span>
+                              </div>
+                            </>
+                          )}
                         </div>
-                      </div>
-                    ) : activeMove.snapshot.tableTrick.length > 0 ? (
-                      <>
-                        <span className="text-[9px] uppercase tracking-widest text-[#cbbba0]/75 font-semibold">
-                          Sul tavolo
-                        </span>
-                        <div className="flex flex-wrap items-end justify-center gap-2 sm:gap-3">
-                          {activeMove.snapshot.tableTrick.map((t, idx) => (
-                            <div
-                              key={`${t.playerId}-${idx}`}
-                              className="flex flex-col items-center gap-1"
-                            >
+                      ) : isCardPlayMove && userCard ? (
+                        <div className="flex items-start justify-center gap-6 sm:gap-10">
+                          <div className="flex flex-col items-center gap-1.5">
+                            <div className="relative">
                               <PirateCard
-                                suit={t.card.suit}
-                                rank={t.card.rank}
-                                size="xs"
+                                suit={userCard.suit}
+                                rank={userCard.rank}
+                                size="sm"
+                                highlight={showMaestroDiffOnFelt ? 'selected' : 'winner'}
+                                goldenBorder={!showMaestroDiffOnFelt}
                                 badgeText={
-                                  t.aceChoice
-                                    ? t.aceChoice === 'max'
+                                  activeMove.userAceChoice
+                                    ? activeMove.userAceChoice === 'max'
                                       ? 'MAX'
                                       : 'MIN'
                                     : undefined
                                 }
                               />
-                              <span className="text-[9px] font-semibold text-[#e6dac3] max-w-[60px] truncate">
-                                {t.playerName}
+                              <span
+                                title={clsMeta.label}
+                                className={`absolute -top-2 -right-2 inline-flex items-center justify-center w-6 h-6 rounded-full border-2 text-[10px] font-mono-num font-extrabold shadow-md z-10 ${CLASSIFICATION_CIRCLE_STYLE[activeMove.classification]}`}
+                              >
+                                {clsMeta.symbol}
                               </span>
                             </div>
-                          ))}
-                        </div>
-                      </>
-                    ) : (
-                      <div className="text-xs font-semibold text-[#e7c97f]/85 text-center px-3">
-                        Apri la presa
-                      </div>
-                    )}
-                  </div>
+                            <span className={`text-[11px] font-bold drop-shadow ${clsMeta.textClass}`}>
+                              Tu
+                            </span>
+                          </div>
 
-                  {/* Human hand with Chess.com round corner badges (no clipped scroll on 320px) */}
-                  <div className="space-y-1">
-                    <div className="flex items-center justify-between px-1">
-                      <span className="text-[10px] uppercase tracking-wider font-semibold text-[#cbbba0]">
-                        La tua mano
-                      </span>
-                      {activeMove.snapshot.players
-                        .filter((p) => p.id === activeMove.snapshot.humanId)
-                        .map((me) => (
-                          <span
-                            key={me.id}
-                            className="text-[10px] font-mono-num text-[#f5d078] font-semibold"
-                          >
-                            {me.roleTag ? `[${me.roleTag}] ` : ''}
-                            {me.scoreLabel}
-                            {me.subLabel ? ` · ${me.subLabel}` : ''}
-                          </span>
-                        ))}
+                          {showMaestroDiffOnFelt && bestCard && (
+                            <div className="flex flex-col items-center gap-1.5">
+                              <div className="relative">
+                                <PirateCard
+                                  suit={bestCard.suit}
+                                  rank={bestCard.rank}
+                                  size="sm"
+                                  goldenBorder
+                                  highlight="winner"
+                                  badgeText={
+                                    activeMove.bestAceChoice
+                                      ? activeMove.bestAceChoice === 'max'
+                                        ? 'MAX'
+                                        : 'MIN'
+                                      : undefined
+                                  }
+                                />
+                                <span
+                                  title="Consigliata da Maestro"
+                                  className="absolute -top-2 -right-2 inline-flex items-center justify-center w-6 h-6 rounded-full border-2 text-[11px] font-mono-num font-extrabold shadow-md z-10 bg-[#10b981] text-[#071f17] border-[#6ee7b7]"
+                                >
+                                  ★
+                                </span>
+                              </div>
+                              <span className="text-[11px] font-bold text-[#f5d078] drop-shadow">
+                                Maestro
+                              </span>
+                            </div>
+                          )}
+                        </div>
+                      ) : (
+                        <div className="text-xs font-semibold text-[#e7c97f]/85 text-center px-3 drop-shadow">
+                          Apri la presa
+                        </div>
+                      )}
                     </div>
 
-                    <div className="overflow-x-auto pt-2.5 pb-1 px-1">
-                      <div className="mx-auto w-max flex items-start gap-1.5 sm:gap-2">
-                        {activeMove.snapshot.humanHand.map((card) => {
-                          const isMaskedSelf = card.id.startsWith('h-self-');
-                          const isUserCard =
-                            !isMaskedSelf &&
-                            activeMove.userCard !== null &&
-                            activeMove.userCard.id === card.id;
-                          const isBestCard =
-                            !isMaskedSelf &&
-                            activeMove.bestCard !== null &&
-                            activeMove.bestCard.id === card.id &&
-                            activeMove.kind !== 'briscola_call';
-                          const showMaestroDiff = isBestCard && !isUserCard;
-                          const clsMeta = MOVE_CLASSIFICATION_META[activeMove.classification];
+                    {/* Bottom mahogany human hand tray */}
+                    <div className="bg-[#120d09] border-t border-[#d4a74a]/25 px-3 sm:px-4 pt-2.5 pb-3 space-y-1">
+                      <div className="flex items-center justify-between px-0.5">
+                        <span className="text-[10px] uppercase tracking-wider font-semibold text-[#cbbba0]">
+                          La tua mano
+                        </span>
+                        {humanPlayer && (
+                          <span className="text-[10px] font-mono-num text-[#f5d078] font-semibold">
+                            {humanPlayer.roleTag ? `[${humanPlayer.roleTag}] ` : ''}
+                            {humanPlayer.scoreLabel}
+                            {humanPlayer.subLabel ? ` · ${humanPlayer.subLabel}` : ''}
+                          </span>
+                        )}
+                      </div>
 
-                          return (
-                            <div
-                              key={card.id}
-                              className={`flex flex-col items-center gap-1 shrink-0 transition-transform ${
-                                isUserCard || showMaestroDiff ? '-translate-y-1' : ''
-                              }`}
-                            >
-                              <div className="relative">
-                                <div
-                                  className={`rounded-lg ${
-                                    isUserCard
-                                      ? `ring-2 ring-offset-1 ring-offset-[#0b2317] ${
-                                          activeMove.classification === 'best'
-                                            ? 'ring-[#34d399]'
-                                            : activeMove.classification === 'good'
-                                              ? 'ring-[#6ee7b7]'
-                                              : activeMove.classification === 'inaccuracy'
-                                                ? 'ring-[#fbbf24]'
-                                                : activeMove.classification === 'mistake'
-                                                  ? 'ring-[#fb923c]'
-                                                  : 'ring-[#f87171]'
-                                        }`
-                                      : showMaestroDiff
-                                        ? 'ring-2 ring-offset-1 ring-offset-[#0b2317] ring-[#d4a74a]'
-                                        : ''
-                                  }`}
-                                >
-                                  <PirateCard
-                                    suit={card.suit}
-                                    rank={card.rank}
-                                    size="xs"
-                                    faceDown={isMaskedSelf}
-                                    goldenBorder={showMaestroDiff}
-                                    badgeText={
-                                      isUserCard && activeMove.userAceChoice
-                                        ? activeMove.userAceChoice === 'max'
-                                          ? 'MAX'
-                                          : 'MIN'
-                                        : showMaestroDiff && activeMove.bestAceChoice
-                                          ? activeMove.bestAceChoice === 'max'
+                      <div className="overflow-x-auto pt-3 pb-1 px-1">
+                        <div
+                          className={`mx-auto w-max flex items-start ${
+                            isDenseHand ? '' : 'gap-1.5 sm:gap-2'
+                          }`}
+                        >
+                          {activeMove.snapshot.humanHand.map((card, idx) => {
+                            const isMaskedSelf = card.id.startsWith('h-self-');
+                            const isUserCard =
+                              isCardPlayMove &&
+                              !isMaskedSelf &&
+                              userCard !== null &&
+                              userCard.id === card.id;
+                            const isBestCard =
+                              isCardPlayMove &&
+                              !isMaskedSelf &&
+                              bestCard !== null &&
+                              bestCard.id === card.id;
+                            const showMaestroDiff = isBestCard && !isUserCard;
+                            const isLifted = isUserCard || showMaestroDiff;
+                            const dimCard = isCardPlayMove && !isLifted;
+
+                            return (
+                              <div
+                                key={card.id}
+                                className={`flex flex-col items-center gap-1 shrink-0 transition-transform ${
+                                  isDenseHand && idx > 0 ? '-ml-3.5 sm:-ml-2' : ''
+                                } ${
+                                  isLifted ? '-translate-y-2 z-20 relative' : 'relative z-0'
+                                } ${dimCard ? 'opacity-75' : ''}`}
+                              >
+                                <div className="relative">
+                                  <div
+                                    className={`rounded-lg ${
+                                      isUserCard
+                                        ? `ring-2 ring-offset-1 ring-offset-[#120d09] ${userRingColor}`
+                                        : showMaestroDiff
+                                          ? 'ring-2 ring-offset-1 ring-offset-[#120d09] ring-[#d4a74a]'
+                                          : ''
+                                    }`}
+                                  >
+                                    <PirateCard
+                                      suit={card.suit}
+                                      rank={card.rank}
+                                      size="sm"
+                                      faceDown={isMaskedSelf}
+                                      goldenBorder={showMaestroDiff}
+                                      badgeText={
+                                        isUserCard && activeMove.userAceChoice
+                                          ? activeMove.userAceChoice === 'max'
                                             ? 'MAX'
                                             : 'MIN'
-                                          : undefined
-                                    }
-                                  />
+                                          : showMaestroDiff && activeMove.bestAceChoice
+                                            ? activeMove.bestAceChoice === 'max'
+                                              ? 'MAX'
+                                              : 'MIN'
+                                            : undefined
+                                      }
+                                    />
+                                  </div>
+                                  {isUserCard && (
+                                    <span
+                                      title={clsMeta.label}
+                                      className={`absolute -top-2 -right-1.5 inline-flex items-center justify-center w-5 h-5 rounded-full border text-[9px] font-mono-num font-extrabold shadow-md z-10 ${CLASSIFICATION_CIRCLE_STYLE[activeMove.classification]}`}
+                                    >
+                                      {clsMeta.symbol}
+                                    </span>
+                                  )}
+                                  {showMaestroDiff && (
+                                    <span
+                                      title="Consigliata da Maestro"
+                                      className="absolute -top-2 -right-1.5 inline-flex items-center justify-center w-5 h-5 rounded-full border text-[9px] font-mono-num font-extrabold shadow-md z-10 bg-[#10b981] text-[#071f17] border-[#6ee7b7]"
+                                    >
+                                      ★
+                                    </span>
+                                  )}
                                 </div>
-                                {isUserCard && (
-                                  <span
-                                    title={clsMeta.label}
-                                    className={`absolute -top-2 -right-1.5 inline-flex items-center justify-center w-5 h-5 rounded-full border text-[9px] font-mono-num font-extrabold shadow-md z-10 ${CLASSIFICATION_CIRCLE_STYLE[activeMove.classification]}`}
-                                  >
-                                    {clsMeta.symbol}
-                                  </span>
-                                )}
-                                {showMaestroDiff && (
-                                  <span
-                                    title="Consigliata da Maestro"
-                                    className="absolute -top-2 -right-1.5 inline-flex items-center justify-center w-5 h-5 rounded-full border text-[9px] font-mono-num font-extrabold shadow-md z-10 bg-[#10b981] text-[#071f17] border-[#6ee7b7]"
-                                  >
-                                    ★
-                                  </span>
-                                )}
+                                <span
+                                  className={`text-[9px] font-bold leading-none ${
+                                    isUserCard
+                                      ? clsMeta.textClass
+                                      : showMaestroDiff
+                                        ? 'text-[#f5d078]'
+                                        : 'text-transparent select-none'
+                                  }`}
+                                >
+                                  {isUserCard ? 'Tu' : showMaestroDiff ? 'Maestro' : '.'}
+                                </span>
                               </div>
-                              <span
-                                className={`text-[9px] font-bold leading-none ${
-                                  isUserCard
-                                    ? clsMeta.textClass
-                                    : showMaestroDiff
-                                      ? 'text-[#f5d078]'
-                                      : 'text-transparent select-none'
-                                }`}
-                              >
-                                {isUserCard ? 'Tu' : showMaestroDiff ? 'Maestro' : '.'}
-                              </span>
-                            </div>
-                          );
-                        })}
+                            );
+                          })}
+                        </div>
                       </div>
                     </div>
                   </div>
-                </div>
-              </div>
+                );
+              })()}
 
               {/* Sticky bottom navigation bar (no "next mistake" button) */}
               <div className="sticky bottom-2 z-20 rounded-xl bg-[#16100b]/95 backdrop-blur-md border border-[#d4a74a]/30 p-2 flex items-center justify-between gap-2 shadow-2xl">
