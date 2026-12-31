@@ -8,6 +8,7 @@ import {
   chooseBiscaMaestroDeclaration,
   chooseBiscaMaestroPlay,
 } from './biscaMaestroAi';
+import { areBiscaCardsEquivalent } from '../cardEquivalence';
 import {
   buildMaestroVerdictSummary,
   computeMaestroRatingFromAccuracy,
@@ -109,8 +110,15 @@ export function analyzeBiscaRoundWithMaestro(
       ? (maestroMove.aceChoice ?? 'max')
       : undefined;
 
-    const sameCard = play.chosenCard.id === maestroMove.cardId;
-    const matched = sameCard && (!isAceOfDenari(play.chosenCard) || chosenAce === maestroAce);
+    const matched = areBiscaCardsEquivalent(
+      play.stateBefore,
+      record.humanId,
+      play.chosenCard,
+      maestroCard,
+      chosenAce,
+      maestroAce
+    );
+    const sameCard = play.chosenCard.id === maestroCard.id;
 
     let adherence = 0.0;
     if (matched) {

@@ -80,6 +80,7 @@ import { useTurnAlert } from '../../hooks/useTurnAlert';
 import { useShipBellNudge } from '../../hooks/useShipBellNudge';
 import { useTableReactions } from '../../hooks/useTableReactions';
 import { useMatchReviewRecorder } from '../../hooks/useMatchReviewRecorder';
+import type { RecordedMatchForReview } from '../matchReview';
 import type { EngineSuit } from '../bisca/biscaEngine';
 import {
   advanceAfterBriscolaTrick,
@@ -225,8 +226,7 @@ export interface BriscolaTableProps {
   onRestartMatch: () => void;
   onOpenRules: () => void;
   onLeave: () => void;
-  onOpenMatchReview?: (matchId: string) => void;
-  onMatchReviewSaved?: () => void;
+  onOpenMatchReview?: (record: RecordedMatchForReview) => void;
   onRegisterBackHandler?: (handler: (() => TableBackResult) | null) => void;
 }
 
@@ -279,7 +279,6 @@ export const BriscolaTable: React.FC<BriscolaTableProps> = ({
   onOpenRules,
   onLeave,
   onOpenMatchReview,
-  onMatchReviewSaved,
   onRegisterBackHandler,
 }) => {
   const creatorUidSet = useMemo(() => new Set(creatorUids ?? []), [creatorUids]);
@@ -711,13 +710,13 @@ export const BriscolaTable: React.FC<BriscolaTableProps> = ({
   const currentTrickKey = `${match.roundIndex}-${match.trickIndex}`;
   const currentReactionScopeKey = getBriscolaTrickReactionKey(match);
 
-  const { savedReviewMatchId } = useMatchReviewRecorder({
+  const { savedToGameLog, completedMatchRecord } = useMatchReviewRecorder({
     gameType: 'briscola_chiamata',
     match,
     humanId: humanPlayer.id,
     humanName: humanPlayer.name,
     isOnline,
-    onMatchSaved: onMatchReviewSaved,
+    isRankedMatch,
   });
 
   const initialHandSnapshotRef = useRef<BriscolaInitialHandSnapshot | null>(null);
@@ -5021,11 +5020,11 @@ export const BriscolaTable: React.FC<BriscolaTableProps> = ({
               onRestartMatch={onRestartMatch}
               onLeave={onLeave}
               onOpenMatchReview={
-                !isOnline && savedReviewMatchId && onOpenMatchReview
-                  ? () => onOpenMatchReview(savedReviewMatchId)
+                !isOnline && completedMatchRecord && onOpenMatchReview
+                  ? () => onOpenMatchReview(completedMatchRecord)
                   : undefined
               }
-              savedForLaterReview={isOnline && Boolean(savedReviewMatchId)}
+              savedForLaterReview={isOnline && savedToGameLog}
             />
 
             {/* Standings & 12 Pirate Badges */}

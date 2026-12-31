@@ -18,6 +18,11 @@ import {
   type BriscolaMatchState,
 } from './briscola/briscolaEngine';
 import { chooseBriscolaMaestroPlay } from './briscola/briscolaMaestroAi';
+import {
+  areBiscaCardsEquivalent,
+  areBriscolaCardsEquivalent,
+  areTressetteCardsEquivalent,
+} from './cardEquivalence';
 import { createDeterministicAnalysisRng } from './maestroAnalysis';
 import {
   captureBiscaTransitionDecisions,
@@ -366,7 +371,7 @@ test('evaluateMatchReviewAsync works deterministically across Bisca, Tressette, 
   assert.ok(brRep.estimatedRating >= 800 && brRep.estimatedRating <= 2500);
 });
 
-test('matchReviewStorage caps at 5 entries, caches report while dropping rawMatch, deletes cleanly, and survives QuotaExceededError', () => {
+test('matchReviewStorage caps at 10 entries, caches report while dropping rawMatch, deletes cleanly, and survives QuotaExceededError', () => {
   const storage = makeMemoryStorage();
   const makeRec = (idx: number): RecordedMatchForReview => ({
     version: 1,
@@ -398,19 +403,20 @@ test('matchReviewStorage caps at 5 entries, caches report while dropping rawMatc
     ],
   });
 
-  for (let i = 1; i <= 7; i++) {
+  for (let i = 1; i <= 12; i++) {
     saveCompletedMatchReview(makeRec(i), storage);
   }
   const all = loadSavedMatchReviews(storage);
   assert.equal(all.length, MAX_SAVED_MATCH_REVIEWS);
+  assert.equal(MAX_SAVED_MATCH_REVIEWS, 10);
   assert.deepEqual(
     all.map((e) => e.id),
-    ['m-7', 'm-6', 'm-5', 'm-4', 'm-3']
+    ['m-12', 'm-11', 'm-10', 'm-9', 'm-8', 'm-7', 'm-6', 'm-5', 'm-4', 'm-3']
   );
 
   // Caching report frees rawMatch
   cacheMatchReviewReport(
-    'm-7',
+    'm-12',
     {
       version: 1,
       analyzedAt: 2000,
@@ -424,17 +430,277 @@ test('matchReviewStorage caps at 5 entries, caches report while dropping rawMatc
     },
     storage
   );
-  const cached = getSavedMatchReviewById('m-7', storage);
+  const cached = getSavedMatchReviewById('m-12', storage);
   assert.ok(cached?.report);
   assert.equal(cached?.rawMatch, undefined);
 
   // Delete single entry
-  const afterDelete = deleteSavedMatchReview('m-6', storage);
-  assert.equal(afterDelete.some((e) => e.id === 'm-6'), false);
+  const afterDelete = deleteSavedMatchReview('m-11', storage);
+  assert.equal(afterDelete.some((e) => e.id === 'm-11'), false);
 
   // Tiny quota gracefully drops oldest entries without throwing
   const tight = makeMemoryStorage(1200);
-  saveCompletedMatchReview(makeRec(10), tight);
-  saveCompletedMatchReview(makeRec(11), tight);
+  saveCompletedMatchReview(makeRec(20), tight);
+  saveCompletedMatchReview(makeRec(21), tight);
   assert.ok(loadSavedMatchReviews(tight).length <= 2);
+});
+
+test('cardEquivalence recognizes adjacent cards, gap-bridged cards via played/removed/owned, and blocks live table cards & special cards', () => {
+  const rng = createDeterministicAnalysisRng(707);
+
+  // 1) BISCA
+  const bBase = createMatch(makePlayers(4), { ...DEFAULT_BISCA_RULES, initialCards: 4 }, rng);
+  const c6 = { id: 'coppe-6', suit: 'coppe' as const, rank: 6 as const };
+  const c7 = { id: 'coppe-7', suit: 'coppe' as const, rank: 7 as const };
+  const c5 = { id: 'coppe-5', suit: 'coppe' as const, rank: 5 as const };
+  const bState: BiscaMatchState = {
+    ...bBase,
+    phase: 'PLAYING',
+    tableTrick: [],
+    playedInRound: [],
+    players: bBase.players.map((p, i) =>
+      i === 0 ? { ...p, hand: [c5, c7, { id: 'spade-1', suit: 'spade', rank: 1 }] } : p
+    ),
+  };
+  assert.equal(areBiscaCardsEquivalent(bState, 'u1', c6, c7), true);
+  assert.equal(areBiscaCardsEquivalent(bState, 'u1', c5, c7), false); // 6 still unseen
+  assert.equal(
+    areBiscaCardsEquivalent({ ...bState, playedInRound: [c6] }, 'u1', c5, c7),
+    true
+  ); // 6 played in previous trick
+  assert.equal(
+    areBiscaCardsEquivalent(
+      { ...bState, playedInRound: [c6], tableTrick: [{ playerId: 'b1', card: c6 }] },
+      'u1',
+      c5,
+      c7
+    ),
+    false
+  ); // 6 sitting on live trick!
+  assert.equal(
+    areBiscaCardsEquivalent(
+      bState,
+      'u1',
+      { id: 'bastoni-10', suit: 'bastoni', rank: 10 },
+      { id: 'spade-1', suit: 'spade', rank: 1 }
+    ),
+    true
+  ); // Adjacent cross-suit in Bisca hierarchy
+  assert.equal(
+    areBiscaCardsEquivalent(
+      bState,
+      'u1',
+      { id: 'denari-1', suit: 'denari', rank: 1 },
+      { id: 'denari-10', suit: 'denari', rank: 10 },
+      'max',
+      undefined
+    ),
+    false
+  ); // Asso di Denari never equivalent
+
+  // 2) TRESSETTE
+  const tBase = createTressetteMatch(makePlayers(4), DEFAULT_TRESSETTE_RULES, rng);
+  const c4 = { id: 'coppe-4', suit: 'coppe' as const, rank: 4 as const };
+  const c8 = { id: 'coppe-8', suit: 'coppe' as const, rank: 8 as const };
+  const tState: TressetteMatchState = {
+    ...tBase,
+    phase: 'PLAYING',
+    trickIndex: 1,
+    tableTrick: [],
+    playedInRound: [],
+    removedCards: [],
+    players: tBase.players.map((p, i) => (i === 0 ? { ...p, hand: [c4, c6, c7] } : p)),
+  };
+  assert.equal(areTressetteCardsEquivalent(tState, 'u1', c6, c7), true);
+  assert.equal(areTressetteCardsEquivalent(tState, 'u1', c7, c8), false); // 0pt vs 1/3pt
+  assert.equal(areTressetteCardsEquivalent(tState, 'u1', c5, c7), true); // 6 in hand bridges 5 and 7!
+  assert.equal(
+    areTressetteCardsEquivalent(
+      { ...tState, players: tState.players.map((p, i) => (i === 0 ? { ...p, hand: [c5, c7] } : p)) },
+      'u1',
+      c5,
+      c7
+    ),
+    false
+  ); // 6 truly unseen
+  assert.equal(
+    areTressetteCardsEquivalent(
+      {
+        ...tState,
+        players: tState.players.map((p, i) => (i === 0 ? { ...p, hand: [c5, c7] } : p)),
+        playedInRound: [c6],
+      },
+      'u1',
+      c5,
+      c7
+    ),
+    true
+  ); // 6 already played
+  assert.equal(
+    areTressetteCardsEquivalent(
+      {
+        ...tState,
+        players: tState.players.map((p, i) => (i === 0 ? { ...p, hand: [c4, c6] } : p)),
+        removedCards: [c5],
+      },
+      'u1',
+      c4,
+      c6
+    ),
+    true
+  ); // 5 removed in 7p
+  assert.equal(
+    areTressetteCardsEquivalent(
+      {
+        ...tState,
+        players: tState.players.map((p, i) => (i === 0 ? { ...p, hand: [c5, c7] } : p)),
+        playedInRound: [c6],
+        tableTrick: [{ playerId: 'b1', card: c6 }],
+      },
+      'u1',
+      c5,
+      c7
+    ),
+    false
+  ); // 6 live on lead suit trick
+  assert.equal(
+    areTressetteCardsEquivalent(
+      {
+        ...tState,
+        players: tState.players.map((p, i) => (i === 0 ? { ...p, hand: [c5, c7] } : p)),
+        playedInRound: [{ id: 'denari-4', suit: 'denari', rank: 4 }, c6],
+        tableTrick: [
+          { playerId: 'b1', card: { id: 'denari-4', suit: 'denari', rank: 4 } },
+          { playerId: 'b2', card: c6 },
+        ],
+      },
+      'u1',
+      c5,
+      c7
+    ),
+    true
+  ); // 6 discarded off-suit -> gone!
+  assert.equal(
+    areTressetteCardsEquivalent(
+      tState,
+      'u1',
+      { id: 'bastoni-1', suit: 'bastoni', rank: 1 },
+      { id: 'bastoni-2', suit: 'bastoni', rank: 2 }
+    ),
+    false
+  ); // Asso di Bastoni special penalty
+
+  // 3) BRISCOLA A 5
+  const brBase = createBriscolaMatch(makePlayers(5), DEFAULT_BRISCOLA_RULES, rng);
+  const brState: BriscolaMatchState = {
+    ...brBase,
+    phase: 'PLAYING',
+    briscolaSuit: 'denari',
+    calledCard: { id: 'denari-6', suit: 'denari', rank: 6 },
+    partnerRevealed: false,
+    tableTrick: [],
+    playedInRound: [],
+    players: brBase.players.map((p, i) => (i === 0 ? { ...p, hand: [c4, c5, c6, c7] } : p)),
+  };
+  assert.equal(areBriscolaCardsEquivalent(brState, 'u1', c6, c7), true);
+  assert.equal(areBriscolaCardsEquivalent(brState, 'u1', c4, c7), true); // 5 & 6 owned
+  assert.equal(areBriscolaCardsEquivalent(brState, 'u1', c7, c8), false); // 0pt vs 2pt
+  assert.equal(
+    areBriscolaCardsEquivalent(
+      brState,
+      'u1',
+      { id: 'denari-6', suit: 'denari', rank: 6 },
+      { id: 'denari-7', suit: 'denari', rank: 7 }
+    ),
+    false
+  ); // unrevealed calledCard!
+  assert.equal(
+    areBriscolaCardsEquivalent(
+      { ...brState, partnerRevealed: true },
+      'u1',
+      { id: 'denari-6', suit: 'denari', rank: 6 },
+      { id: 'denari-7', suit: 'denari', rank: 7 }
+    ),
+    true
+  ); // safe once partnerRevealed
+  assert.equal(
+    areBriscolaCardsEquivalent(
+      {
+        ...brState,
+        players: brState.players.map((p, i) => (i === 0 ? { ...p, hand: [c5, c7] } : p)),
+        playedInRound: [c6],
+        tableTrick: [{ playerId: 'b1', card: c6 }],
+      },
+      'u1',
+      c5,
+      c7
+    ),
+    false
+  ); // 6 live on lead suit trick
+});
+
+test('evaluateMatchReviewAsync grades equivalent adjacent card as best (100%) with zero divergence', async () => {
+  const rng = createDeterministicAnalysisRng(808);
+  const bBase = createMatch(makePlayers(4), { ...DEFAULT_BISCA_RULES, initialCards: 3 }, rng);
+  const c6 = { id: 'coppe-6', suit: 'coppe' as const, rank: 6 as const };
+  const c7 = { id: 'coppe-7', suit: 'coppe' as const, rank: 7 as const };
+  const c2 = { id: 'bastoni-2', suit: 'bastoni' as const, rank: 2 as const };
+  const stateBefore: BiscaMatchState = {
+    ...bBase,
+    phase: 'PLAYING',
+    turnIndex: 0,
+    leadPlayerIndex: 0,
+    tableTrick: [],
+    playedInRound: [],
+    roundTrickHistory: [],
+    players: bBase.players.map((p, i) =>
+      i === 0
+        ? { ...p, hand: [c6, c7], declaration: 0, tricksWon: 0 }
+        : { ...p, hand: [c2, { id: `bastoni-${i + 3}`, suit: 'bastoni', rank: (i + 3) as 4 }], declaration: 1, tricksWon: 0 }
+    ),
+  };
+  const compact = compactBiscaStateForReview(stateBefore, 'u1');
+  const maestroMove = chooseBiscaMaestroPlay(
+    compact,
+    'u1',
+    undefined,
+    createDeterministicAnalysisRng(8080)
+  );
+  const otherCard = maestroMove.cardId === c6.id ? c7 : c6;
+
+  const rep = await evaluateMatchReviewAsync({
+    version: 1,
+    meta: {
+      id: 'equiv-bisca-1',
+      gameType: 'bisca',
+      isOnline: false,
+      playedAt: 5000,
+      humanId: 'u1',
+      humanName: 'Clod',
+      playerCount: 4,
+      playerNames: ['Clod', 'Bot1', 'Bot2', 'Bot3'],
+      humanRank: 1,
+      humanWon: true,
+      humanResultLabel: 'Vittoria · 3 vite',
+      totalHands: 1,
+      totalDecisions: 1,
+      handOutcomes: [],
+    },
+    decisions: [
+      {
+        kind: 'bisca_play',
+        handNumber: 1,
+        roundIndex: 0,
+        trickNumber: 1,
+        stateBefore: compact,
+        chosenCard: otherCard,
+      },
+    ],
+  });
+
+  assert.ok(rep && rep.moves.length === 1);
+  assert.equal(rep.moves[0].classification, 'best');
+  assert.equal(rep.moves[0].accuracyScore, 100);
+  assert.equal(rep.moves[0].userActionLabel, rep.moves[0].bestActionLabel);
+  assert.equal(rep.moves[0].bestCard?.id, otherCard.id);
 });

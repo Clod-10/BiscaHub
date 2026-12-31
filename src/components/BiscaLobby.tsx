@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { AtSign, Bell, BellOff, BookOpen, Check, Copy, Info, LogOut, MessageSquare, Play, Send, Share2, Sparkles, Trash2, Trophy, UserPlus, Users, X } from 'lucide-react';
+import { AtSign, Bell, BellOff, BookOpen, Check, Copy, Info, LogOut, MessageSquare, Play, Send, Share2, Trash2, Trophy, UserPlus, Users, X } from 'lucide-react';
 import {
   DEFAULT_BISCA_RULES,
   getEffectiveInitialCards,
@@ -83,8 +83,6 @@ interface BiscaLobbyProps {
   onStartMatch: () => void;
   onOpenRules: () => void;
   onLeave: () => void;
-  savedReviewsCount?: number;
-  onOpenMatchReviews?: () => void;
   isViewerLoggedIn?: boolean;
   friendsList?: readonly FriendEntry[];
   onRefreshFriends?: () => void;
@@ -139,8 +137,6 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
   onStartMatch,
   onOpenRules,
   onLeave,
-  savedReviewsCount = 0,
-  onOpenMatchReviews,
   isViewerLoggedIn = false,
   friendsList = [],
   onRefreshFriends,
@@ -443,20 +439,6 @@ export const BiscaLobby: React.FC<BiscaLobbyProps> = ({
                     <span className="hidden sm:inline">Notifiche</span>
                   </>
                 )}
-              </button>
-            )}
-            {!isOnline && onOpenMatchReviews && savedReviewsCount > 0 && (
-              <button
-                type="button"
-                data-testid="lobby-match-reviews-btn"
-                onClick={onOpenMatchReviews}
-                className="lobby-action-btn inline-flex items-center rounded-lg border border-[#d4a74a]/40 bg-[#1c140e] font-medium text-[#f5d078] hover:bg-[#2a1d13] transition-colors cursor-pointer whitespace-nowrap"
-              >
-                <Sparkles className="lobby-action-icon shrink-0" />
-                <span>Revisioni</span>
-                <span className="ml-0.5 font-mono-num text-[10px] text-[#e7c97f]/85">
-                  ({savedReviewsCount})
-                </span>
               </button>
             )}
             <button

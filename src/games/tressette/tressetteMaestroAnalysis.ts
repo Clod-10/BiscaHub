@@ -4,6 +4,7 @@ import {
   chooseTressetteMaestroPlay,
   type TressetteMaestroTuneParams,
 } from './tressetteMaestroAi';
+import { areTressetteCardsEquivalent } from '../cardEquivalence';
 import {
   buildMaestroVerdictSummary,
   computeMaestroRatingFromAccuracy,
@@ -69,7 +70,12 @@ export function analyzeTressetteHandWithMaestro(
       rng,
       FAST_TRESSETTE_ANALYSIS_TUNE
     );
-    const matched = play.chosenCard.id === maestroCard.id;
+    const matched = areTressetteCardsEquivalent(
+      play.stateBefore,
+      record.humanId,
+      play.chosenCard,
+      maestroCard
+    );
 
     let adherence = 0.0;
     if (matched) {

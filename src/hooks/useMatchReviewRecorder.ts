@@ -10,6 +10,7 @@ import {
   captureTressetteTransitionDecisions,
   getDecisionDedupKey,
   type RecordedMatchDecision,
+  type RecordedMatchForReview,
 } from '../games/matchReview';
 import type { TressetteMatchState } from '../games/tressette/tressetteEngine';
 import {
@@ -23,6 +24,7 @@ export interface UseMatchReviewRecorderParams {
   humanId: string;
   humanName: string;
   isOnline: boolean;
+  isRankedMatch?: boolean;
   onMatchSaved?: (entry: SavedMatchReviewEntry) => void;
 }
 
@@ -53,13 +55,18 @@ function generateMatchReviewId(gameType: GameType, isOnline: boolean): string {
 
 /**
  * Zero-overhead background recorder for post-match Chess.com-style review.
- * Stores everything strictly in refs during gameplay (zero extra re-renders)
- * and persists compact sanitized snapshots to localStorage only on GAME_OVER.
+ * Stores everything strictly in refs during gameplay (zero extra re-renders).
+ * On GAME_OVER, persists compact sanitized snapshots to Game Log (localStorage)
+ * ONLY for online ranked matches; offline matches remain available ephemerally
+ * for immediate review without polluting Game Log.
  */
 export function useMatchReviewRecorder(
   params: UseMatchReviewRecorderParams
-): { savedReviewMatchId: string | null } {
-  const { gameType, match, humanId, humanName, isOnline, onMatchSaved } = params;
+): {
+  savedToGameLog: boolean;
+  completedMatchRecord: RecordedMatchForReview | null;
+} {
+  const { gameType, match, humanId, humanName, isOnline, isRankedMatch = false, onMatchSaved } = params;
 
   const sessionIdRef = useRef<string>(generateMatchReviewId(gameType, isOnline));
   const prevMatchRef = useRef<BiscaMatchState | TressetteMatchState | BriscolaMatchState | null>(
@@ -72,7 +79,9 @@ export function useMatchReviewRecorder(
   const onMatchSavedRef = useRef(onMatchSaved);
   onMatchSavedRef.current = onMatchSaved;
 
-  const [savedReviewMatchId, setSavedReviewMatchId] = useState<string | null>(null);
+  const [savedToGameLog, setSavedToGameLog] = useState(false);
+  const [completedMatchRecord, setCompletedMatchRecord] =
+    useState<RecordedMatchForReview | null>(null);
 
   const pushDecision = (decision: RecordedMatchDecision) => {
     const key = getDecisionDedupKey(decision);
@@ -94,7 +103,8 @@ export function useMatchReviewRecorder(
       decisionKeysRef.current = new Set();
       briscolaSnapRef.current = null;
       savedSessionIdRef.current = null;
-      setSavedReviewMatchId(null);
+      setSavedToGameLog(false);
+      setCompletedMatchRecord(null);
     }
 
     // Briscola hand-start auction + call snapshot tracking (works offline & online)
@@ -242,17 +252,22 @@ export function useMatchReviewRecorder(
         totalDecisions: ordered.length,
       });
 
-      const saved = saveCompletedMatchReview({
+      const record: RecordedMatchForReview = {
         version: 1,
         meta,
         decisions: ordered,
-      });
-      if (saved) {
-        setSavedReviewMatchId(saved.id);
-        onMatchSavedRef.current?.(saved);
+      };
+      setCompletedMatchRecord(record);
+
+      if (isOnline && isRankedMatch) {
+        const saved = saveCompletedMatchReview(record);
+        if (saved) {
+          setSavedToGameLog(true);
+          onMatchSavedRef.current?.(saved);
+        }
       }
     }
-  }, [gameType, match, humanId, humanName, isOnline]);
+  }, [gameType, match, humanId, humanName, isOnline, isRankedMatch]);
 
-  return { savedReviewMatchId };
+  return { savedToGameLog, completedMatchRecord };
 }

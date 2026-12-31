@@ -5,7 +5,7 @@ import type {
 } from '../games/matchReview';
 
 export const MATCH_REVIEW_STORAGE_KEY = 'biscahub_match_reviews_v1';
-export const MAX_SAVED_MATCH_REVIEWS = 5;
+export const MAX_SAVED_MATCH_REVIEWS = 10;
 
 export interface StorageLike {
   getItem(key: string): string | null;

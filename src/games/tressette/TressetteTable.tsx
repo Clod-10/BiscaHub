@@ -83,6 +83,7 @@ import { useTurnAlert } from '../../hooks/useTurnAlert';
 import { useShipBellNudge } from '../../hooks/useShipBellNudge';
 import { useTableReactions } from '../../hooks/useTableReactions';
 import { useMatchReviewRecorder } from '../../hooks/useMatchReviewRecorder';
+import type { RecordedMatchForReview } from '../matchReview';
 import {
   advanceAfterTressetteTrick,
   clearTressettePremove,
@@ -183,8 +184,7 @@ export interface TressetteTableProps {
   onRestartMatch: () => void;
   onOpenRules: () => void;
   onLeave: () => void;
-  onOpenMatchReview?: (matchId: string) => void;
-  onMatchReviewSaved?: () => void;
+  onOpenMatchReview?: (record: RecordedMatchForReview) => void;
   onRegisterBackHandler?: (handler: (() => TableBackResult) | null) => void;
 }
 
@@ -235,7 +235,6 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
   onOpenRules,
   onLeave,
   onOpenMatchReview,
-  onMatchReviewSaved,
   onRegisterBackHandler,
 }) => {
   const creatorUidSet = useMemo(() => new Set(creatorUids ?? []), [creatorUids]);
@@ -633,14 +632,14 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
       }));
   }, [match.phase, match.roundIndex, match.trickIndex, match.awardEvents, match.players]);
 
-  // Offline-only capture of player's own non-forced plays for optional post-hand Analisi Maestro
-  const { savedReviewMatchId } = useMatchReviewRecorder({
+  // Capture player's own decisions for post-match Game Log (online ranked) / ephemeral offline review
+  const { savedToGameLog, completedMatchRecord } = useMatchReviewRecorder({
     gameType: 'tressette_perdere',
     match,
     humanId: humanPlayer.id,
     humanName: humanPlayer.name,
     isOnline,
-    onMatchSaved: onMatchReviewSaved,
+    isRankedMatch,
   });
 
   const handDecisionsRef = useRef<TressetteHandDecisionsRecord>({
@@ -3660,11 +3659,11 @@ export const TressetteTable: React.FC<TressetteTableProps> = ({
               onRestartMatch={onRestartMatch}
               onLeave={onLeave}
               onOpenMatchReview={
-                !isOnline && savedReviewMatchId && onOpenMatchReview
-                  ? () => onOpenMatchReview(savedReviewMatchId)
+                !isOnline && completedMatchRecord && onOpenMatchReview
+                  ? () => onOpenMatchReview(completedMatchRecord)
                   : undefined
               }
-              savedForLaterReview={isOnline && Boolean(savedReviewMatchId)}
+              savedForLaterReview={isOnline && savedToGameLog}
             />
 
             {/* Standings & Pirate Badges */}

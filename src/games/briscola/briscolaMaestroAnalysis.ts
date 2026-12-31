@@ -18,6 +18,7 @@ import {
   chooseBriscolaMaestroPlay,
   type BriscolaMaestroTuneParams,
 } from './briscolaMaestroAi';
+import { areBriscolaCardsEquivalent } from '../cardEquivalence';
 import {
   computeMaestroRatingFromAccuracy,
   formatItalianCardLabel,
@@ -422,7 +423,12 @@ export function analyzeBriscolaHandWithMaestro(
       FAST_PLAY_ANALYSIS_TUNE
     );
 
-    const matched = play.chosenCard.id === maestroCard.id;
+    const matched = areBriscolaCardsEquivalent(
+      play.stateBefore,
+      snapshot.humanId,
+      play.chosenCard,
+      maestroCard
+    );
     let playAdherence = 0.0;
     const trumpSuit = play.stateBefore.briscolaSuit;
     const bothZeroPt =

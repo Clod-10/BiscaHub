@@ -42,6 +42,11 @@ import {
   formatItalianCardLabel,
 } from './maestroAnalysis';
 import {
+  areBiscaCardsEquivalent,
+  areBriscolaCardsEquivalent,
+  areTressetteCardsEquivalent,
+} from './cardEquivalence';
+import {
   getBiscaRoundCardCount,
   isBiscaBlindRoundState,
   sortReviewHandForGame,
@@ -431,22 +436,16 @@ function evaluateBiscaPlayMove(params: {
   const userAce = isAceOfDenari(chosenCard) ? (chosenAceChoice ?? 'max') : undefined;
   const bestAce = isAceOfDenari(bestCard) ? (bestMove.aceChoice ?? 'max') : undefined;
 
-  if (chosenCard.id === bestCard.id && userAce === bestAce) {
+  if (
+    areBiscaCardsEquivalent(stateBefore, humanId, chosenCard, bestCard, userAce, bestAce)
+  ) {
     return {
-      bestCard,
-      bestAce,
+      bestCard: chosenCard,
+      bestAce: userAce,
       classification: 'best',
       accuracyScore: 100,
       evLoss: 0,
-      shortReason: buildBiscaPlayReason({
-        classification: 'best',
-        userCard: chosenCard,
-        bestCard,
-        userAce,
-        bestAce,
-        humanDeclaration: actor?.declaration ?? null,
-        humanTricksWon: actor?.tricksWon ?? 0,
-      }),
+      shortReason: 'Mossa perfetta in linea con Maestro.',
     };
   }
 
@@ -580,18 +579,13 @@ function evaluateTressettePlayMove(params: {
     stateBefore.tableTrick.reduce((acc, t) => acc + toFastCard(t.card).thirds, 0)
   );
 
-  if (chosenCard.id === bestCard.id) {
+  if (areTressetteCardsEquivalent(stateBefore, humanId, chosenCard, bestCard)) {
     return {
-      bestCard,
+      bestCard: chosenCard,
       classification: 'best',
       accuracyScore: 100,
       evLoss: 0,
-      shortReason: buildTressettePlayReason({
-        classification: 'best',
-        userCard: chosenCard,
-        bestCard,
-        tableTrickPts,
-      }),
+      shortReason: 'Giocata ottimale in linea con Maestro.',
     };
   }
 
@@ -907,20 +901,13 @@ function evaluateBriscolaPlayMove(params: {
     0
   );
 
-  if (chosenCard.id === bestCard.id) {
+  if (areBriscolaCardsEquivalent(stateBefore, humanId, chosenCard, bestCard)) {
     return {
-      bestCard,
+      bestCard: chosenCard,
       classification: 'best',
       accuracyScore: 100,
       evLoss: 0,
-      shortReason: buildBriscolaPlayReason({
-        classification: 'best',
-        userCard: chosenCard,
-        bestCard,
-        briscolaSuit: stateBefore.briscolaSuit,
-        trickPoints,
-        partnerRevealed: stateBefore.partnerRevealed,
-      }),
+      shortReason: 'Ottima lettura in linea con Maestro.',
     };
   }
 

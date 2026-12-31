@@ -172,7 +172,7 @@ import {
   type RealtimeMatchState,
 } from './services/realtimeProtocol';
 import { trackUnreadChatMeta, trackUnreadChatReaction } from './utils/liveChat';
-import { loadSavedMatchReviews } from './services/matchReviewStorage';
+import type { RecordedMatchForReview } from './games/matchReview';
 
 type ScreenMode = 'TITLE' | 'LOBBY' | 'PLAYING';
 
@@ -319,12 +319,9 @@ export default function App() {
   const [leaderboardOpen, setLeaderboardOpen] = useState(false);
   const [reviewSession, setReviewSession] = useState<{
     mode: 'archive' | 'match';
-    matchId?: string;
+    ephemeralMatch?: RecordedMatchForReview;
     returnTo: 'TITLE' | 'LOBBY';
   } | null>(null);
-  const [savedReviewsCount, setSavedReviewsCount] = useState<number>(() =>
-    loadSavedMatchReviews().length
-  );
   const [profileModalUserId, setProfileModalUserId] = useState<string | null>(null);
   const [friendsOpen, setFriendsOpen] = useState(false);
   const [friendsData, setFriendsData] = useState<FriendsListResponse>({
@@ -2353,14 +2350,10 @@ export default function App() {
     setScreen('TITLE');
   };
 
-  const handleOpenMatchReviewFromTable = useCallback((matchId: string) => {
+  const handleOpenMatchReviewFromTable = useCallback((record: RecordedMatchForReview) => {
     setMatch(null);
     setScreen('LOBBY');
-    setReviewSession({ mode: 'match', matchId, returnTo: 'LOBBY' });
-  }, []);
-
-  const handleMatchReviewSaved = useCallback(() => {
-    setSavedReviewsCount(loadSavedMatchReviews().length);
+    setReviewSession({ mode: 'match', ephemeralMatch: record, returnTo: 'LOBBY' });
   }, []);
 
   const handleLeaveGame = () => {
@@ -2853,19 +2846,11 @@ export default function App() {
                   <button
                     type="button"
                     data-testid="homepage-match-reviews-btn"
-                    onClick={() => {
-                      setSavedReviewsCount(loadSavedMatchReviews().length);
-                      setReviewSession({ mode: 'archive', returnTo: 'TITLE' });
-                    }}
-                    className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-lg bg-[#120d09] border border-white/12 text-xs font-semibold text-[#6ee7b7] hover:border-[#34d399]/50 hover:bg-[#10251b] transition-colors cursor-pointer"
+                    onClick={() => setReviewSession({ mode: 'archive', returnTo: 'TITLE' })}
+                    className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-lg bg-[#120d09] border border-white/12 text-xs font-semibold text-[#e7c97f] hover:border-[#d4a74a]/55 hover:bg-[#1d150e] transition-colors cursor-pointer"
                   >
-                    <Sparkles className="w-3.5 h-3.5 text-[#34d399]" />
-                    <span>Revisione Partite</span>
-                    {savedReviewsCount > 0 && (
-                      <span className="px-1.5 py-0.5 rounded-full bg-[#102b1e] border border-[#34d399]/40 text-[10px] font-mono-num font-bold leading-none text-[#6ee7b7]">
-                        {savedReviewsCount}
-                      </span>
-                    )}
+                    <Sparkles className="w-3.5 h-3.5 text-[#d4a74a]" />
+                    <span>Game Log</span>
                   </button>
                 </div>
               </div>
@@ -2959,15 +2944,6 @@ export default function App() {
           onStartMatch={handleStartFromLobby}
           onOpenRules={() => setRulesOpen(true)}
           onLeave={() => setConfirmLeaveLobbyOpen(true)}
-          savedReviewsCount={!isOnline ? savedReviewsCount : 0}
-          onOpenMatchReviews={
-            !isOnline
-              ? () => {
-                  setSavedReviewsCount(loadSavedMatchReviews().length);
-                  setReviewSession({ mode: 'archive', returnTo: 'LOBBY' });
-                }
-              : undefined
-          }
           isViewerLoggedIn={accountAuth.isLoggedIn && !accountAuth.user?.needsNickname}
           friendsList={friendsData.friends}
           onRefreshFriends={refreshFriendsList}
@@ -3051,7 +3027,6 @@ export default function App() {
               onOpenRules={() => setRulesOpen(true)}
               onLeave={handleLeaveGame}
               onOpenMatchReview={handleOpenMatchReviewFromTable}
-              onMatchReviewSaved={handleMatchReviewSaved}
               onRegisterBackHandler={handleRegisterTableBackHandler}
             />
           ) : isBriscolaMatchState(activeMatch) ? (
@@ -3107,7 +3082,6 @@ export default function App() {
               onOpenRules={() => setRulesOpen(true)}
               onLeave={handleLeaveGame}
               onOpenMatchReview={handleOpenMatchReviewFromTable}
-              onMatchReviewSaved={handleMatchReviewSaved}
               onRegisterBackHandler={handleRegisterTableBackHandler}
             />
           ) : isBiscaMatchState(activeMatch) ? (
@@ -3163,7 +3137,6 @@ export default function App() {
               onOpenRules={() => setRulesOpen(true)}
               onLeave={handleLeaveGame}
               onOpenMatchReview={handleOpenMatchReviewFromTable}
-              onMatchReviewSaved={handleMatchReviewSaved}
               onRegisterBackHandler={handleRegisterTableBackHandler}
             />
           ) : null}
@@ -3284,12 +3257,11 @@ export default function App() {
         >
           <MatchReviewScreen
             initialMode={reviewSession.mode}
-            initialMatchId={reviewSession.matchId}
+            ephemeralMatch={reviewSession.ephemeralMatch}
             returnLabel={
-              reviewSession.returnTo === 'LOBBY' ? 'Torna in Lobby' : 'Torna alla Home'
+              reviewSession.returnTo === 'LOBBY' ? 'Torna in Lobby' : 'Home'
             }
             onExit={() => setReviewSession(null)}
-            onArchiveChanged={(count) => setSavedReviewsCount(count)}
           />
         </Suspense>
       )}

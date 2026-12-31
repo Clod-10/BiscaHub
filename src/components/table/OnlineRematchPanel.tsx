@@ -121,9 +121,9 @@ export const OnlineRematchControls: React.FC<OnlineRematchControlsProps> = ({
           type="button"
           data-testid="open-match-review-btn"
           onClick={onOpenMatchReview}
-          className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-lg bg-[#102b1e] border border-[#34d399]/55 text-[#6ee7b7] hover:bg-[#163a29] hover:border-[#6ee7b7]/80 text-sm font-semibold transition-colors cursor-pointer"
+          className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-lg bg-[#22180e] border border-[#d4a74a]/60 text-[#f5d078] hover:bg-[#2f2114] hover:border-[#f5d078]/85 text-sm font-semibold transition-colors cursor-pointer"
         >
-          <Sparkles className="w-4 h-4 shrink-0" />
+          <Sparkles className="w-4 h-4 shrink-0 text-[#d4a74a]" />
           <span>Revisione Partita</span>
         </button>
       )}
@@ -133,7 +133,7 @@ export const OnlineRematchControls: React.FC<OnlineRematchControlsProps> = ({
           data-testid="saved-review-later-note"
           className="text-[11px] text-[#a6957a] leading-snug px-1"
         >
-          Partita salvata · Potrai rivederla da <span className="text-[#e7c97f] font-medium">Revisione Partite</span> dopo essere uscito.
+          Partita classificata salvata · Potrai rivederla nel <span className="text-[#e7c97f] font-medium">Game Log</span> dopo essere uscito.
         </div>
       )}
 
