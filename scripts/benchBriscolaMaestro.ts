@@ -46,7 +46,7 @@ import {
 
 const SCRIPT_REL = 'scripts/benchBriscolaMaestro.ts';
 
-type OpponentKind = 'baseline' | 'avanzato' | 'intermedio' | 'principiante';
+type OpponentKind = 'installed' | 'baseline' | 'avanzato' | 'intermedio' | 'principiante';
 
 interface BriscolaCandidateJson {
   game: 'briscola';
@@ -147,9 +147,13 @@ function computeCi95(boardScores: number[]): number {
   return 1.96 * Math.sqrt(sq / (n - 1) / n);
 }
 
-function loadBriscolaCandidateNets(candidatePath: string | undefined): BriscolaMaestroNets {
-  if (!candidatePath || candidatePath === 'none' || candidatePath === 'baseline') {
+function loadBriscolaCandidateNets(candidatePath: string | undefined): BriscolaMaestroNets | undefined {
+  if (candidatePath === 'none' || candidatePath === 'baseline') {
     return { auction: null, play: null };
+  }
+  // undefined causes chooseBriscolaMaestro* to use installed production r1 SWA weights
+  if (!candidatePath || candidatePath === 'installed') {
+    return undefined;
   }
   const raw = loadJson<BriscolaCandidateJson>(candidatePath);
   if (!raw) throw new Error(`Candidate file not found: ${candidatePath}`);
@@ -170,8 +174,8 @@ function playSingleBriscolaMatch(params: {
   heroSeat: number;
   heroTier: BotDifficulty;
   oppTier: BotDifficulty;
-  heroNets: BriscolaMaestroNets;
-  oppNets: BriscolaMaestroNets;
+  heroNets: BriscolaMaestroNets | undefined;
+  oppNets: BriscolaMaestroNets | undefined;
   heroTune?: BriscolaMaestroTuneParams;
   oppTune?: BriscolaMaestroTuneParams;
   heroName: string;
@@ -617,41 +621,44 @@ async function runEvalAll(args: Record<string, string>): Promise<void> {
 
   console.log(`[Briscola Eval] profile=${profile} workers=${workers} dir=${checkpointDir}`);
 
-  // 1. Anchor baseline (pre-RL Maestro search) vs 4x Avanzato
+  // 1. Anchor baseline (installed production r1 SWA Maestro) vs 4x Avanzato
   const baselineVsAvz = await runParallelEval({
-    label: 'Maestro-baseline vs 4x Avanzato',
+    label: 'Maestro-r1-prod vs 4x Avanzato',
     heroTier: 'maestro',
     opponent: 'avanzato',
-    candidate: 'baseline',
+    candidate: 'installed',
     boards: baseBoards,
     seats,
     workers,
     seedBase: 100000,
+    allowSelfCall: true,
   });
   const baselineElo = Math.round(2000 + baselineVsAvz.deltaElo);
   console.log(
-    `  Baseline vs Avanzato: pw=${(baselineVsAvz.pw * 100).toFixed(1)}% ±${(baselineVsAvz.ci95 * 100).toFixed(1)}% | ELO=${baselineElo} | lat=${baselineVsAvz.latency.avg}/${baselineVsAvz.latency.p95}ms`
+    `  Installed r1 prod vs Avanzato: pw=${(baselineVsAvz.pw * 100).toFixed(1)}% ±${(baselineVsAvz.ci95 * 100).toFixed(1)}% | ELO=${baselineElo} | lat=${baselineVsAvz.latency.avg}/${baselineVsAvz.latency.p95}ms`
   );
 
-  // 2. Screen all trained candidates vs 4x Baseline Maestro
+  // 2. Screen all trained candidates directly H2H vs 4x Installed r1 Prod Maestro
   const cands = listCandidateFiles(checkpointDir);
   const screening: { name: string; filePath: string; stats: EvalStats }[] = [];
 
   for (let i = 0; i < cands.length; i++) {
     const c = cands[i];
     const stats = await runParallelEval({
-      label: `${c.name} vs 4x Baseline`,
+      label: `${c.name} vs 4x Installed-r1`,
       heroTier: 'maestro',
-      opponent: 'baseline',
+      opponent: 'installed',
       candidate: c.filePath,
+      oppCandidate: 'installed',
       boards: screenBoards,
       seats,
       workers,
       seedBase: 200000,
+      allowSelfCall: true,
     });
     screening.push({ ...c, stats });
     console.log(
-      `  [Screen] ${c.name}: pw=${(stats.pw * 100).toFixed(1)}% ±${(stats.ci95 * 100).toFixed(1)}% (${stats.deltaElo >= 0 ? '+' : ''}${Math.round(stats.deltaElo)} vs base) | auct=${stats.metrics.auctWinPct}% (avg ${stats.metrics.avgBid})`
+      `  [Screen] ${c.name}: pw=${(stats.pw * 100).toFixed(1)}% ±${(stats.ci95 * 100).toFixed(1)}% (${stats.deltaElo >= 0 ? '+' : ''}${Math.round(stats.deltaElo)} vs r1) | auct=${stats.metrics.auctWinPct}% (avg ${stats.metrics.avgBid})`
     );
   }
 
@@ -673,14 +680,16 @@ async function runEvalAll(args: Record<string, string>): Promise<void> {
 
   for (const f of finalistsMap.values()) {
     const vsBaseline = await runParallelEval({
-      label: `${f.name} vs 4x Baseline (final)`,
+      label: `${f.name} vs 4x Installed-r1 (final)`,
       heroTier: 'maestro',
-      opponent: 'baseline',
+      opponent: 'installed',
       candidate: f.filePath,
+      oppCandidate: 'installed',
       boards: finalBoards,
       seats,
       workers,
       seedBase: 300000,
+      allowSelfCall: true,
     });
     const vsAvanzato = await runParallelEval({
       label: `${f.name} vs 4x Avanzato (final)`,
@@ -691,6 +700,7 @@ async function runEvalAll(args: Record<string, string>): Promise<void> {
       seats,
       workers,
       seedBase: 400000,
+      allowSelfCall: true,
     });
     const workerCheck = await runParallelEval({
       label: `${f.name} worker latency`,
@@ -702,6 +712,7 @@ async function runEvalAll(args: Record<string, string>): Promise<void> {
       seats: 2,
       workers,
       seedBase: 450000,
+      allowSelfCall: true,
     });
     const elo = Math.round(2000 + vsAvanzato.deltaElo);
     finals.push({
@@ -712,7 +723,7 @@ async function runEvalAll(args: Record<string, string>): Promise<void> {
       elo,
     });
     console.log(
-      `  [Final] ${f.name}: vsBase=${(vsBaseline.pw * 100).toFixed(1)}% ±${(vsBaseline.ci95 * 100).toFixed(1)}% | vsAvz=${(vsAvanzato.pw * 100).toFixed(1)}% (ELO ${elo}) | workerLat=${workerCheck.latency.avg}/${workerCheck.latency.p95}ms`
+      `  [Final] ${f.name}: vsR1=${(vsBaseline.pw * 100).toFixed(1)}% ±${(vsBaseline.ci95 * 100).toFixed(1)}% | vsAvz=${(vsAvanzato.pw * 100).toFixed(1)}% (ELO ${elo}) | workerLat=${workerCheck.latency.avg}/${workerCheck.latency.p95}ms`
     );
   }
 
@@ -756,11 +767,11 @@ async function runEvalAll(args: Record<string, string>): Promise<void> {
     '',
     `Generato: ${report.generatedAt}`,
     '',
-    `## Baseline (Search + Exact AB, senza reti RL) vs 4× Avanzato`,
+    `## Installed r1 Prod vs 4× Avanzato`,
     `- pw: ${(baselineVsAvz.pw * 100).toFixed(1)}% ± ${(baselineVsAvz.ci95 * 100).toFixed(1)}% | ELO raw: **${baselineElo}** (Avanzato=2000) | win: ${baselineVsAvz.firstPct.toFixed(1)}% | auctOK: ${baselineVsAvz.metrics.auctWinPct}% (avgBid ${baselineVsAvz.metrics.avgBid})`,
     '',
-    `## Screening (vs 4× Baseline)`,
-    `| Cand | pw | ± ci95 | ΔELO vs Base | win% | auctOK% | avgBid |`,
+    `## Screening (vs 4× Installed r1 Prod)`,
+    `| Cand | pw | ± ci95 | ΔELO vs r1 | win% | auctOK% | avgBid |`,
     `| --- | --- | --- | --- | --- | --- | --- |`,
     ...screening.map(
       (s) =>
@@ -768,7 +779,7 @@ async function runEvalAll(args: Record<string, string>): Promise<void> {
     ),
     '',
     `## Finale (Deep Eval)`,
-    `| Cand | vs Base pw | ΔELO vs Base | vs Avz pw | ELO raw | Worker avg/p95 ms |`,
+    `| Cand | vs r1 pw | ΔELO vs r1 | vs Avz pw | ELO raw | Worker avg/p95 ms |`,
     `| --- | --- | --- | --- | --- | --- |`,
     ...finals.map(
       (f) =>
@@ -776,7 +787,7 @@ async function runEvalAll(args: Record<string, string>): Promise<void> {
     ),
     '',
     champion
-      ? `**Campione:** \`${champion.name}\` (vs Base ${(champion.vsBaseline.pw * 100).toFixed(1)}%, ELO raw ${champion.elo}, Worker ${champion.workerLat.avg}/${champion.workerLat.p95} ms)`
+      ? `**Campione:** \`${champion.name}\` (vs r1 ${(champion.vsBaseline.pw * 100).toFixed(1)}%, ELO raw ${champion.elo}, Worker ${champion.workerLat.avg}/${champion.workerLat.p95} ms)`
       : `**Nessun candidato valutato.**`,
   ];
   atomicWriteFile(path.join(evalDir, 'report.md'), mdLines.join('\n') + '\n');
@@ -798,16 +809,15 @@ async function runTune(args: Record<string, string>): Promise<void> {
 
   const presets: { name: string; tune: BriscolaMaestroTuneParams }[] = [
     { name: 'default', tune: {} },
-    { name: 'q_low_010', tune: { qPriorBlend: 0.1 } },
-    { name: 'q_high_024', tune: { qPriorBlend: 0.24 } },
-    { name: 'auct_net_040', tune: { auctionNetBlend: 0.4 } },
-    { name: 'auct_net_070', tune: { auctionNetBlend: 0.7 } },
-    { name: 'tight_bid_046', tune: { auctionEvBuffer: 0.46 } },
-    { name: 'bold_bid_024', tune: { auctionEvBuffer: 0.24 } },
-    {
-      name: 'deep_search',
-      tune: { worldsEarly: 48, worldsMid: 56, worlds3Trick: 44, worlds2Trick: 64, ab3NodeLimit: 1050, refineWorlds: 16 },
-    },
+    { name: 'q_016', tune: { qPriorBlend: 0.16 } },
+    { name: 'q_024', tune: { qPriorBlend: 0.24 } },
+    { name: 'q_034', tune: { qPriorBlend: 0.34 } },
+    { name: 'auct_055', tune: { auctionNetBlend: 0.55 } },
+    { name: 'auct_068', tune: { auctionNetBlend: 0.68 } },
+    { name: 'auct_078', tune: { auctionNetBlend: 0.78 } },
+    { name: 'bid_bold_026', tune: { auctionEvBuffer: 0.26 } },
+    { name: 'bid_mid_036', tune: { auctionEvBuffer: 0.36 } },
+    { name: 'bid_tight_046', tune: { auctionEvBuffer: 0.46 } },
     {
       name: 'max_search',
       tune: {
@@ -823,7 +833,7 @@ async function runTune(args: Record<string, string>): Promise<void> {
     },
     {
       name: 'worker_fast',
-      tune: { ...WORKER_TUNE_PRESET, qPriorBlend: 0.18, auctionNetBlend: 0.6 },
+      tune: { ...WORKER_TUNE_PRESET, qPriorBlend: 0.24, auctionNetBlend: 0.68 },
     },
   ];
 
@@ -838,13 +848,15 @@ async function runTune(args: Record<string, string>): Promise<void> {
     const stats = await runParallelEval({
       label: `tune:${p.name}`,
       heroTier: 'maestro',
-      opponent: 'baseline',
+      opponent: 'installed',
       candidate: bestPath,
+      oppCandidate: 'installed',
       tune: p.tune,
       boards,
       seats,
       workers,
       seedBase: 500000,
+      allowSelfCall: true,
     });
     const wCheck = await runParallelEval({
       label: `tune-w:${p.name}`,
@@ -857,10 +869,11 @@ async function runTune(args: Record<string, string>): Promise<void> {
       seats: 2,
       workers,
       seedBase: 550000,
+      allowSelfCall: true,
     });
     results.push({ name: p.name, tune: p.tune, stats, workerLat: wCheck.latency });
     console.log(
-      `  [Tune] ${p.name}: pw=${(stats.pw * 100).toFixed(1)}% ±${(stats.ci95 * 100).toFixed(1)}% (${stats.deltaElo >= 0 ? '+' : ''}${Math.round(stats.deltaElo)} vs base) | auct=${stats.metrics.auctWinPct}% (${stats.metrics.avgBid}) | workerLat=${wCheck.latency.avg}/${wCheck.latency.p95}ms`
+      `  [Tune] ${p.name}: pw=${(stats.pw * 100).toFixed(1)}% ±${(stats.ci95 * 100).toFixed(1)}% (${stats.deltaElo >= 0 ? '+' : ''}${Math.round(stats.deltaElo)} vs r1) | auct=${stats.metrics.auctWinPct}% (${stats.metrics.avgBid}) | workerLat=${wCheck.latency.avg}/${wCheck.latency.p95}ms`
     );
   }
 

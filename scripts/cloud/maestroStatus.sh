@@ -3,7 +3,7 @@ set -euo pipefail
 
 PROJECT_ID="biscahub-training"
 BUCKET="${PROJECT_ID}-maestro"
-RUN_ID="${RUN_ID:-r6}"
+RUN_ID="${RUN_ID:-r5}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_DIR="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 CACHE_DIR="${HOME}/.cache/biscahub-maestro-vsprod"

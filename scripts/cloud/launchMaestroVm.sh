@@ -13,14 +13,12 @@ if [[ -z "${RUN_ID:-}" ]]; then
   if [[ "$GAMES" == "briscola" ]]; then
     RUN_ID="briscola_r2"
   else
-    RUN_ID="r6"
+    RUN_ID="r5"
   fi
 fi
 if [[ -z "${WARM_FROM_RUN+x}" ]]; then
   if [[ "$GAMES" == "briscola" && "$RUN_ID" == "briscola_r2" ]]; then
     WARM_FROM_RUN="briscola_r1"
-  elif [[ "$RUN_ID" == "r6" ]]; then
-    WARM_FROM_RUN="r5"
   else
     WARM_FROM_RUN=""
   fi
@@ -142,16 +140,18 @@ launch_one() {
 
 echo "Avvio Maestro v4 (${GAMES}) su commit ${COMMIT} (branch=${BRANCH}, dual=${DUAL_VM})..."
 
-DEFAULT_MACHINES="c2d-highcpu-32 c2d-highcpu-16"
+if [[ "$GAMES" == "briscola" ]]; then
+  DEFAULT_MACHINES="c2d-highcpu-56 c2d-highcpu-32 c2d-highcpu-16"
+elif [[ "$DUAL_VM" == "1" && "$GAMES" == "tressette:bisca" ]]; then
+  DEFAULT_MACHINES="c2d-highcpu-16"
+else
+  DEFAULT_MACHINES="c2d-highcpu-32 c2d-highcpu-16"
+fi
 if [[ -n "$MACHINE_OVERRIDE" ]]; then
   DEFAULT_MACHINES="$MACHINE_OVERRIDE"
 fi
 
-if [[ "$GAMES" == "all" ]]; then
-  launch_one "maestro-tressette" "tressette" "us-central1-a us-central1-b us-central1-c us-central1-f" "$DEFAULT_MACHINES" "r6" "r5"
-  launch_one "maestro-bisca" "bisca" "us-east1-b us-east1-c us-east1-d" "$DEFAULT_MACHINES" "r6" "r5"
-  launch_one "maestro-briscola" "briscola" "us-west1-a us-west1-b us-west1-c us-central1-a us-central1-b us-east1-b" "$DEFAULT_MACHINES" "briscola_r2" "briscola_r1"
-elif [[ "$DUAL_VM" == "1" && "$GAMES" == "tressette:bisca" ]]; then
+if [[ "$DUAL_VM" == "1" && "$GAMES" == "tressette:bisca" ]]; then
   launch_one "maestro-tressette" "tressette" "us-central1-a us-central1-b us-central1-c us-central1-f" "$DEFAULT_MACHINES" "$RUN_ID" "$WARM_FROM_RUN"
   launch_one "maestro-bisca" "bisca" "us-east1-b us-east1-c us-east1-d" "$DEFAULT_MACHINES" "$RUN_ID" "$WARM_FROM_RUN"
 elif [[ "$GAMES" == "briscola" ]]; then
@@ -162,15 +162,10 @@ fi
 
 echo ""
 echo "=== AVVIO COMPLETATO ==="
+echo "Run ID:        ${RUN_ID}${WARM_FROM_RUN:+ (warm start: ${WARM_FROM_RUN})}"
 echo "Commit:        ${COMMIT}"
-if [[ "$GAMES" == "all" ]]; then
-  echo "Run IDs:       tressette=r6 (warm r5), bisca=r6 (warm r5), briscola=briscola_r2 (warm briscola_r1)"
-  echo "Monitora con:  bash scripts/cloud/maestroStatus.sh"
-  echo "               bash scripts/cloud/briscolaStatus.sh"
-elif [[ "$GAMES" == "briscola" ]]; then
-  echo "Run ID:        ${RUN_ID}${WARM_FROM_RUN:+ (warm start: ${WARM_FROM_RUN})}"
+if [[ "$GAMES" == "briscola" ]]; then
   echo "Monitora con:  bash scripts/cloud/briscolaStatus.sh"
 else
-  echo "Run ID:        ${RUN_ID}${WARM_FROM_RUN:+ (warm start: ${WARM_FROM_RUN})}"
   echo "Monitora con:  bash scripts/cloud/maestroStatus.sh"
 fi

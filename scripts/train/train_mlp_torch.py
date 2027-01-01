@@ -262,16 +262,7 @@ def group_loss_fn(
     r_denom = regret.sum(dim=1).clamp(min=1e-6)
     pairwise = (pair_hinge.sum(dim=1) / r_denom).mean()
 
-    # 3. Regret-calibrated ListNet KL loss (temp=0.25) over valid actions
-    temp = 0.25
-    t_logits = (sign * tm / temp).masked_fill(~mm, neg_inf)
-    p_logits = (sign * pm / temp).masked_fill(~mm, neg_inf)
-    q_target = F.softmax(t_logits, dim=1).masked_fill(~mm, 0.0)
-    log_p = F.log_softmax(p_logits, dim=1)
-    log_q = torch.log(q_target.clamp(min=1e-8))
-    listnet_kl = -(q_target * (log_p - log_q)).masked_fill(~mm, 0.0).sum(dim=1).mean()
-
-    return 0.35 * val_huber + 1.0 * adv_huber + 0.15 * listnet_kl + 0.15 * pairwise
+    return 0.35 * val_huber + 1.0 * adv_huber + 0.15 * pairwise
 
 
 @torch.no_grad()

@@ -19,9 +19,13 @@ import {
 import type { CardInstance, EngineRank, EngineSuit } from '../src/games/bisca/biscaEngine';
 import {
   buildBriscolaPublicKnowledge,
+  chooseBriscolaBotAuctionAction,
+  chooseBriscolaBotCalledCard,
+  chooseBriscolaBotPlay,
   getBriscolaPersonalityTraits,
   rankSuitEvaluations,
   scoreBriscolaCardHeuristic,
+  shouldBriscolaBotRevealPartner,
 } from '../src/games/briscola/briscolaAi';
 import {
   buildBriscolaBayesianProfile,
@@ -68,14 +72,14 @@ import {
 const SCRIPT_REL = 'scripts/trainBriscolaMaestroRl.ts';
 const TORCH_TRAINER = 'scripts/train/train_mlp_torch.py';
 
-// Compact high-capacity ResMLP architectures (Worker-friendly total size ~60 KB)
-const PLAY_H1 = 128;
-const PLAY_H2 = 128;
-const PLAY_H3 = 64;
+// Higher-capacity ResMLP architectures for theoretical ceiling (Worker-friendly ~160 KB gzip total)
+const PLAY_H1 = 192;
+const PLAY_H2 = 192;
+const PLAY_H3 = 96;
 
-const AUCTION_H1 = 96;
-const AUCTION_H2 = 96;
-const AUCTION_H3 = 48;
+const AUCTION_H1 = 160;
+const AUCTION_H2 = 160;
+const AUCTION_H3 = 80;
 
 const SUIT_TO_IDX: Readonly<Record<EngineSuit, number>> = {
   bastoni: 0,
@@ -131,7 +135,7 @@ function loadCandidateNets(filePath: string | undefined): BriscolaMaestroNets | 
 function createRandomBriscolaHandState(rng: () => number): BriscolaMatchState {
   const targetChoices = [3, 4, 5, 6] as const;
   const targetScore = targetChoices[Math.floor(rng() * targetChoices.length)];
-  const allowSelfCall = rng() < 0.35;
+  const allowSelfCall = rng() < 0.85;
   const players = Array.from({ length: BRISCOLA_PLAYER_COUNT }, (_, i) => ({
     id: `p${i}`,
     name: `Bot${i}`,
@@ -186,27 +190,53 @@ function runPlayWorkerShard(args: Record<string, string>): void {
   const shard = Number(args.shard ?? 0);
   const handsCount = Number(args.hands ?? 120);
   const worlds = Number(args.worlds ?? 20);
+  const isSmoke = args.smoke === 'true';
   const outPath = args.out;
   const realOutPath = args.realOut;
   if (!outPath) throw new Error('--out is required for play worker');
 
-  const nets = loadCandidateNets(args.candidate);
+  // Installed prod r1 anchor (undefined falls back to getDefaultBriscolaMaestroNets())
+  const r1Nets = args.r1Candidate ? (loadCandidateNets(args.r1Candidate) ?? undefined) : undefined;
+  const curNets = args.candidate ? (loadCandidateNets(args.candidate) ?? r1Nets) : r1Nets;
+  const leagueList: (BriscolaMaestroNets | undefined)[] = [];
+  if (args.leagueFiles) {
+    for (const fp of args.leagueFiles.split(',')) {
+      const trimmed = fp.trim();
+      if (!trimmed) continue;
+      const n = loadCandidateNets(trimmed);
+      if (n) leagueList.push(n);
+    }
+  }
+
   const rng = createSeededRng(730000 + gen * 10007 + shard * 7919);
   const neutralTraits = getBriscolaPersonalityTraits('Bot0', false);
 
-  // Lightweight self-play tune so generation runs fast while still playing strong Maestro games
-  const selfPlayTune: BriscolaMaestroTuneParams = {
-    worldsEarly: 18,
-    worldsMid: 24,
-    worlds3Trick: 20,
-    worlds2Trick: 32,
-    ab3NodeLimit: 500,
-    auctionRollouts: 18,
-    callRollouts: 24,
-    refineWorlds: 0,
-    maxCandidatesEarly: 7,
-    maxTimeMs: 0,
-  };
+  // Stronger self-play tune so training trajectories mirror high-level Maestro play
+  const selfPlayTune: BriscolaMaestroTuneParams = isSmoke
+    ? {
+        worldsEarly: 8,
+        worldsMid: 10,
+        worlds3Trick: 8,
+        worlds2Trick: 14,
+        ab3NodeLimit: 240,
+        auctionRollouts: 8,
+        callRollouts: 10,
+        refineWorlds: 0,
+        maxCandidatesEarly: 6,
+        maxTimeMs: 0,
+      }
+    : {
+        worldsEarly: 24,
+        worldsMid: 30,
+        worlds3Trick: 24,
+        worlds2Trick: 40,
+        ab3NodeLimit: 650,
+        auctionRollouts: 24,
+        callRollouts: 32,
+        refineWorlds: 0,
+        maxCandidatesEarly: 8,
+        maxTimeMs: 0,
+      };
 
   const groups: DecisionGroup[] = [];
   const realSamples: RealHandAuctionSample[] = [];
@@ -215,18 +245,35 @@ function runPlayWorkerShard(args: Record<string, string>): void {
   for (let h = 0; h < handsCount; h++) {
     let state = createRandomBriscolaHandState(rng);
 
+    // Opponent league mix: 55% self-play, 20% historical league, 15% vs r1 anchor, 10% vs Avanzato
+    const modeRoll = rng();
+    const isSelfPlay = modeRoll < 0.55;
+    const useLeague = !isSelfPlay && modeRoll < 0.75;
+    const useR1Opp = !isSelfPlay && !useLeague && modeRoll < 0.90;
+    const vsAvanzato = !isSelfPlay && !useLeague && !useR1Opp;
+    const heroIdx = Math.floor(rng() * BRISCOLA_PLAYER_COUNT);
+    const leagueNets =
+      useLeague && leagueList.length > 0
+        ? leagueList[Math.floor(rng() * leagueList.length)]
+        : r1Nets;
+
     // 1. AUCTION
     let guard = 0;
     while (state.phase === 'AUCTION' && guard < 40) {
       guard++;
-      const actor = state.players[state.turnIndex];
-      const act = chooseBriscolaMaestroAuctionAction(
-        state,
-        actor.id,
-        rng,
-        nets ?? undefined,
-        selfPlayTune
-      );
+      const actorIdx = state.turnIndex;
+      const actor = state.players[actorIdx];
+      const isHero = isSelfPlay || actorIdx === heroIdx;
+      const act =
+        vsAvanzato && !isHero
+          ? chooseBriscolaBotAuctionAction(state, actor.id, 'difficile', rng)
+          : chooseBriscolaMaestroAuctionAction(
+              state,
+              actor.id,
+              rng,
+              isHero ? curNets : useR1Opp ? r1Nets : leagueNets,
+              selfPlayTune
+            );
       state =
         act.type === 'bid'
           ? submitBriscolaBid(state, actor.id, act.amount)
@@ -244,24 +291,26 @@ function runPlayWorkerShard(args: Record<string, string>): void {
     const highestBidBeforeCall = state.auctionBid;
     const passedCount = state.auction.passedPlayerIds.length;
 
-    const callId = chooseBriscolaMaestroCalledCard(
-      state,
-      caller.id,
-      rng,
-      nets ?? undefined,
-      selfPlayTune
-    );
+    const callerIsHero = isSelfPlay || callerIdx === heroIdx;
+    const callId =
+      vsAvanzato && !callerIsHero
+        ? chooseBriscolaBotCalledCard(state, caller.id, 'difficile', rng)
+        : chooseBriscolaMaestroCalledCard(
+            state,
+            caller.id,
+            rng,
+            callerIsHero ? curNets : useR1Opp ? r1Nets : leagueNets,
+            selfPlayTune
+          );
     state = callBriscolaCard(state, caller.id, callId);
     const calledCardSnapshot = state.calledCard!;
     const isSoloSnapshot = state.isSoloCall;
     const auctionBidSnapshot = state.auctionBid ?? BRISCOLA_MIN_BID;
 
-    // Decide which ~6 turn steps (out of 40) to label with deep counterfactual PIMC+AB!
-    // Focus slightly more on tricks 0..6 (handLen 2..8); trick 7 has only 1 legal card.
+    // Sample up to 10 diverse steps per hand across tricks 0..6 (trick 7 has only 1 legal card).
     const labelMask = new Uint8Array(40);
-    const picks = 6;
+    const picks = isSmoke ? 4 : 10;
     for (let k = 0; k < picks; k++) {
-      // Spread across early/mid/late tricks (steps 0..34)
       const stepPick = Math.min(34, Math.floor((k + rng()) * (35 / picks)));
       labelMask[stepPick] = 1;
     }
@@ -270,7 +319,12 @@ function runPlayWorkerShard(args: Record<string, string>): void {
     while (state.phase === 'PLAYING' && step < 45) {
       // Optional tactical reveal
       for (let i = 0; i < BRISCOLA_PLAYER_COUNT; i++) {
-        if (shouldBriscolaMaestroRevealPartner(state, state.players[i].id, rng)) {
+        const isRevHero = isSelfPlay || i === heroIdx;
+        const doRev =
+          vsAvanzato && !isRevHero
+            ? shouldBriscolaBotRevealPartner(state, state.players[i].id, 'difficile', rng)
+            : shouldBriscolaMaestroRevealPartner(state, state.players[i].id, rng);
+        if (doRev) {
           state = revealBriscolaPartner(state, state.players[i].id);
           break;
         }
@@ -278,8 +332,13 @@ function runPlayWorkerShard(args: Record<string, string>): void {
 
       const actorIdx = state.turnIndex;
       const actor = state.players[actorIdx];
+      const actorIsHero = isSelfPlay || actorIdx === heroIdx;
+      const shouldLabel =
+        actorIsHero &&
+        actor.hand.length >= 2 &&
+        (labelMask[step] === 1 || (!isSelfPlay && actor.hand.length <= 3));
 
-      if (labelMask[step] === 1 && actor.hand.length >= 2) {
+      if (shouldLabel) {
         const knowledge = buildBriscolaPublicKnowledge(state, actor.id, 1.0);
         const bayesianProfile = buildBriscolaBayesianProfile(state, knowledge);
         const trumpSuitIdx = SUIT_TO_IDX[knowledge.briscolaSuit];
@@ -290,7 +349,7 @@ function runPlayWorkerShard(args: Record<string, string>): void {
         }
 
         // Common Random Numbers: share identical Bayesian-weighted worlds across all cards in hand!
-        const evalWorlds = actor.hand.length <= 2 ? Math.max(worlds, 28) : worlds;
+        const evalWorlds = actor.hand.length <= 2 ? Math.max(worlds, isSmoke ? 8 : 56) : worlds;
         const sampledWorlds: FastBriscolaWorld[] = new Array(evalWorlds);
         const worldWeights = new Float64Array(evalWorlds);
         let weightSum = 0;
@@ -344,7 +403,7 @@ function runPlayWorkerShard(args: Record<string, string>): void {
               calledCardCode,
               auctionBid: knowledge.auctionBid,
               firstCardCode: code,
-              ab3NodeLimit: 850,
+              ab3NodeLimit: actor.hand.length === 3 ? 1400 : 1100,
               solve4TrickEndgame: actor.hand.length === 4,
             });
             utilSum += u * worldWeights[w];
@@ -359,21 +418,24 @@ function runPlayWorkerShard(args: Record<string, string>): void {
 
         groups.push({ m, features: groupFeats, targets: groupTargs });
 
-        // Mild exploration (10% epsilon) on early generations for richer state coverage
-        const exploreProb = gen <= 2 ? 0.12 : 0.06;
+        // Mild exploration (10% -> 5%) on self-play generations for richer state coverage
+        const exploreProb = gen <= 2 ? 0.10 : 0.05;
         const chosenCard =
           rng() < exploreProb
             ? actor.hand[Math.floor(rng() * m)]
             : actor.hand[bestIdx];
         state = playBriscolaCard(state, actor.id, chosenCard.id);
       } else {
-        const chosenCard = chooseBriscolaMaestroPlay(
-          state,
-          actor.id,
-          rng,
-          nets ?? undefined,
-          selfPlayTune
-        );
+        const chosenCard =
+          vsAvanzato && !actorIsHero
+            ? chooseBriscolaBotPlay(state, actor.id, 'difficile', rng)
+            : chooseBriscolaMaestroPlay(
+                state,
+                actor.id,
+                rng,
+                actorIsHero ? curNets : useR1Opp ? r1Nets : leagueNets,
+                selfPlayTune
+              );
         state = playBriscolaCard(state, actor.id, chosenCard.id);
       }
 
@@ -383,8 +445,8 @@ function runPlayWorkerShard(args: Record<string, string>): void {
       step += 1;
     }
 
-    // Record TRUE Maestro-vs-Maestro hand outcome for unbiased auction calibration!
-    if (state.history.length > 0) {
+    // Record TRUE Maestro-vs-Maestro hand outcome ONLY on non-Avanzato hands!
+    if (!vsAvanzato && state.history.length > 0) {
       const lastEntry = state.history[state.history.length - 1];
       const actualPts = lastEntry.callerTeamPoints;
       // Compare against 8 fast rollouts on the same caller hand to measure exact rollout optimism bias
@@ -464,7 +526,7 @@ function runAuctionWorkerShard(args: Record<string, string>): void {
   for (let h = 0; h < handsCount; h++) {
     const deck = buildShuffledBriscolaDeck(rng);
     const hand = deck.slice(0, 8);
-    const allowSelfCall = rng() < 0.45;
+    const allowSelfCall = rng() < 0.85;
     const ranked = rankSuitEvaluations(hand, allowSelfCall, neutralTraits);
 
     // Evaluate top 2 suits + 2nd missing card of best suit + solo if eligible (~3 candidates/hand)
@@ -544,30 +606,85 @@ function runAuctionWorkerShard(args: Record<string, string>): void {
   writeScalarSamplesBinary(outPath, BRISCOLA_AUCTION_FEATURE_DIM, featsFlat, targsFlat, count);
 }
 
+function buildReplayList(
+  shardsRoot: string,
+  gen: number,
+  prefixes: readonly string[],
+  fracs: readonly number[]
+): string[] {
+  const entries: string[] = [];
+  for (let off = 1; off <= fracs.length; off++) {
+    const rg = gen - off;
+    if (rg < 1) break;
+    const prevDir = path.join(shardsRoot, `g${rg}`);
+    if (!fs.existsSync(prevDir)) continue;
+    for (const fname of fs.readdirSync(prevDir)) {
+      if (!fname.endsWith('.bin')) continue;
+      if (prefixes.some((pfx) => fname.startsWith(pfx))) {
+        const full = path.join(prevDir, fname);
+        if (isShardValid(full)) {
+          entries.push(`${full}:${fracs[off - 1]}`);
+        }
+      }
+    }
+  }
+  return entries;
+}
+
+function doesWarmJsonMatchArch(
+  candPath: string,
+  netKey: 'play' | 'auction',
+  h1: number,
+  h2: number,
+  h3: number
+): boolean {
+  if (!candPath || !fs.existsSync(candPath)) return false;
+  const raw = loadJson<BriscolaV4CandidateFile>(candPath);
+  const net = raw?.[netKey];
+  if (!net) return false;
+  return (
+    net.hidden1 === h1 &&
+    net.hidden2 === h2 &&
+    (net.hidden3 ?? 0) === h3
+  );
+}
+
 async function runCoordinator(args: Record<string, string>): Promise<void> {
   const profile = args.profile ?? 'cloud';
   const isSmoke = profile === 'smoke';
   const trainer = args.trainer ?? (isSmoke ? 'smoke-local' : 'torch');
   const workers = Math.max(1, Number(args.workers ?? defaultWorkers()));
-  const gens = Number(args.gens ?? (isSmoke ? 2 : 12));
-  const playHandsPerGen = Number(args.playHands ?? (isSmoke ? 24 : 6400));
-  const playWorlds = Number(args.worlds ?? (isSmoke ? 8 : 30));
-  const auctionHandsPerGen = Number(args.auctionHands ?? (isSmoke ? 40 : 14000));
-  const auctionRollouts = Number(args.auctionRollouts ?? (isSmoke ? 8 : 32));
-  const epochs = Number(args.epochs ?? (isSmoke ? 4 : 14));
+  const gens = Number(args.gens ?? (isSmoke ? 2 : 16));
+  const playHandsPerGen = Number(args.playHands ?? (isSmoke ? 20 : 7200));
+  const playWorlds = Number(args.worlds ?? (isSmoke ? 6 : 38));
+  const auctionHandsPerGen = Number(args.auctionHands ?? (isSmoke ? 30 : 18000));
+  const auctionRollouts = Number(args.auctionRollouts ?? (isSmoke ? 6 : 36));
+  const epochs = Number(args.epochs ?? (isSmoke ? 4 : 16));
   const warmStartDir = args.warmStartDir ? path.resolve(args.warmStartDir) : '';
   const warmCandPath = warmStartDir ? path.join(warmStartDir, 'swa.json') : '';
   const warmPlayPt = warmStartDir ? path.join(warmStartDir, 'play_swa.pt') : '';
   const warmAuctionPt = warmStartDir ? path.join(warmStartDir, 'auction_swa.pt') : '';
-  const isWarmStart = Boolean(
-    warmStartDir &&
-      ((warmCandPath && fs.existsSync(warmCandPath)) ||
-        (warmPlayPt && fs.existsSync(warmPlayPt)) ||
-        (warmAuctionPt && fs.existsSync(warmAuctionPt)))
+  const hasWarmCand = Boolean(warmCandPath && fs.existsSync(warmCandPath));
+  const canInitPlayPt = Boolean(
+    warmPlayPt &&
+      fs.existsSync(warmPlayPt) &&
+      doesWarmJsonMatchArch(warmCandPath, 'play', PLAY_H1, PLAY_H2, PLAY_H3)
+  );
+  const canInitAuctionPt = Boolean(
+    warmAuctionPt &&
+      fs.existsSync(warmAuctionPt) &&
+      doesWarmJsonMatchArch(warmCandPath, 'auction', AUCTION_H1, AUCTION_H2, AUCTION_H3)
   );
   const checkpointDir = path.resolve(
     args.checkpointDir ?? (isSmoke ? '/tmp/biscahub_briscola_smoke' : '/opt/ck/briscola')
   );
+
+  if (hasWarmCand && (!canInitPlayPt || !canInitAuctionPt)) {
+    console.log(
+      `[Briscola v4] Warm-start arch mismatch (upgraded to play ${PLAY_H1}/${PLAY_H2}/${PLAY_H3}, auction ${AUCTION_H1}/${AUCTION_H2}/${AUCTION_H3}): ` +
+        `using r1 swa.json for gen1 self-play & league while training larger ResMLPs from scratch.`
+    );
+  }
 
   fs.mkdirSync(path.join(checkpointDir, 'candidates'), { recursive: true });
   fs.mkdirSync(path.join(checkpointDir, 'pt'), { recursive: true });
@@ -602,16 +719,23 @@ async function runCoordinator(args: Record<string, string>): Promise<void> {
     const prevCandPath =
       gen > 1
         ? path.join(checkpointDir, 'candidates', `gen${gen - 1}.json`)
-        : warmCandPath && fs.existsSync(warmCandPath)
+        : hasWarmCand
           ? warmCandPath
           : '';
+
+    const leaguePaths: string[] = [];
+    if (hasWarmCand) leaguePaths.push(warmCandPath);
+    for (let lg = Math.max(1, gen - 5); lg <= gen - 2; lg++) {
+      const lp = path.join(checkpointDir, 'candidates', `gen${lg}.json`);
+      if (fs.existsSync(lp)) leaguePaths.push(lp);
+    }
 
     const playOutPt = path.join(checkpointDir, 'pt', `play_g${gen}.pt`);
     const playOutJson = path.join(checkpointDir, 'pt', `play_g${gen}.json`);
     const prevPlayPt =
       gen > 1
         ? path.join(checkpointDir, 'pt', `play_g${gen - 1}.pt`)
-        : warmPlayPt && fs.existsSync(warmPlayPt)
+        : canInitPlayPt
           ? warmPlayPt
           : '';
 
@@ -620,7 +744,7 @@ async function runCoordinator(args: Record<string, string>): Promise<void> {
     const prevAuctionPt =
       gen > 1
         ? path.join(checkpointDir, 'pt', `auction_g${gen - 1}.pt`)
-        : warmAuctionPt && fs.existsSync(warmAuctionPt)
+        : canInitAuctionPt
           ? warmAuctionPt
           : '';
 
@@ -662,8 +786,15 @@ async function runCoordinator(args: Record<string, string>): Promise<void> {
           `--out=${sp}`,
           `--realOut=${rp}`,
         ];
+        if (isSmoke) wArgs.push('--smoke=true');
         if (prevCandPath && fs.existsSync(prevCandPath)) {
           wArgs.push(`--candidate=${prevCandPath}`);
+        }
+        if (hasWarmCand) {
+          wArgs.push(`--r1Candidate=${warmCandPath}`);
+        }
+        if (leaguePaths.length > 0) {
+          wArgs.push(`--leagueFiles=${leaguePaths.join(',')}`);
         }
         await spawnTsxWorker(SCRIPT_REL, wArgs);
       });
@@ -687,22 +818,17 @@ async function runCoordinator(args: Record<string, string>): Promise<void> {
         );
       }
 
-      // Replay 35% of previous generation's play shards to stabilize training
-      const replayEntries: string[] = [];
-      if (gen > 1) {
-        const prevDir = path.join(checkpointDir, 'shards', `g${gen - 1}`);
-        if (fs.existsSync(prevDir)) {
-          for (const fname of fs.readdirSync(prevDir)) {
-            if (fname.startsWith('play_s') && fname.endsWith('.bin')) {
-              replayEntries.push(`${path.join(prevDir, fname)}:0.35`);
-            }
-          }
-        }
-      }
+      // 5-generation decaying replay buffer for play Q-network
+      const replayEntries = buildReplayList(
+        path.join(checkpointDir, 'shards'),
+        gen,
+        ['play_s'],
+        [0.40, 0.25, 0.16, 0.11, 0.08]
+      );
 
       const tTrain0 = Date.now();
       if (trainer === 'torch') {
-        const lrDecay = Math.pow(0.88, gen - 1) * (isWarmStart ? 0.65 : 1);
+        const lrDecay = Math.pow(0.88, gen - 1) * (canInitPlayPt ? 0.65 : 1);
         const pyArgs = [
           '--mode=groups',
           `--shards=${playShardPaths.join(',')}`,
@@ -780,26 +906,23 @@ async function runCoordinator(args: Record<string, string>): Promise<void> {
     await runPool(auctTasks, workers);
     console.log(`  Auction data ready in ${((Date.now() - tAuctData0) / 1000).toFixed(1)}s`);
 
-    // Combine calibrated multi-rollout shards + real Maestro-vs-Maestro hand outcomes + 30% replay
+    // Combine calibrated multi-rollout shards + 2x-weighted real Maestro-vs-Maestro hand outcomes + 5-gen replay
+    const validRealAuctionShards = realAuctionShardPaths.filter((p) => isShardValid(p));
     const mainAuctionShards = [
       ...auctionShardPaths,
-      ...realAuctionShardPaths.filter((p) => isShardValid(p)),
+      ...validRealAuctionShards,
+      ...validRealAuctionShards,
     ];
-    const auctionReplay: string[] = [];
-    if (gen > 1) {
-      const prevDir = path.join(checkpointDir, 'shards', `g${gen - 1}`);
-      if (fs.existsSync(prevDir)) {
-        for (const fname of fs.readdirSync(prevDir)) {
-          if ((fname.startsWith('auct_s') || fname.startsWith('real_auct_s')) && fname.endsWith('.bin')) {
-            auctionReplay.push(`${path.join(prevDir, fname)}:0.30`);
-          }
-        }
-      }
-    }
+    const auctionReplay = buildReplayList(
+      path.join(checkpointDir, 'shards'),
+      gen,
+      ['auct_s', 'real_auct_s'],
+      [0.45, 0.28, 0.18, 0.12, 0.08]
+    );
 
     const tAuctTrain0 = Date.now();
     if (trainer === 'torch') {
-      const lrDecay = Math.pow(0.88, gen - 1) * (isWarmStart ? 0.65 : 1);
+      const lrDecay = Math.pow(0.88, gen - 1) * (canInitAuctionPt ? 0.65 : 1);
       const pyArgs = [
         '--mode=scalar',
         `--shards=${mainAuctionShards.join(',')}`,
@@ -859,18 +982,18 @@ async function runCoordinator(args: Record<string, string>): Promise<void> {
       completedGen: gen,
     } satisfies BriscolaV4TrainState);
 
-    // Prune shard directories older than gen - 1 to keep GCS & disk lean
-    if (gen >= 3) {
-      const oldDir = path.join(checkpointDir, 'shards', `g${gen - 2}`);
+    // Prune shard directories older than gen - 5 to keep 5-gen replay buffer intact while staying lean
+    if (gen >= 7) {
+      const oldDir = path.join(checkpointDir, 'shards', `g${gen - 6}`);
       if (fs.existsSync(oldDir)) {
         fs.rmSync(oldDir, { recursive: true, force: true });
       }
     }
   }
 
-  // Produce SWA average over the last 3 generations (when using PyTorch)
+  // Produce SWA average over the last 5 generations (when using PyTorch)
   if (trainer === 'torch' && playPtHistory.length >= 2 && auctionPtHistory.length >= 2) {
-    const swaCount = Math.min(3, playPtHistory.length, auctionPtHistory.length);
+    const swaCount = Math.min(5, playPtHistory.length, auctionPtHistory.length);
     const lastPlayPts = playPtHistory.slice(-swaCount);
     const lastAuctPts = auctionPtHistory.slice(-swaCount);
     const swaPlayPt = path.join(checkpointDir, 'pt', 'play_swa.pt');

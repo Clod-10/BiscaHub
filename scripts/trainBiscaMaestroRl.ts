@@ -614,12 +614,12 @@ function runWorkerShard(args: Record<string, string>): void {
         const activeCount = eliminated.filter((e) => !e).length;
         const winProbTable = buildUnseenWinProbTable(unseenSorted, Math.max(1, activeCount - 1));
         const profile = buildBiscaBayesianProfile(state, pIdx);
+        const trueHands = state.players.map((pl) => pl.hand);
 
         const flatFeats = new Float32Array(legalBids.length * MAESTRO_BID_V4_DIM);
         const targets = new Float32Array(legalBids.length);
-        // Sample purely from public Bayesian posterior (zero clairvoyant trueHands bias)
         const worlds: { hands: CardInstance[][]; weight: number }[] = [];
-        for (let w = 0; w < worldsK; w++) {
+        for (let w = 0; w < worldsK - 1; w++) {
           const sampled = sampleOpponentHandsAvanzato(state, pIdx, unseenSorted, rng, profile.upperBounds);
           const ww = computeBiscaBayesianWorldWeight(
             state,
@@ -650,8 +650,19 @@ function runWorkerShard(args: Record<string, string>): void {
           });
           flatFeats.set(fVec, k * MAESTRO_BID_V4_DIM);
 
-          let wSum = 0;
-          let vSum = 0;
+          const trueVal = evalBiscaBidWorld(
+            state,
+            pIdx,
+            trueHands,
+            b,
+            cardsCount,
+            activeCount,
+            activeBidNet,
+            activePlayNet,
+            rng
+          );
+          let wSum = 1.0;
+          let vSum = trueVal;
           for (const dw of worlds) {
             vSum +=
               evalBiscaBidWorld(
@@ -667,7 +678,7 @@ function runWorkerShard(args: Record<string, string>): void {
               ) * dw.weight;
             wSum += dw.weight;
           }
-          const y = vSum / Math.max(1e-6, wSum) / MAESTRO_BISCA_TARGET_SCALE;
+          const y = vSum / wSum / MAESTRO_BISCA_TARGET_SCALE;
           targets[k] = y;
           if (y > bestY) {
             bestY = y;
@@ -731,14 +742,14 @@ function runWorkerShard(args: Record<string, string>): void {
         );
 
         const simBaseCtx = buildSimBaseContext(state);
+        const trueHands = state.players.map((pl) => pl.hand);
         const baseWon = state.players.map((pl) => pl.tricksWon);
         const knownDecls = state.players.map((pl) => (pl.eliminated ? 0 : pl.declaration ?? 0));
 
         const flatFeats = new Float32Array(candidates.length * MAESTRO_PLAY_Q_V4_DIM);
         const targets = new Float32Array(candidates.length);
-        // Sample purely from public Bayesian posterior (zero clairvoyant trueHands bias)
         const worlds: { hands: CardInstance[][]; weight: number }[] = [];
-        for (let w = 0; w < worldsK; w++) {
+        for (let w = 0; w < worldsK - 1; w++) {
           const sampled = sampleOpponentHandsAvanzato(state, pIdx, unseenSorted, rng, profile.upperBounds);
           const ww = computeBiscaBayesianWorldWeight(
             state,
@@ -757,8 +768,18 @@ function runWorkerShard(args: Record<string, string>): void {
         for (let k = 0; k < candidates.length; k++) {
           flatFeats.set(featVecs[k], k * MAESTRO_PLAY_Q_V4_DIM);
           const cand = candidates[k];
-          let wSum = 0;
-          let vSum = 0;
+          const trueVal = evalBiscaPlayWorld(
+            state,
+            pIdx,
+            trueHands,
+            knownDecls,
+            baseWon,
+            simBaseCtx,
+            cand,
+            activePlayNet
+          );
+          let wSum = 1.0;
+          let vSum = trueVal;
           for (const dw of worlds) {
             vSum +=
               evalBiscaPlayWorld(
@@ -773,7 +794,7 @@ function runWorkerShard(args: Record<string, string>): void {
               ) * dw.weight;
             wSum += dw.weight;
           }
-          const y = vSum / Math.max(1e-6, wSum) / MAESTRO_BISCA_TARGET_SCALE;
+          const y = vSum / wSum / MAESTRO_BISCA_TARGET_SCALE;
           targets[k] = y;
           if (y > bestY) {
             bestY = y;
@@ -811,7 +832,7 @@ function runWorkerShard(args: Record<string, string>): void {
 }
 
 function buildReplayArg(shardsRoot: string, gen: number, prefix: string): string {
-  const replayFracs = [0.40, 0.25, 0.16, 0.11, 0.08];
+  const replayFracs = [0.40, 0.25, 0.15, 0.10];
   const parts: string[] = [];
   for (let off = 1; off <= replayFracs.length; off++) {
     const rg = gen - off;
@@ -832,19 +853,11 @@ async function runMaster(args: Record<string, string>): Promise<void> {
   const trainer = (args.trainer === 'ts' ? 'ts' : 'torch') as 'torch' | 'ts';
   const isSmoke = profile === 'smoke';
   const workers = Math.max(1, Number(args.workers ?? defaultWorkers()));
-  const totalGens = args.generations ? Number(args.generations) : isSmoke ? 1 : 14;
-  const worlds = args.worlds ? Number(args.worlds) : isSmoke ? 2 : 28;
-  const epochs = args.epochs ? Number(args.epochs) : isSmoke ? 2 : 16;
-  const playRounds = args.rounds ? Number(args.rounds) : isSmoke ? 24 : 24000;
-  const bidRounds = args.rounds ? Number(args.rounds) : isSmoke ? 24 : 24000;
-  const warmStartDir = args.warmStartDir ? path.resolve(args.warmStartDir) : '';
-  const warmCandPath = warmStartDir ? path.join(warmStartDir, 'cand.json') : '';
-  const warmPlayPt = warmStartDir ? path.join(warmStartDir, 'play.pt') : '';
-  const warmBidPt = warmStartDir ? path.join(warmStartDir, 'bid.pt') : '';
-  const hasWarmCand = Boolean(warmCandPath && fs.existsSync(warmCandPath));
-  const hasWarmPlayPt = Boolean(warmPlayPt && fs.existsSync(warmPlayPt));
-  const hasWarmBidPt = Boolean(warmBidPt && fs.existsSync(warmBidPt));
-  const isWarmStart = hasWarmCand || hasWarmPlayPt || hasWarmBidPt;
+  const totalGens = args.generations ? Number(args.generations) : isSmoke ? 1 : 10;
+  const worlds = args.worlds ? Number(args.worlds) : isSmoke ? 2 : 14;
+  const epochs = args.epochs ? Number(args.epochs) : isSmoke ? 2 : 12;
+  const playRounds = args.rounds ? Number(args.rounds) : isSmoke ? 24 : 16000;
+  const bidRounds = args.rounds ? Number(args.rounds) : isSmoke ? 24 : 16000;
   const checkpointDir = path.resolve(args.checkpointDir ?? '.train-runs/bisca');
 
   const weightsDir = path.join(checkpointDir, 'weights');
@@ -873,20 +886,13 @@ async function runMaster(args: Record<string, string>): Promise<void> {
 
   for (let gen = completedGen + 1; gen <= totalGens; gen++) {
     const frac = totalGens <= 1 ? 0 : Math.min(1, (gen - 1) / Math.max(1, totalGens - 1));
-    const lrScale = isWarmStart ? 0.65 : 1.0;
-    const lrMax = 1.2e-3 * lrScale * Math.pow(2.0e-4 / 1.2e-3, frac);
+    const lrMax = 1.2e-3 * Math.pow(2.0e-4 / 1.2e-3, frac);
     const lrMin = lrMax / 16;
 
     const genShardDir = path.join(shardsRoot, `g${gen}`);
     fs.mkdirSync(genShardDir, { recursive: true });
-    const prevCand =
-      gen > 1
-        ? path.join(candidatesDir, `gen${gen - 1}.json`)
-        : hasWarmCand
-          ? warmCandPath
-          : undefined;
+    const prevCand = gen > 1 ? path.join(candidatesDir, `gen${gen - 1}.json`) : undefined;
     const leagueFiles: string[] = [];
-    if (hasWarmCand) leagueFiles.push(warmCandPath);
     for (let j = Math.max(1, gen - 5); j <= gen - 2; j++) {
       const fp = path.join(candidatesDir, `gen${j}.json`);
       if (fs.existsSync(fp)) leagueFiles.push(fp);
@@ -931,12 +937,7 @@ async function runMaster(args: Record<string, string>): Promise<void> {
 
       const playTrainT0 = Date.now();
       if (trainer === 'torch') {
-        const prevPlayPt =
-          gen > 1
-            ? path.join(weightsDir, `play_gen${gen - 1}.pt`)
-            : hasWarmPlayPt
-              ? warmPlayPt
-              : '';
+        const prevPlayPt = gen > 1 ? path.join(weightsDir, `play_gen${gen - 1}.pt`) : '';
         const pReplay = buildReplayArg(shardsRoot, gen, 'play');
         await spawnPython(TORCH_TRAINER, [
           '--mode=groups',
@@ -1002,12 +1003,7 @@ async function runMaster(args: Record<string, string>): Promise<void> {
       const bidJson = path.join(weightsDir, `bid_gen${gen}.json`);
       const bidTrainT0 = Date.now();
       if (trainer === 'torch') {
-        const prevBidPt =
-          gen > 1
-            ? path.join(weightsDir, `bid_gen${gen - 1}.pt`)
-            : hasWarmBidPt
-              ? warmBidPt
-              : '';
+        const prevBidPt = gen > 1 ? path.join(weightsDir, `bid_gen${gen - 1}.pt`) : '';
         const bReplay = buildReplayArg(shardsRoot, gen, 'bid');
         await spawnPython(TORCH_TRAINER, [
           '--mode=groups',
@@ -1047,19 +1043,19 @@ async function runMaster(args: Record<string, string>): Promise<void> {
       completedGen,
     } satisfies BiscaV4TrainState);
 
-    if (gen >= 7) {
+    if (gen >= 6) {
       try {
-        fs.rmSync(path.join(shardsRoot, `g${gen - 6}`), { recursive: true, force: true });
+        fs.rmSync(path.join(shardsRoot, `g${gen - 5}`), { recursive: true, force: true });
       } catch {
         // ignore
       }
     }
   }
 
-  // SWA over last min(5, totalGens)
+  // SWA over last min(4, totalGens)
   let finalGenCount = completedGen;
   if (trainer === 'torch' && totalGens >= 2) {
-    const swaStart = Math.max(1, totalGens - 4);
+    const swaStart = Math.max(1, totalGens - 3);
     const swaGen = totalGens + 1;
     const bidPts: string[] = [];
     const playPts: string[] = [];
