@@ -74,6 +74,9 @@ export interface BriscolaMaestroHandAnalysis {
 const FAST_ANALYSIS_TUNE: BriscolaMaestroTuneParams = {
   auctionRollouts: 14,
   callRollouts: 16,
+  refineWorlds: 0,
+  maxCandidatesEarly: 6,
+  maxTimeMs: 0,
 };
 
 const FAST_PLAY_ANALYSIS_TUNE: BriscolaMaestroTuneParams = {
@@ -84,6 +87,9 @@ const FAST_PLAY_ANALYSIS_TUNE: BriscolaMaestroTuneParams = {
   ab3NodeLimit: 320,
   auctionRollouts: 14,
   callRollouts: 16,
+  refineWorlds: 0,
+  maxCandidatesEarly: 6,
+  maxTimeMs: 0,
 };
 
 function createDeterministicRng(seed: number): () => number {

@@ -3,7 +3,7 @@ set -euo pipefail
 
 PROJECT_ID="biscahub-training"
 BUCKET="${PROJECT_ID}-maestro"
-RUN_ID="${RUN_ID:-briscola_r1}"
+RUN_ID="${RUN_ID:-briscola_r2}"
 GCS_BASE="gs://${BUCKET}/runs/${RUN_ID}"
 
 gcloud config set project "$PROJECT_ID" >/dev/null 2>&1 || true

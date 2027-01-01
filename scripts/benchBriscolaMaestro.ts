@@ -75,10 +75,13 @@ const WORKER_TUNE_PRESET: BriscolaMaestroTuneParams = {
   worldsEarly: 24,
   worldsMid: 28,
   worlds3Trick: 22,
-  worlds2Trick: 36,
+  worlds2Trick: 40,
   ab3NodeLimit: 420,
-  auctionRollouts: 22,
-  callRollouts: 30,
+  auctionRollouts: 24,
+  callRollouts: 32,
+  refineWorlds: 8,
+  maxCandidatesEarly: 6,
+  maxTimeMs: 10,
 };
 
 interface BriscolaMatchMetrics {
@@ -803,7 +806,20 @@ async function runTune(args: Record<string, string>): Promise<void> {
     { name: 'bold_bid_024', tune: { auctionEvBuffer: 0.24 } },
     {
       name: 'deep_search',
-      tune: { worldsEarly: 48, worldsMid: 56, worlds3Trick: 44, worlds2Trick: 64, ab3NodeLimit: 1050 },
+      tune: { worldsEarly: 48, worldsMid: 56, worlds3Trick: 44, worlds2Trick: 64, ab3NodeLimit: 1050, refineWorlds: 16 },
+    },
+    {
+      name: 'max_search',
+      tune: {
+        worldsEarly: 72,
+        worldsMid: 84,
+        worlds3Trick: 64,
+        worlds2Trick: 96,
+        ab3NodeLimit: 1800,
+        refineWorlds: 28,
+        maxCandidatesEarly: 8,
+        maxTimeMs: 0,
+      },
     },
     {
       name: 'worker_fast',

@@ -356,9 +356,24 @@ test('Briscola Maestro: runs cleanly with ResMLP auction & play Q-networks withi
     rng
   );
 
-  let playMoves = 0;
-  let totalPlayMs = 0;
+  let clientPlayMoves = 0;
+  let clientTotalPlayMs = 0;
+  let workerPlayMoves = 0;
+  let workerTotalPlayMs = 0;
   let guard = 0;
+
+  const workerTune = {
+    worldsEarly: 24,
+    worldsMid: 28,
+    worlds3Trick: 22,
+    worlds2Trick: 40,
+    ab3NodeLimit: 420,
+    auctionRollouts: 24,
+    callRollouts: 32,
+    refineWorlds: 8,
+    maxCandidatesEarly: 6,
+    maxTimeMs: 10,
+  };
 
   while (state.phase !== 'GAME_OVER' && guard < 1200) {
     guard++;
@@ -381,10 +396,23 @@ test('Briscola Maestro: runs cleanly with ResMLP auction & play Q-networks withi
         }
       }
       const actor = state.players[state.turnIndex];
+      const useWorker = guard % 2 === 0;
       const t0 = performance.now();
-      const card = chooseBriscolaMaestroPlay(state, actor.id, rng, dummyNets);
-      totalPlayMs += performance.now() - t0;
-      playMoves += 1;
+      const card = chooseBriscolaMaestroPlay(
+        state,
+        actor.id,
+        rng,
+        dummyNets,
+        useWorker ? workerTune : undefined
+      );
+      const dt = performance.now() - t0;
+      if (useWorker) {
+        workerTotalPlayMs += dt;
+        workerPlayMoves += 1;
+      } else {
+        clientTotalPlayMs += dt;
+        clientPlayMoves += 1;
+      }
       state = playBriscolaCard(state, actor.id, card.id);
     } else if (state.phase === 'TRICK_COMPLETE') {
       state = advanceAfterBriscolaTrick(state);
@@ -395,9 +423,74 @@ test('Briscola Maestro: runs cleanly with ResMLP auction & play Q-networks withi
 
   assert.equal(state.phase, 'GAME_OVER');
   assert.ok(state.winnerIds.length > 0);
-  assert.ok(playMoves > 20);
-  const avgMs = totalPlayMs / playMoves;
-  assert.ok(avgMs < 12, `Expected avg move latency < 12ms, got ${avgMs.toFixed(2)}ms`);
+  assert.ok(clientPlayMoves > 10 && workerPlayMoves > 10);
+  const clientAvgMs = clientTotalPlayMs / clientPlayMoves;
+  const workerAvgMs = workerTotalPlayMs / workerPlayMoves;
+  assert.ok(workerAvgMs < 12, `Expected worker avg move latency < 12ms, got ${workerAvgMs.toFixed(2)}ms`);
+  assert.ok(clientAvgMs < 45, `Expected client avg move latency < 45ms, got ${clientAvgMs.toFixed(2)}ms`);
+});
+
+test('Briscola Maestro: applies non-clairvoyant Bayesian deduction from called trump card', () => {
+  const players = makePlayers();
+  const base = createBriscolaMatch(
+    players,
+    { ...DEFAULT_BRISCOLA_RULES, botDifficulty: 'maestro' },
+    makeRng(4242)
+  );
+  const c = (suit: EngineSuit, rank: EngineRank): CardInstance => ({ id: `${suit}-${rank}`, suit, rank });
+  const state: BriscolaMatchState = {
+    ...base,
+    phase: 'PLAYING',
+    trickIndex: 0,
+    turnIndex: 1,
+    leadPlayerIndex: 0,
+    callerId: 'p0',
+    partnerId: 'p2',
+    auctionBid: 75,
+    briscolaSuit: 'denari',
+    calledCard: c('denari', 10), // Re di Denari (non-sneaky high trump call)
+    isSoloCall: false,
+    partnerRevealed: false,
+    tableTrick: [{ playerId: 'p0', card: c('coppe', 4) }],
+    playedInRound: [c('coppe', 4)],
+    trickHistory: [],
+    players: base.players.map((p, i) =>
+      i === 1
+        ? {
+            ...p,
+            hand: [
+              c('bastoni', 2),
+              c('bastoni', 4),
+              c('bastoni', 5),
+              c('spade', 2),
+              c('spade', 4),
+              c('coppe', 5),
+              c('denari', 4),
+              c('denari', 5),
+            ],
+          }
+        : { ...p, hand: p.hand.slice(0, i === 0 ? 7 : 8) }
+    ),
+  };
+
+  const k = buildBriscolaPublicKnowledge(state, 'p1', 1.0);
+  const bp = buildBriscolaBayesianProfile(state, k);
+  assert.ok(bp.calledCardPower >= 3, 'Expected called Re di Denari power >= 3');
+  assert.ok(
+    bp.higherThanCalledAffinity[0] > 1.3,
+    `Expected caller affinity > 1.3, got ${bp.higherThanCalledAffinity[0]}`
+  );
+  assert.ok(
+    bp.higherThanCalledAffinity[2] < 1.0,
+    `Expected non-caller defender affinity < 1.0, got ${bp.higherThanCalledAffinity[2]}`
+  );
+
+  // Also ensure 2-call (sneaky) does NOT trigger higherThanCalledAffinity
+  const sneakyState: BriscolaMatchState = { ...state, calledCard: c('denari', 2) };
+  const kSneaky = buildBriscolaPublicKnowledge(sneakyState, 'p1', 1.0);
+  const bpSneaky = buildBriscolaBayesianProfile(sneakyState, kSneaky);
+  assert.equal(bpSneaky.calledCardPower, -1);
+  assert.equal(bpSneaky.higherThanCalledAffinity[0], 1.0);
 });
 
 test('Briscola Maestro: avoids gifting carichi early onto caller lead or blindly leading carichi with lisci and trumps out', () => {

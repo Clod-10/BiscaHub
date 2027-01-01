@@ -18,6 +18,7 @@ GAMES="$(get_meta attributes/games)"
 PROFILE="$(get_meta attributes/profile)"
 TRAIN_ARGS="$(get_meta attributes/trainargs || true)"
 RUN_ID="$(get_meta attributes/runid || true)"
+WARM_FROM_RUN="$(get_meta attributes/warmfromrun || true)"
 if [[ -n "$RUN_ID" ]]; then
   GCS_BASE="gs://${BUCKET}/runs/${RUN_ID}"
 else
@@ -77,7 +78,7 @@ die() {
 trap die ERR
 
 echo "=== [$(date -Is)] Avvio Maestro VM ${NAME} (${ZONE}) ==="
-echo "bucket=${BUCKET} runid=${RUN_ID:-legacy} gcs=${GCS_BASE} branch=${BRANCH} commit=${COMMIT} games=${GAMES} profile=${PROFILE} trainargs=${TRAIN_ARGS}"
+echo "bucket=${BUCKET} runid=${RUN_ID:-legacy} warmfromrun=${WARM_FROM_RUN:-none} gcs=${GCS_BASE} branch=${BRANCH} commit=${COMMIT} games=${GAMES} profile=${PROFILE} trainargs=${TRAIN_ARGS}"
 
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -y
@@ -154,13 +155,29 @@ for g in "${GAME_ARR[@]}"; do
     echo "Gioco non supportato: ${g}"
     false
   fi
-  echo "[$(date -Is)] Avvio training ${g} (workers=${W}, profile=${PROFILE}, trainer=torch)..."
+  EXTRA_ARGS=""
+  if [[ "$g" == "briscola" && -n "$WARM_FROM_RUN" && ! -f "/opt/ck/briscola/state.json" ]]; then
+    WARM_GCS="gs://${BUCKET}/runs/${WARM_FROM_RUN}/checkpoints/briscola"
+    mkdir -p /opt/ck/briscola/warm
+    echo "[$(date -Is)] Download warm-start weights per Briscola da ${WARM_GCS}..."
+    gcloud storage cp "${WARM_GCS}/pt/play_swa.pt" /opt/ck/briscola/warm/play_swa.pt || true
+    gcloud storage cp "${WARM_GCS}/pt/auction_swa.pt" /opt/ck/briscola/warm/auction_swa.pt || true
+    gcloud storage cp "${WARM_GCS}/candidates/swa.json" /opt/ck/briscola/warm/swa.json || true
+    if [[ -f /opt/ck/briscola/warm/play_swa.pt || -f /opt/ck/briscola/warm/auction_swa.pt || -f /opt/ck/briscola/warm/swa.json ]]; then
+      EXTRA_ARGS="--warmStartDir=/opt/ck/briscola/warm"
+      echo "[$(date -Is)] Warm-start Briscola pronto (${EXTRA_ARGS})."
+    else
+      echo "[$(date -Is)] ATTENZIONE: nessun artefatto warm-start trovato in ${WARM_GCS}, proseguo con pesi base."
+    fi
+  fi
+  echo "[$(date -Is)] Avvio training ${g} (workers=${W}, profile=${PROFILE}, trainer=torch${EXTRA_ARGS:+ ${EXTRA_ARGS}})..."
   # shellcheck disable=SC2086
   node node_modules/tsx/dist/cli.mjs "$SCRIPT" \
     --profile="$PROFILE" \
     --trainer=torch \
     --workers="$W" \
     --checkpointDir="/opt/ck/${g}" \
+    $EXTRA_ARGS \
     $TRAIN_ARGS >> "/opt/ck/${g}/train.log" 2>&1 &
   PIDS+=("$!")
   PID_GAMES+=("$g")

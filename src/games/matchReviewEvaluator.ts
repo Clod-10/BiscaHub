@@ -95,6 +95,9 @@ const FAST_BRISCOLA_REVIEW_TUNE: BriscolaMaestroTuneParams = {
   ab3NodeLimit: 320,
   auctionRollouts: 14,
   callRollouts: 16,
+  refineWorlds: 0,
+  maxCandidatesEarly: 6,
+  maxTimeMs: 0,
 };
 
 const PAIRED_EVAL_WORLDS = 12;

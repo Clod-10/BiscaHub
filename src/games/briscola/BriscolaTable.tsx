@@ -3471,7 +3471,7 @@ export const BriscolaTable: React.FC<BriscolaTableProps> = ({
                           onClick={() => handleHumanSubmitBid(bidDraft)}
                           className="h-11 rounded-xl bg-[#d4a74a] text-[#140e09] text-xs sm:text-sm font-bold hover:bg-[#e5b95f] cursor-pointer touch-manipulation shadow-lg"
                         >
-                          Offri {bidDraft}
+                          Rilancia
                         </button>
                       </div>
                     </div>
@@ -4732,7 +4732,12 @@ export const BriscolaTable: React.FC<BriscolaTableProps> = ({
               {(() => {
                 const summaryRows = computeBriscolaHandSummaryRows(latestSummaryEntry);
                 return (
-                  <div className="space-y-2">
+                  <div className="space-y-1.5">
+                    <div className="grid grid-cols-[minmax(0,1fr)_2.75rem_3.25rem] sm:grid-cols-[minmax(0,1fr)_3.75rem_4.25rem] items-center gap-x-2 px-3 sm:px-4 pb-0.5 text-[10px] uppercase tracking-wider text-[#9e8d73] font-semibold">
+                      <span>Giocatore</span>
+                      <span className="text-right">Mano</span>
+                      <span className="text-right">Totale</span>
+                    </div>
                     {summaryRows.map(({ rank, result: r }) => {
                       const isRowCreator = creatorUidSet.has(r.playerId);
                       const scoreTone = getBriscolaScoreTone(
@@ -4752,87 +4757,81 @@ export const BriscolaTable: React.FC<BriscolaTableProps> = ({
                       return (
                         <div
                           key={r.playerId}
-                          className={`rounded-lg border px-3 sm:px-4 py-2.5 text-sm space-y-1.5 ${
+                          className={`rounded-lg border px-3 sm:px-4 py-2.5 text-sm ${
                             isRowCreator
                               ? 'bg-gradient-to-r from-[#22170d] via-[#17100a] to-[#110c09] border-[#e7b952]/65'
                               : 'bg-[#110c09] border-white/10'
                           }`}
                         >
-                          <div className="flex items-center justify-between gap-2 min-w-0">
-                            <div className="flex items-center gap-1.5 min-w-0">
-                              <span className="font-mono-num font-bold text-[#d4a74a] shrink-0">
-                                #{rank}
-                              </span>
-                              {!match.players.find((p) => p.id === r.playerId)?.isBot && (
-                                <PlayerAvatar
-                                  avatarId={playerAvatarsByUid?.[r.playerId]}
-                                  isCreator={isRowCreator}
-                                  size="xs"
-                                />
-                              )}
-                              <span
-                                className={`truncate ${
-                                  isRowCreator
-                                    ? 'font-semibold text-[#f5d078]'
-                                    : 'font-medium text-[#fdf8ec]'
-                                }`}
-                              >
-                                {r.name}
-                              </span>
-                              {(isRowCreator ||
-                                playerTitlesByUid?.[r.playerId] ||
-                                verifiedAccountsByUid?.[r.playerId]) && (
-                                <span className="shrink-0 inline-flex items-center">
-                                  <PlayerIdentityBadge
+                          <div className="grid grid-cols-[minmax(0,1fr)_2.75rem_3.25rem] sm:grid-cols-[minmax(0,1fr)_3.75rem_4.25rem] items-center gap-x-2">
+                            <div className="min-w-0 space-y-1">
+                              <div className="flex items-center gap-1.5 min-w-0">
+                                <span className="font-mono-num font-bold text-[#d4a74a] shrink-0">
+                                  #{rank}
+                                </span>
+                                {!match.players.find((p) => p.id === r.playerId)?.isBot && (
+                                  <PlayerAvatar
+                                    avatarId={playerAvatarsByUid?.[r.playerId]}
                                     isCreator={isRowCreator}
-                                    hideCreatorEmblem
-                                    titleCode={playerTitlesByUid?.[r.playerId]}
-                                    verified={Boolean(verifiedAccountsByUid?.[r.playerId])}
                                     size="xs"
                                   />
+                                )}
+                                <span
+                                  className={`truncate ${
+                                    isRowCreator
+                                      ? 'font-semibold text-[#f5d078]'
+                                      : 'font-medium text-[#fdf8ec]'
+                                  }`}
+                                >
+                                  {r.name}
                                 </span>
-                              )}
+                                {(isRowCreator ||
+                                  playerTitlesByUid?.[r.playerId] ||
+                                  verifiedAccountsByUid?.[r.playerId]) && (
+                                  <span className="shrink-0 inline-flex items-center">
+                                    <PlayerIdentityBadge
+                                      isCreator={isRowCreator}
+                                      hideCreatorEmblem
+                                      titleCode={playerTitlesByUid?.[r.playerId]}
+                                      verified={Boolean(verifiedAccountsByUid?.[r.playerId])}
+                                      size="xs"
+                                    />
+                                  </span>
+                                )}
+                              </div>
+                              <div className="pl-6 flex items-center">
+                                <span
+                                  className={`inline-flex items-center rounded border px-1.5 py-0.2 text-[10px] font-medium shrink-0 ${roleChipClass}`}
+                                >
+                                  {roleLabel}
+                                </span>
+                              </div>
                             </div>
 
                             <span
-                              className={`text-right font-mono-num text-xs shrink-0 whitespace-nowrap ${scoreClass}`}
+                              className={`text-right font-mono-num tabular-nums text-xs sm:text-sm font-bold whitespace-nowrap ${
+                                r.scoreDelta > 0
+                                  ? 'text-[#6ee7b7]'
+                                  : r.scoreDelta < 0
+                                    ? 'text-[#f87171]'
+                                    : 'text-[#a6957a]'
+                              }`}
+                            >
+                              {formatBriscolaSignedScore(r.scoreDelta)}
+                            </span>
+
+                            <span
+                              className={`text-right font-mono-num tabular-nums text-xs sm:text-sm font-bold whitespace-nowrap ${scoreClass}`}
                             >
                               {formatBriscolaSignedScore(r.totalScoreAfter)}
                             </span>
-                          </div>
-
-                          <div className="flex items-center justify-between gap-2 pl-6 text-xs">
-                            <span
-                              className={`inline-flex items-center rounded border px-1.5 py-0.2 text-[10px] font-medium shrink-0 ${roleChipClass}`}
-                            >
-                              {roleLabel}
-                            </span>
-                            <div className="flex items-center gap-3 shrink-0">
-                              <span
-                                title="Punti carte presi nella mano"
-                                className="text-[11px] text-[#a6957a] whitespace-nowrap"
-                              >
-                                <span className="font-mono-num">{r.cardPoints}</span> pt
-                              </span>
-                              <span
-                                className={`text-right font-mono-num text-xs font-bold whitespace-nowrap min-w-[2.5rem] ${
-                                  r.scoreDelta > 0
-                                    ? 'text-[#6ee7b7]'
-                                    : r.scoreDelta < 0
-                                      ? 'text-[#f87171]'
-                                      : 'text-[#a6957a]'
-                                }`}
-                              >
-                                {formatBriscolaSignedScore(r.scoreDelta)}
-                              </span>
-                            </div>
                           </div>
 
                           {rowBubble && (
                             <div
                               key={rowBubble.key}
                               data-testid={`round-summary-reaction-${r.playerId}`}
-                              className="mt-1 flex items-center pl-6"
+                              className="mt-1.5 flex items-center pl-6"
                             >
                               <span className="animate-emote-pop inline-flex items-center gap-1 rounded-full bg-[#19120d] border border-[#d4a74a] px-2.5 py-0.5 text-[11px] font-semibold text-[#fdf8ec] shadow-md">
                                 <span>{rowBubble.emoji}</span>

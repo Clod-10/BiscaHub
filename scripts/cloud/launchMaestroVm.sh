@@ -11,9 +11,16 @@ MAX_HOURS="${MAX_HOURS:-36}"
 TRAIN_ARGS="${TRAIN_ARGS:-}"
 if [[ -z "${RUN_ID:-}" ]]; then
   if [[ "$GAMES" == "briscola" ]]; then
-    RUN_ID="briscola_r1"
+    RUN_ID="briscola_r2"
   else
     RUN_ID="r5"
+  fi
+fi
+if [[ -z "${WARM_FROM_RUN+x}" ]]; then
+  if [[ "$GAMES" == "briscola" && "$RUN_ID" == "briscola_r2" ]]; then
+    WARM_FROM_RUN="briscola_r1"
+  else
+    WARM_FROM_RUN=""
   fi
 fi
 DUAL_VM="${DUAL_VM:-1}"
@@ -104,7 +111,7 @@ launch_one() {
         --boot-disk-type=pd-balanced \
         --scopes=cloud-platform \
         --service-account="$COMPUTE_SA" \
-        --metadata="bucket=${BUCKET},branch=${BRANCH},commit=${COMMIT},games=${vm_games},profile=${PROFILE},trainargs=${TRAIN_ARGS},runid=${RUN_ID}" \
+        --metadata="bucket=${BUCKET},branch=${BRANCH},commit=${COMMIT},games=${vm_games},profile=${PROFILE},trainargs=${TRAIN_ARGS},runid=${RUN_ID},warmfromrun=${WARM_FROM_RUN}" \
         --metadata-from-file="startup-script=scripts/cloud/maestroVmStartup.sh"; then
         created_zone="$z"
         created_machine="$m"
@@ -152,6 +159,9 @@ fi
 echo ""
 echo "=== AVVIO COMPLETATO ==="
 echo "Run ID:        ${RUN_ID}"
+if [[ -n "$WARM_FROM_RUN" ]]; then
+  echo "Warm start:    ${WARM_FROM_RUN}"
+fi
 echo "Commit:        ${COMMIT}"
 if [[ "$GAMES" == "briscola" ]]; then
   echo "Monitora con:  bash scripts/cloud/briscolaStatus.sh"

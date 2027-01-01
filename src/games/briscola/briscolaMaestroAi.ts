@@ -130,34 +130,46 @@ export interface BriscolaMaestroTuneParams {
   auctionEvBuffer?: number;
   /** Scale of heuristic tiebreaker when playQNet is null vs loaded. */
   heuristicPriorWeight?: number;
+  /** Extra Bayesian-weighted worlds for deep refinement of top close contenders (including 4-card -> exact 3-trick AB). */
+  refineWorlds?: number;
+  /** Maximum number of candidates evaluated in early tricks (handLen >= 6). */
+  maxCandidatesEarly?: number;
+  /** Optional wall-clock safety budget in ms (0 = unlimited). */
+  maxTimeMs?: number;
 }
 
 const DEFAULT_CLIENT_TUNE: Required<BriscolaMaestroTuneParams> = {
-  worldsEarly: 40,
-  worldsMid: 48,
-  worlds3Trick: 38,
-  worlds2Trick: 56,
-  ab3NodeLimit: 850,
+  worldsEarly: 72,
+  worldsMid: 84,
+  worlds3Trick: 64,
+  worlds2Trick: 96,
+  ab3NodeLimit: 1800,
   qPriorBlend: 0.24,
   auctionNetBlend: 0.66,
-  auctionRollouts: 36,
-  callRollouts: 48,
+  auctionRollouts: 64,
+  callRollouts: 84,
   auctionEvBuffer: 0.36,
   heuristicPriorWeight: 0.06,
+  refineWorlds: 28,
+  maxCandidatesEarly: 8,
+  maxTimeMs: 0,
 };
 
 const DEFAULT_WORKER_TUNE: Required<BriscolaMaestroTuneParams> = {
   worldsEarly: 24,
   worldsMid: 28,
   worlds3Trick: 22,
-  worlds2Trick: 36,
+  worlds2Trick: 40,
   ab3NodeLimit: 420,
   qPriorBlend: 0.24,
   auctionNetBlend: 0.66,
-  auctionRollouts: 22,
-  callRollouts: 30,
+  auctionRollouts: 24,
+  callRollouts: 32,
   auctionEvBuffer: 0.36,
   heuristicPriorWeight: 0.06,
+  refineWorlds: 8,
+  maxCandidatesEarly: 6,
+  maxTimeMs: 10,
 };
 
 let cachedDefaultNets: BriscolaMaestroNets | null = null;
@@ -192,11 +204,16 @@ export interface BriscolaBayesianProfile {
   lowTrumpAffinity: Float64Array;
   /** Multiplicative weight factor per unseen side carico held by seat i. */
   caricoAffinity: Float64Array;
+  /** Multiplicative weight factor per unseen trump strictly stronger than `calledCard`. */
+  higherThanCalledAffinity: Float64Array;
+  /** Power of the called trump card when applicable (-1 when not informative). */
+  calledCardPower: number;
 }
 
 /**
  * Extracts strictly public, non-clairvoyant likelihood signals from:
  * - `state.auction.actions` & `state.auctionBid`
+ * - `state.calledCard` (when non-sneaky trump call)
  * - `state.trickHistory` + `state.tableTrick`
  * NEVER inspects any opponent's hand or hidden `partnerId`/`isSoloCall`.
  */
@@ -207,13 +224,15 @@ export function buildBriscolaBayesianProfile(
   const trumpAffinity = new Float64Array(BRISCOLA_PLAYER_COUNT).fill(1.0);
   const lowTrumpAffinity = new Float64Array(BRISCOLA_PLAYER_COUNT).fill(1.0);
   const caricoAffinity = new Float64Array(BRISCOLA_PLAYER_COUNT).fill(1.0);
+  const higherThanCalledAffinity = new Float64Array(BRISCOLA_PLAYER_COUNT).fill(1.0);
+  let calledCardPower = -1;
 
   const playerIdxById = new Map<string, number>();
   for (let i = 0; i < BRISCOLA_PLAYER_COUNT; i++) {
     playerIdxById.set(state.players[i].id, i);
   }
 
-  const { viewerIdx, callerIdx, briscolaSuit, auctionBid, belief } = knowledge;
+  const { viewerIdx, callerIdx, briscolaSuit, auctionBid, belief, calledCard } = knowledge;
 
   // 1. Auction strength priors (strictly public auction actions!)
   const bidExcess = Math.max(0, auctionBid - BRISCOLA_MIN_BID);
@@ -221,6 +240,23 @@ export function buildBriscolaBayesianProfile(
     // Caller chose this trump suit and bid `auctionBid`: higher trump & carico density
     trumpAffinity[callerIdx] *= 1.18 + Math.min(0.45, bidExcess * 0.015);
     caricoAffinity[callerIdx] *= 1.08 + Math.min(0.28, bidExcess * 0.01);
+  }
+
+  // 1b. Public called-card deduction: callers who call a trump >= 6 (excluding deceptive 2-call)
+  // usually hold unseen trumps stronger than the called card.
+  if (calledCard.suit === briscolaSuit && calledCard.rank !== 2) {
+    const pwr = CODE_POWER[cardToCode(calledCard)];
+    if (pwr >= 3) {
+      calledCardPower = pwr;
+      if (callerIdx !== viewerIdx) {
+        higherThanCalledAffinity[callerIdx] = 1.65;
+      }
+      for (let i = 0; i < BRISCOLA_PLAYER_COUNT; i++) {
+        if (i !== viewerIdx && i !== callerIdx) {
+          higherThanCalledAffinity[i] = 0.85;
+        }
+      }
+    }
   }
 
   const maxBidByPlayer = new Map<string, number>();
@@ -321,7 +357,13 @@ export function buildBriscolaBayesianProfile(
     caricoAffinity[i] = clamp(caricoAffinity[i], 0.5, 2.0);
   }
 
-  return { trumpAffinity, lowTrumpAffinity, caricoAffinity };
+  return {
+    trumpAffinity,
+    lowTrumpAffinity,
+    caricoAffinity,
+    higherThanCalledAffinity,
+    calledCardPower,
+  };
 }
 
 export interface FastBriscolaWorld {
@@ -339,6 +381,7 @@ export function computeBriscolaWorldWeight(
 ): number {
   let logW = 0;
   const { hands, handLen } = world;
+  const calledPwr = profile.calledCardPower;
   for (let p = 0; p < BRISCOLA_PLAYER_COUNT; p++) {
     if (p === viewerIdx) continue;
     const len = handLen[p];
@@ -346,12 +389,17 @@ export function computeBriscolaWorldWeight(
     const tAff = profile.trumpAffinity[p];
     const ltAff = profile.lowTrumpAffinity[p];
     const cAff = profile.caricoAffinity[p];
+    const htcAff = profile.higherThanCalledAffinity[p];
     for (let i = 0; i < len; i++) {
       const code = hands[base + i];
       if (CODE_SUIT[code] === trumpSuitIdx) {
         logW += Math.log(tAff);
-        if (CODE_POWER[code] <= 5) {
+        const pow = CODE_POWER[code];
+        if (pow <= 5) {
           logW += Math.log(ltAff);
+        }
+        if (calledPwr >= 3 && pow > calledPwr) {
+          logW += Math.log(htcAff);
         }
       } else if (CODE_IS_CARICO[code]) {
         logW += Math.log(cAff);
@@ -508,6 +556,26 @@ function resolveLastSingleTrick(
   return callerPts + (isMax[winSeat] ? trickPts : 0);
 }
 
+function findHighestRemainingTrumpPow(
+  hands: Int8Array,
+  handLen: Int8Array,
+  trumpSuit: number
+): number {
+  let highest = -1;
+  for (let p = 0; p < BRISCOLA_PLAYER_COUNT; p++) {
+    const base = p * 8;
+    const len = handLen[p];
+    for (let i = 0; i < len; i++) {
+      const c = hands[base + i];
+      if (CODE_SUIT[c] === trumpSuit) {
+        const pow = CODE_POWER[c];
+        if (pow > highest) highest = pow;
+      }
+    }
+  }
+  return highest;
+}
+
 /**
  * Fast integer rollout used as leaf evaluator when 3-trick Alpha-Beta reaches `nodeLimit`,
  * and for early/mid-game tricks 1-5 before handing off to exact 2-trick Alpha-Beta!
@@ -525,7 +593,9 @@ function pickFastIntegerRolloutCard(
   leadSuit: number,
   winSeat: number,
   winKey: number,
-  trickPts: number
+  trickPts: number,
+  highestRemTrumpPow: number,
+  callerPtsNeeded: number
 ): number {
   if (len === 1) return 0;
 
@@ -537,6 +607,7 @@ function pickFastIntegerRolloutCard(
   let lowestNonTrumpCost = 999;
   let highestNonTrumpPtsIdx = -1;
   let highestNonTrumpPts = -1;
+  let nonTrumpAceIdx = -1;
   let lowestTrumpIdx = -1;
   let lowestTrumpPow = 99;
   let trumpCount = 0;
@@ -557,6 +628,9 @@ function pickFastIntegerRolloutCard(
         lowestLiscioPow = p;
         lowestLiscioIdx = i;
       }
+      if (pts === 11 && nonTrumpAceIdx === -1) {
+        nonTrumpAceIdx = i;
+      }
       const cost = pts * 20 + p;
       if (cost < lowestNonTrumpCost) {
         lowestNonTrumpCost = cost;
@@ -572,6 +646,10 @@ function pickFastIntegerRolloutCard(
 
   // Leading the trick
   if (trickPos === 0) {
+    // When all trumps are exhausted across all hands, cash a non-trump Asso first!
+    if (highestRemTrumpPow < 0 && nonTrumpAceIdx !== -1) {
+      return nonTrumpAceIdx;
+    }
     // Caller with trump dominance (or solo with >= 3 trumps) leads lowest non-carico trump to pull enemy trumps
     if (
       isActorCallerTeam &&
@@ -599,10 +677,16 @@ function pickFastIntegerRolloutCard(
     !isActorCallerTeam && !partnerRevealed && winSeat !== callerIdx && trickPos >= 3;
   const isLast = trickPos === BRISCOLA_PLAYER_COUNT - 1;
   const winIsTrump = winKey >= 20;
+  const winIsMasterTrump =
+    winIsTrump && (highestRemTrumpPow < 0 || winKey >= 20 + highestRemTrumpPow);
+  const isDecisiveTrick = callerPtsNeeded > 0 && callerPtsNeeded <= trickPts + 11;
 
   // Feed highest non-trump points ONLY onto a safely winning teammate!
   const teammateWinIsSecure =
-    isLast || (winIsTrump && (winKey >= 28 || (trickPos >= 3 && winKey >= 25)));
+    isLast ||
+    winIsMasterTrump ||
+    (highestRemTrumpPow < 0 && winKey >= 18) ||
+    (winIsTrump && trickPos >= 3 && winKey >= 25);
   if (knownTeammateWinning && teammateWinIsSecure) {
     if (highestNonTrumpPtsIdx !== -1 && highestNonTrumpPts >= 3) {
       return highestNonTrumpPtsIdx;
@@ -642,17 +726,20 @@ function pickFastIntegerRolloutCard(
   }
 
   // Attempt to capture trick if points justify it and teammate is NOT safely winning
-  const wantThreshold = knownEnemyWinning
-    ? isLast
-      ? 2
-      : trickPos === 3
-        ? 5
-        : 8
-    : isLast
+  const wantThreshold =
+    isDecisiveTrick && knownEnemyWinning
       ? 4
-      : trickPos === 3
-        ? 8
-        : 11;
+      : knownEnemyWinning
+        ? isLast
+          ? 2
+          : trickPos === 3
+            ? 5
+            : 8
+        : isLast
+          ? 4
+          : trickPos === 3
+            ? 8
+            : 11;
   if (!knownTeammateWinning && !likelyDefenderPartnerWinning && (trickPts >= wantThreshold || (isLast && trickPts >= 2))) {
     let bestWinNonTrumpIdx = -1;
     let bestWinNonTrumpPts = -1;
@@ -692,7 +779,8 @@ function pickFastIntegerRolloutCard(
     }
     if (
       bestWinTrumpIdx !== -1 &&
-      (trickPts >= 9 ||
+      ((isDecisiveTrick && knownEnemyWinning && trickPts >= 4) ||
+        trickPts >= 9 ||
         (knownEnemyWinning && trickPts >= 6 && trickPos >= 3) ||
         (isLast && trickPts >= 4))
     ) {
@@ -1063,6 +1151,7 @@ function rolloutIntegerToExact2Trick(
   let callerPts = callerPtsInit;
   let remDeckPts = remDeckPtsInit;
   let partnerRevealed = partnerRevealedInit;
+  let highestRemTrumpPow = findHighestRemainingTrumpPow(hands, handLen, trumpSuit);
 
   let guard = 0;
   while (guard < 42) {
@@ -1118,6 +1207,7 @@ function rolloutIntegerToExact2Trick(
       }
       // Early clinched-hand exit when points are already decided with wide margin
       if (remDeckPts === 0) return callerPts;
+      highestRemTrumpPow = findHighestRemainingTrumpPow(hands, handLen, trumpSuit);
     }
 
     const base = turnIdx * 8;
@@ -1137,7 +1227,9 @@ function rolloutIntegerToExact2Trick(
       leadSuit,
       winSeat,
       winKey,
-      trickPts
+      trickPts,
+      highestRemTrumpPow,
+      auctionBid - callerPts
     );
 
     const c = hands[base + chosenIdx];
@@ -1198,6 +1290,7 @@ export function evaluateBriscolaMoveInWorld(params: {
   auctionBid: number;
   firstCardCode: number;
   ab3NodeLimit?: number;
+  solve4TrickEndgame?: boolean;
 }): number {
   const {
     state,
@@ -1209,6 +1302,7 @@ export function evaluateBriscolaMoveInWorld(params: {
     auctionBid,
     firstCardCode,
     ab3NodeLimit = 850,
+    solve4TrickEndgame = false,
   } = params;
 
   const hands = new Int8Array(world.hands);
@@ -1305,7 +1399,7 @@ export function evaluateBriscolaMoveInWorld(params: {
   }
 
   let finalCallerPts: number;
-  if (vLenBefore <= 3) {
+  if (vLenBefore <= 3 || (vLenBefore === 4 && trickPos === 0)) {
     finalCallerPts = solveBriscolaExactEndgame({
       hands,
       handLen,
@@ -1319,6 +1413,78 @@ export function evaluateBriscolaMoveInWorld(params: {
       winSeat,
       winKey,
       trickPts,
+      callerPts,
+      remDeckPts,
+      auctionBid,
+      nodeLimit: ab3NodeLimit,
+    });
+  } else if (vLenBefore === 4 && solve4TrickEndgame && trickPos > 0) {
+    // Finish the remaining plays of trick 5 via smart rollout, then hand off directly to exact 3-trick AB!
+    let highestRemTrumpPow = findHighestRemainingTrumpPow(hands, handLen, trumpSuit);
+    while (trickPos > 0 && trickPos < BRISCOLA_PLAYER_COUNT) {
+      const base = turnIdx * 8;
+      const len = handLen[turnIdx];
+      if (len <= 0) break;
+      const chosenIdx = pickFastIntegerRolloutCard(
+        hands,
+        base,
+        len,
+        turnIdx,
+        callerIdx,
+        partnerIdx,
+        trumpSuit,
+        partnerRevealed,
+        trickPos,
+        leadSuit,
+        winSeat,
+        winKey,
+        trickPts,
+        highestRemTrumpPow,
+        auctionBid - callerPts
+      );
+      const c = hands[base + chosenIdx];
+      hands[base + chosenIdx] = hands[base + len - 1];
+      handLen[turnIdx] = len - 1;
+      if (c === calledCardCode) partnerRevealed = true;
+      const s = CODE_SUIT[c];
+      const p = CODE_POWER[c];
+      const k = s === trumpSuit ? 20 + p : s === leadSuit ? 10 + p : -1;
+      if (k > winKey) {
+        winKey = k;
+        winSeat = turnIdx;
+      }
+      trickPts += CODE_POINTS[c];
+      if (CODE_SUIT[c] === trumpSuit && CODE_POWER[c] === highestRemTrumpPow) {
+        highestRemTrumpPow = findHighestRemainingTrumpPow(hands, handLen, trumpSuit);
+      }
+      if (trickPos === BRISCOLA_PLAYER_COUNT - 1) {
+        if (winSeat === callerIdx || winSeat === partnerIdx) {
+          callerPts += trickPts;
+        }
+        remDeckPts -= trickPts;
+        trickPos = 0;
+        leadSuit = -1;
+        winKey = -1;
+        trickPts = 0;
+        turnIdx = winSeat;
+        break;
+      }
+      trickPos += 1;
+      turnIdx = NEXT_SEAT[turnIdx];
+    }
+    finalCallerPts = solveBriscolaExactEndgame({
+      hands,
+      handLen,
+      callerIdx,
+      partnerIdx,
+      trumpSuit,
+      calledCardCode,
+      turnIdx,
+      trickPos: 0,
+      leadSuit: -1,
+      winSeat: -1,
+      winKey: -1,
+      trickPts: 0,
       callerPts,
       remDeckPts,
       auctionBid,
@@ -1919,8 +2085,9 @@ export function chooseBriscolaMaestroPlay(
     return sb - sa;
   });
 
-  // Never prune when <= 5 cards left; test up to 6 candidates in early tricks
-  const candidates = handLen <= 5 ? scored : scored.slice(0, 6);
+  // Never prune when <= 5 cards left; test up to `maxCandidatesEarly` candidates (8 = zero pruning on client)
+  const candidates =
+    handLen <= 5 ? scored : scored.slice(0, Math.min(scored.length, tune.maxCandidatesEarly));
   if (candidates.length === 1) {
     return candidates[0].card;
   }
@@ -1939,11 +2106,18 @@ export function chooseBriscolaMaestroPlay(
     unseenCodes[i] = cardToCode(knowledge.unseenCards[i]);
   }
 
-  const worlds: FastBriscolaWorld[] = new Array(worldCount);
-  const weights = new Float64Array(worldCount);
+  const tStart = tune.maxTimeMs > 0 ? Date.now() : 0;
+  const minMainWorlds = Math.min(worldCount, tStart > 0 ? 10 : worldCount);
+
+  // World-major evaluation loop guarantees Common Random Numbers across ALL candidates
+  // while honoring `maxTimeMs` cleanly between worlds.
+  const candWeightedUtils = new Float64Array(candidates.length);
   let weightSum = 0;
 
   for (let w = 0; w < worldCount; w++) {
+    if (tStart > 0 && w >= minMainWorlds && Date.now() - tStart >= tune.maxTimeMs * 0.72) {
+      break;
+    }
     const world = sampleFastConsistentBriscolaWorld(
       state,
       knowledge,
@@ -1952,11 +2126,23 @@ export function chooseBriscolaMaestroPlay(
       rng
     );
     const wt = computeBriscolaWorldWeight(world, bayesianProfile, knowledge.viewerIdx, trumpSuitIdx);
-    worlds[w] = world;
-    weights[w] = wt;
     weightSum += wt;
+    for (let ci = 0; ci < candidates.length; ci++) {
+      const u = evaluateBriscolaMoveInWorld({
+        state,
+        world,
+        viewerIdx: knowledge.viewerIdx,
+        callerIdx: knowledge.callerIdx,
+        trumpSuit: trumpSuitIdx,
+        calledCardCode,
+        auctionBid: knowledge.auctionBid,
+        firstCardCode: candidates[ci].code,
+        ab3NodeLimit: tune.ab3NodeLimit,
+      });
+      candWeightedUtils[ci] += u * wt;
+    }
   }
-  const invWeightSum = weightSum > 1e-9 ? 1 / weightSum : 1 / worldCount;
+  const invWeightSum = weightSum > 1e-9 ? 1 / weightSum : 1;
 
   // Normalize Q prior & heuristic prior around top candidate
   let maxH = -Infinity;
@@ -2006,25 +2192,18 @@ export function chooseBriscolaMaestroPlay(
     winBeforeTrick && winBeforeTrick.playerId === knowledge.callerId
   );
 
-  const scoredEval: Array<{ card: CardInstance; baseCombined: number; persJitter: number }> = [];
+  const scoredEval: Array<{
+    candIndex: number;
+    card: CardInstance;
+    weightedUtil: number;
+    nonUtilOffset: number;
+    baseCombined: number;
+    persJitter: number;
+  }> = [];
 
   for (let ci = 0; ci < candidates.length; ci++) {
     const cand = candidates[ci];
-    let weightedUtil = 0;
-    for (let w = 0; w < worldCount; w++) {
-      const u = evaluateBriscolaMoveInWorld({
-        state,
-        world: worlds[w],
-        viewerIdx: knowledge.viewerIdx,
-        callerIdx: knowledge.callerIdx,
-        trumpSuit: trumpSuitIdx,
-        calledCardCode,
-        auctionBid: knowledge.auctionBid,
-        firstCardCode: cand.code,
-        ab3NodeLimit: tune.ab3NodeLimit,
-      });
-      weightedUtil += u * weights[w];
-    }
+    const weightedUtil = candWeightedUtils[ci];
     const meanUtil = weightedUtil * invWeightSum;
     const isTrump = cand.card.suit === knowledge.briscolaSuit;
     const isCarico = isBriscolaCarico(cand.card);
@@ -2078,12 +2257,16 @@ export function chooseBriscolaMaestroPlay(
     const rawQPrior = playNet ? clamp(cand.qScore - maxQ, -0.6, 0.2) * effectiveQBlend : 0;
     const qPrior = blunderPenalty < 0 ? Math.min(0, rawQPrior) : rawQPrior;
     const hPrior = Math.tanh((cand.heuristicScore - maxH) / 16) * effectiveHeurWeight;
+    const nonUtilOffset = qPrior + hPrior + blunderPenalty;
     const persJitter =
       traits.closeCallVariance > 0 ? (rng() - 0.5) * 0.008 * traits.closeCallVariance : 0;
 
     scoredEval.push({
+      candIndex: ci,
       card: cand.card,
-      baseCombined: meanUtil + qPrior + hPrior + blunderPenalty,
+      weightedUtil,
+      nonUtilOffset,
+      baseCombined: meanUtil + nonUtilOffset,
       persJitter,
     });
   }
@@ -2091,6 +2274,79 @@ export function chooseBriscolaMaestroPlay(
   let topBase = -Infinity;
   for (const item of scoredEval) {
     if (item.baseCombined > topBase) topBase = item.baseCombined;
+  }
+
+  // Deep refinement stage on top 2-3 close contenders with fresh Bayesian worlds
+  // (including 4-card -> exact 3-trick Alpha-Beta handoff & deeper 3-trick AB node limit)
+  if (
+    tune.refineWorlds > 0 &&
+    handLen >= 3 &&
+    handLen <= 6 &&
+    scoredEval.length >= 2 &&
+    (tStart === 0 || Date.now() - tStart < tune.maxTimeMs * 0.72)
+  ) {
+    const contenders = scoredEval
+      .filter((item) => item.baseCombined >= topBase - 0.06)
+      .sort((a, b) => b.baseCombined - a.baseCombined)
+      .slice(0, 3);
+
+    if (contenders.length >= 2) {
+      const refineNodeLimit =
+        handLen === 3 ? Math.round(tune.ab3NodeLimit * 1.35) : tune.ab3NodeLimit;
+      const minRefineWorlds = Math.min(tune.refineWorlds, 6);
+      const use4TrickAb = handLen === 4;
+      let refineWeightSum = 0;
+      const extraUtils = new Float64Array(contenders.length);
+
+      for (let rw = 0; rw < tune.refineWorlds; rw++) {
+        if (tStart > 0 && rw >= minRefineWorlds && Date.now() - tStart >= tune.maxTimeMs) {
+          break;
+        }
+        const world = sampleFastConsistentBriscolaWorld(
+          state,
+          knowledge,
+          unseenCodes,
+          calledCardCode,
+          rng
+        );
+        const wt = computeBriscolaWorldWeight(
+          world,
+          bayesianProfile,
+          knowledge.viewerIdx,
+          trumpSuitIdx
+        );
+        refineWeightSum += wt;
+        for (let i = 0; i < contenders.length; i++) {
+          const cand = candidates[contenders[i].candIndex];
+          const u = evaluateBriscolaMoveInWorld({
+            state,
+            world,
+            viewerIdx: knowledge.viewerIdx,
+            callerIdx: knowledge.callerIdx,
+            trumpSuit: trumpSuitIdx,
+            calledCardCode,
+            auctionBid: knowledge.auctionBid,
+            firstCardCode: cand.code,
+            ab3NodeLimit: refineNodeLimit,
+            solve4TrickEndgame: use4TrickAb,
+          });
+          extraUtils[i] += u * wt;
+        }
+      }
+
+      if (refineWeightSum > 1e-9) {
+        const totalW = weightSum + refineWeightSum;
+        topBase = -Infinity;
+        for (let i = 0; i < contenders.length; i++) {
+          const item = contenders[i];
+          item.weightedUtil += extraUtils[i];
+          item.baseCombined = item.weightedUtil / totalW + item.nonUtilOffset;
+        }
+        for (const item of scoredEval) {
+          if (item.baseCombined > topBase) topBase = item.baseCombined;
+        }
+      }
+    }
   }
 
   let bestCard = scoredEval[0].card;

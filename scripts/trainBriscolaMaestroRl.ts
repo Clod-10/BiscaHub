@@ -196,13 +196,16 @@ function runPlayWorkerShard(args: Record<string, string>): void {
 
   // Lightweight self-play tune so generation runs fast while still playing strong Maestro games
   const selfPlayTune: BriscolaMaestroTuneParams = {
-    worldsEarly: 14,
-    worldsMid: 18,
-    worlds3Trick: 16,
-    worlds2Trick: 24,
-    ab3NodeLimit: 320,
-    auctionRollouts: 16,
-    callRollouts: 20,
+    worldsEarly: 18,
+    worldsMid: 24,
+    worlds3Trick: 20,
+    worlds2Trick: 32,
+    ab3NodeLimit: 500,
+    auctionRollouts: 18,
+    callRollouts: 24,
+    refineWorlds: 0,
+    maxCandidatesEarly: 7,
+    maxTimeMs: 0,
   };
 
   const groups: DecisionGroup[] = [];
@@ -341,7 +344,8 @@ function runPlayWorkerShard(args: Record<string, string>): void {
               calledCardCode,
               auctionBid: knowledge.auctionBid,
               firstCardCode: code,
-              ab3NodeLimit: 480,
+              ab3NodeLimit: 850,
+              solve4TrickEndgame: actor.hand.length === 4,
             });
             utilSum += u * worldWeights[w];
           }
@@ -545,12 +549,22 @@ async function runCoordinator(args: Record<string, string>): Promise<void> {
   const isSmoke = profile === 'smoke';
   const trainer = args.trainer ?? (isSmoke ? 'smoke-local' : 'torch');
   const workers = Math.max(1, Number(args.workers ?? defaultWorkers()));
-  const gens = Number(args.gens ?? (isSmoke ? 2 : 10));
-  const playHandsPerGen = Number(args.playHands ?? (isSmoke ? 24 : 5400));
-  const playWorlds = Number(args.worlds ?? (isSmoke ? 8 : 22));
-  const auctionHandsPerGen = Number(args.auctionHands ?? (isSmoke ? 40 : 12000));
-  const auctionRollouts = Number(args.auctionRollouts ?? (isSmoke ? 8 : 24));
+  const gens = Number(args.gens ?? (isSmoke ? 2 : 12));
+  const playHandsPerGen = Number(args.playHands ?? (isSmoke ? 24 : 6400));
+  const playWorlds = Number(args.worlds ?? (isSmoke ? 8 : 30));
+  const auctionHandsPerGen = Number(args.auctionHands ?? (isSmoke ? 40 : 14000));
+  const auctionRollouts = Number(args.auctionRollouts ?? (isSmoke ? 8 : 32));
   const epochs = Number(args.epochs ?? (isSmoke ? 4 : 14));
+  const warmStartDir = args.warmStartDir ? path.resolve(args.warmStartDir) : '';
+  const warmCandPath = warmStartDir ? path.join(warmStartDir, 'swa.json') : '';
+  const warmPlayPt = warmStartDir ? path.join(warmStartDir, 'play_swa.pt') : '';
+  const warmAuctionPt = warmStartDir ? path.join(warmStartDir, 'auction_swa.pt') : '';
+  const isWarmStart = Boolean(
+    warmStartDir &&
+      ((warmCandPath && fs.existsSync(warmCandPath)) ||
+        (warmPlayPt && fs.existsSync(warmPlayPt)) ||
+        (warmAuctionPt && fs.existsSync(warmAuctionPt)))
+  );
   const checkpointDir = path.resolve(
     args.checkpointDir ?? (isSmoke ? '/tmp/biscahub_briscola_smoke' : '/opt/ck/briscola')
   );
@@ -586,15 +600,29 @@ async function runCoordinator(args: Record<string, string>): Promise<void> {
     const genDir = path.join(checkpointDir, 'shards', `g${gen}`);
     fs.mkdirSync(genDir, { recursive: true });
     const prevCandPath =
-      gen > 1 ? path.join(checkpointDir, 'candidates', `gen${gen - 1}.json`) : '';
+      gen > 1
+        ? path.join(checkpointDir, 'candidates', `gen${gen - 1}.json`)
+        : warmCandPath && fs.existsSync(warmCandPath)
+          ? warmCandPath
+          : '';
 
     const playOutPt = path.join(checkpointDir, 'pt', `play_g${gen}.pt`);
     const playOutJson = path.join(checkpointDir, 'pt', `play_g${gen}.json`);
-    const prevPlayPt = gen > 1 ? path.join(checkpointDir, 'pt', `play_g${gen - 1}.pt`) : '';
+    const prevPlayPt =
+      gen > 1
+        ? path.join(checkpointDir, 'pt', `play_g${gen - 1}.pt`)
+        : warmPlayPt && fs.existsSync(warmPlayPt)
+          ? warmPlayPt
+          : '';
 
     const auctionOutPt = path.join(checkpointDir, 'pt', `auction_g${gen}.pt`);
     const auctionOutJson = path.join(checkpointDir, 'pt', `auction_g${gen}.json`);
-    const prevAuctionPt = gen > 1 ? path.join(checkpointDir, 'pt', `auction_g${gen - 1}.pt`) : '';
+    const prevAuctionPt =
+      gen > 1
+        ? path.join(checkpointDir, 'pt', `auction_g${gen - 1}.pt`)
+        : warmAuctionPt && fs.existsSync(warmAuctionPt)
+          ? warmAuctionPt
+          : '';
 
     // ------------------------------------------------------------------
     // PHASE A: PLAY Q-NETWORK SELF-PLAY + COUNTERFACTUAL PIMC+AB LABELS
@@ -674,7 +702,7 @@ async function runCoordinator(args: Record<string, string>): Promise<void> {
 
       const tTrain0 = Date.now();
       if (trainer === 'torch') {
-        const lrDecay = Math.pow(0.88, gen - 1);
+        const lrDecay = Math.pow(0.88, gen - 1) * (isWarmStart ? 0.65 : 1);
         const pyArgs = [
           '--mode=groups',
           `--shards=${playShardPaths.join(',')}`,
@@ -771,7 +799,7 @@ async function runCoordinator(args: Record<string, string>): Promise<void> {
 
     const tAuctTrain0 = Date.now();
     if (trainer === 'torch') {
-      const lrDecay = Math.pow(0.88, gen - 1);
+      const lrDecay = Math.pow(0.88, gen - 1) * (isWarmStart ? 0.65 : 1);
       const pyArgs = [
         '--mode=scalar',
         `--shards=${mainAuctionShards.join(',')}`,
