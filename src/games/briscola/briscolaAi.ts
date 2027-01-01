@@ -1002,10 +1002,12 @@ export function chooseBriscolaBotAuctionAction(
 
   let maxBid: number;
   if (difficulty === 'principiante') {
-    // Beginner: poor hand valuation (frequent overbidding or missing strong hands)
-    const biasOverbid = 19.5;
-    const noise = (rng() - 0.5) * 40;
-    maxBid = Math.round(bestHeuristic.safeMaxBid + biasOverbid + traits.auctionBidBias * 0.6 + noise);
+    // Beginner: noisy hand valuation with mild overbidding, no suicidal 90+ bids on average hands
+    const biasOverbid = 12.0;
+    const noise = (rng() - 0.5) * 34;
+    maxBid = Math.round(
+      bestHeuristic.safeMaxBid + biasOverbid + traits.auctionBidBias * 0.6 + noise
+    );
   } else if (difficulty === 'intermedio') {
     // Intermedio: decent heuristic with moderate overbid/noise
     const noise = (rng() - 0.5) * 26;
@@ -1034,7 +1036,14 @@ export function chooseBriscolaBotAuctionAction(
     maxBid = Math.round(mcSafeMaxBid + 1.8 + traits.auctionBidBias + scoreboardShift + advNoise + microNoise);
   }
 
-  const hardCap = bestHeuristic.expectedTeamPoints >= 104 ? BRISCOLA_MAX_BID : 102;
+  const hardCap =
+    difficulty === 'principiante'
+      ? bestHeuristic.expectedTeamPoints >= 100
+        ? 98
+        : 92
+      : bestHeuristic.expectedTeamPoints >= 104
+        ? BRISCOLA_MAX_BID
+        : 102;
   maxBid = Math.max(BRISCOLA_MIN_BID - 12, Math.min(hardCap, maxBid));
 
   if (!canPass) {
@@ -1059,8 +1068,8 @@ export function chooseBriscolaBotAuctionAction(
   let raiseBy = 0;
   if (headroom >= 6 && rng() < traits.jumpRaiseTendency) {
     raiseBy = headroom >= 12 && rng() < 0.35 ? 3 : 2;
-  } else if (difficulty === 'principiante' && headroom >= 2 && rng() < 0.5) {
-    raiseBy = Math.min(headroom, 1 + Math.floor(rng() * 5));
+  } else if (difficulty === 'principiante' && headroom >= 3 && rng() < 0.4) {
+    raiseBy = Math.min(headroom, 1 + Math.floor(rng() * 3));
   }
 
   return {
@@ -1092,22 +1101,28 @@ export function chooseBriscolaBotCalledCard(
   const traits = getBriscolaPersonalityTraits(actor.name, state.rules.botPersonalities);
   const callableSet = new Set(callable.map((c) => c.id));
 
-  if (difficulty === 'principiante' && rng() < 0.9) {
-    // Beginner often calls a suboptimal suit or weaker rank
-    const suitCounts = ALL_SUITS.map((s) => ({
-      suit: s,
-      count: actor.hand.filter((c) => c.suit === s).length,
-    })).sort((a, b) => b.count - a.count);
-    const roll = rng();
-    const chosenSuit =
-      roll < 0.5 ? suitCounts[0].suit : roll < 0.82 ? suitCounts[1].suit : suitCounts[2].suit;
-    const suitCallable = callable.filter((c) => c.suit === chosenSuit);
-    if (suitCallable.length > 0) {
-      return suitCallable[Math.floor(rng() * suitCallable.length)].id;
-    }
-  }
-
   const ranked = rankSuitEvaluations(actor.hand, state.rules.allowSelfCall, traits);
+
+  if (difficulty === 'principiante') {
+    const ownIds = new Set(actor.hand.map((c) => c.id));
+    const partnerCallable = callable.filter((c) => !ownIds.has(c.id));
+    const pool = partnerCallable.length > 0 ? partnerCallable : callable;
+    const suitRoll = rng();
+    const chosenSuit =
+      ranked.length >= 3 && suitRoll >= 0.8
+        ? ranked[2].suit
+        : ranked.length >= 2 && suitRoll >= 0.45
+          ? ranked[1].suit
+          : ranked[0].suit;
+    const suitMissing = CALL_RANK_PRIORITY.map((r) => `${chosenSuit}-${r}`).filter((id) =>
+      pool.some((c) => c.id === id)
+    );
+    if (suitMissing.length > 0) {
+      const topSlice = suitMissing.slice(0, Math.min(4, suitMissing.length));
+      return topSlice[Math.floor(rng() * topSlice.length)];
+    }
+    return pool[0].id;
+  }
 
   if (difficulty === 'intermedio' && rng() < 0.45) {
     const secondEval = ranked[1];
@@ -1846,10 +1861,7 @@ export function chooseBriscolaBotPlay(
           );
           return wa.playerId !== playerId;
         });
-        if (
-          feedCarichi.length > 0 &&
-          (ptsOnTable >= 4 || knowledge.belief.selfRole === 'partner' || rng() < 0.85)
-        ) {
+        if (feedCarichi.length > 0 && rng() < 0.35) {
           return [...feedCarichi].sort(
             (a, b) => getBriscolaCardPoints(b) - getBriscolaCardPoints(a)
           )[0];
@@ -1861,7 +1873,7 @@ export function chooseBriscolaBotPlay(
     let bestScore = -Infinity;
     for (const card of candidates) {
       const h = scoreBriscolaCardHeuristic({ state, knowledge, card, traits });
-      const score = h * 0.06 + (rng() - 0.5) * 36;
+      const score = h * 0.02 + (rng() - 0.5) * 36;
       if (score > bestScore) {
         bestScore = score;
         bestCard = card;

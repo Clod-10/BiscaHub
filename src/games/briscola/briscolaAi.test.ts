@@ -548,3 +548,43 @@ test('principiante and intermedio never overcut own safe ally, always capture 15
     }
   }
 });
+
+test('principiante never accidentally self-calls with allowSelfCall=true and maintains realistic winning auction bids', () => {
+  const deals = 150;
+  let bidSum = 0;
+
+  for (let d = 0; d < deals; d++) {
+    const rng = makeSeededRng(12000 + d * 131);
+    let st = createBriscolaMatch(
+      makePlayers(),
+      { ...DEFAULT_BRISCOLA_RULES, allowSelfCall: true, botDifficulty: 'principiante' },
+      rng
+    );
+
+    let guard = 0;
+    while (st.phase === 'AUCTION' && guard < 40) {
+      guard++;
+      const actor = st.players[st.turnIndex];
+      const act = chooseBriscolaBotAuctionAction(st, actor.id, 'principiante', rng);
+      st =
+        act.type === 'bid'
+          ? submitBriscolaBid(st, actor.id, act.amount)
+          : passBriscolaAuction(st, actor.id);
+    }
+
+    assert.equal(st.phase, 'CALL_CARD', `Expected CALL_CARD on deal ${d}`);
+    assert.ok(st.callerId && st.auctionBid !== null);
+    bidSum += st.auctionBid;
+
+    const caller = st.players.find((p) => p.id === st.callerId)!;
+    const calledId = chooseBriscolaBotCalledCard(st, caller.id, 'principiante', rng);
+    assert.equal(
+      caller.hand.some((card) => card.id === calledId),
+      false,
+      `Principiante accidentally self-called ${calledId} on deal ${d}`
+    );
+  }
+
+  const avgBid = bidSum / deals;
+  assert.ok(avgBid <= 84, `Expected realistic avg principiante bid <= 84, got ${avgBid.toFixed(2)}`);
+});
