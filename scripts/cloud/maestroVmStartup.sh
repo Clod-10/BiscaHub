@@ -156,16 +156,38 @@ for g in "${GAME_ARR[@]}"; do
     false
   fi
   EXTRA_ARGS=""
-  if [[ "$g" == "briscola" && -n "$WARM_FROM_RUN" && ! -f "/opt/ck/briscola/state.json" ]]; then
-    WARM_GCS="gs://${BUCKET}/runs/${WARM_FROM_RUN}/checkpoints/briscola"
-    mkdir -p /opt/ck/briscola/warm
-    echo "[$(date -Is)] Download warm-start weights per Briscola da ${WARM_GCS}..."
-    gcloud storage cp "${WARM_GCS}/pt/play_swa.pt" /opt/ck/briscola/warm/play_swa.pt || true
-    gcloud storage cp "${WARM_GCS}/pt/auction_swa.pt" /opt/ck/briscola/warm/auction_swa.pt || true
-    gcloud storage cp "${WARM_GCS}/candidates/swa.json" /opt/ck/briscola/warm/swa.json || true
-    if [[ -f /opt/ck/briscola/warm/play_swa.pt || -f /opt/ck/briscola/warm/auction_swa.pt || -f /opt/ck/briscola/warm/swa.json ]]; then
-      EXTRA_ARGS="--warmStartDir=/opt/ck/briscola/warm"
-      echo "[$(date -Is)] Warm-start Briscola pronto (${EXTRA_ARGS})."
+  if [[ -n "$WARM_FROM_RUN" && ! -f "/opt/ck/${g}/state.json" ]]; then
+    WARM_GCS="gs://${BUCKET}/runs/${WARM_FROM_RUN}/checkpoints/${g}"
+    mkdir -p "/opt/ck/${g}/warm"
+    echo "[$(date -Is)] Download warm-start weights per ${g} da ${WARM_GCS}..."
+    if [[ "$g" == "briscola" ]]; then
+      gcloud storage cp "${WARM_GCS}/pt/play_swa.pt" /opt/ck/briscola/warm/play_swa.pt || true
+      gcloud storage cp "${WARM_GCS}/pt/auction_swa.pt" /opt/ck/briscola/warm/auction_swa.pt || true
+      gcloud storage cp "${WARM_GCS}/candidates/swa.json" /opt/ck/briscola/warm/swa.json || true
+      if [[ -f /opt/ck/briscola/warm/play_swa.pt || -f /opt/ck/briscola/warm/auction_swa.pt || -f /opt/ck/briscola/warm/swa.json ]]; then
+        EXTRA_ARGS="--warmStartDir=/opt/ck/briscola/warm"
+      fi
+    elif [[ "$g" == "bisca" ]]; then
+      gcloud storage cp "${WARM_GCS}/weights/play_gen11.pt" /opt/ck/bisca/warm/play.pt || \
+        gcloud storage cp "${WARM_GCS}/weights/play_gen10.pt" /opt/ck/bisca/warm/play.pt || true
+      gcloud storage cp "${WARM_GCS}/weights/bid_gen11.pt" /opt/ck/bisca/warm/bid.pt || \
+        gcloud storage cp "${WARM_GCS}/weights/bid_gen10.pt" /opt/ck/bisca/warm/bid.pt || true
+      gcloud storage cp "${WARM_GCS}/candidates/gen11.json" /opt/ck/bisca/warm/cand.json || \
+        gcloud storage cp "${WARM_GCS}/candidates/gen10.json" /opt/ck/bisca/warm/cand.json || true
+      if [[ -f /opt/ck/bisca/warm/play.pt || -f /opt/ck/bisca/warm/bid.pt || -f /opt/ck/bisca/warm/cand.json ]]; then
+        EXTRA_ARGS="--warmStartDir=/opt/ck/bisca/warm"
+      fi
+    elif [[ "$g" == "tressette" ]]; then
+      gcloud storage cp "${WARM_GCS}/weights/q_gen11.pt" /opt/ck/tressette/warm/q.pt || \
+        gcloud storage cp "${WARM_GCS}/weights/q_gen10.pt" /opt/ck/tressette/warm/q.pt || true
+      gcloud storage cp "${WARM_GCS}/candidates/gen11.json" /opt/ck/tressette/warm/cand.json || \
+        gcloud storage cp "${WARM_GCS}/candidates/gen10.json" /opt/ck/tressette/warm/cand.json || true
+      if [[ -f /opt/ck/tressette/warm/q.pt || -f /opt/ck/tressette/warm/cand.json ]]; then
+        EXTRA_ARGS="--warmStartDir=/opt/ck/tressette/warm"
+      fi
+    fi
+    if [[ -n "$EXTRA_ARGS" ]]; then
+      echo "[$(date -Is)] Warm-start ${g} pronto (${EXTRA_ARGS})."
     else
       echo "[$(date -Is)] ATTENZIONE: nessun artefatto warm-start trovato in ${WARM_GCS}, proseguo con pesi base."
     fi

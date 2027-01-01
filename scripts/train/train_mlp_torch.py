@@ -262,7 +262,16 @@ def group_loss_fn(
     r_denom = regret.sum(dim=1).clamp(min=1e-6)
     pairwise = (pair_hinge.sum(dim=1) / r_denom).mean()
 
-    return 0.35 * val_huber + 1.0 * adv_huber + 0.15 * pairwise
+    # 3. Regret-calibrated ListNet KL loss (temp=0.25) over valid actions
+    temp = 0.25
+    t_logits = (sign * tm / temp).masked_fill(~mm, neg_inf)
+    p_logits = (sign * pm / temp).masked_fill(~mm, neg_inf)
+    q_target = F.softmax(t_logits, dim=1).masked_fill(~mm, 0.0)
+    log_p = F.log_softmax(p_logits, dim=1)
+    log_q = torch.log(q_target.clamp(min=1e-8))
+    listnet_kl = -(q_target * (log_p - log_q)).masked_fill(~mm, 0.0).sum(dim=1).mean()
+
+    return 0.35 * val_huber + 1.0 * adv_huber + 0.15 * listnet_kl + 0.15 * pairwise
 
 
 @torch.no_grad()
@@ -324,7 +333,7 @@ def train_groups(args: argparse.Namespace) -> None:
         raise RuntimeError(f"Not enough training groups ({len(all_groups)}) for {args.outJson}")
 
     perm = rng.permutation(len(all_groups))
-    val_n = max(1, min(len(all_groups) // 10, 12000))
+    val_n = max(1, min(len(all_groups) // 10, 20000))
     val_groups = [all_groups[i] for i in perm[:val_n]]
     tr_groups = [all_groups[i] for i in perm[val_n:]]
 
@@ -348,7 +357,21 @@ def train_groups(args: argparse.Namespace) -> None:
     )
 
     opt = torch.optim.AdamW(model.parameters(), lr=args.lrMax, weight_decay=2e-4)
-    sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=max(1, args.epochs), eta_min=args.lrMin)
+    use_warmup = args.epochs >= 4
+    warmup_epochs = 2 if use_warmup else 0
+    if use_warmup:
+        def lr_lambda(ep_idx: int) -> float:
+            if ep_idx == 0:
+                return 0.35
+            if ep_idx == 1:
+                return 1.0
+            progress = float(ep_idx - warmup_epochs + 1) / float(max(1, args.epochs - warmup_epochs + 1))
+            cosine = 0.5 * (1.0 + math.cos(math.pi * min(1.0, max(0.0, progress))))
+            min_ratio = float(args.lrMin) / max(1e-12, float(args.lrMax))
+            return min_ratio + (1.0 - min_ratio) * cosine
+        sched = torch.optim.lr_scheduler.LambdaLR(opt, lr_lambda=lr_lambda)
+    else:
+        sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=max(1, args.epochs), eta_min=args.lrMin)
 
     best_loss = init_loss
     best_state = copy.deepcopy(ema.state_dict())
@@ -447,7 +470,21 @@ def train_scalar(args: argparse.Namespace) -> None:
     print(f"  [scalar] Epoch 0/{args.epochs} | valLoss={best_loss:.4f} mae={init_mae:.3f}", flush=True)
 
     opt = torch.optim.AdamW(model.parameters(), lr=args.lrMax, weight_decay=2e-4)
-    sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=max(1, args.epochs), eta_min=args.lrMin)
+    use_warmup = args.epochs >= 4
+    warmup_epochs = 2 if use_warmup else 0
+    if use_warmup:
+        def lr_lambda(ep_idx: int) -> float:
+            if ep_idx == 0:
+                return 0.35
+            if ep_idx == 1:
+                return 1.0
+            progress = float(ep_idx - warmup_epochs + 1) / float(max(1, args.epochs - warmup_epochs + 1))
+            cosine = 0.5 * (1.0 + math.cos(math.pi * min(1.0, max(0.0, progress))))
+            min_ratio = float(args.lrMin) / max(1e-12, float(args.lrMax))
+            return min_ratio + (1.0 - min_ratio) * cosine
+        sched = torch.optim.lr_scheduler.LambdaLR(opt, lr_lambda=lr_lambda)
+    else:
+        sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=max(1, args.epochs), eta_min=args.lrMin)
     batch_size = max(512, args.batchSize)
     n_tr = x_tr.shape[0]
 

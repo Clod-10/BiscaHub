@@ -13,12 +13,14 @@ if [[ -z "${RUN_ID:-}" ]]; then
   if [[ "$GAMES" == "briscola" ]]; then
     RUN_ID="briscola_r2"
   else
-    RUN_ID="r5"
+    RUN_ID="r6"
   fi
 fi
 if [[ -z "${WARM_FROM_RUN+x}" ]]; then
   if [[ "$GAMES" == "briscola" && "$RUN_ID" == "briscola_r2" ]]; then
     WARM_FROM_RUN="briscola_r1"
+  elif [[ "$RUN_ID" == "r6" ]]; then
+    WARM_FROM_RUN="r5"
   else
     WARM_FROM_RUN=""
   fi
@@ -57,6 +59,8 @@ launch_one() {
   local vm_games="$2"
   local zone_list="$3"
   local machine_list="$4"
+  local vm_run_id="${5:-$RUN_ID}"
+  local vm_warm_from="${6:-$WARM_FROM_RUN}"
 
   if [[ "${SKIP_DONE:-1}" == "1" ]]; then
     local all_done=1
@@ -64,8 +68,8 @@ launch_one() {
     IFS=':' read -r -a chk_games <<< "$vm_games"
     IFS="$IFS_DONE"
     local gcs_check
-    if [[ -n "$RUN_ID" ]]; then
-      gcs_check="gs://${BUCKET}/runs/${RUN_ID}"
+    if [[ -n "$vm_run_id" ]]; then
+      gcs_check="gs://${BUCKET}/runs/${vm_run_id}"
     else
       gcs_check="gs://${BUCKET}"
     fi
@@ -111,7 +115,7 @@ launch_one() {
         --boot-disk-type=pd-balanced \
         --scopes=cloud-platform \
         --service-account="$COMPUTE_SA" \
-        --metadata="bucket=${BUCKET},branch=${BRANCH},commit=${COMMIT},games=${vm_games},profile=${PROFILE},trainargs=${TRAIN_ARGS},runid=${RUN_ID},warmfromrun=${WARM_FROM_RUN}" \
+        --metadata="bucket=${BUCKET},branch=${BRANCH},commit=${COMMIT},games=${vm_games},profile=${PROFILE},trainargs=${TRAIN_ARGS},runid=${vm_run_id},warmfromrun=${vm_warm_from}" \
         --metadata-from-file="startup-script=scripts/cloud/maestroVmStartup.sh"; then
         created_zone="$z"
         created_machine="$m"
@@ -133,38 +137,40 @@ launch_one() {
   fi
   local max_cost
   max_cost="$(python3 -c "print(f'{${MAX_HOURS} * ${rate}:.2f}')" 2>/dev/null || echo "${MAX_HOURS} * ${rate}")"
-  echo "  -> AVVIATA ${vm_name}: ${created_machine} in ${created_zone} (giochi=${vm_games}, ~${rate} €/h, cap ${MAX_HOURS}h ~${max_cost} €)"
+  echo "  -> AVVIATA ${vm_name}: ${created_machine} in ${created_zone} (giochi=${vm_games}, run=${vm_run_id}${vm_warm_from:+, warm=${vm_warm_from}}, ~${rate} €/h, cap ${MAX_HOURS}h ~${max_cost} €)"
 }
 
-echo "Avvio Maestro v4 (${RUN_ID}) su commit ${COMMIT} (branch=${BRANCH}, dual=${DUAL_VM})..."
+echo "Avvio Maestro v4 (${GAMES}) su commit ${COMMIT} (branch=${BRANCH}, dual=${DUAL_VM})..."
 
-if [[ "$DUAL_VM" == "1" && "$GAMES" == "tressette:bisca" ]]; then
-  DEFAULT_MACHINES="c2d-highcpu-16"
-else
-  DEFAULT_MACHINES="c2d-highcpu-32 c2d-highcpu-16"
-fi
+DEFAULT_MACHINES="c2d-highcpu-32 c2d-highcpu-16"
 if [[ -n "$MACHINE_OVERRIDE" ]]; then
   DEFAULT_MACHINES="$MACHINE_OVERRIDE"
 fi
 
-if [[ "$DUAL_VM" == "1" && "$GAMES" == "tressette:bisca" ]]; then
-  launch_one "maestro-tressette" "tressette" "us-central1-a us-central1-b us-central1-c us-central1-f" "$DEFAULT_MACHINES"
-  launch_one "maestro-bisca" "bisca" "us-east1-b us-east1-c us-east1-d" "$DEFAULT_MACHINES"
+if [[ "$GAMES" == "all" ]]; then
+  launch_one "maestro-tressette" "tressette" "us-central1-a us-central1-b us-central1-c us-central1-f" "$DEFAULT_MACHINES" "r6" "r5"
+  launch_one "maestro-bisca" "bisca" "us-east1-b us-east1-c us-east1-d" "$DEFAULT_MACHINES" "r6" "r5"
+  launch_one "maestro-briscola" "briscola" "us-west1-a us-west1-b us-west1-c us-central1-a us-central1-b us-east1-b" "$DEFAULT_MACHINES" "briscola_r2" "briscola_r1"
+elif [[ "$DUAL_VM" == "1" && "$GAMES" == "tressette:bisca" ]]; then
+  launch_one "maestro-tressette" "tressette" "us-central1-a us-central1-b us-central1-c us-central1-f" "$DEFAULT_MACHINES" "$RUN_ID" "$WARM_FROM_RUN"
+  launch_one "maestro-bisca" "bisca" "us-east1-b us-east1-c us-east1-d" "$DEFAULT_MACHINES" "$RUN_ID" "$WARM_FROM_RUN"
 elif [[ "$GAMES" == "briscola" ]]; then
-  launch_one "maestro-briscola" "briscola" "us-central1-a us-central1-b us-central1-c us-central1-f us-east1-b us-east1-c" "$DEFAULT_MACHINES"
+  launch_one "maestro-briscola" "briscola" "us-central1-a us-central1-b us-central1-c us-central1-f us-east1-b us-east1-c" "$DEFAULT_MACHINES" "$RUN_ID" "$WARM_FROM_RUN"
 else
-  launch_one "maestro-train" "$GAMES" "us-central1-a us-central1-b us-central1-c us-central1-f" "$DEFAULT_MACHINES"
+  launch_one "maestro-train" "$GAMES" "us-central1-a us-central1-b us-central1-c us-central1-f" "$DEFAULT_MACHINES" "$RUN_ID" "$WARM_FROM_RUN"
 fi
 
 echo ""
 echo "=== AVVIO COMPLETATO ==="
-echo "Run ID:        ${RUN_ID}"
-if [[ -n "$WARM_FROM_RUN" ]]; then
-  echo "Warm start:    ${WARM_FROM_RUN}"
-fi
 echo "Commit:        ${COMMIT}"
-if [[ "$GAMES" == "briscola" ]]; then
+if [[ "$GAMES" == "all" ]]; then
+  echo "Run IDs:       tressette=r6 (warm r5), bisca=r6 (warm r5), briscola=briscola_r2 (warm briscola_r1)"
+  echo "Monitora con:  bash scripts/cloud/maestroStatus.sh"
+  echo "               bash scripts/cloud/briscolaStatus.sh"
+elif [[ "$GAMES" == "briscola" ]]; then
+  echo "Run ID:        ${RUN_ID}${WARM_FROM_RUN:+ (warm start: ${WARM_FROM_RUN})}"
   echo "Monitora con:  bash scripts/cloud/briscolaStatus.sh"
 else
+  echo "Run ID:        ${RUN_ID}${WARM_FROM_RUN:+ (warm start: ${WARM_FROM_RUN})}"
   echo "Monitora con:  bash scripts/cloud/maestroStatus.sh"
 fi

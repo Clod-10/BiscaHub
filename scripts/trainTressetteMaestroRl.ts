@@ -300,12 +300,12 @@ function evalTressetteCounterfactualWorld(
   while (guard-- > 0 && sim.phase === 'PLAYING') {
     const pIdx = sim.turnIndex;
     const pl = sim.players[pIdx];
-    if (sim.tableTrick.length === 0 && pIdx === actorIdx && pl.hand.length <= 3) {
+    if (pIdx === actorIdx && pl.hand.length <= 3) {
       const fHands = sim.players.map((x) => canonicalizeBotHand(x.hand).map(toFastCard));
       const aInfo = buildPublicKnowledge(sim, actorIdx);
       const leg = getLegalCardsForTressettePlay({
         hand: canonicalizeBotHand(pl.hand),
-        tableTrick: [],
+        tableTrick: sim.tableTrick,
         trickIndex: sim.trickIndex,
       });
       let best = Infinity;
@@ -414,9 +414,9 @@ function runWorkerShard(args: Record<string, string>): void {
         const flatFeats = new Float32Array(m * TRESSETTE_Q_V4_DIM);
         const targets = new Float32Array(m);
 
-        const trueHands = state.players.map((pl) => canonicalizeBotHand(pl.hand).map(toFastCard));
+        // Sample purely from public Bayesian posterior (zero clairvoyant trueHands bias)
         const detWorlds: { fastHands: FastCard[][]; weight: number }[] = [];
-        for (let w = 0; w < worldsK - 1; w++) {
+        for (let w = 0; w < worldsK; w++) {
           const guided = sampleGuidedDeterminizedHands(state, info, profile, rng);
           detWorlds.push({ fastHands: guided.hands, weight: guided.weight });
         }
@@ -425,15 +425,8 @@ function runWorkerShard(args: Record<string, string>): void {
         let bestTarget = Infinity;
         for (let k = 0; k < m; k++) {
           flatFeats.set(featVecs[k], k * TRESSETTE_Q_V4_DIM);
-          const truePen = evalTressetteCounterfactualWorld(
-            state,
-            info,
-            trueHands,
-            legalFast[k],
-            activeQNet
-          );
-          let wSum = 1.0;
-          let pSum = truePen;
+          let wSum = 0;
+          let pSum = 0;
           for (let w = 0; w < detWorlds.length; w++) {
             const dw = detWorlds[w];
             const pen = evalTressetteCounterfactualWorld(
@@ -446,7 +439,7 @@ function runWorkerShard(args: Record<string, string>): void {
             pSum += pen * dw.weight;
             wSum += dw.weight;
           }
-          const scaled = pSum / wSum / TRESSETTE_Q_TARGET_SCALE;
+          const scaled = pSum / Math.max(1e-6, wSum) / TRESSETTE_Q_TARGET_SCALE;
           targets[k] = scaled;
           if (scaled < bestTarget) {
             bestTarget = scaled;
@@ -500,7 +493,7 @@ function runWorkerShard(args: Record<string, string>): void {
 }
 
 function buildReplayArg(shardsRoot: string, gen: number, prefix: string): string {
-  const replayFracs = [0.40, 0.25, 0.15, 0.10];
+  const replayFracs = [0.40, 0.25, 0.16, 0.11, 0.08];
   const parts: string[] = [];
   for (let off = 1; off <= replayFracs.length; off++) {
     const rg = gen - off;
@@ -521,10 +514,16 @@ async function runMaster(args: Record<string, string>): Promise<void> {
   const trainer = (args.trainer === 'ts' ? 'ts' : 'torch') as 'torch' | 'ts';
   const isSmoke = profile === 'smoke';
   const workers = Math.max(1, Number(args.workers ?? defaultWorkers()));
-  const totalGens = args.generations ? Number(args.generations) : isSmoke ? 1 : 10;
-  const worlds = args.worlds ? Number(args.worlds) : isSmoke ? 2 : 14;
-  const epochs = args.epochs ? Number(args.epochs) : isSmoke ? 2 : 12;
-  const totalHands = args.hands ? Number(args.hands) : isSmoke ? 20 : 14000;
+  const totalGens = args.generations ? Number(args.generations) : isSmoke ? 1 : 14;
+  const worlds = args.worlds ? Number(args.worlds) : isSmoke ? 2 : 28;
+  const epochs = args.epochs ? Number(args.epochs) : isSmoke ? 2 : 16;
+  const totalHands = args.hands ? Number(args.hands) : isSmoke ? 20 : 22000;
+  const warmStartDir = args.warmStartDir ? path.resolve(args.warmStartDir) : '';
+  const warmCandPath = warmStartDir ? path.join(warmStartDir, 'cand.json') : '';
+  const warmQPt = warmStartDir ? path.join(warmStartDir, 'q.pt') : '';
+  const hasWarmCand = Boolean(warmCandPath && fs.existsSync(warmCandPath));
+  const hasWarmQPt = Boolean(warmQPt && fs.existsSync(warmQPt));
+  const isWarmStart = hasWarmCand || hasWarmQPt;
   const checkpointDir = path.resolve(args.checkpointDir ?? '.train-runs/tressette');
 
   const weightsDir = path.join(checkpointDir, 'weights');
@@ -552,13 +551,20 @@ async function runMaster(args: Record<string, string>): Promise<void> {
 
   for (let gen = completedGen + 1; gen <= totalGens; gen++) {
     const frac = totalGens <= 1 ? 0 : Math.min(1, (gen - 1) / Math.max(1, totalGens - 1));
-    const lrMax = 1.2e-3 * Math.pow(2.0e-4 / 1.2e-3, frac);
+    const lrScale = isWarmStart ? 0.65 : 1.0;
+    const lrMax = 1.2e-3 * lrScale * Math.pow(2.0e-4 / 1.2e-3, frac);
     const lrMin = lrMax / 16;
 
     const genShardDir = path.join(shardsRoot, `g${gen}`);
     fs.mkdirSync(genShardDir, { recursive: true });
-    const prevCand = gen > 1 ? path.join(candidatesDir, `gen${gen - 1}.json`) : undefined;
+    const prevCand =
+      gen > 1
+        ? path.join(candidatesDir, `gen${gen - 1}.json`)
+        : hasWarmCand
+          ? warmCandPath
+          : undefined;
     const leagueFiles: string[] = [];
+    if (hasWarmCand) leagueFiles.push(warmCandPath);
     for (let j = Math.max(1, gen - 5); j <= gen - 2; j++) {
       const fp = path.join(candidatesDir, `gen${j}.json`);
       if (fs.existsSync(fp)) leagueFiles.push(fp);
@@ -596,7 +602,12 @@ async function runMaster(args: Record<string, string>): Promise<void> {
 
     const trainT0 = Date.now();
     if (trainer === 'torch') {
-      const prevQPt = gen > 1 ? path.join(weightsDir, `q_gen${gen - 1}.pt`) : '';
+      const prevQPt =
+        gen > 1
+          ? path.join(weightsDir, `q_gen${gen - 1}.pt`)
+          : hasWarmQPt
+            ? warmQPt
+            : '';
       const qReplay = buildReplayArg(shardsRoot, gen, 'play');
       await spawnPython(TORCH_TRAINER, [
         '--mode=groups',
@@ -633,9 +644,9 @@ async function runMaster(args: Record<string, string>): Promise<void> {
       completedGen: gen,
     } satisfies TressetteV4TrainState);
 
-    if (gen >= 6) {
+    if (gen >= 7) {
       try {
-        fs.rmSync(path.join(shardsRoot, `g${gen - 5}`), { recursive: true, force: true });
+        fs.rmSync(path.join(shardsRoot, `g${gen - 6}`), { recursive: true, force: true });
       } catch {
         // ignore
       }
@@ -644,7 +655,7 @@ async function runMaster(args: Record<string, string>): Promise<void> {
 
   let finalGenCount = totalGens;
   if (trainer === 'torch' && totalGens >= 2) {
-    const swaStart = Math.max(1, totalGens - 3);
+    const swaStart = Math.max(1, totalGens - 4);
     const swaGen = totalGens + 1;
     const qPts: string[] = [];
     for (let g = swaStart; g <= totalGens; g++) {
